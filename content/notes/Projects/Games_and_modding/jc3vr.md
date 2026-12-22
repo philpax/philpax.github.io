@@ -35,3 +35,5 @@ Related tooling includes [jc3boot](https://github.com/ferrobrew/jc3boot), which 
 <BlueskyPost post="https://bsky.app/profile/philpax.me/post/3n2cir2ub2k2z" />
 
 <BlueskyPost post="https://bsky.app/profile/philpax.me/post/3n2f77s534s2o" />
+
+<BlueskyPost post="https://bsky.app/profile/philpax.me/post/3n527nd6yxc2p" />
