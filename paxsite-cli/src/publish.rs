@@ -12,7 +12,7 @@ use paxsite_content::{
 use crate::atproto::{self, Datetime, Document as PdsDocument, Publication, Str, UriValue};
 
 pub(crate) async fn publish_content(root: &Path) -> anyhow::Result<()> {
-    let content = paxsite_content::Content::read(true, true)?;
+    let content = paxsite_content::Content::read()?;
     let drafts: Vec<&Document> = content
         .blog
         .documents
@@ -285,7 +285,6 @@ fn reload_document(doc: &Document) -> anyhow::Result<Document> {
         doc.id.clone(),
         doc.display_path.clone(),
         doc.document_type,
-        true,
     )?;
     paxsite_content::tags::TagConfig::read(
         &Path::new(paxsite_content::CONTENT_DIR).join("tags.toml"),
@@ -297,7 +296,7 @@ fn reload_document(doc: &Document) -> anyhow::Result<Document> {
 /// Publishes a single chosen non-draft blog/update post to standard.site.
 /// Handy for testing the flow or re-publishing one post on demand.
 pub(crate) async fn publish_one_standard_site(root: &Path) -> anyhow::Result<()> {
-    let content = paxsite_content::Content::read(true, true)?;
+    let content = paxsite_content::Content::read()?;
     let docs: Vec<&Document> = publishable_docs(&content).collect();
     if docs.is_empty() {
         println!("No published blog/update posts.");
@@ -330,7 +329,7 @@ pub(crate) async fn publish_one_standard_site(root: &Path) -> anyhow::Result<()>
 
 /// Publishes every non-draft blog/update post that lacks an up-to-date record.
 pub(crate) async fn backfill_standard_site(root: &Path) -> anyhow::Result<()> {
-    let content = paxsite_content::Content::read(true, true)?;
+    let content = paxsite_content::Content::read()?;
     let stale: Vec<&Document> = publishable_docs(&content)
         .filter(|d| needs_publish(d))
         .collect();
@@ -359,7 +358,7 @@ pub(crate) fn check_standard_site() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let content = paxsite_content::Content::read(true, true)?;
+    let content = paxsite_content::Content::read()?;
     let stale: Vec<&Document> = publishable_docs(&content)
         .filter(|d| needs_publish(d))
         .collect();

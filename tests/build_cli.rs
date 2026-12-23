@@ -49,3 +49,31 @@ fn a_build_writes_what_changed_and_deletes_the_rest() {
     assert!(before["updates/small-news/index.html"] != after["updates/small-news/index.html"]);
     assert!(before["credits/index.html"] == after["credits/index.html"]);
 }
+
+#[test]
+fn errors_exit_1_and_leave_output_untouched() {
+    let site = FixtureSite::new();
+    let out = site.build("out", &[]);
+    let before = read(&out);
+
+    let write = |path: &str, text: &str| std::fs::write(site.root().join(path), text).unwrap();
+    write("content/updates/small-news/index.md", "No frontmatter.");
+    write("content/notes/New.md", "[gone](Gone.md)\n\n<!-- more -->\n");
+    write("assets/scripts/website.js", "let a = ;");
+    let build = site.run(&["build", "--out", out.to_str().unwrap()]);
+    let check = site.run(&["check"]);
+    for output in [build, check] {
+        assert_eq!(output.status.code(), Some(1));
+        let errors = String::from_utf8(output.stderr).unwrap();
+        for error in [
+            "error: content/updates/small-news/index.md: \
+             invalid markdown file: missing front matter\n",
+            "error: content/notes/New.md: broken .md link 'Gone.md'\n",
+            "error: assets/scripts/website.js: line 1, column 9: ",
+            "Error: the site has 3 errors\n",
+        ] {
+            assert!(errors.contains(error), "no {error:?} in:\n{errors}");
+        }
+    }
+    assert!(before == read(&out));
+}

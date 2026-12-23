@@ -19,7 +19,7 @@ pub(crate) fn edit_content(root: &Path) -> anyhow::Result<()> {
     const METADATA: &str = "Edit metadata";
     const RENAME: &str = "Rename/move";
 
-    let content = paxsite_content::Content::read(true, true)?;
+    let content = paxsite_content::Content::read()?;
     let items = content.all_content_items();
     if items.is_empty() {
         println!("No content found.");

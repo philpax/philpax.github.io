@@ -366,8 +366,6 @@ fn note_folder<Q: Query>(
         match redirects.contains(&path.to_path_buf()) {
             true => DocumentLeafNode::Redirect(RedirectNode {
                 id: location.id,
-                target_url: String::new(),
-                target_og_image_path: None,
                 source_path: path.to_path_buf(),
             }),
             false => DocumentLeafNode::Document(Box::new(NoteFile {

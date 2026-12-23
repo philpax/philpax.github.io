@@ -159,8 +159,6 @@ mod tests {
     fn redirect() -> DocumentLeafNode<Arc<Summary>> {
         DocumentLeafNode::Redirect(RedirectNode {
             id: vec!["old".into()],
-            target_url: "/notes/elsewhere/".into(),
-            target_og_image_path: None,
             source_path: "redirect.md".into(),
         })
     }

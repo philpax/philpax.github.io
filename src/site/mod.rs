@@ -44,7 +44,6 @@ use crate::diagnostics::Diagnostic;
 pub use bundles::{Script, Sheet};
 pub use checks::SiteReport;
 pub use feeds::Feed;
-pub use files::Text;
 pub use fonts::{FontCut, Stylesheet, WantedFonts};
 pub use gardens::Gardens;
 pub use images::{Icons, OgImages, Previews};
@@ -53,8 +52,8 @@ pub use inputs::{
     Unreadable,
 };
 pub use io::{Disk, Io, SiteIo};
-pub use outputs::{Artifact, Output, Outputs};
-pub use pages::{Page, Pages, Rendered};
+pub use outputs::{Output, Outputs};
+pub use pages::{Page, Pages};
 
 /// The graph of a site, with the site's files as they were when it was last told to look.
 pub struct Site {

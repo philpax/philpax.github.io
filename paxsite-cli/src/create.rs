@@ -48,7 +48,7 @@ fn create_blog_or_update(root: &Path, doc_type: DocumentType) -> anyhow::Result<
         .context("Invalid datetime format")?
         .with_timezone(&chrono::Utc);
 
-    let content = paxsite_content::Content::read(true, true)?;
+    let content = paxsite_content::Content::read()?;
     let existing_tags = content.all_tags();
     let mut selected_tags: Vec<Tag> = if !existing_tags.is_empty() {
         inquire::MultiSelect::new("Select tags:", existing_tags).prompt()?
@@ -106,7 +106,7 @@ fn create_blog_or_update(root: &Path, doc_type: DocumentType) -> anyhow::Result<
 fn create_note(root: &Path) -> anyhow::Result<()> {
     let title = Text::new("Title:").prompt()?;
 
-    let content = paxsite_content::Content::read(true, true)?;
+    let content = paxsite_content::Content::read()?;
     let folder = select_note_folder(&content.notes.documents, &[])?;
 
     let path = note_path(root, &folder, &title);

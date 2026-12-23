@@ -1,7 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use anyhow::Context;
@@ -403,7 +402,6 @@ pub fn redirect_target(text: &str) -> Option<String> {
 #[derive(Debug)]
 pub struct Document {
     pub id: DocumentId,
-    pub alternate_id: Option<DocumentId>,
     pub display_path: Vec<String>,
     pub document_type: DocumentType,
     pub source_path: PathBuf,
@@ -412,8 +410,6 @@ pub struct Document {
     pub description_raw: String,
     /// Raw markdown text after the more separator, if present.
     pub rest_of_content_raw: Option<String>,
-    pub files: Vec<PathBuf>,
-    pub hero_filename_and_alt: Option<(String, String)>,
 }
 impl HasDocumentId for Document {
     fn document_id(&self) -> &DocumentId {
@@ -436,15 +432,12 @@ impl Document {
     pub fn empty() -> Self {
         Self {
             id: vec![],
-            alternate_id: None,
             display_path: vec![],
             document_type: DocumentType::Blog,
             source_path: PathBuf::new(),
             metadata: DocumentMetadata::titled(""),
             description_raw: String::new(),
             rest_of_content_raw: None,
-            files: vec![],
-            hero_filename_and_alt: None,
         }
     }
 
@@ -511,7 +504,6 @@ impl Document {
         id: DocumentId,
         display_path: Vec<String>,
         document_type: DocumentType,
-        fast: bool,
     ) -> anyhow::Result<Self> {
         let text =
             std::fs::read_to_string(path).with_context(|| format!("failed to read {path:?}"))?;
@@ -525,38 +517,19 @@ impl Document {
             description_raw,
             rest_of_content_raw,
         } = parse_document(&text, &location).with_context(|| format!("in {path:?}"))?;
-        let file_dates = get_file_dates(path, fast)?;
-        metadata.last_modified = Some(file_dates.last_commit);
+        metadata.last_modified = Some(modified(path)?);
         if document_type == DocumentType::Note {
-            metadata.datetime = Some(file_dates.first_commit);
+            metadata.datetime = metadata.last_modified;
         }
 
-        let mut files = vec![];
-        for path in sorted_entries(path.parent().unwrap())? {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            if !path.is_dir() && is_document_asset(&name) {
-                files.push(path);
-            }
-        }
-        let beside = |name: &str| files.iter().find(|file| file.ends_with(name));
-        let hero_filename_and_alt = match (beside(HERO_IMAGE), beside(HERO_TEXT)) {
-            (Some(_), Some(text)) => Some((HERO_IMAGE.to_string(), std::fs::read_to_string(text)?)),
-            (Some(_), None) => anyhow::bail!("hero.txt is missing for {:?}", location.id),
-            (None, _) => None,
-        };
-
-        let alternate_id = location.alternate_id(&metadata.title);
         Ok(Document {
             id: location.id,
-            alternate_id,
             display_path: location.display_path,
             document_type,
             source_path: path.to_path_buf(),
             metadata,
             description_raw,
             rest_of_content_raw,
-            files,
-            hero_filename_and_alt,
         })
     }
 
@@ -566,10 +539,6 @@ impl Document {
             id: self.id.clone(),
             display_path: self.display_path.clone(),
         }
-    }
-
-    pub fn og_image_path(&self) -> String {
-        self.location().og_image_path()
     }
 
     pub fn tags(&self) -> Option<&Vec<String>> {
@@ -602,8 +571,6 @@ fn route_segments(doc_type: DocumentType, id: &DocumentId) -> impl Iterator<Item
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RedirectNode {
     pub id: DocumentId,
-    pub target_url: String,
-    pub target_og_image_path: Option<String>,
     pub source_path: PathBuf,
 }
 
@@ -735,12 +702,7 @@ impl<D> DocumentCollection<D> {
     }
 }
 impl DocumentCollection<Document> {
-    pub fn read(
-        collection_path: &Path,
-        document_type: DocumentType,
-        fast: bool,
-        include_drafts: bool,
-    ) -> anyhow::Result<Self> {
+    pub fn read(collection_path: &Path, document_type: DocumentType) -> anyhow::Result<Self> {
         let mut documents = vec![];
         for path in sorted_entries(collection_path)? {
             if !path.is_dir() {
@@ -758,10 +720,7 @@ impl DocumentCollection<Document> {
                 anyhow::bail!("{index:?} does not exist");
             }
 
-            let document = Document::read(&index, vec![id.clone()], vec![id], document_type, fast)?;
-            if !include_drafts && document.metadata.draft {
-                continue;
-            }
+            let document = Document::read(&index, vec![id.clone()], vec![id], document_type)?;
             documents.push(document);
         }
         sort_newest_first(&mut documents);
@@ -794,22 +753,10 @@ impl<D> NotesCollection<D> {
             documents: self.documents.map_documents(&mut f),
         }
     }
-
-    pub fn resolve_redirects(
-        &mut self,
-        source_path_to_route: &HashMap<PathBuf, String>,
-        source_path_to_og_image: &HashMap<PathBuf, String>,
-    ) -> anyhow::Result<()> {
-        resolve_redirects_in_folder(
-            &mut self.documents,
-            source_path_to_route,
-            source_path_to_og_image,
-        )
-    }
 }
 impl NotesCollection<Document> {
-    pub fn read(collection_path: &Path, fast: bool) -> anyhow::Result<Self> {
-        let documents = read_notes_folder(collection_path, collection_path, fast)?;
+    pub fn read(collection_path: &Path) -> anyhow::Result<Self> {
+        let documents = read_notes_folder(collection_path, collection_path)?;
         Ok(NotesCollection { documents })
     }
 }
@@ -832,8 +779,6 @@ pub struct Content {
     pub credits: Document,
     pub tags: HashMap<Tag, Vec<(DocumentType, DocumentId)>>,
     pub tag_config: tags::TagConfig,
-    pub source_path_to_route: HashMap<PathBuf, String>,
-    pub source_path_to_og_image: HashMap<PathBuf, String>,
 }
 impl Content {
     pub fn empty() -> Self {
@@ -845,40 +790,29 @@ impl Content {
             credits: Document::empty(),
             tags: HashMap::new(),
             tag_config: tags::TagConfig::default(),
-            source_path_to_route: HashMap::new(),
-            source_path_to_og_image: HashMap::new(),
         }
     }
 
-    pub fn read(fast: bool, include_drafts: bool) -> anyhow::Result<Self> {
+    /// Reads everything, drafts included.
+    pub fn read() -> anyhow::Result<Self> {
         let tag_config = tags::TagConfig::read(&tags_path())?;
         let canonicalize = |mut document: Document| {
             tag_config.canonicalize_document(&mut document);
             document
         };
-        let blog = DocumentCollection::read(
-            &DocumentType::Blog.content_dir(),
-            DocumentType::Blog,
-            fast,
-            include_drafts,
-        )?
-        .map_documents(canonicalize);
-        let updates = DocumentCollection::read(
-            &DocumentType::Update.content_dir(),
-            DocumentType::Update,
-            fast,
-            include_drafts,
-        )?
-        .map_documents(canonicalize);
-        let mut notes = NotesCollection::read(&DocumentType::Note.content_dir(), fast)?
+        let blog = DocumentCollection::read(&DocumentType::Blog.content_dir(), DocumentType::Blog)?
             .map_documents(canonicalize);
+        let updates =
+            DocumentCollection::read(&DocumentType::Update.content_dir(), DocumentType::Update)?
+                .map_documents(canonicalize);
+        let notes =
+            NotesCollection::read(&DocumentType::Note.content_dir())?.map_documents(canonicalize);
 
         let about = canonicalize(Document::read(
             &about_path(),
             vec!["about".to_string()],
             vec!["About".to_string()],
             DocumentType::Page,
-            fast,
         )?);
 
         let credits = canonicalize(Document::read(
@@ -886,7 +820,6 @@ impl Content {
             vec!["credits".to_string()],
             vec!["Credits".to_string()],
             DocumentType::Page,
-            fast,
         )?);
 
         let tags = build_tag_index(
@@ -896,60 +829,6 @@ impl Content {
                 .chain(notes.documents.all_documents()),
         );
 
-        // Build source path → route/og-image mappings
-        let (source_path_to_route, source_path_to_og_image) = {
-            let mut routes = HashMap::new();
-            let mut og_images = HashMap::new();
-            let insert = |routes: &mut HashMap<PathBuf, String>,
-                          og_images: &mut HashMap<PathBuf, String>,
-                          doc: &Document| {
-                routes.insert(
-                    doc.source_path.clone(),
-                    document_url_path(doc.document_type, &doc.id),
-                );
-                og_images.insert(doc.source_path.clone(), doc.og_image_path());
-            };
-            for doc in &blog.documents {
-                insert(&mut routes, &mut og_images, doc);
-            }
-            for doc in &updates.documents {
-                insert(&mut routes, &mut og_images, doc);
-            }
-            fn insert_notes(
-                routes: &mut HashMap<PathBuf, String>,
-                og_images: &mut HashMap<PathBuf, String>,
-                folder: &DocumentFolderNode<Document>,
-            ) {
-                if let Some(DocumentLeafNode::Document(doc)) = &folder.index {
-                    routes.insert(
-                        doc.source_path.clone(),
-                        document_url_path(doc.document_type, &doc.id),
-                    );
-                    og_images.insert(doc.source_path.clone(), doc.og_image_path());
-                }
-                for node in folder.children.values() {
-                    match node {
-                        DocumentNode::Folder(f) => insert_notes(routes, og_images, f),
-                        DocumentNode::Leaf(DocumentLeafNode::Document(doc)) => {
-                            routes.insert(
-                                doc.source_path.clone(),
-                                document_url_path(doc.document_type, &doc.id),
-                            );
-                            og_images.insert(doc.source_path.clone(), doc.og_image_path());
-                        }
-                        DocumentNode::Leaf(DocumentLeafNode::Redirect(_)) => {}
-                    }
-                }
-            }
-            insert_notes(&mut routes, &mut og_images, &notes.documents);
-            insert(&mut routes, &mut og_images, &about);
-            insert(&mut routes, &mut og_images, &credits);
-            (routes, og_images)
-        };
-
-        // Resolve note redirects
-        notes.resolve_redirects(&source_path_to_route, &source_path_to_og_image)?;
-
         Ok(Content {
             blog,
             updates,
@@ -958,8 +837,6 @@ impl Content {
             credits,
             tags,
             tag_config,
-            source_path_to_route,
-            source_path_to_og_image,
         })
     }
 
@@ -1014,40 +891,6 @@ impl Content {
         collect_note_content_items(&self.notes.documents, &mut items);
 
         items
-    }
-
-    /// Iterates over all associated files across all documents.
-    pub fn all_associated_files(&self) -> impl Iterator<Item = &PathBuf> {
-        fn collect_note_files(
-            folder: &DocumentFolderNode<Document>,
-        ) -> Box<dyn Iterator<Item = &PathBuf> + '_> {
-            let index_files = folder
-                .index
-                .iter()
-                .filter_map(|n| {
-                    if let DocumentLeafNode::Document(d) = n {
-                        Some(d)
-                    } else {
-                        None
-                    }
-                })
-                .flat_map(|d| d.files.iter());
-            let child_files = folder.children.values().flat_map(|node| match node {
-                DocumentNode::Folder(f) => collect_note_files(f),
-                DocumentNode::Leaf(DocumentLeafNode::Document(document)) => {
-                    Box::new(document.files.iter())
-                }
-                DocumentNode::Leaf(DocumentLeafNode::Redirect(_)) => Box::new(std::iter::empty()),
-            });
-            Box::new(index_files.chain(child_files))
-        }
-
-        self.blog
-            .documents
-            .iter()
-            .flat_map(|d| d.files.iter())
-            .chain(self.updates.documents.iter().flat_map(|d| d.files.iter()))
-            .chain(collect_note_files(&self.notes.documents))
     }
 
     /// Looks up a document by its type and ID.
@@ -1227,56 +1070,9 @@ pub struct FileDates {
     pub last_commit: chrono::DateTime<chrono::Utc>,
 }
 
-pub fn get_file_dates(path: &Path, fast: bool) -> anyhow::Result<FileDates> {
-    let get_mtime = || -> anyhow::Result<chrono::DateTime<chrono::Utc>> {
-        let metadata = std::fs::metadata(path)?;
-        let modified = metadata.modified()?;
-        let datetime = chrono::DateTime::<chrono::Utc>::from(modified);
-        Ok(datetime.with_timezone(&chrono::Utc))
-    };
-
-    if fast {
-        let mtime = get_mtime()?;
-        return Ok(FileDates {
-            first_commit: mtime,
-            last_commit: mtime,
-        });
-    }
-
-    let git_output = Command::new("git")
-        .args([
-            "log",
-            "--format=%cI",
-            "--follow",
-            "--",
-            path.to_str().unwrap(),
-        ])
-        .output();
-
-    if let Some(output) = git_output.ok().filter(|o| o.status.success()) {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let dates: Vec<chrono::DateTime<chrono::Utc>> = stdout
-            .lines()
-            .filter_map(|line| {
-                chrono::DateTime::parse_from_rfc3339(line.trim())
-                    .ok()
-                    .map(|dt| dt.with_timezone(&chrono::Utc))
-            })
-            .collect();
-
-        if !dates.is_empty() {
-            return Ok(FileDates {
-                last_commit: dates[0],
-                first_commit: dates[dates.len() - 1],
-            });
-        }
-    }
-
-    let mtime = get_mtime()?;
-    Ok(FileDates {
-        first_commit: mtime,
-        last_commit: mtime,
-    })
+/// When a file was last modified. The site's builder asks Git instead, which is slower.
+fn modified(path: &Path) -> anyhow::Result<chrono::DateTime<chrono::Utc>> {
+    Ok(std::fs::metadata(path)?.modified()?.into())
 }
 
 // ── Private helpers ─────────────────────────────────────────────────────────
@@ -1375,14 +1171,11 @@ fn read_notes_leaf(
     path: &Path,
     id: DocumentId,
     display_path: Vec<String>,
-    fast: bool,
 ) -> anyhow::Result<DocumentLeafNode<Document>> {
     let raw = std::fs::read_to_string(path).with_context(|| format!("failed to read {path:?}"))?;
-    if let Some(raw_target) = redirect_target(&raw) {
+    if redirect_target(&raw).is_some() {
         return Ok(DocumentLeafNode::Redirect(RedirectNode {
             id,
-            target_url: raw_target,
-            target_og_image_path: None,
             source_path: path.to_path_buf(),
         }));
     }
@@ -1391,14 +1184,12 @@ fn read_notes_leaf(
         id,
         display_path,
         DocumentType::Note,
-        fast,
     )?)))
 }
 
 fn read_notes_folder(
     collection_path: &Path,
     path: &Path,
-    fast: bool,
 ) -> anyhow::Result<DocumentFolderNode<Document>> {
     let display_name = path_to_display_name(collection_path, path);
     let folder_name = display_name.last().cloned().unwrap();
@@ -1408,7 +1199,6 @@ fn read_notes_folder(
             &index_path,
             notes_display_path_to_id(&display_name),
             display_name,
-            fast,
         )?)
     } else {
         None
@@ -1430,7 +1220,7 @@ fn read_notes_folder(
         if path.is_dir() {
             children.insert(
                 document_name,
-                DocumentNode::Folder(read_notes_folder(collection_path, &path, fast)?),
+                DocumentNode::Folder(read_notes_folder(collection_path, &path)?),
             );
             continue;
         }
@@ -1438,7 +1228,7 @@ fn read_notes_folder(
         if path.extension().is_some_and(|e| e == MD_EXTENSION) {
             children.insert(
                 document_name,
-                DocumentNode::Leaf(read_notes_leaf(&path, document_id, display_path, fast)?),
+                DocumentNode::Leaf(read_notes_leaf(&path, document_id, display_path)?),
             );
         }
     }
@@ -1456,57 +1246,6 @@ fn build_document_index<D: HasDocumentId>(documents: &[D]) -> HashMap<DocumentId
         index.insert(doc.document_id().clone(), i);
     }
     index
-}
-
-fn resolve_redirects_in_folder<D>(
-    folder: &mut DocumentFolderNode<D>,
-    source_path_to_route: &HashMap<PathBuf, String>,
-    source_path_to_og_image: &HashMap<PathBuf, String>,
-) -> anyhow::Result<()> {
-    if let Some(DocumentLeafNode::Redirect(r)) = &mut folder.index {
-        let (url, og) = resolve_single_redirect(r, source_path_to_route, source_path_to_og_image)?;
-        r.target_url = url;
-        r.target_og_image_path = og;
-    }
-    for node in folder.children.values_mut() {
-        match node {
-            DocumentNode::Folder(f) => {
-                resolve_redirects_in_folder(f, source_path_to_route, source_path_to_og_image)?;
-            }
-            DocumentNode::Leaf(DocumentLeafNode::Redirect(r)) => {
-                let (url, og) =
-                    resolve_single_redirect(r, source_path_to_route, source_path_to_og_image)?;
-                r.target_url = url;
-                r.target_og_image_path = og;
-            }
-            DocumentNode::Leaf(DocumentLeafNode::Document(_)) => {}
-        }
-    }
-    Ok(())
-}
-
-fn resolve_single_redirect(
-    r: &RedirectNode,
-    source_path_to_route: &HashMap<PathBuf, String>,
-    source_path_to_og_image: &HashMap<PathBuf, String>,
-) -> anyhow::Result<(String, Option<String>)> {
-    let base_dir = r
-        .source_path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("redirect has no parent dir: {:?}", r.source_path))?;
-    let resolved = normalize_path(&base_dir.join(&r.target_url));
-    let url = source_path_to_route
-        .get(&resolved)
-        .cloned()
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "redirect target {:?} in {:?} does not resolve to a known document",
-                r.target_url,
-                r.source_path
-            )
-        })?;
-    let og_image = source_path_to_og_image.get(&resolved).cloned();
-    Ok((url, og_image))
 }
 
 fn collect_note_folders(
@@ -1606,7 +1345,7 @@ mod tests {
     #[test]
     fn locations_match_the_documents_on_disk() {
         let notes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content/notes");
-        let read = NotesCollection::read(&notes, true).unwrap();
+        let read = NotesCollection::read(&notes).unwrap();
         let documents = read.documents.all_documents();
         assert!(!documents.is_empty());
         for document in documents {
@@ -1829,19 +1568,18 @@ mod tests {
             &path,
             "+++\nauthored_by = \"GLM-5.3-Flash\"\n[taxonomies]\ntags = [\"blackbird\"]\n+++\n\nIntroduction.\n\n<!-- more -->\n\nDetails.\n",
         ).unwrap();
-        let dates = get_file_dates(&path, true).unwrap();
+        let modified = modified(&path).unwrap();
         let result = Document::read(
             &path,
             vec!["projects".into(), "blackbird".into()],
             vec!["Projects".into(), "blackbird".into()],
             DocumentType::Note,
-            true,
         );
         std::fs::remove_dir_all(&directory).unwrap();
         let document = result.unwrap();
         assert_eq!(document.metadata.title, "blackbird");
-        assert_eq!(document.metadata.datetime, Some(dates.first_commit));
-        assert_eq!(document.metadata.last_modified, Some(dates.last_commit));
+        assert_eq!(document.metadata.datetime, Some(modified));
+        assert_eq!(document.metadata.last_modified, Some(modified));
         assert!(!document.metadata.draft);
         assert_eq!(document.tags().unwrap(), &["blackbird"]);
         assert_eq!(
@@ -1870,7 +1608,7 @@ mod tests {
             "Not a note either.",
         )
         .unwrap();
-        let notes = NotesCollection::read(&directory, true).unwrap();
+        let notes = NotesCollection::read(&directory).unwrap();
         assert_eq!(notes.documents.children.len(), 1);
         assert!(notes.documents.children.contains_key("example"));
         assert_eq!(notes.documents.all_documents().len(), 1);
@@ -1968,8 +1706,6 @@ mod tests {
                     "alias".into(),
                     DocumentNode::Leaf(DocumentLeafNode::Redirect(RedirectNode {
                         id: vec!["projects".into(), "alias".into()],
-                        target_url: "/notes/projects/blackbird/".into(),
-                        target_og_image_path: None,
                         source_path: PathBuf::new(),
                     })),
                 ),

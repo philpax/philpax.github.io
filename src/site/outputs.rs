@@ -10,7 +10,7 @@ use paxsite_content::{
     CONFIG, CONTENT_DIR, DocumentType, Location,
     bluesky::{BlueskyPostData, shared_asset_path},
 };
-use paxsite_engine::{Cx, Engine, Made, Query, artifact_hash};
+use paxsite_engine::{Cx, Engine, Made, Query};
 
 use super::{
     Feed, FontCut, Gardens, Icons, OgImages, Page, Pages, Previews, Stamp,
@@ -69,17 +69,6 @@ impl Artifact {
             Artifact::Og(make) => engine.make(Arc::new(make)).await,
             Artifact::Icon(make) => engine.make(Arc::new(make)).await,
             Artifact::Garden(make) => engine.make(Arc::new(make)).await,
-        }
-    }
-
-    /// Identifies the result, without making it.
-    pub fn hash(&self) -> anyhow::Result<String> {
-        match self {
-            Artifact::Font(make) => artifact_hash(make),
-            Artifact::Preview(make) => artifact_hash(make),
-            Artifact::Og(make) => artifact_hash(make),
-            Artifact::Icon(make) => artifact_hash(make),
-            Artifact::Garden(make) => artifact_hash(make),
         }
     }
 }
