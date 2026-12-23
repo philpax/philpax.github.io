@@ -1,15 +1,13 @@
-#[cfg(feature = "serve")]
-fn reload() -> anyhow::Result<String> {
-    Ok(include_str!("reload.js").to_string())
-}
-
-pub fn generate() -> anyhow::Result<String> {
-    Ok([
-        #[cfg(feature = "serve")]
-        reload()?,
-        include_str!("website.js").to_string(),
-        include_str!("bluesky.js").to_string(),
-        include_str!("shader.js").to_string(),
-    ]
-    .join("\n"))
+/// The site's script. With `reload`, a page reloads when the development server restarts.
+pub fn generate(reload: bool) -> String {
+    reload
+        .then_some(include_str!("reload.js"))
+        .into_iter()
+        .chain([
+            include_str!("website.js"),
+            include_str!("bluesky.js"),
+            include_str!("shader.js"),
+        ])
+        .collect::<Vec<_>>()
+        .join("\n")
 }

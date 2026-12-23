@@ -4,7 +4,7 @@ A custom SSG backed by `paxhtml`, a HTML templating library.
 
 Use
 
-    cargo watch -x clippy -x 'test --workspace' -x 'run -F serve' --poll
+    cargo watch -x clippy -x 'test --workspace' -x 'run -- serve' --poll
 
 to develop. (The `--poll` flag is needed as change detection sometimes detects changes to `contents` when they're read.)
 

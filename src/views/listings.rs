@@ -15,12 +15,6 @@ use crate::{
     },
 };
 
-/// Whether a post or update appears in the indexes and on the front page: drafts only do
-/// in draft builds, where their rows say so.
-pub fn listed(doc: &Document) -> bool {
-    cfg!(feature = "draft") || !doc.metadata.draft
-}
-
 /// The heading that opens every index, tag page and plain page.
 pub fn page_head<'a>(bump: &'a Bump, title: Element<'a>, lede: Option<Element<'a>>) -> Element<'a> {
     html! { in bump;

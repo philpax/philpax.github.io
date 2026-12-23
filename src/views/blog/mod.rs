@@ -1,7 +1,7 @@
 use super::*;
 use crate::views::{
     document,
-    listings::{listed, page_head, year_groups},
+    listings::{page_head, year_groups},
 };
 
 /// Under the page's title, here and in its preview.
@@ -9,13 +9,7 @@ pub const LEDE: &str = "slightly more thought-out pieces";
 
 pub fn index<'a>(context: ViewContext<'a>) -> paxhtml::Document<'a> {
     let bump = context.bump;
-    let documents: Vec<&Document> = context
-        .content
-        .blog
-        .documents
-        .iter()
-        .filter(|d| listed(d))
-        .collect();
+    let documents: Vec<&Document> = context.content.blog.documents.iter().collect();
     layout(
         context,
         SocialMeta {

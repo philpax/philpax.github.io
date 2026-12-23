@@ -194,10 +194,11 @@ impl Content {
     }
 
     pub fn read(
+        include_drafts: bool,
         report: &mut impl FnMut(&'static str, std::time::Duration),
     ) -> anyhow::Result<Self> {
         let now = std::time::Instant::now();
-        let raw = paxsite_content::Content::read(false, cfg!(feature = "draft"))?;
+        let raw = paxsite_content::Content::read(false, include_drafts)?;
         report("Read raw content", now.elapsed());
 
         let now = std::time::Instant::now();
@@ -248,7 +249,7 @@ impl Content {
         let now = std::time::Instant::now();
         let tag_descriptions = raw.tag_config.descriptions;
         let tag_aliases = raw.tag_config.aliases;
-        validate_tag_descriptions(&tags, &tag_descriptions)?;
+        validate_tag_descriptions(&tags, &tag_descriptions, include_drafts)?;
         report("Read tag descriptions", now.elapsed());
         let base = paxsite_content::Content {
             blog: paxsite_content::DocumentCollection::empty(),
@@ -418,6 +419,7 @@ impl Content {
 fn validate_tag_descriptions(
     tags: &HashMap<Tag, Vec<(DocumentType, DocumentId)>>,
     descriptions: &HashMap<Tag, String>,
+    include_drafts: bool,
 ) -> anyhow::Result<()> {
     let mut undescribed: Vec<&Tag> = tags
         .keys()
@@ -440,7 +442,7 @@ fn validate_tag_descriptions(
         .keys()
         .filter(|tag| !tags.contains_key(*tag))
         .collect();
-    if cfg!(feature = "draft") && !unused.is_empty() {
+    if include_drafts && !unused.is_empty() {
         unused.sort();
         eprintln!(
             "warning: {TAG_DESCRIPTIONS_PATH}: described but unused: {}",

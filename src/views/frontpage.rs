@@ -7,7 +7,7 @@ use crate::{
     markdown::MarkdownConverter,
     views::{
         components::{Heading, HeadingProps},
-        listings::{dated_list, listed, summary_list},
+        listings::{dated_list, summary_list},
     },
 };
 
@@ -26,14 +26,8 @@ pub fn index<'a>(context: ViewContext<'a>) -> paxhtml::Document<'a> {
         ("88x31.png", "https://eightyeightthirty.one"),
     ];
 
-    let posts = content.blog.documents.iter().filter(|d| listed(d)).take(3);
-    let updates: Vec<&Document> = content
-        .updates
-        .documents
-        .iter()
-        .filter(|d| listed(d))
-        .take(5)
-        .collect();
+    let posts = content.blog.documents.iter().take(3);
+    let updates: Vec<&Document> = content.updates.documents.iter().take(5).collect();
     let notes = recent_notes(content, 5);
     let listening = most_listened(content, paxsite_music::MOST_LISTENED);
 

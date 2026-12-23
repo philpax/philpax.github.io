@@ -11,12 +11,12 @@
 **For humans:** You should have a `cargo-watch` process running as described in the README:
 
 ```sh
-cargo watch -x clippy -x 'test --workspace' -x 'run -F serve' --poll
+cargo watch -x clippy -x 'test --workspace' -x 'run -- serve' --poll
 ```
 
 This automatically rebuilds and runs clippy/tests on file changes. The site is served at `http://localhost:8192`.
 
-The `-F serve` flag enables the `serve` feature, which adds a local dev server that automatically serves the built site. Without this flag, the binary just builds and exits.
+`serve` builds the site with drafts and serves it. Without a command, the binary builds the site and exits.
 
 **For agents:** Assume the user has this `cargo-watch` process running. This means:
 - **Always run** `cargo clippy` and `cargo fmt` after making changes to verify correctness
@@ -32,17 +32,16 @@ sudo apt-get install lld  # Debian/Ubuntu
 
 Font subsetting builds HarfBuzz from source, so a C++ compiler is needed too. `.cargo/config.toml` builds it without exceptions and on pthreads, which keeps the binary off libstdc++ (NixOS doesn't put it on the library path).
 
-### Build Flags
+### Commands
 
-- `--verbose` / `-v`: Shows detailed timing for each build step.
-- `--public` / `-p`: Binds the dev server to `0.0.0.0` instead of `127.0.0.1`, allowing access from other devices on the network.
-- `--check`: Runs the content-phase validation only (every markdown link resolves and every `#anchor` points at a real heading) and exits — no site is built, nothing is written, no dev server starts. Prints one line per broken link and exits non-zero if any are found; otherwise prints `check: all links valid`. Fast, and handy after editing content (e.g. renaming a heading changes its anchor slug and can break links elsewhere):
+- `paxsite build [--drafts]`: Builds the site and exits. This is the default.
+- `paxsite check [--drafts]`: Checks that every Markdown link resolves and every `#anchor` points at a heading, without building anything. It prints one line per broken link and exits non-zero if there are any. Renaming a heading changes its anchor, which can break links in other documents. `build` runs the same check first.
+- `paxsite serve [--port 8192] [--public] [--no-drafts]`: Builds the site, with drafts, and serves it. `--public` accepts connections from other machines.
+- `-v` / `--verbose`: Shows detailed timing for each step. It works with every command.
 
-  ```sh
-  cargo run -F serve -F draft -- --check
-  ```
-
-  The same validation runs at the start of a normal build, so a broken link fails the build too — `--check` just skips straight to it.
+```sh
+cargo run -- check --drafts
+```
 
 ### Styles
 
