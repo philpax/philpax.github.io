@@ -121,13 +121,16 @@ impl TestServer {
     }
 
     /// The median time over 50 edits of a file, from closing it until the page at `url` is told
-    /// to reload.
-    async fn median_latency(&self, path: &str, url: &str) -> Duration {
+    /// to reload. Each edit comes once there is nothing left to do for the last one, or as soon
+    /// as the page is open again.
+    async fn median_latency(&self, path: &str, url: &str, is_idle: bool) -> Duration {
         let text = self.read(path);
         let mut tab = self.open(url).await;
         let mut times = Vec::new();
         for n in 0..50 {
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            if is_idle {
+                self.settles().await;
+            }
             let mut file = std::fs::File::create(self.file(path)).unwrap();
             let edited = format!("{text}\n\nEdit {n}.\n");
             std::io::Write::write_all(&mut file, edited.as_bytes()).unwrap();
@@ -929,8 +932,11 @@ async fn reload_latency_on_real_content() {
         ),
         ("content/notes/Media/Music.md", "/notes/media/music/"),
     ] {
-        let median = server.median_latency(path, url).await;
-        println!("{median:?}: {path}");
+        for (is_idle, when) in [(true, "idle"), (false, "still checking the site")] {
+            server.settles().await;
+            let median = server.median_latency(path, url, is_idle).await;
+            println!("{median:?} while {when}: {path}");
+        }
     }
 }
 

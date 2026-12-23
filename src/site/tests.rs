@@ -16,7 +16,7 @@ use super::{
     Disk, Feed, FileState, HeadCommit, Io, Page, Pages, Settings, Site, SiteReport,
     io::Readable,
     listings::DocumentPaths,
-    testing::{TestSite, settings},
+    testing::{Memory, TestSite, settings},
 };
 use crate::resolved::Reference;
 
@@ -420,5 +420,59 @@ async fn time_edits_on_real_content() {
     documents.sort_by_key(|path| std::cmp::Reverse(medians[path]));
     for path in documents.iter().take(5) {
         println!("{:?}: {}", median_of(path, 50).await, path.display());
+    }
+}
+
+/// How much sooner every page is there with all cores than with one. Each is parsed and rendered
+/// from files that are in memory. Run it alone and optimised:
+///
+/// ```sh
+/// cargo test --release -- --ignored --nocapture render_scales_with_cores
+/// ```
+#[test]
+#[ignore = "a measurement, on the site's own content"]
+fn render_scales_with_cores() {
+    let io = Arc::new(Memory::real());
+    let time = |workers: usize| {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(workers)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let site = TestSite::with(Arc::clone(&io), settings(true));
+            let pages = site.get(Pages).await;
+            // It takes as long as many others together, and no other page can help it.
+            let music = Page::Document("content/notes/Media/Music.md".into());
+            let pages = pages.values().filter(|page| **page != music);
+
+            // One that has seen nothing yet.
+            let site = TestSite::with(Arc::clone(&io), settings(true));
+            let start = Instant::now();
+            let rendered = pages.map(|page| site.engine().get(page.clone()));
+            let rendered = futures_util::future::try_join_all(rendered).await.unwrap();
+            assert!(rendered.len() > 100);
+            start.elapsed()
+        })
+    };
+    let median = |workers: usize| {
+        let mut times: Vec<_> = (0..15).map(|_| time(workers)).collect();
+        times.sort();
+        times[times.len() / 2]
+    };
+    let cores = std::thread::available_parallelism().unwrap().get();
+    // The first run also builds the highlighter's tables.
+    time(cores);
+    let mut workers = 1;
+    let one = median(1);
+    println!("1 worker: {one:?}");
+    while workers < cores {
+        workers = (workers * 2).min(cores);
+        let time = median(workers);
+        let ratio = one.as_secs_f64() / time.as_secs_f64();
+        println!("{workers} workers: {time:?}, {ratio:.1} times faster");
+        if workers == cores && cores >= 16 {
+            assert!(ratio >= 8.0);
+        }
     }
 }

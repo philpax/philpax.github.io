@@ -15,7 +15,9 @@ use paxsite_content::{
 };
 use paxsite_engine::{Limits, Query, Revision};
 
-use super::{FileState, HeadCommit, Io, Scanner, Site, SiteSettings, io::Readable};
+use super::{
+    FileState, HeadCommit, Io, ROOTS, Scanner, Site, SiteSettings, inputs::is_source, io::Readable,
+};
 use crate::{diagnostics::Diagnostic, resolved::Reference};
 
 /// A site whose files are in memory. Everything else about it is real.
@@ -155,24 +157,37 @@ impl State {
 impl Memory {
     /// The files of `tests/fixture/`, and what it takes from the site itself.
     pub fn fixture() -> Self {
-        fn load(from: &Path, to: &Path, memory: &Memory) {
-            if from.is_dir() {
-                for entry in std::fs::read_dir(from).unwrap() {
-                    let entry = entry.unwrap();
-                    load(&entry.path(), &to.join(entry.file_name()), memory);
-                }
-            } else {
-                memory.write(to, std::fs::read(from).unwrap());
-            }
-        }
         let memory = Self::default();
         let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
-        load(&repository.join("tests/fixture"), Path::new(""), &memory);
+        memory.load(&repository.join("tests/fixture"), Path::new(""));
         for shared in FIXTURE_SHARES {
-            load(&repository.join(shared), Path::new(shared), &memory);
+            memory.load(&repository.join(shared), Path::new(shared));
         }
         memory.commit(0);
         memory
+    }
+
+    /// The site itself, with everything committed at once.
+    pub fn real() -> Self {
+        let memory = Self::default();
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for root in ROOTS {
+            memory.load(&repository.join(root), Path::new(root));
+        }
+        memory.commit(0);
+        memory
+    }
+
+    /// Adds a file on disk, or everything in a directory.
+    fn load(&self, from: &Path, to: &Path) {
+        if from.is_dir() {
+            for entry in std::fs::read_dir(from).unwrap() {
+                let entry = entry.unwrap();
+                self.load(&entry.path(), &to.join(entry.file_name()));
+            }
+        } else if is_source(to) {
+            self.write(to, std::fs::read(from).unwrap());
+        }
     }
 
     /// The contents of every file.
