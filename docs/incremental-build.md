@@ -409,3 +409,8 @@ Measured results are recorded here as the work proceeds.
   - `Output::eq` runs under the lock of its own node, where only requests for that same result can wait.
   - The check of a graph does not look at the revision's token. Now that a stale node is looked into once, it takes well under a millisecond.
   - A removed input keeps a small marker for as long as the engine lives.
+- Edits in process, before any server: the median of 50 edits, from telling the site of a changed file to that page's finished HTML, in the `release` profile on 32 threads.
+  - The largest document, `updates/the-big-claude-down`, takes 3.5ms. The target was under 4ms.
+  - The next is a note at 1.3ms. Every other document takes under 0.8ms.
+  - The Music note takes 94ms. As planned, that is reported and not worked on.
+  - Checking the site and rendering every document from nothing takes 0.28s, git included.

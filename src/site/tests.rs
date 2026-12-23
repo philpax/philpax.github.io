@@ -1,8 +1,20 @@
 //! How far changes spread. Each test makes one edit to the fixture site, asks for every page,
 //! and looks at which were rendered again.
 
+use std::{
+    collections::HashMap,
+    io::{Cursor, Result},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Instant, SystemTime},
+};
+
+use paxsite_content::{FileDates, about_path, credits_path};
+use paxsite_engine::Limits;
+
 use super::{
-    Page, Settings, SiteReport,
+    Disk, EntryKind, HeadCommit, Io, Page, Settings, Site, SiteReport,
+    io::Readable,
     listings::{DocumentPaths, TagIndex},
     testing::{TestSite, settings},
 };
@@ -194,5 +206,97 @@ async fn link_to_new_redirect_is_an_error() {
             site.errors().await,
             ["error: content/notes/A.md: broken .md link 'B.md'"]
         );
+    }
+}
+
+/// The site's own files, some of them edited, without writing to any.
+struct Edited {
+    disk: Disk,
+    edits: Mutex<HashMap<PathBuf, (Vec<u8>, SystemTime)>>,
+}
+
+impl Io for Edited {
+    fn list(&self, directory: &Path) -> Result<Vec<(String, EntryKind)>> {
+        self.disk.list(directory)
+    }
+
+    fn stamp(&self, file: &Path) -> Result<(u64, SystemTime)> {
+        match self.edits.lock().unwrap().get(file) {
+            Some((contents, time)) => Ok((contents.len() as u64, *time)),
+            None => self.disk.stamp(file),
+        }
+    }
+
+    fn open(&self, file: &Path) -> Result<Box<dyn Readable>> {
+        match self.edits.lock().unwrap().get(file) {
+            Some((contents, _)) => Ok(Box::new(Cursor::new(contents.clone()))),
+            None => self.disk.open(file),
+        }
+    }
+
+    fn head(&self) -> Option<HeadCommit> {
+        self.disk.head()
+    }
+
+    fn commit_dates(&self, file: &Path) -> Option<FileDates> {
+        self.disk.commit_dates(file)
+    }
+}
+
+/// How long an edit takes to reach the HTML of its page, for the pages that take longest.
+/// Run it alone and optimised:
+///
+/// ```sh
+/// cargo test --release -- --ignored --nocapture time_edits_on_real_content
+/// ```
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement, on the site's own content"]
+async fn time_edits_on_real_content() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let io = Arc::new(Edited {
+        disk: Disk { root: root.into() },
+        edits: Mutex::default(),
+    });
+    let shared = Arc::clone(&io) as Arc<dyn Io>;
+    let limits = Limits::all_cores();
+    let site = Site::scan(shared, root, settings(true), limits, |_| {});
+    let engine = site.engine();
+
+    let cold = Instant::now();
+    let paths = engine.get(DocumentPaths).await.unwrap();
+    engine.get(SiteReport).await.unwrap();
+    let mut documents: Vec<PathBuf> = paths
+        .iter()
+        .filter(|path| **path != about_path() && **path != credits_path())
+        .cloned()
+        .collect();
+    for path in &documents {
+        engine.get(Page::Document(path.clone())).await.unwrap();
+    }
+    println!("every page, from nothing: {:?}", cold.elapsed());
+
+    let median_of = async |path: &Path, edits: usize| {
+        let text = io.disk.read(path).unwrap();
+        let mut times = Vec::new();
+        for n in 0..edits {
+            let edited = [&text, format!("\n\nEdit {n}.\n").as_bytes()].concat();
+            let edit = (edited, SystemTime::now());
+            io.edits.lock().unwrap().insert(path.into(), edit);
+            let start = Instant::now();
+            site.rescan([path.into()]);
+            let page = engine.get(Page::Document(path.into())).await.unwrap();
+            times.push(start.elapsed());
+            assert!(page.text.as_ref().unwrap().contains(&format!("Edit {n}.")));
+        }
+        times.sort();
+        times[times.len() / 2]
+    };
+    let mut medians = HashMap::new();
+    for path in &documents {
+        medians.insert(path.clone(), median_of(path, 5).await);
+    }
+    documents.sort_by_key(|path| std::cmp::Reverse(medians[path]));
+    for path in documents.iter().take(5) {
+        println!("{:?}: {}", median_of(path, 50).await, path.display());
     }
 }
