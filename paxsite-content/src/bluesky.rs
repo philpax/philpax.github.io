@@ -112,6 +112,12 @@ pub fn hashtag_url(tag: &str) -> String {
     format!("{BSKY_WEB}/hashtag/{tag}")
 }
 
+/// Where the archive of the post at `url` is, for documents in `content_dir`.
+pub fn archive_path(content_dir: &Path, url: &str) -> anyhow::Result<PathBuf> {
+    let (_, rkey) = parse_bsky_url(url)?;
+    Ok(cache_path(content_dir, rkey))
+}
+
 /// Flat `bluesky-<rkey>.json` files left by the previous layout are ignored: they are neither
 /// document assets nor archives, so a post that still has one is fetched fresh. Archive folders
 /// hold `post.json`, which this does not match; those are excluded by their directory instead.

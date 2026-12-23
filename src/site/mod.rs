@@ -7,6 +7,10 @@ mod documents;
 mod files;
 mod inputs;
 mod io;
+mod links;
+mod listings;
+mod music;
+mod summaries;
 #[cfg(test)]
 mod testing;
 
@@ -92,4 +96,10 @@ mod level {
     pub const BODY: u32 = RAW + 1;
     /// Read one document's Markdown.
     pub const FACT: u32 = BODY + 1;
+    /// Reads which notes there are.
+    pub const TREE: u32 = RAW + 2;
+    pub const SUMMARY: u32 = FACT + 1;
+    /// Read many documents' summaries.
+    pub const COLLECTION: u32 = SUMMARY + 1;
+    pub const LIST: u32 = COLLECTION + 1;
 }

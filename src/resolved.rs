@@ -115,6 +115,8 @@ pub enum Embed {
     Archived(Box<BlueskyPostData>),
     /// Nothing has been fetched yet.
     Missing,
+    /// There can't be such a post, or its archive can't be read. This says why.
+    Invalid(String),
 }
 
 /// Something for each [`Reference`].

@@ -15,6 +15,11 @@ const SMALL_PREVIEW_WIDTH: u32 = 864;
 
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
 
+/// Whether an image of this width and height is large enough to have previews.
+pub fn needs_preview((width, height): (u32, u32)) -> bool {
+    width > PREVIEW_MAX_DIMENSION || height > PREVIEW_MAX_DIMENSION
+}
+
 /// The URL of an image's preview, for an image that has them.
 pub fn preview_url(url: &str) -> String {
     suffixed_path(Path::new(url), "_preview")
@@ -61,7 +66,7 @@ impl ImageStore {
                 let Ok((w, h)) = reader.into_dimensions() else {
                     return false;
                 };
-                w > PREVIEW_MAX_DIMENSION || h > PREVIEW_MAX_DIMENSION
+                needs_preview((w, h))
             })
             .cloned()
             .collect();

@@ -1,0 +1,242 @@
+//! What documents refer to: each other, images, Bluesky posts and highlighted code.
+
+use std::path::{Path, PathBuf};
+
+use paxsite_content::{Location, bluesky, normalize_path};
+use paxsite_engine::{Cx, Query};
+
+use super::{
+    Dir, Settings, Stamp,
+    documents::{Raw, Source},
+    files::{ImageSize, Text},
+    level,
+    music::Music,
+};
+use crate::{
+    image_store,
+    resolved::{Code, Embed, Highlighted, Needs, Reference, Resolved},
+    syntax::highlighter,
+};
+
+/// The URL of the page that shows the document at a path. `None` if there is no such page:
+/// nothing is there, it's a draft on a site without them, or it only redirects.
+///
+/// A published post can't link to any of those by mistake, because the link is then broken.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LinkTarget(pub PathBuf);
+
+impl Query for LinkTarget {
+    type Output = Option<String>;
+    const LEVEL: u32 = level::RAW + 1;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let location = Location::of(&self.0)?;
+        cx.input(Stamp(self.0.clone()))?;
+        match &*cx.get(Raw(self.0)).await {
+            Ok(Source::Document(document)) if document.metadata.draft => {
+                cx.input(Settings).filter(|settings| settings.drafts)?;
+            }
+            Ok(Source::Redirect(_)) => return None,
+            // One that can't be read has a page, which says why.
+            Ok(Source::Document(_)) | Err(_) => {}
+        }
+        Some(location.url_path())
+    }
+}
+
+/// Whether an image has smaller versions of itself: it is large, and beside a document.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct NeedsPreview(pub PathBuf);
+
+impl Query for NeedsPreview {
+    type Output = bool;
+    const LEVEL: u32 = level::RAW;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let Some(directory) = self.0.parent() else {
+            return false;
+        };
+        let beside = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
+        let has_document =
+            (beside.keys()).any(|name| Location::of(&directory.join(name)).is_some());
+        has_document
+            && cx
+                .get(ImageSize(self.0.clone()))
+                .await
+                .is_some_and(image_store::needs_preview)
+    }
+}
+
+/// An embedded post, from the archive in the directory of the document that embeds it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct BlueskyPost(pub Reference);
+
+impl Query for BlueskyPost {
+    type Output = Embed;
+    const LEVEL: u32 = level::RAW;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let Reference { directory, url } = &self.0;
+        let archive = match bluesky::archive_path(directory, url) {
+            Ok(archive) => archive,
+            Err(e) => return Embed::Invalid(format!("{e:#}")),
+        };
+        if cx.input(Stamp(archive.clone())).is_none() {
+            return Embed::Missing;
+        }
+        let text = cx.get(Text(archive)).await;
+        let post = (text.as_ref().as_ref())
+            .map_err(Clone::clone)
+            .and_then(|text| serde_json::from_str(text).map_err(|e| e.to_string()));
+        match post {
+            Ok(post) => Embed::Archived(post),
+            Err(error) => Embed::Invalid(format!("can't read its archive: {error}")),
+        }
+    }
+}
+
+/// Highlights a piece of code. Most of the time a page takes goes into this, so each piece is
+/// done on its own, and only once.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Highlight(pub Code);
+
+impl Query for Highlight {
+    type Output = Highlighted;
+    const LEVEL: u32 = level::FILE;
+
+    async fn run(self, _cx: Cx<Self>) -> Self::Output {
+        highlighter().highlight(&self.0.grammar, &self.0.source)
+    }
+}
+
+/// Looks up everything that some Markdown refers to.
+pub async fn resolve<Q: Query>(cx: &Cx<Q>, needs: Needs) -> Resolved {
+    let mut resolved = Resolved::default();
+
+    let links: Vec<_> = needs.links.into_iter().collect();
+    let targets = links.iter().map(|link| LinkTarget(linked_file(link)));
+    let targets = cx.all(targets.collect()).await;
+    for (link, target) in links.into_iter().zip(targets) {
+        let url = target.as_ref().as_ref().map(|page| {
+            let fragment = link.url.split_once('#').map(|(_, fragment)| fragment);
+            fragment.map_or_else(|| page.clone(), |fragment| format!("{page}#{fragment}"))
+        });
+        resolved.links.insert(link, url);
+    }
+
+    let images: Vec<_> = needs.images.into_iter().collect();
+    let previews = images.iter().map(|image| NeedsPreview(linked_file(image)));
+    let previews = cx.all(previews.collect()).await;
+    for (image, has_preview) in images.into_iter().zip(previews) {
+        resolved.previews.insert(image, *has_preview);
+    }
+
+    let embeds: Vec<_> = needs.embeds.into_iter().collect();
+    let posts = cx.all(embeds.iter().cloned().map(BlueskyPost).collect());
+    for (embed, post) in embeds.iter().zip(posts.await) {
+        resolved.embeds.insert(embed.clone(), post);
+    }
+
+    let code: Vec<_> = needs.code.into_iter().collect();
+    let highlighted = cx.all(code.iter().cloned().map(Highlight).collect());
+    for (code, html) in code.iter().zip(highlighted.await) {
+        resolved.insert_code(code.clone(), html);
+    }
+
+    if needs.music_library {
+        // Without one, its absence is an error of the site, and the page shows nothing.
+        resolved.music_library = cx.get(Music).await.as_ref().clone().ok();
+    }
+    resolved
+}
+
+/// The file that a relative URL leads to, from the site root.
+pub fn linked_file(reference: &Reference) -> PathBuf {
+    let path = reference.url.split('#').next().unwrap_or_default();
+    normalize_path(&reference.directory.join(Path::new(path)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::site::{Io as _, SiteSettings, testing::TestSite};
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn links_lead_to_pages_that_are_published() {
+        let site = TestSite::fixture();
+        let target = async |path: &str| site.get(LinkTarget(path.into())).await;
+        for (path, url) in [
+            ("content/about.md", Some("/about/")),
+            ("content/notes/index.md", Some("/notes/")),
+            (
+                "content/notes/Projects/Engine.md",
+                Some("/notes/projects/engine/"),
+            ),
+            (
+                "content/blog/unfinished/index.md",
+                Some("/blog/unfinished/"),
+            ),
+            // A redirect, no file at all, and a file that is no document.
+            ("content/notes/Projects/Motor.md", None),
+            ("content/notes/Projects/Gone.md", None),
+            ("content/tags.toml", None),
+        ] {
+            assert_eq!(target(path).await.as_deref(), url, "{path}");
+        }
+        site.engine()
+            .edit(|edit| edit.set(Settings, SiteSettings { drafts: false }));
+        assert_eq!(target("content/blog/unfinished/index.md").await, None);
+
+        site.save("content/notes/Projects/Engine.md", "+++\nnonsense\n+++\n");
+        assert!(target("content/notes/Projects/Engine.md").await.is_some());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_large_images_beside_documents_have_previews() {
+        let site = TestSite::fixture();
+        let wide = site
+            .io()
+            .read(Path::new("content/blog/first-post/wide.png"))
+            .unwrap();
+        site.save("content/blog/first-post/nested/wide.png", wide);
+        for (path, expected) in [
+            ("content/blog/first-post/wide.png", true),
+            ("content/blog/first-post/small.png", false),
+            ("content/blog/first-post/clip.mp4", false),
+            ("content/blog/first-post/gone.png", false),
+            // Not served, so its previews would not be either.
+            ("content/blog/first-post/nested/wide.png", false),
+        ] {
+            assert_eq!(
+                site.get(NeedsPreview(path.into())).await,
+                expected,
+                "{path}"
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_embed_is_archived_missing_or_invalid() {
+        let site = TestSite::fixture();
+        let embed = async |url: &str| {
+            let post = BlueskyPost(Reference {
+                directory: "content/notes/Projects".into(),
+                url: url.into(),
+            });
+            site.get(post).await
+        };
+        let url = "https://bsky.app/profile/example.test/post/3abcxyz";
+        assert!(matches!(embed(url).await, Embed::Archived(_)));
+        assert_eq!(
+            embed("https://bsky.app/profile/example.test/post/other").await,
+            Embed::Missing
+        );
+        assert!(matches!(
+            embed("https://example.com/").await,
+            Embed::Invalid(_)
+        ));
+        let archive = "content/notes/Projects/_bluesky/3abcxyz/post.json";
+        site.save(archive, "{");
+        assert!(matches!(embed(url).await, Embed::Invalid(_)));
+    }
+}

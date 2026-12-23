@@ -9,7 +9,7 @@ use serde::Deserialize;
 use crate::{Document, DocumentMetadata, Tag};
 
 /// Tag descriptions and old names from `content/tags.toml`.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct TagConfig {
     #[serde(default)]
     pub aliases: HashMap<Tag, Tag>,

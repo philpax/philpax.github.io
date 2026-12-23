@@ -1,7 +1,7 @@
 //! Documents: their text, their Markdown, and small facts about it that rarely change when
 //! the rest does.
 
-use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
+use std::{collections::BTreeSet, path::PathBuf};
 
 use paxsite_content::{Location, ParsedDocument, md::Node, parse_document, redirect_target};
 use paxsite_engine::{Cx, Query};
@@ -48,17 +48,17 @@ impl Query for Raw {
 pub struct DocumentBody(pub PathBuf);
 
 impl Query for DocumentBody {
-    type Output = Arc<Body>;
+    type Output = Body;
     const LEVEL: u32 = level::BODY;
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        Arc::new(match &*cx.get(Raw(self.0)).await {
+        match &*cx.get(Raw(self.0)).await {
             Ok(Source::Document(document)) => Body::parse(
                 &document.description_raw,
                 document.rest_of_content_raw.as_deref(),
             ),
             _ => Body::parse("", None),
-        })
+        }
     }
 }
 

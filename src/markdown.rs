@@ -540,6 +540,9 @@ impl<'a> MarkdownConverter<'a> {
                     Some(Embed::Missing) => {
                         self.error(format!("no archive of the Bluesky post {url}"))
                     }
+                    Some(Embed::Invalid(error)) => {
+                        self.error(format!("the Bluesky post {url}: {error}"))
+                    }
                     None => self.not_gathered("Bluesky post", &url),
                 }
             }

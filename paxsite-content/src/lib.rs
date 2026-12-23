@@ -160,6 +160,23 @@ pub struct DocumentMetadata {
     pub standard_site: Option<StandardSite>,
 }
 
+impl DocumentMetadata {
+    /// Metadata with nothing but a title.
+    pub fn titled(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            short: None,
+            authored_by: None,
+            datetime: None,
+            last_modified: None,
+            draft: false,
+            status: None,
+            taxonomies: None,
+            standard_site: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StandardSite {
     /// AT-URI of the document record, e.g. `at://did:plc:.../site.standard.document/<rkey>`.
@@ -356,15 +373,10 @@ pub fn parse_document(text: &str, location: &Location) -> anyhow::Result<ParsedD
         let (frontmatter, content) =
             parse_note_frontmatter(text).context("invalid note frontmatter")?;
         let metadata = DocumentMetadata {
-            title: location.title(),
-            short: None,
             authored_by: frontmatter.authored_by,
-            datetime: None,
-            last_modified: None,
-            draft: false,
             status: frontmatter.status,
             taxonomies: frontmatter.taxonomies,
-            standard_site: None,
+            ..DocumentMetadata::titled(location.title())
         };
         (metadata, content)
     };
@@ -428,17 +440,7 @@ impl Document {
             display_path: vec![],
             document_type: DocumentType::Blog,
             source_path: PathBuf::new(),
-            metadata: DocumentMetadata {
-                title: "".to_string(),
-                short: None,
-                authored_by: None,
-                datetime: None,
-                last_modified: None,
-                draft: false,
-                status: None,
-                taxonomies: None,
-                standard_site: None,
-            },
+            metadata: DocumentMetadata::titled(""),
             description_raw: String::new(),
             rest_of_content_raw: None,
             files: vec![],

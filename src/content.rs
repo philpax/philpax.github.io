@@ -173,7 +173,10 @@ impl Content {
                 .map(|(_, alt)| alt.clone()),
             folders: self.listed(document).folders,
             children: match summary.is_note() {
-                true => child_notes(&self.notes_tree, &summary.location.id),
+                true => child_notes(&self.notes_tree, &summary.location.id)
+                    .into_iter()
+                    .cloned()
+                    .collect(),
                 false => vec![],
             },
         }

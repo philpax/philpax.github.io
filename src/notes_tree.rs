@@ -12,6 +12,17 @@ use crate::views::data::{Branch, Folders, Summary};
 /// The notes as their folders hold them.
 pub type NotesTree = DocumentFolderNode<Arc<Summary>>;
 
+/// A note in a tree, whatever else is known about it.
+pub trait HasLocation {
+    fn location(&self) -> &Location;
+}
+
+impl HasLocation for Arc<Summary> {
+    fn location(&self) -> &Location {
+        &self.location
+    }
+}
+
 /// A folder's children as rows of the rail: folders first, then notes, each by name. A folder
 /// holding only its own page is a note. `path` is the folder's own, as slugs.
 pub fn branches(folder: &NotesTree, path: &[String]) -> Vec<Branch> {
@@ -55,11 +66,14 @@ pub fn branches(folder: &NotesTree, path: &[String]) -> Vec<Branch> {
 
 /// The notes to list on the page of the note `id`, if it's a folder's: those immediately
 /// below it, subfolders first and then notes, each by title.
-pub fn child_notes(tree: &NotesTree, id: &DocumentId) -> Vec<Arc<Summary>> {
+pub fn child_notes<'a, D: HasLocation>(
+    tree: &'a DocumentFolderNode<D>,
+    id: &DocumentId,
+) -> Vec<&'a D> {
     let Some(folder) = folder_of(tree, id) else {
         return vec![];
     };
-    let mut entries: Vec<(bool, &Arc<Summary>)> = folder
+    let mut entries: Vec<(bool, &D)> = folder
         .children
         .values()
         .filter_map(|node| match node {
@@ -72,16 +86,14 @@ pub fn child_notes(tree: &NotesTree, id: &DocumentId) -> Vec<Arc<Summary>> {
         })
         .collect();
     entries.sort_by_cached_key(|(folder, note)| {
+        let location = note.location();
         (
             !*folder,
-            note.title.to_lowercase(),
-            note.location.id.clone(),
+            location.title().to_lowercase(),
+            location.id.clone(),
         )
     });
-    entries
-        .into_iter()
-        .map(|(_, note)| Arc::clone(note))
-        .collect()
+    entries.into_iter().map(|(_, note)| note).collect()
 }
 
 /// A note's parent folders. `notes` holds the id of every note, which a folder needs one of
@@ -115,9 +127,12 @@ fn leaf(note: &Summary) -> Branch {
 }
 
 /// The folder whose own page is the note `id`.
-fn folder_of<'a>(folder: &'a NotesTree, id: &DocumentId) -> Option<&'a NotesTree> {
+fn folder_of<'a, D: HasLocation>(
+    folder: &'a DocumentFolderNode<D>,
+    id: &DocumentId,
+) -> Option<&'a DocumentFolderNode<D>> {
     if let Some(DocumentLeafNode::Document(note)) = &folder.index
-        && note.location.id == *id
+        && note.location().id == *id
     {
         return Some(folder);
     }
@@ -240,7 +255,7 @@ mod tests {
                 ("Unpaged".into(), DocumentNode::Folder(unpaged)),
             ]),
         };
-        assert_eq!(child_notes(&tree, &vec![]), []);
+        assert!(child_notes(&tree, &vec![]).is_empty());
     }
 
     #[test]

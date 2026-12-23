@@ -38,6 +38,17 @@ impl TestSite {
         Self::with(Arc::new(io), SiteSettings { drafts: true })
     }
 
+    /// The site in `tests/fixture/`, committed at the start of 2025.
+    pub fn fixture() -> Self {
+        Self::with(Arc::new(Memory::fixture()), SiteSettings { drafts: true })
+    }
+
+    /// Writes one file and tells the site.
+    pub fn save(&self, path: &str, contents: impl AsRef<[u8]>) {
+        self.io.write(path, contents);
+        self.rescan([path.into()]);
+    }
+
     pub fn with(io: Arc<Memory>, settings: SiteSettings) -> Self {
         let ran = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&ran);
@@ -85,6 +96,33 @@ struct State {
 }
 
 impl Memory {
+    /// The files of `tests/fixture/`, and what it takes from the site itself.
+    pub fn fixture() -> Self {
+        fn load(from: &Path, to: &Path, memory: &Memory) {
+            if from.is_dir() {
+                for entry in std::fs::read_dir(from).unwrap() {
+                    let entry = entry.unwrap();
+                    load(&entry.path(), &to.join(entry.file_name()), memory);
+                }
+            } else {
+                memory.write(to, std::fs::read(from).unwrap());
+            }
+        }
+        let memory = Self::default();
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
+        load(&repository.join("tests/fixture"), Path::new(""), &memory);
+        for shared in ["assets/source/fonts", "assets/styles/site/tokens.css"] {
+            load(&repository.join(shared), Path::new(shared), &memory);
+        }
+        memory.commit(0);
+        memory
+    }
+
+    pub fn text(&self, path: impl AsRef<Path>) -> String {
+        let contents = self.read(path.as_ref()).unwrap();
+        String::from_utf8(contents).unwrap()
+    }
+
     pub fn write(&self, path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
         let mut state = self.0.lock().unwrap();
         state.clock += 1;
