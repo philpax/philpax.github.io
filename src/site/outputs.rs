@@ -10,7 +10,7 @@ use paxsite_content::{CONFIG, CONTENT_DIR, DocumentType, Location};
 use paxsite_engine::{Cx, Engine, Made, Query};
 
 use super::{
-    Feed, FontCut, Gardens, Icons, OgImages, Page, Pages, Previews, Stamp,
+    Feed, FontCut, Gardens, Icons, OgImages, Page, Pages, Previews, SiteIo, Stamp,
     documents::{Embeds, files_beside},
     files::{FileHash, ImageSize, KnownFile, KnownFiles, files_in},
     level,
@@ -164,10 +164,15 @@ impl Query for FileHashes {
         let known = paths.into_iter().zip(hashes.iter().zip(sizes));
         known
             .filter_map(|(path, (hash, image_size))| {
-                let stamp = cx.input(Stamp(path.clone()))?;
+                let file = cx.input(Stamp(path.clone()))?.file;
+                // Not if it has changed since then, or the hash could be that of another file.
+                // It is reported in its turn, so nothing depends on this answer staying right.
+                cx.io::<SiteIo>()
+                    .stamp(&path)
+                    .ok()
+                    .filter(|now| *now == file)?;
                 let known = KnownFile {
-                    size: stamp.size,
-                    modified: stamp.modified,
+                    file,
                     hash: Option::clone(hash)?,
                     image_size: *image_size,
                 };
@@ -247,6 +252,18 @@ mod tests {
         let image = Path::new("content/blog/first-post/small.png");
         site.save(image, site.io().read(image).unwrap());
         assert_eq!(site.get(FileHashes).await[image].hash, known[image].hash);
+    }
+
+    /// Whoever replaced it has yet to be heard of.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_that_has_just_changed_is_not_remembered() {
+        let site = TestSite::fixture();
+        let image = Path::new("content/blog/first-post/small.png");
+        let modified = site.engine().input(&Stamp(image.into())).unwrap();
+        let bytes = site.io().read(image).unwrap();
+        site.io().write_at(image, bytes, modified.file.modified);
+        let known = site.get(FileHashes).await;
+        assert!(!known.contains_key(image) && known.len() > 10);
     }
 
     #[tokio::test(flavor = "multi_thread")]

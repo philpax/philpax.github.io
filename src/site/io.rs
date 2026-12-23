@@ -2,24 +2,23 @@
 
 use std::{
     fs::File,
-    io::{BufRead, BufReader, Read as _, Result, Seek},
+    io::{BufRead, BufReader, Error, ErrorKind, Read as _, Result, Seek},
     path::{Path, PathBuf},
     sync::Arc,
-    time::SystemTime,
 };
 
 use paxsite_content::{CONTENT_DIR, FileDates, bluesky::ensure_posts_cached};
 
-use super::inputs::{EntryKind, HeadCommit};
+use super::inputs::{EntryKind, FileState, HeadCommit};
 use crate::{git, resolved::Reference};
 
 /// Everything the graph reads that isn't an input. Paths are given from the site root.
 pub trait Io: Send + Sync + 'static {
-    /// A directory's entries, in no particular order. Links count as what they point to.
+    /// A directory's entries, in no particular order. Links count as what they point to, and as
+    /// files if that is nothing.
     fn list(&self, directory: &Path) -> Result<Vec<(String, EntryKind)>>;
 
-    /// A file's size and when it was last modified.
-    fn stamp(&self, file: &Path) -> Result<(u64, SystemTime)>;
+    fn stamp(&self, file: &Path) -> Result<FileState>;
 
     fn open(&self, file: &Path) -> Result<Box<dyn Readable>>;
 
@@ -66,28 +65,45 @@ impl Io for Disk {
         for entry in std::fs::read_dir(self.root.join(directory))? {
             let entry = entry?;
             let kind = entry.file_type()?;
-            // A link that leads nowhere is not there.
-            let kind = match kind.is_symlink() {
-                true => match std::fs::metadata(entry.path()) {
-                    Ok(metadata) => metadata.file_type(),
-                    Err(_) => continue,
-                },
-                false => kind,
+            let is_directory = match kind.is_symlink() {
+                true => std::fs::metadata(entry.path()).is_ok_and(|target| target.is_dir()),
+                false => kind.is_dir(),
             };
-            let kind = match kind.is_dir() {
+            let kind = match is_directory {
                 true => EntryKind::Directory,
                 false => EntryKind::File,
             };
-            if let Ok(name) = entry.file_name().into_string() {
-                entries.push((name, kind));
-            }
+            let name = entry.file_name().into_string().map_err(|name| {
+                let error = format!("the name {name:?} in it is not UTF-8 text");
+                Error::new(ErrorKind::InvalidData, error)
+            })?;
+            entries.push((name, kind));
         }
         Ok(entries)
     }
 
-    fn stamp(&self, file: &Path) -> Result<(u64, SystemTime)> {
-        let metadata = std::fs::metadata(self.root.join(file))?;
-        Ok((metadata.len(), metadata.modified()?))
+    fn stamp(&self, file: &Path) -> Result<FileState> {
+        let path = self.root.join(file);
+        let metadata = std::fs::metadata(&path).map_err(|error| {
+            let is_link = path.symlink_metadata().is_ok_and(|link| link.is_symlink());
+            match error.kind() == ErrorKind::NotFound && is_link {
+                true => Error::other("it is a link that leads nowhere"),
+                false => error,
+            }
+        })?;
+        #[cfg(unix)]
+        let (changed, number) = {
+            use std::os::unix::fs::MetadataExt as _;
+            ((metadata.ctime(), metadata.ctime_nsec()), metadata.ino())
+        };
+        #[cfg(not(unix))]
+        let (changed, number) = ((0, 0), 0);
+        Ok(FileState {
+            size: metadata.len(),
+            modified: metadata.modified()?,
+            changed,
+            number,
+        })
     }
 
     fn open(&self, file: &Path) -> Result<Box<dyn Readable>> {

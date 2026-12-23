@@ -13,7 +13,7 @@ use chrono::DateTime;
 use paxsite_content::{FileDates, bluesky::archive_path};
 use paxsite_engine::{Limits, Query};
 
-use super::{EntryKind, HeadCommit, Io, Site, SiteSettings, io::Readable};
+use super::{EntryKind, FileState, HeadCommit, Io, Site, SiteSettings, io::Readable};
 use crate::resolved::Reference;
 
 /// A site whose files are in memory. Everything else about it is real.
@@ -106,7 +106,7 @@ pub struct Memory(Mutex<State>);
 
 #[derive(Default, Clone)]
 struct State {
-    files: BTreeMap<PathBuf, (Arc<[u8]>, SystemTime)>,
+    files: BTreeMap<PathBuf, (Arc<[u8]>, FileState)>,
     /// Raised by each write, for its time.
     clock: u64,
     dates: HashMap<PathBuf, FileDates>,
@@ -153,23 +153,26 @@ impl Memory {
     }
 
     pub fn write(&self, path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
-        let clock = {
-            let mut state = self.0.lock().unwrap();
-            state.clock += 1;
-            state.clock
-        };
         // From June 2025, which is after every commit.
-        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_748_736_000 + clock);
+        let clock = 1_748_736_000 + self.0.lock().unwrap().clock;
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(clock);
         self.write_at(path, contents, time);
     }
 
     /// Like [`Self::write`], at a given time.
     pub fn write_at(&self, path: impl AsRef<Path>, contents: impl AsRef<[u8]>, time: SystemTime) {
         let mut state = self.0.lock().unwrap();
-        let contents = Arc::from(contents.as_ref());
+        state.clock += 1;
+        let contents: Arc<[u8]> = Arc::from(contents.as_ref());
+        let file = FileState {
+            size: contents.len() as u64,
+            modified: time,
+            changed: (state.clock as i64, 0),
+            number: 0,
+        };
         state
             .files
-            .insert(path.as_ref().to_path_buf(), (contents, time));
+            .insert(path.as_ref().to_path_buf(), (contents, file));
     }
 
     pub fn remove(&self, path: impl AsRef<Path>) {
@@ -231,10 +234,10 @@ impl Io for Memory {
         }
     }
 
-    fn stamp(&self, file: &Path) -> Result<(u64, SystemTime)> {
+    fn stamp(&self, file: &Path) -> Result<FileState> {
         let state = self.0.lock().unwrap();
-        let (contents, time) = state.files.get(file).ok_or(ErrorKind::NotFound)?;
-        Ok((contents.len() as u64, *time))
+        let (_, file) = state.files.get(file).ok_or(ErrorKind::NotFound)?;
+        Ok(*file)
     }
 
     fn open(&self, file: &Path) -> Result<Box<dyn Readable>> {

@@ -52,8 +52,8 @@ pub use fonts::{FontCut, Stylesheet, WantedFonts};
 pub use gardens::Gardens;
 pub use images::{Icons, OgImages, Previews};
 pub use inputs::{
-    Dir, EntryKind, FileStamp, HashIndex, Head, HeadCommit, ROOTS, Settings, SiteSettings, Stamp,
-    Unreadable,
+    Dir, EntryKind, FileStamp, FileState, HashIndex, Head, HeadCommit, ROOTS, Settings,
+    SiteSettings, Stamp, Unreadable,
 };
 pub use io::{Disk, Io, SiteIo};
 pub use outputs::{Artifact, FileHashes, Output, Outputs};
@@ -130,7 +130,7 @@ impl Site {
             errors.extend(error);
             if let Some((state, archive)) = archive {
                 let before = self.engine.input(&Stamp(archive.clone()));
-                if state != before.map(|stamp| (stamp.size, stamp.modified)) {
+                if state != before.map(|stamp| stamp.file) {
                     changed.extend(archive.parent().map(Path::to_path_buf));
                     changed.insert(Path::new(CONTENT_DIR).join(SHARED_AVATAR_DIRECTORY));
                 }

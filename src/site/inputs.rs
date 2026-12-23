@@ -11,6 +11,7 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use paxsite_engine::{Edit, Engine, Input};
+use serde::{Deserialize, Serialize};
 
 use super::{files::KnownFiles, io::Io};
 use crate::gardens;
@@ -39,14 +40,26 @@ impl Input for Stamp {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileStamp {
-    pub size: u64,
-    pub modified: SystemTime,
+    pub file: FileState,
     /// How often the file has been reported as changed. 0 only if it was there when the site was
     /// first scanned, and has been left alone since.
     pub reports: u64,
 }
 
-/// The directories that are there and can't be read, with the reason. Not set if there are none.
+/// What the file system says of a file, without opening it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileState {
+    pub size: u64,
+    pub modified: SystemTime,
+    /// When anything about the file last changed, in seconds and nanoseconds, and its number on
+    /// the disk. One file can be given the size and the time of another, but not these. Zero
+    /// where the system doesn't have them.
+    pub changed: (i64, i64),
+    pub number: u64,
+}
+
+/// What is there and can't be read, with the reason: directories, and links that lead nowhere.
+/// Not set if there is none.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Unreadable;
 
@@ -189,11 +202,10 @@ pub fn rescan(
         edit.set(Dir(path), entries);
     }
     let first = u64::from(again);
-    for (path, (size, modified)) in found.files {
+    for (path, file) in found.files {
         edit.update(Stamp(path), move |before| {
             Some(FileStamp {
-                size,
-                modified,
+                file,
                 reports: before.map_or(first, |before| before.reports + 1),
             })
         });
@@ -207,7 +219,7 @@ type Entries = BTreeMap<String, EntryKind>;
 /// What there is at the paths that were looked at.
 #[derive(Default)]
 struct Found {
-    files: BTreeMap<PathBuf, (u64, SystemTime)>,
+    files: BTreeMap<PathBuf, FileState>,
     /// Those that can't be read are here too, as if they were empty.
     directories: BTreeMap<PathBuf, Entries>,
     unreadable: BTreeMap<PathBuf, String>,
@@ -218,11 +230,20 @@ impl Found {
     fn look(&mut self, io: &dyn Io, path: &Path) -> Option<EntryKind> {
         let entries = match io.list(path) {
             Ok(entries) => entries,
-            Err(error)
-                if [ErrorKind::NotFound, ErrorKind::NotADirectory].contains(&error.kind()) =>
-            {
-                self.files.insert(path.to_path_buf(), io.stamp(path).ok()?);
-                return Some(EntryKind::File);
+            Err(error) if is_absence(&error) => {
+                let path = path.to_path_buf();
+                return match io.stamp(&path) {
+                    Ok(file) => {
+                        self.files.insert(path, file);
+                        Some(EntryKind::File)
+                    }
+                    Err(error) => {
+                        if !is_absence(&error) {
+                            self.unreadable.insert(path, error.to_string());
+                        }
+                        None
+                    }
+                };
             }
             Err(error) => {
                 self.unreadable
@@ -244,8 +265,13 @@ impl Found {
     }
 }
 
-/// The outermost directory around `path` that has come or gone, or `path` if none has. A file
-/// can be reported without the new directory it is in.
+/// Whether an error says that there is nothing at a path, or no directory.
+fn is_absence(error: &std::io::Error) -> bool {
+    [ErrorKind::NotFound, ErrorKind::NotADirectory].contains(&error.kind())
+}
+
+/// The outermost directory around `path` that has come or gone, or could not be read before, or
+/// `path` if there is none. A file can be reported without the new directory it is in.
 fn outermost_change(
     engine: &Engine,
     io: &dyn Io,
@@ -255,7 +281,10 @@ fn outermost_change(
     let mut path = path;
     while let Some((parent, _)) = place(path) {
         let is_known = is_known.entry(parent.to_path_buf()).or_insert_with(|| {
-            engine.input(&Dir(parent.to_path_buf())).is_some() && io.list(parent).is_ok()
+            let unreadable = engine.input(&Unreadable).unwrap_or_default();
+            engine.input(&Dir(parent.to_path_buf())).is_some()
+                && !unreadable.contains_key(parent)
+                && io.list(parent).is_ok()
         });
         if *is_known {
             break;
@@ -334,7 +363,7 @@ mod tests {
         assert_eq!(sources, ["eglantine", "fonts"]);
         assert_eq!(names(&site, "assets/source/eglantine").unwrap(), ["src"]);
         assert_eq!(names(&site, "src"), None);
-        assert_eq!(stamp(&site, "static/CNAME").unwrap().size, 11);
+        assert_eq!(stamp(&site, "static/CNAME").unwrap().file.size, 11);
         assert_eq!(stamp(&site, "content/notes/A.md~"), None);
     }
 
@@ -392,7 +421,7 @@ mod tests {
         let (path, before) = ("content/a.md", stamp(&site, "content/a.md").unwrap());
         site.io().remove(path);
         site.rescan([path.into()]);
-        site.io().write_at(path, "two", before.modified);
+        site.io().write_at(path, "two", before.file.modified);
         site.rescan([path.into()]);
         assert_ne!(stamp(&site, path).unwrap(), before);
     }
@@ -426,10 +455,62 @@ mod tests {
         allow(0);
         site.rescan(["content/locked".into()]);
         assert_eq!(unreadable(), Some(1));
+        // Only a file in it is reported, and there is another that nobody has heard of.
         allow(0o755);
-        std::fs::remove_dir(&locked).unwrap();
+        for file in ["a.md", "b.md"] {
+            std::fs::write(locked.join(file), "").unwrap();
+        }
+        site.rescan(["content/locked/a.md".into()]);
+        assert_eq!(unreadable(), None);
+        let listing = site.engine().input(&Dir("content/locked".into())).unwrap();
+        assert_eq!(listing.len(), 2);
+
+        allow(0);
+        site.rescan(["content/locked".into()]);
+        assert_eq!(unreadable(), Some(1));
+        allow(0o755);
+        std::fs::remove_dir_all(&locked).unwrap();
         site.rescan(["content/locked".into()]);
         assert_eq!(unreadable(), None);
+    }
+
+    /// It would otherwise count as gone, and what it was be deleted from the site.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_leads_nowhere_is_noted_and_a_name_that_is_not_text_too() {
+        use std::os::unix::{ffi::OsStrExt as _, fs::symlink};
+
+        let directory = TestDir::new("links");
+        let root = directory.path().to_path_buf();
+        std::fs::create_dir_all(root.join("static/names")).unwrap();
+        std::fs::write(root.join("elsewhere"), "text").unwrap();
+        symlink(root.join("elsewhere"), root.join("static/link")).unwrap();
+        // Emacs marks a file that is being edited with one of these.
+        symlink("nowhere", root.join("static/.#link")).unwrap();
+        let io = Arc::new(Disk { root: root.clone() });
+        let site = Site::scan(io, &root, settings(true), Limits::all_cores(), |_| {});
+        let unreadable = || -> Vec<_> {
+            let all = site.engine().input(&Unreadable).unwrap_or_default();
+            all.keys().map(|path| path.display().to_string()).collect()
+        };
+        let link = Stamp("static/link".into());
+        assert_eq!(unreadable(), [""; 0]);
+        assert_eq!(site.engine().input(&link).unwrap().file.size, 4);
+
+        std::fs::remove_file(root.join("elsewhere")).unwrap();
+        for path in ["static/link", "static"] {
+            site.rescan([path.into()]);
+            assert_eq!(unreadable(), ["static/link"]);
+            assert_eq!(site.engine().input(&link), None);
+        }
+        std::fs::remove_file(root.join("static/link")).unwrap();
+        site.rescan(["static/link".into()]);
+        assert_eq!(unreadable(), [""; 0]);
+
+        let name = std::ffi::OsStr::from_bytes(b"caf\xe9.txt");
+        std::fs::write(root.join("static/names").join(name), "").unwrap();
+        site.rescan(["static/names".into()]);
+        assert_eq!(unreadable(), ["static/names"]);
     }
 
     #[test]
@@ -518,7 +599,7 @@ mod tests {
         let mut inputs = vec![format!("{:?}", engine.input(&Unreadable))];
         for path in paths {
             let stamp = engine.input(&Stamp(path.clone()));
-            let stamp = stamp.map(|stamp| (stamp.size, stamp.modified));
+            let stamp = stamp.map(|stamp| stamp.file);
             let listing = engine.input(&Dir(path.clone()));
             inputs.push(format!("{path:?}: {stamp:?} {listing:?}"));
         }
@@ -641,8 +722,13 @@ mod tests {
             })
         }
 
-        fn stamp(&self, file: &Path) -> Result<(u64, SystemTime)> {
-            Ok((self.at(file)?.unwrap_or(0), SystemTime::UNIX_EPOCH))
+        fn stamp(&self, file: &Path) -> Result<FileState> {
+            Ok(FileState {
+                size: self.at(file)?.unwrap_or(0),
+                modified: SystemTime::UNIX_EPOCH,
+                changed: (0, 0),
+                number: 0,
+            })
         }
 
         fn open(&self, _: &Path) -> Result<Box<dyn Readable>> {

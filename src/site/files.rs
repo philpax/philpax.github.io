@@ -4,7 +4,6 @@ use std::{
     collections::HashMap,
     io::Read as _,
     path::{Path, PathBuf},
-    time::SystemTime,
 };
 
 use chrono::{DateTime, Utc};
@@ -13,7 +12,7 @@ use paxsite_engine::{Cx, Query};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use super::{Dir, EntryKind, FileStamp, HashIndex, Head, SiteIo, Stamp, level};
+use super::{Dir, EntryKind, FileStamp, FileState, HashIndex, Head, SiteIo, Stamp, level};
 use crate::artifacts::{Source, hex};
 
 /// The text of a file, or why there is none.
@@ -115,8 +114,7 @@ impl Query for ImageSize {
 /// What was found out about a file in an earlier run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnownFile {
-    pub size: u64,
-    pub modified: SystemTime,
+    pub file: FileState,
     pub hash: String,
     /// See [`ImageSize`].
     pub image_size: Option<(u32, u32)>,
@@ -153,7 +151,7 @@ impl Query for Dates {
         if let Some(dates) = &*cx.get(GitDates(self.0.clone())).await {
             return *dates;
         }
-        let modified = cx.input(Stamp(self.0)).map(|stamp| stamp.modified);
+        let modified = cx.input(Stamp(self.0)).map(|stamp| stamp.file.modified);
         let modified = modified.map_or(DateTime::UNIX_EPOCH, DateTime::<Utc>::from);
         FileDates {
             first_commit: modified,
@@ -169,8 +167,7 @@ impl Query for Dates {
 fn known<Q: Query>(cx: &Cx<Q>, path: &Path, stamp: FileStamp) -> Option<KnownFile> {
     let index = cx.input(HashIndex)?;
     let known = index.get(path)?;
-    (stamp.reports == 0 && (known.size, known.modified) == (stamp.size, stamp.modified))
-        .then(|| known.clone())
+    (stamp.reports == 0 && known.file == stamp.file).then(|| known.clone())
 }
 
 #[cfg(test)]
@@ -220,8 +217,7 @@ mod tests {
 
         let stamp = site.engine().input(&Stamp(path.clone())).unwrap();
         let known = KnownFile {
-            size: stamp.size,
-            modified: stamp.modified,
+            file: stamp.file,
             hash: "remembered".into(),
             image_size: None,
         };

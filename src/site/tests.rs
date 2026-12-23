@@ -13,7 +13,7 @@ use paxsite_content::{DocumentType, FileDates, about_path, credits_path};
 use paxsite_engine::Limits;
 
 use super::{
-    Disk, EntryKind, Feed, HeadCommit, Io, Page, Pages, Settings, Site, SiteReport,
+    Disk, EntryKind, Feed, FileState, HeadCommit, Io, Page, Pages, Settings, Site, SiteReport,
     io::Readable,
     listings::DocumentPaths,
     testing::{TestSite, settings},
@@ -305,7 +305,7 @@ async fn build_fetches_missing_embeds() {
 /// The site's own files, some of them edited, without writing to any.
 struct Edited {
     disk: Disk,
-    edits: Mutex<HashMap<PathBuf, (Vec<u8>, SystemTime)>>,
+    edits: Mutex<HashMap<PathBuf, (Vec<u8>, FileState)>>,
 }
 
 impl Io for Edited {
@@ -313,9 +313,9 @@ impl Io for Edited {
         self.disk.list(directory)
     }
 
-    fn stamp(&self, file: &Path) -> Result<(u64, SystemTime)> {
+    fn stamp(&self, file: &Path) -> Result<FileState> {
         match self.edits.lock().unwrap().get(file) {
-            Some((contents, time)) => Ok((contents.len() as u64, *time)),
+            Some((_, state)) => Ok(*state),
             None => self.disk.stamp(file),
         }
     }
@@ -377,8 +377,16 @@ async fn time_edits_on_real_content() {
         let mut times = Vec::new();
         for n in 0..edits {
             let edited = [&text, format!("\n\nEdit {n}.\n").as_bytes()].concat();
-            let edit = (edited, SystemTime::now());
-            io.edits.lock().unwrap().insert(path.into(), edit);
+            let state = FileState {
+                size: edited.len() as u64,
+                modified: SystemTime::now(),
+                changed: (0, 0),
+                number: 0,
+            };
+            io.edits
+                .lock()
+                .unwrap()
+                .insert(path.into(), (edited, state));
             let start = Instant::now();
             site.rescan([path.into()]);
             let page = engine.get(Page::Document(path.into())).await.unwrap();
