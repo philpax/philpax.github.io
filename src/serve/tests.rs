@@ -35,6 +35,12 @@ impl TestServer {
         ] {
             git(root, arguments);
         }
+        Self::over(directory).await
+    }
+
+    /// A server for the site in a directory.
+    async fn over(directory: TestDir) -> Self {
+        let root = directory.path();
         let io = Arc::new(Disk { root: root.into() });
         let options = Options {
             port: 0,
@@ -83,6 +89,30 @@ impl TestServer {
         let text = self.read(path);
         assert!(text.contains(from), "no {from:?} in {path}");
         self.write(path, text.replacen(from, to, 1));
+    }
+
+    /// The median time over 50 edits of a file, from closing it until the page at `url` is told
+    /// to reload.
+    async fn median_latency(&self, path: &str, url: &str) -> Duration {
+        let text = self.read(path);
+        let mut tab = self.open(url).await;
+        let mut times = Vec::new();
+        for n in 0..50 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let mut file = std::fs::File::create(self.file(path)).unwrap();
+            let edited = format!("{text}\n\nEdit {n}.\n");
+            std::io::Write::write_all(&mut file, edited.as_bytes()).unwrap();
+            let start = Instant::now();
+            drop(file);
+            let news = tab.news().await.unwrap();
+            times.push(start.elapsed());
+            assert_eq!(news["type"], "reload");
+            tab = self.open(url).await;
+            assert!(tab.html.contains(&format!("Edit {n}.")));
+        }
+        self.write(path, text);
+        times.sort();
+        times[times.len() / 2]
     }
 
     async fn open(&self, path: &str) -> Tab<'_> {
@@ -142,19 +172,20 @@ impl Tab<'_> {
     }
 }
 
-fn copy_fixture(root: &Path) {
-    fn copy(from: &Path, to: &Path) {
-        if from.is_dir() {
-            std::fs::create_dir_all(to).unwrap();
-            for entry in std::fs::read_dir(from).unwrap() {
-                let entry = entry.unwrap();
-                copy(&entry.path(), &to.join(entry.file_name()));
-            }
-        } else {
-            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-            std::fs::copy(from, to).unwrap();
+fn copy(from: &Path, to: &Path) {
+    if from.is_dir() {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            copy(&entry.path(), &to.join(entry.file_name()));
         }
+    } else {
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(from, to).unwrap();
     }
+}
+
+fn copy_fixture(root: &Path) {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
     copy(&repository.join("tests/fixture"), root);
     for shared in crate::site::FIXTURE_SHARES {
@@ -555,4 +586,44 @@ async fn other_sites_cannot_listen() {
     assert!(connect(format!("http://{address}")).await);
     assert!(!connect("https://example.com".to_string()).await);
     assert!(!connect("null".to_string()).await);
+}
+
+/// How long it takes from closing a saved file until a browser hears of it, with the site's own
+/// content. Run it alone:
+///
+/// ```sh
+/// cargo test --profile serve -- --ignored --nocapture reload_latency_on_real_content
+/// ```
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement, on the site's own content"]
+async fn reload_latency_on_real_content() {
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let directory = TestDir::new("latency");
+    let root = directory.path();
+    // A clone, so that dates come from Git, with what may not be committed yet.
+    let clone = ["clone", "-q", repository.to_str().unwrap(), "."];
+    git(root, &clone);
+    std::fs::remove_dir_all(root.join("assets")).unwrap();
+    copy(&repository.join("assets"), &root.join("assets"));
+    let cache = repository.join(crate::site::CACHE_DIRECTORY);
+    for kept in ["artifacts", "hashes.json", "fonts.json"] {
+        if cache.join(kept).exists() {
+            copy(
+                &cache.join(kept),
+                &root.join(crate::site::CACHE_DIRECTORY).join(kept),
+            );
+        }
+    }
+    let server = TestServer::over(directory).await;
+
+    for (path, url) in [
+        (
+            "content/updates/the-big-claude-down/index.md",
+            "/updates/the-big-claude-down/",
+        ),
+        ("content/notes/Media/Music.md", "/notes/media/music/"),
+    ] {
+        let median = server.median_latency(path, url).await;
+        println!("{median:?}: {path}");
+    }
 }
