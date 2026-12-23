@@ -11,14 +11,6 @@ use crate::{util, views::ViewContext};
 /// script, not here: there are tens of thousands and they would double the page.
 pub fn music_library<'a>(context: ViewContext<'a>) -> paxhtml::Element<'a> {
     let bump = context.bump;
-    if context.fast {
-        return html! { in bump;
-            <section class="music-library embed" ariaLabel="Music library">
-                <p>"Music library (SKIPPED)"</p>
-            </section>
-        };
-    }
-
     let albums = &context.content.music_library.albums;
     let album_count = albums.len();
     let track_count = albums.iter().map(|g| g.tracks.len()).sum::<usize>();

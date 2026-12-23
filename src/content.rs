@@ -194,11 +194,10 @@ impl Content {
     }
 
     pub fn read(
-        fast: bool,
         report: &mut impl FnMut(&'static str, std::time::Duration),
     ) -> anyhow::Result<Self> {
         let now = std::time::Instant::now();
-        let raw = paxsite_content::Content::read(fast, cfg!(feature = "draft"))?;
+        let raw = paxsite_content::Content::read(false, cfg!(feature = "draft"))?;
         report("Read raw content", now.elapsed());
 
         let now = std::time::Instant::now();
@@ -219,7 +218,7 @@ impl Content {
                     .as_deref()
                     .is_some_and(|r| r.contains("<MusicLibrary")))
                 && let Ok(library_dates) =
-                    paxsite_content::get_file_dates(Path::new(MUSIC_LIBRARY_PATH), fast)
+                    paxsite_content::get_file_dates(Path::new(MUSIC_LIBRARY_PATH), false)
                 && doc
                     .metadata
                     .last_modified
@@ -237,21 +236,10 @@ impl Content {
         report("Parse about/credits markdown", now.elapsed());
 
         let now = std::time::Instant::now();
-        let music_library = if fast {
-            Default::default()
-        } else {
-            serde_json::from_str::<paxsite_music::MusicLibrary>(&std::fs::read_to_string(
-                MUSIC_LIBRARY_PATH,
-            )?)?
-        };
-        report(
-            if fast {
-                "Skipped music library"
-            } else {
-                "Read music library"
-            },
-            now.elapsed(),
-        );
+        let music_library = serde_json::from_str::<paxsite_music::MusicLibrary>(
+            &std::fs::read_to_string(MUSIC_LIBRARY_PATH)?,
+        )?;
+        report("Read music library", now.elapsed());
 
         // Keep the base Content's indices (source path mappings) for link resolution.
         // Documents have been consumed by map_documents, so we replace them with empties.

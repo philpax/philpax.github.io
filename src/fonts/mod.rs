@@ -38,34 +38,14 @@ impl std::fmt::Display for FaceReport {
 /// Subsets every face to the text of the pages under `output_dir` plus what
 /// `sheet` and `script` draw, writes the files to `/fonts/`, and returns the
 /// `@font-face` rules.
-///
-/// A fast build renders fewer pages, so it reuses each face's last cut if any.
-pub fn generate(
-    output_dir: &Path,
-    sheet: &str,
-    script: &str,
-    fast: bool,
-) -> anyhow::Result<GenerateOutput> {
+pub fn generate(output_dir: &Path, sheet: &str, script: &str) -> anyhow::Result<GenerateOutput> {
     let source_dir = Path::new(SOURCE_DIR);
     let cache_dir = Path::new(CACHE_DIR);
-    let last_cuts = fast
-        .then(|| {
-            FACES
-                .iter()
-                .map(|face| subset::last(face, source_dir, cache_dir))
-                .collect::<Option<Vec<_>>>()
-        })
-        .flatten();
-    let subsets = match last_cuts {
-        Some(subsets) => subsets,
-        None => {
-            let characters = text::collect(output_dir, sheet, script)?;
-            FACES
-                .par_iter()
-                .map(|face| subset::subset(face, source_dir, characters.get(face.role), cache_dir))
-                .collect::<anyhow::Result<Vec<_>>>()?
-        }
-    };
+    let characters = text::collect(output_dir, sheet, script)?;
+    let subsets = FACES
+        .par_iter()
+        .map(|face| subset::subset(face, source_dir, characters.get(face.role), cache_dir))
+        .collect::<anyhow::Result<Vec<_>>>()?;
 
     let fonts_dir = output_dir.join("fonts");
     std::fs::create_dir_all(&fonts_dir)?;

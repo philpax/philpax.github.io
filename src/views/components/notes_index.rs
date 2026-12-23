@@ -128,7 +128,6 @@ mod tests {
             content,
             image_store: &image_store,
             generation_date: chrono::Utc::now(),
-            fast: true,
         }
         .with_bump(&bump);
         let note = content.notes.documents.document_by_id(&id).unwrap();

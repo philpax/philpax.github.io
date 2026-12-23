@@ -33,7 +33,6 @@ pub struct ViewContextBase<'a> {
     pub content: &'a Content,
     pub image_store: &'a ImageStore,
     pub generation_date: chrono::DateTime<chrono::Utc>,
-    pub fast: bool,
 }
 impl<'a> ViewContextBase<'a> {
     /// Create a ViewContext with a bump allocator.

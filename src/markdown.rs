@@ -1134,7 +1134,6 @@ mod tests {
             content,
             image_store,
             generation_date: chrono::Utc::now(),
-            fast: false,
         }
     }
 

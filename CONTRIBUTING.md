@@ -34,7 +34,6 @@ Font subsetting builds HarfBuzz from source, so a C++ compiler is needed too. `.
 
 ### Build Flags
 
-- `--fast` / `-f`: Skips output directory clearing, OG image generation, and uses file mtime instead of Git dates for notes. It also reuses each font's last subset instead of cutting new ones, so characters new since the last full build may fall back to a system font. Use during rapid iteration, but note some features may behave differently.
 - `--verbose` / `-v`: Shows detailed timing for each build step.
 - `--public` / `-p`: Binds the dev server to `0.0.0.0` instead of `127.0.0.1`, allowing access from other devices on the network.
 - `--check`: Runs the content-phase validation only (every markdown link resolves and every `#anchor` points at a real heading) and exits — no site is built, nothing is written, no dev server starts. Prints one line per broken link and exits non-zero if any are found; otherwise prints `check: all links valid`. Fast, and handy after editing content (e.g. renaming a heading changes its anchor slug and can break links elsewhere):
@@ -110,7 +109,7 @@ Document headings and listing summaries use `src/views/components/document_meta.
 
 **Notes** derive their title and dates from the filename and Git:
 - `title` = filename (without `.md` extension)
-- `datetime` = first Git commit date; `last_modified` = last Git commit date (both use file mtime in fast mode). Notes display `last_modified`.
+- `datetime` = first Git commit date; `last_modified` = last Git commit date (an uncommitted file uses its modification time). Notes display `last_modified`.
 - Hierarchical path becomes the display path (e.g., "Hardware · Laptop")
 
 Notes may start with optional TOML frontmatter for tags and a plain-text author credit. The supported top-level fields are `taxonomies` and `authored_by`; titles and dates remain derived. `authored_by = "Claude Opus 5.5"` displays as "by Claude Opus 5.5" in the metadata row, outside the body and excerpt. Existing notes without frontmatter need no changes.
@@ -233,7 +232,7 @@ Within each module, organize code as follows:
 
 | Directory | Purpose |
 |-----------|---------|
-| `public/` | Build output (gitignored, cleared on each non-fast build) |
+| `public/` | Build output (gitignored, cleared on each build) |
 | `static/` | Static files copied as-is to output (CNAME, etc.) |
 | `assets/source/` | Source assets for processing (e.g., icon.png); `fonts/` holds the faces' originals and licences |
 | `.cache/fonts/` | Subset fonts kept between builds (gitignored) |
@@ -269,7 +268,7 @@ Component implementations live in `src/views/components/`. `MarkdownConverter::c
 - Video files are not backed up. The page streams Bluesky's remote HLS playlist when playback starts, using native HLS where supported and the vendored hls.js light player otherwise. The non-native player shows a centred play overlay on the poster, then standard video controls during playback. The linked post timestamp remains available when playback fails or JavaScript is disabled.
 - The footer shows the post's ISO 8601 UTC datetime, linked to the original post, followed by engagement counts and `archived <datetime>` from the cache's `fetched_at`. Displayed datetimes use seconds without fractional digits; cached timestamps remain unchanged.
 - Existing text-only caches receive a one-time media upgrade without replacing their archived text, counts or author information. Cache updates use a temporary file and atomic replacement. Subsequent builds use the cache without refreshing the post. Each source directory retains its own archive and local image filenames, including when the same post appears in several directories; avatars are shared.
-- Fetching runs even in `--fast` mode. Image downloads have time and size limits. Media created during the content phase is included in the same build's output.
+- Image downloads have time and size limits. Media created during the content phase is included in the same build's output.
 - Fetching and caching live in `paxsite-content/src/bluesky.rs`; rendering in `src/views/components/bluesky_post.rs`; player setup in `src/js/bluesky.js`. The pinned player version and licence are in `static/vendor/`. Run the player event tests with `node src/js/bluesky.test.cjs`; these use a simulated document and do not start a browser.
 - All Bluesky URL construction is centralised in the bluesky module (`profile_url()`, `hashtag_url()`).
 

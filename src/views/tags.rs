@@ -212,7 +212,6 @@ mod tests {
             content,
             image_store: &image_store,
             generation_date: chrono::Utc::now(),
-            fast: true,
         };
         tag(context.with_bump(&bump), "shared")
             .write_to_string()
@@ -232,7 +231,6 @@ mod tests {
             content,
             image_store: &image_store,
             generation_date: chrono::Utc::now(),
-            fast: true,
         };
         tag_alias_redirect(context.with_bump(&bump), canonical_tag)
             .write_to_string()
@@ -252,7 +250,6 @@ mod tests {
             content,
             image_store: &image_store,
             generation_date: chrono::Utc::now(),
-            fast: true,
         };
         index(context.with_bump(&bump)).write_to_string().unwrap()
     }
@@ -404,7 +401,6 @@ mod tests {
             content: &content,
             image_store: &image_store,
             generation_date: chrono::Utc::now(),
-            fast: true,
         };
         let groups = tag_groups(
             context.with_bump(&bump),
@@ -433,7 +429,6 @@ mod tests {
             content: &content,
             image_store: &image_store,
             generation_date: chrono::Utc::now(),
-            fast: true,
         };
         let head = document::head(context.with_bump(&bump), &note);
         let html = paxhtml::Document::new(&bump, [head])

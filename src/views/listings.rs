@@ -273,7 +273,6 @@ mod tests {
             content: &content,
             image_store: &image_store,
             generation_date: chrono::Utc::now(),
-            fast: true,
         };
         let context = context.with_bump(&bump);
         let folders = note_folders(context, note);

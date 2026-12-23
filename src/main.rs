@@ -109,7 +109,6 @@ fn copy_shared_avatars<'a>(
     content_root: &Path,
     output_dir: &Path,
     posts: impl IntoIterator<Item = &'a paxsite_content::bluesky::BlueskyPostData>,
-    fast: bool,
 ) -> anyhow::Result<()> {
     let mut sources = HashSet::new();
     for post in posts {
@@ -127,14 +126,13 @@ fn copy_shared_avatars<'a>(
             .parent()
             .context("shared avatar output path has no parent")?;
         std::fs::create_dir_all(parent)?;
-        util::copy_or_symlink(&source, &output_path, fast)
+        std::fs::copy(&source, &output_path)
             .with_context(|| format!("failed to copy {source:?} to {output_path:?}"))?;
     }
     Ok(())
 }
 
 fn main() -> anyhow::Result<()> {
-    let fast = std::env::args().any(|arg| arg == "--fast" || arg == "-f");
     let verbose = std::env::args().any(|arg| arg == "--verbose" || arg == "-v");
     // `--check` validates every page's markdown links/anchors and exits, without
     // building anything (no output clearing, copies, writes, OG images, or serve).
@@ -147,36 +145,29 @@ fn main() -> anyhow::Result<()> {
     let port = 8192;
 
     if !check {
-        if !fast {
-            timer.step("Cleared output directory", |_| {
-                if output_dir.is_dir() {
-                    // Remove everything in the public directory; this is done
-                    // manually so you can keep serving from the directory while
-                    // the build is running.
-                    for entry in std::fs::read_dir(output_dir)? {
-                        let path = entry?.path();
-                        if path.is_dir() {
-                            std::fs::remove_dir_all(&path)?;
-                        } else {
-                            std::fs::remove_file(&path)?;
-                        }
+        timer.step("Cleared output directory", |_| {
+            if output_dir.is_dir() {
+                // Remove everything in the public directory; this is done
+                // manually so you can keep serving from the directory while
+                // the build is running.
+                for entry in std::fs::read_dir(output_dir)? {
+                    let path = entry?.path();
+                    if path.is_dir() {
+                        std::fs::remove_dir_all(&path)?;
+                    } else {
+                        std::fs::remove_file(&path)?;
                     }
                 }
-                anyhow::Ok(())
-            })?;
-        } else {
-            timer.step(
-                "Fast mode enabled, skipping output directory clearing",
-                |_| anyhow::Ok(()),
-            )?;
-        }
+            }
+            anyhow::Ok(())
+        })?;
 
         timer.step("Copied baked static content", |_| {
-            util::copy_dir(Path::new("assets/baked/static"), output_dir, fast)
+            util::copy_dir(Path::new("assets/baked/static"), output_dir)
         })?;
 
         timer.step("Copied static content", |_| {
-            util::copy_dir(Path::new("static"), output_dir, fast)
+            util::copy_dir(Path::new("static"), output_dir)
         })?;
     }
 
@@ -187,7 +178,7 @@ fn main() -> anyhow::Result<()> {
             Mutex::new(Vec::new());
 
         let (syntax, content) = rayon::join(syntax::SyntaxHighlighter::default, || {
-            content::Content::read(fast, &mut |label, elapsed| {
+            content::Content::read(&mut |label, elapsed| {
                 content_reports.lock().unwrap().push((label, elapsed));
             })
         });
@@ -215,7 +206,6 @@ fn main() -> anyhow::Result<()> {
         image_store: &image_store,
         syntax: &syntax,
         generation_date: chrono::Utc::now(),
-        fast,
     };
 
     // Broken markdown links/anchors are validated up-front in the content phase.
@@ -238,7 +228,6 @@ fn main() -> anyhow::Result<()> {
             Path::new(paxsite_content::CONTENT_DIR),
             output_dir,
             content.bluesky_posts.values(),
-            fast,
         )
     })?;
 
@@ -277,7 +266,7 @@ fn main() -> anyhow::Result<()> {
                     path,
                 )?;
                 std::fs::create_dir_all(output_path.parent().unwrap())?;
-                util::copy_or_symlink(path, &output_path, view_context.fast)
+                std::fs::copy(path, &output_path)
                     .with_context(|| format!("failed to copy {path:?} to {output_path:?}"))?;
             }
 
@@ -346,24 +335,13 @@ fn main() -> anyhow::Result<()> {
     })?;
 
     // Spawn background image generation tasks (non-blocking)
-    let og_image_handle = if !fast {
-        Some(og_image::spawn_generation(
-            Arc::clone(&content),
-            output_dir,
-            view_context.website_author,
-        ))
-    } else {
-        timer.step("Skipped OG image generation in fast mode", |_| {
-            anyhow::Ok(())
-        })?;
-        None
-    };
-
-    let preview_handle = Some(Arc::clone(&image_store).spawn_preview_generation(
+    let og_image_handle = og_image::spawn_generation(
         Arc::clone(&content),
         output_dir,
-        fast,
-    ));
+        view_context.website_author,
+    );
+    let preview_handle =
+        Arc::clone(&image_store).spawn_preview_generation(Arc::clone(&content), output_dir);
 
     timer.step("Wrote blog index", |_| {
         let bump = Bump::new();
@@ -507,7 +485,7 @@ fn main() -> anyhow::Result<()> {
     timer.step("Wrote bundled styles and fonts", |substeps| {
         let output = substeps.step("Generated styles", || styles::generate(view_context))?;
         let fonts = substeps.step("Subset fonts", || {
-            fonts::generate(output_dir, &output.css, &script, fast)
+            fonts::generate(output_dir, &output.css, &script)
         })?;
         for face in fonts.faces.iter().filter(|f| verbose || !f.cached) {
             println!("   font {face}");
@@ -524,14 +502,10 @@ fn main() -> anyhow::Result<()> {
     })?;
 
     // Collect background tasks
-    let mut background_tasks: Vec<(&'static str, std::thread::JoinHandle<anyhow::Result<()>>)> =
-        Vec::new();
-    if let Some(handle) = og_image_handle {
-        background_tasks.push(("OG images", handle));
-    }
-    if let Some(handle) = preview_handle {
-        background_tasks.push(("Image previews", handle));
-    }
+    let background_tasks = vec![
+        ("OG images", og_image_handle),
+        ("Image previews", preview_handle),
+    ];
 
     #[cfg(feature = "serve")]
     {
@@ -628,7 +602,7 @@ mod tests {
 
         let one = post("/_bluesky/avatars/one.webp");
         let two = post("/_bluesky/avatars/two.webp");
-        copy_shared_avatars(&content_root, &output_dir, [&one, &one, &two], false).unwrap();
+        copy_shared_avatars(&content_root, &output_dir, [&one, &one, &two]).unwrap();
 
         let output_avatars = output_dir.join("_bluesky/avatars");
         assert_eq!(

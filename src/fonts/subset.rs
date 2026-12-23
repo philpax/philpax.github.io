@@ -65,19 +65,6 @@ pub fn subset(
     })
 }
 
-/// The face's last cached cut, whatever its inputs.
-pub fn last(face: &Face, source_dir: &Path, cache_dir: &Path) -> Option<Subset> {
-    let entry = entries_of(cache_dir, face.name).ok()?.into_iter().next()?;
-    let key = entry.file_stem()?.to_str()?.rsplit_once('.')?.1.to_string();
-    let source_len = std::fs::metadata(source_dir.join(face.source)).ok()?.len() as usize;
-    Some(Subset {
-        woff2: std::fs::read(&entry).ok()?,
-        key,
-        source_len,
-        cached: true,
-    })
-}
-
 // --- Private implementation details ---
 
 /// Bump to invalidate every cached face when the pipeline itself changes.
