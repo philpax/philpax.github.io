@@ -10,10 +10,9 @@ use crate::{
     Route, RoutePath,
     diagnostics::Diagnostic,
     image_store::ImageStore,
-    notes_tree::{NotesTree, child_notes, parent_folders},
     resolved::{Component, Embed, Needs, Resolved, component},
     syntax::highlighter,
-    views::data::{Body, DocumentPage, FrontPage, Listed, Listening, Summary},
+    views::data::{Body, Summary},
 };
 
 pub use paxsite_content::{
@@ -119,8 +118,6 @@ pub struct Content {
     /// heading-slug anchors valid on that page. Used to validate `[a](#x)` and
     /// `[c](../c.md#d)` links during the content-phase pre-pass.
     pub anchors: HashMap<String, HashSet<String>>,
-    notes_tree: NotesTree,
-    note_ids: HashSet<DocumentId>,
     /// Broken markdown links/anchors found by the content-phase pre-pass (see
     /// [`crate::markdown::validate_document_links`]). Empty when content is sound.
     pub link_errors: Vec<Diagnostic>,
@@ -128,12 +125,6 @@ pub struct Content {
 impl Content {
     #[cfg(test)]
     pub fn empty() -> Self {
-        let notes_tree = NotesTree {
-            index: None,
-            folder_name: String::new(),
-            children: Default::default(),
-        };
-        let note_ids = HashSet::new();
         Self {
             base: paxsite_content::Content::empty(),
             blog: DocumentCollection::empty(),
@@ -147,67 +138,7 @@ impl Content {
             music_library: Arc::default(),
             bluesky_posts: HashMap::new(),
             anchors: HashMap::new(),
-            notes_tree,
-            note_ids,
             link_errors: Vec::new(),
-        }
-    }
-
-    /// A document as a list shows it.
-    pub fn listed(&self, document: &Document) -> Listed {
-        Listed {
-            summary: Arc::clone(&document.summary),
-            folders: Arc::new(parent_folders(&document.summary.location, &self.note_ids)),
-        }
-    }
-
-    /// Everything on a document's own page.
-    pub fn document_page(&self, document: &Document) -> DocumentPage {
-        let summary = &document.summary;
-        DocumentPage {
-            summary: Arc::clone(summary),
-            body: Arc::clone(&document.body),
-            hero_alt: document
-                .hero_filename_and_alt
-                .as_ref()
-                .map(|(_, alt)| alt.clone()),
-            folders: self.listed(document).folders,
-            children: match summary.is_note() {
-                true => child_notes(&self.notes_tree, &summary.location.id)
-                    .into_iter()
-                    .cloned()
-                    .collect(),
-                false => vec![],
-            },
-        }
-    }
-
-    pub fn front_page(&self) -> FrontPage {
-        let list = |documents: &[Document], count| -> Vec<Listed> {
-            documents
-                .iter()
-                .take(count)
-                .map(|document| self.listed(document))
-                .collect()
-        };
-        let all_notes = self.notes.documents.all_documents();
-        // The section's own page is the index, not a note.
-        let mut notes: Vec<_> = all_notes.iter().filter(|d| !d.id.is_empty()).collect();
-        notes.sort_by_key(|note| std::cmp::Reverse(note.summary.date()));
-        let library = all_notes
-            .iter()
-            .find(|note| {
-                let mut needs = Needs::default();
-                needs.add(&note.body.root, &note.source_path);
-                needs.music_library
-            })
-            .map(|note| note.summary.url_path());
-        FrontPage {
-            about: Arc::clone(&self.about.body),
-            posts: list(&self.blog.documents, 3),
-            updates: list(&self.updates.documents, 5),
-            notes: notes.iter().take(5).map(|note| self.listed(note)).collect(),
-            listening: Arc::new(Listening::new(&self.music_library, library)),
         }
     }
 
@@ -332,12 +263,6 @@ impl Content {
             source_path_to_og_image: raw.source_path_to_og_image,
         };
 
-        let notes_tree = summaries(&notes.documents);
-        let note_ids = notes_tree
-            .all_documents()
-            .into_iter()
-            .map(|note| note.location.id.clone())
-            .collect();
         let mut content = Content {
             base,
             blog,
@@ -351,8 +276,6 @@ impl Content {
             music_library: Arc::new(music_library),
             bluesky_posts: HashMap::new(),
             anchors: HashMap::new(),
-            notes_tree,
-            note_ids,
             link_errors: Vec::new(),
         };
 
@@ -521,30 +444,6 @@ fn extract_bluesky_urls(node: &Node, content_dir: &Path, out: &mut Vec<(String, 
     }
     for child in node.children() {
         extract_bluesky_urls(child, content_dir, out);
-    }
-}
-
-fn summaries(folder: &DocumentFolderNode) -> NotesTree {
-    let leaf = |leaf: &DocumentLeafNode<Document>| match leaf {
-        DocumentLeafNode::Document(note) => {
-            DocumentLeafNode::Document(Box::new(Arc::clone(&note.summary)))
-        }
-        DocumentLeafNode::Redirect(redirect) => DocumentLeafNode::Redirect(redirect.clone()),
-    };
-    NotesTree {
-        index: folder.index.as_ref().map(leaf),
-        folder_name: folder.folder_name.clone(),
-        children: folder
-            .children
-            .iter()
-            .map(|(name, node)| {
-                let node = match node {
-                    DocumentNode::Folder(folder) => DocumentNode::Folder(summaries(folder)),
-                    DocumentNode::Leaf(note) => DocumentNode::Leaf(leaf(note)),
-                };
-                (name.clone(), node)
-            })
-            .collect(),
     }
 }
 

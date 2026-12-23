@@ -5,30 +5,37 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use paxhtml::bumpalo::Bump;
-use paxsite_content::{DocumentType, HERO_IMAGE, HERO_TEXT, Location, Tag};
+use paxsite_content::{
+    DocumentType, HERO_IMAGE, HERO_TEXT, Location, Tag, about_path, credits_path,
+};
 use paxsite_engine::{Cx, Query};
 
 use super::{
-    Dir, Head, Settings,
+    Dir, Head, Settings, Stamp,
     documents::{DocumentBody, Raw},
     files::Text,
     level,
     links::{RedirectTarget, resolve},
-    listings::{Collection, NoteChildren, NoteFolders, RailTree, TagIndex, TagMembers, listed},
+    listings::{
+        Collection, NoteChildren, NoteFolders, RailTree, RecentNotes, TagIndex, TagMembers, listed,
+    },
+    music::MostListened,
     summaries::{DocumentSummary, TagDescription, Tags},
 };
 use crate::{
+    Route,
     diagnostics::{Diagnostic, Diagnostics},
     resolved::Resolved,
     views::{
         self, ViewContext, ViewContextBase,
-        data::{DocumentPage, TagPage, needs_of_list},
+        data::{DocumentPage, FrontPage, TagPage, needs_of_list},
     },
 };
 
 /// A page of the site.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Page {
+    Front,
     Blog,
     Updates,
     Tags,
@@ -41,6 +48,10 @@ pub enum Page {
     Alternate(PathBuf),
     /// A note that only redirects.
     Redirect(PathBuf),
+    Credits,
+    NotFound,
+    /// Leads to the front page, from where a page about the site used to be.
+    About,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -59,6 +70,7 @@ impl Query for Page {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         match self {
+            Page::Front => front(&cx).await,
             Page::Blog => index(&cx, DocumentType::Blog).await,
             Page::Updates => index(&cx, DocumentType::Update).await,
             Page::Tags => {
@@ -98,6 +110,23 @@ impl Query for Page {
                 Ok(target) => redirect(&cx, target),
                 Err(error) => failed(Diagnostic::error(path, error)),
             },
+            Page::Credits => {
+                let path = credits_path();
+                let page = document_page(&cx, path.clone(), None).await;
+                let resolved = resolve(&cx, page.needs()).await;
+                let errors = unreadable(&cx, path).await;
+                render(&cx, &resolved, errors, |context| {
+                    views::credits::index(context, &page)
+                })
+            }
+            Page::NotFound => {
+                let resolved = Resolved::default();
+                render(&cx, &resolved, vec![], views::not_found::index)
+            }
+            Page::About => render(&cx, &Resolved::default(), vec![], |context| {
+                let home = Route::Index.url_path();
+                views::redirect(context.bump, context.website_base_url, &home, None)
+            }),
         }
     }
 }
@@ -124,24 +153,37 @@ async fn index<Q: Query>(cx: &Cx<Q>, document_type: DocumentType) -> Rendered {
     })
 }
 
-/// A document's own page. If it can't be read, that is all there is to say.
+async fn front<Q: Query>(cx: &Cx<Q>) -> Rendered {
+    let posts = cx.get(Collection(DocumentType::Blog)).await;
+    let updates = cx.get(Collection(DocumentType::Update)).await;
+    let page = FrontPage {
+        about: cx.get(DocumentBody(about_path())).await,
+        posts: listed(cx, &posts[..posts.len().min(3)]).await,
+        updates: listed(cx, &updates[..updates.len().min(5)]).await,
+        notes: listed(cx, &cx.get(RecentNotes).await).await,
+        listening: cx.get(MostListened).await,
+    };
+    let resolved = resolve(cx, page.needs()).await;
+    let errors = unreadable(cx, about_path()).await;
+    render(cx, &resolved, errors, |context| {
+        views::frontpage::index(context, &page)
+    })
+}
+
+/// A post's, an update's or a note's own page.
 async fn document<Q: Query>(cx: &Cx<Q>, path: PathBuf) -> Rendered {
-    if let Err(error) = &*cx.get(Raw(path.clone())).await {
-        return failed(Diagnostic::error(path, error));
+    let errors = unreadable(cx, path.clone()).await;
+    if !errors.is_empty() {
+        return Rendered {
+            diagnostics: errors,
+            ..Default::default()
+        };
     }
     let (hero_alt, errors) = match hero_alt(cx, &path).await {
         Ok(alt) => (alt, vec![]),
         Err(error) => (None, vec![error]),
     };
-    let children = cx.get(NoteChildren(path.clone())).await;
-    let children = children.iter().cloned().map(DocumentSummary).collect();
-    let page = DocumentPage {
-        summary: cx.get(DocumentSummary(path.clone())).await,
-        body: cx.get(DocumentBody(path.clone())).await,
-        hero_alt,
-        folders: cx.get(NoteFolders(path)).await,
-        children: cx.all(children).await,
-    };
+    let page = document_page(cx, path, hero_alt).await;
     let resolved = resolve(cx, page.needs()).await;
     match page.summary.document_type() {
         DocumentType::Note => {
@@ -156,6 +198,33 @@ async fn document<Q: Query>(cx: &Cx<Q>, path: PathBuf) -> Rendered {
         _ => render(cx, &resolved, errors, |context| {
             views::blog::post(context, &page)
         }),
+    }
+}
+
+async fn document_page<Q: Query>(
+    cx: &Cx<Q>,
+    path: PathBuf,
+    hero_alt: Option<String>,
+) -> DocumentPage {
+    let children = cx.get(NoteChildren(path.clone())).await;
+    let children = children.iter().cloned().map(DocumentSummary).collect();
+    DocumentPage {
+        summary: cx.get(DocumentSummary(path.clone())).await,
+        body: cx.get(DocumentBody(path.clone())).await,
+        hero_alt,
+        folders: cx.get(NoteFolders(path)).await,
+        children: cx.all(children).await,
+    }
+}
+
+/// Why a document can't be read, if it's there. That one is missing is not its page's error.
+async fn unreadable<Q: Query>(cx: &Cx<Q>, path: PathBuf) -> Vec<Diagnostic> {
+    if cx.input(Stamp(path.clone())).is_none() {
+        return vec![];
+    }
+    match &*cx.get(Raw(path.clone())).await {
+        Ok(_) => vec![],
+        Err(error) => vec![Diagnostic::error(path, error)],
     }
 }
 

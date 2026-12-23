@@ -7,15 +7,13 @@ use std::{
 };
 
 use anyhow::Context;
-use paxhtml::{RoutePath, bumpalo::Bump};
+use paxhtml::RoutePath;
 use paxsite_engine::Limits;
 
 use crate::{
     Route, content,
     diagnostics::{Diagnostic, Diagnostics},
-    fonts, image_store, js, og_image, output,
-    resolved::Needs,
-    rss, serve,
+    fonts, image_store, js, og_image, output, rss, serve,
     site::{Disk, Head, Page, Site, SiteSettings},
     styles, syntax, timer, util, views,
 };
@@ -136,14 +134,10 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
 
     let pages = PageWriter {
         output_dir,
-        content: &content,
-        image_store: &image_store,
         site: &site,
         runtime: &runtime,
-        generation_date,
         diagnostics: Mutex::default(),
     };
-    let base_url = paxsite_content::CONFIG.base_url;
 
     pages.report(content.link_errors.clone());
     if check {
@@ -276,29 +270,20 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     })?;
 
     timer.step("Wrote credits", |_| {
-        let page = content.document_page(&content.credits);
-        pages.write(Route::Credits, page.needs(), |context| {
-            views::credits::index(context, &page)
-        })
+        pages.write_page(Route::Credits, Page::Credits)
     })?;
 
     timer.step("Wrote not found page", |_| {
-        pages.write(Route::NotFound, Needs::default(), views::not_found::index)
+        pages.write_page(Route::NotFound, Page::NotFound)
     })?;
 
     timer.step("Wrote frontpage", |substeps| {
         substeps.step("Wrote index", || {
-            let page = content.front_page();
-            pages.write(Route::Index, page.needs(), |context| {
-                views::frontpage::index(context, &page)
-            })
+            pages.write_page(Route::Index, Page::Front)
         })?;
         substeps.step("Wrote deprecated about redirect", || {
-            let bump = Bump::new();
-            views::redirect(&bump, base_url, &Route::Index.url_path(), None)
-                .write_to_route(output_dir, Route::DeprecatedAbout)
-        })?;
-        anyhow::Ok(())
+            pages.write_page(Route::DeprecatedAbout, Page::About)
+        })
     })?;
 
     timer.step("Wrote standard.site well-known", |_| {
@@ -417,11 +402,8 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
 /// Renders pages and writes them, keeping what was found wrong with them.
 struct PageWriter<'a> {
     output_dir: &'a Path,
-    content: &'a content::Content,
-    image_store: &'a image_store::ImageStore,
     site: &'a Site,
     runtime: &'a tokio::runtime::Runtime,
-    generation_date: chrono::DateTime<chrono::Utc>,
     diagnostics: Mutex<Vec<Diagnostic>>,
 }
 
@@ -442,21 +424,6 @@ impl PageWriter<'_> {
         if let Some(html) = &rendered.html {
             route.write(self.output_dir, html)?;
         }
-        Ok(())
-    }
-
-    fn write(
-        &self,
-        route: impl Into<RoutePath>,
-        needs: Needs,
-        view: impl for<'a> FnOnce(views::ViewContext<'a>) -> paxhtml::Document<'a>,
-    ) -> anyhow::Result<()> {
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let resolved = self.content.resolve(self.image_store, needs);
-        let context = views::ViewContextBase::new(&resolved, self.generation_date);
-        view(context.with_bump(&bump, &diagnostics)).write_to_route(self.output_dir, route)?;
-        self.keep(diagnostics);
         Ok(())
     }
 

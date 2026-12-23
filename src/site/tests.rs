@@ -25,6 +25,9 @@ impl TestSite {
         }
         let ran = self.ran().into_iter();
         ran.filter_map(|query| {
+            if query == "Front" {
+                return Some(query);
+            }
             if let Some(tag) = query.strip_prefix("Tag(\"") {
                 return Some(format!("#{}", tag.strip_suffix("\")")?));
             }
@@ -38,7 +41,8 @@ impl TestSite {
         let documents = self.get(DocumentPaths).await;
         let tags = self.get(TagIndex).await;
         let documents = documents.into_iter().map(Page::Document);
-        documents.chain(tags.into_keys().map(Page::Tag)).collect()
+        let tags = tags.into_keys().map(Page::Tag);
+        documents.chain(tags).chain([Page::Front]).collect()
     }
 }
 
@@ -56,11 +60,28 @@ async fn body_edit_renders_only_that_page() {
 
 /// Its rail has titles and dates, but no excerpts.
 #[tokio::test(flavor = "multi_thread")]
-async fn excerpt_edit_skips_other_notes() {
+async fn excerpt_edit_skips_other_notes_and_front_page() {
     let site = TestSite::fixture();
     site.rendered().await;
     site.replace(ENGINE, "runs **queries**", "answers questions");
-    // The folder it is in lists it, and so does the tag it has.
+    // The folder it is in lists it, and so do the tag it has and the front page.
+    assert_eq!(
+        site.rendered().await,
+        [
+            "notes/Projects/Engine.md",
+            "notes/Projects/index.md",
+            "Front",
+            "#building"
+        ]
+    );
+
+    // Newer notes take its place on the front page.
+    for n in 0..6 {
+        let path = format!("content/notes/New/{n}.md");
+        site.save(&path, "New.\n\n<!-- more -->\n");
+    }
+    site.rendered().await;
+    site.replace(ENGINE, "answers questions", "asks them");
     assert_eq!(
         site.rendered().await,
         [
@@ -88,7 +109,18 @@ async fn note_rename_reaches_rail_tags_and_parent() {
         .into_iter()
         .partition(|page| page.starts_with("notes/"));
     assert_eq!(notes_rendered.len(), notes);
-    assert_eq!(others, ["blog/first-post/index.md", "#building"]);
+    assert_eq!(others, ["blog/first-post/index.md", "Front", "#building"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn post_title_edit_skips_notes() {
+    let site = TestSite::fixture();
+    site.rendered().await;
+    site.replace(FIRST_POST, "The first post", "The very first post");
+    assert_eq!(
+        site.rendered().await,
+        ["blog/first-post/index.md", "Front", "#building", "#news"]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

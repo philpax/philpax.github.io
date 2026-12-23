@@ -387,7 +387,7 @@ mod tests {
             ),
             ("content/blog/new/index.md", &post("New", 2, "")),
             ("content/blog/empty/image.png", ""),
-            // Dated by its file, long ago.
+            // Dated by its file, which is newer.
             ("content/blog/broken/index.md", "+++\nnonsense\n+++\n"),
         ]);
         let slugs = async |site: &TestSite| -> Vec<String> {
@@ -397,10 +397,10 @@ mod tests {
                 .map(|folder| folder.file_name().unwrap().to_str().unwrap().into())
                 .collect()
         };
-        assert_eq!(slugs(&site).await, ["draft", "new", "a", "b", "broken"]);
+        assert_eq!(slugs(&site).await, ["broken", "draft", "new", "a", "b"]);
         site.engine()
             .edit(|edit| edit.set(Settings, settings(false)));
-        assert_eq!(slugs(&site).await, ["new", "a", "b", "broken"]);
+        assert_eq!(slugs(&site).await, ["broken", "new", "a", "b"]);
         let broken = DocumentSummary("content/blog/broken/index.md".into());
         assert_eq!(site.get(broken).await.title, "broken");
     }
@@ -467,7 +467,6 @@ mod tests {
         let site = TestSite::fixture();
         let music = DocumentSummary("content/notes/Media/Music.md".into());
         let before = site.get(music.clone()).await;
-        // Not committed, so dated by its modification: in 1970 here, before the note.
         site.save("content/notes/Projects/New.md", "New.");
         assert_eq!(site.get(music.clone()).await, before);
         site.io().commit(5);

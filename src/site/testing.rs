@@ -133,7 +133,8 @@ impl Memory {
     pub fn write(&self, path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
         let mut state = self.0.lock().unwrap();
         state.clock += 1;
-        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(state.clock);
+        // From June 2025, which is after every commit.
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_748_736_000 + state.clock);
         let contents = Arc::from(contents.as_ref());
         state
             .files
