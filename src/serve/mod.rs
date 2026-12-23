@@ -2,19 +2,30 @@
 //!
 //! Apart from the engine, this is the only place with threads, tasks, locks and channels.
 
+mod follow;
 mod http;
+mod live;
 #[cfg(test)]
 mod tests;
+mod watch;
 
 use std::{
+    fmt::Debug,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::SystemTime,
 };
 
 use anyhow::Context as _;
 use paxsite_engine::Limits;
 use tokio::{net::TcpListener, task::JoinSet};
+
+use live::Browsers;
+use watch::Changes;
 
 use crate::{
     build::scan,
@@ -26,6 +37,8 @@ pub struct Options {
     /// Whether to accept connections from other machines.
     pub public: bool,
     pub drafts: bool,
+    /// Whether to print what each change took.
+    pub verbose: bool,
 }
 
 /// Serves the site in the current directory until the process ends.
@@ -50,6 +63,12 @@ struct Server {
     /// The site's root.
     root: PathBuf,
     site: Site,
+    browsers: Browsers,
+    /// Another one each time the server starts.
+    boot: String,
+    verbose: bool,
+    /// How many queries have run since the last change.
+    queries: Arc<AtomicUsize>,
 }
 
 /// A server that has started. Dropping this stops it.
@@ -71,14 +90,26 @@ async fn start(root: &Path, io: Arc<dyn Io>, options: Options) -> anyhow::Result
         .await
         .with_context(|| format!("failed to listen at {address}"))?;
 
+    // Before the files are looked at, so that no change falls in between.
+    let changes = Changes::watch(root)?;
+    let queries = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&queries);
+    let count = move |_: &dyn Debug| _ = count.fetch_add(1, Ordering::Relaxed);
+    let started = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
     let server = Arc::new(Server {
         root: root.to_path_buf(),
-        site: scan(root, io, options.drafts, Limits::half_for_makes(), |_| {}),
+        site: scan(root, io, options.drafts, Limits::half_for_makes(), count),
+        browsers: Browsers::default(),
+        boot: format!("{:x}", started.unwrap_or_default().as_nanos()),
+        verbose: options.verbose,
+        queries,
     });
     let mut tasks = JoinSet::new();
     let address = listener.local_addr()?;
     let router = http::router(Arc::clone(&server));
     tasks.spawn(async move { Ok(axum::serve(listener, router).await?) });
+    let follower = Arc::clone(&server);
+    tasks.spawn(async move { follower.follow(changes).await });
     Ok(Running {
         address,
         server,

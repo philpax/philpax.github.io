@@ -1,6 +1,9 @@
 //! What the site reads from its Git repository.
 
-use std::{path::Path, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use chrono::{DateTime, Utc};
 use paxsite_content::FileDates;
@@ -30,6 +33,13 @@ pub fn file_dates(root: &Path, file: &Path) -> Option<FileDates> {
         first_commit: *dates.last()?,
         last_commit: *dates.first()?,
     })
+}
+
+/// The file that gets a line whenever another commit is checked out, if `root` is in a
+/// repository that has one.
+pub fn head_log(root: &Path) -> Option<PathBuf> {
+    let output = git(root, &["rev-parse", "--git-path", "logs/HEAD"])?;
+    root.join(output.trim_end_matches('\n')).canonicalize().ok()
 }
 
 // --- Private implementation details ---

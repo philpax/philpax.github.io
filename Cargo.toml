@@ -66,8 +66,10 @@ paxhtml = { workspace = true }
 paxsite-music = { path = "paxsite-music" }
 
 # serve
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 mime_guess = "2"
+notify = "9"
+parking_lot = "0.12"
 percent-encoding = "2"
 tower = { version = "0.5", default-features = false, features = ["util"] }
 tower-http = { version = "0.7", features = ["fs"] }
@@ -103,6 +105,7 @@ ttf2woff2 = { version = "0.13", default-features = false }
 clap = { version = "4.6.10", features = ["derive"] }
 
 [dev-dependencies]
+tokio-tungstenite = "0.29"
 reqwest = { workspace = true }
 
 [features]

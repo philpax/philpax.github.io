@@ -1,0 +1,177 @@
+//! The browsers with a page open, which are told when it is out of date.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+use axum::{
+    extract::{
+        State, WebSocketUpgrade,
+        ws::{Message, WebSocket},
+    },
+    http::{HeaderMap, StatusCode, Uri, header},
+    response::{IntoResponse, Response},
+};
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc;
+
+use super::{Server, http::output_path};
+use crate::site::Served;
+
+/// Runs in every page.
+pub const SCRIPT: &str = include_str!("live.js");
+
+/// The part of a page that runs the script, which is added as the page is sent. The page in the
+/// graph stays what a build writes.
+pub fn script_tag(version: &str) -> String {
+    format!("<script src=\"/__live.js\" data-version=\"{version}\"></script>")
+}
+
+/// What the server says to a page.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum News {
+    /// Said first. If it isn't the one from before, the server has been started again.
+    Boot {
+        id: String,
+    },
+    Reload,
+}
+
+/// Every page that is open in a browser.
+#[derive(Default)]
+pub struct Browsers {
+    open: Mutex<HashMap<u64, OpenPage>>,
+    next: AtomicU64,
+}
+
+struct OpenPage {
+    /// In the output.
+    path: PathBuf,
+    /// What the browser has.
+    version: String,
+    news: mpsc::UnboundedSender<News>,
+}
+
+impl Browsers {
+    /// The paths of the pages that are open.
+    pub fn paths(&self) -> Vec<PathBuf> {
+        let mut paths: Vec<_> = (self.open.lock().values())
+            .map(|page| page.path.clone())
+            .collect();
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+
+    /// Reloads each browser that has another version of the page at `path` than this. Gives how
+    /// many that were. Each is told once, since it comes back as another.
+    pub fn reload_others(&self, path: &Path, version: &str) -> usize {
+        let is_outdated = |page: &OpenPage| page.path == path && page.version != version;
+        let mut open = self.open.lock();
+        let outdated: Vec<_> = open.extract_if(|_, page| is_outdated(page)).collect();
+        for (_, page) in &outdated {
+            // One that has just gone needs no news.
+            let _ = page.news.send(News::Reload);
+        }
+        outdated.len()
+    }
+}
+
+/// Answers a page's request for a connection. Only the server's own pages get one: others could
+/// find out what is being written.
+pub async fn connect(
+    State(server): State<Arc<Server>>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    let origin = headers
+        .get(header::ORIGIN)
+        .map(|origin| origin.to_str().ok());
+    let origin = origin.map(|origin| origin?.parse::<Uri>().ok()?.authority().cloned());
+    let host = headers
+        .get(header::HOST)
+        .and_then(|host| host.to_str().ok());
+    if let Some(origin) = origin
+        && origin.as_ref().map(|origin| origin.as_str()) != host
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    upgrade.on_upgrade(async move |socket| {
+        // The browser going away is the usual end.
+        let _ = server.talk(socket).await;
+    })
+}
+
+// --- Private implementation details ---
+
+/// What a page says first, and the only thing it says.
+#[derive(Deserialize)]
+struct Hello {
+    /// Of its URL.
+    path: String,
+    version: String,
+}
+
+impl Server {
+    async fn talk(&self, mut socket: WebSocket) -> Result<(), axum::Error> {
+        let Some(Message::Text(hello)) = socket.recv().await.transpose()? else {
+            return Ok(());
+        };
+        let Ok(hello) = serde_json::from_str::<Hello>(&hello) else {
+            return Ok(());
+        };
+        let Some(path) = output_path(&hello.path) else {
+            return Ok(());
+        };
+
+        let (sender, mut news) = mpsc::unbounded_channel();
+        let _ = sender.send(News::Boot {
+            id: self.boot.clone(),
+        });
+        let _open = self.open(OpenPage {
+            path: path.clone(),
+            version: hello.version,
+            news: sender,
+        });
+        // The page can have changed on its way to the browser. Only now is it certain that the
+        // next change is not missed.
+        if let Ok(page) = self.site.engine().get(Served(path.clone())).await {
+            self.browsers.reload_others(&path, &page.version);
+        }
+        loop {
+            tokio::select! {
+                news = news.recv() => match news {
+                    Some(news) => {
+                        let news = serde_json::to_string(&news).expect("news can be serialised");
+                        socket.send(Message::Text(news.into())).await?;
+                    }
+                    // It has been told to reload.
+                    None => return Ok(()),
+                },
+                said = socket.recv() => if said.transpose()?.is_none() {
+                    return Ok(());
+                },
+            }
+        }
+    }
+
+    /// Adds a page to those that are open, until the result is dropped.
+    fn open(&self, page: OpenPage) -> impl Drop {
+        struct Open<'a>(&'a Browsers, u64);
+        impl Drop for Open<'_> {
+            fn drop(&mut self) {
+                self.0.open.lock().remove(&self.1);
+            }
+        }
+        let id = self.browsers.next.fetch_add(1, Ordering::Relaxed);
+        self.browsers.open.lock().insert(id, page);
+        Open(&self.browsers, id)
+    }
+}

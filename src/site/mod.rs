@@ -51,7 +51,7 @@ pub use fonts::{FontCut, Stylesheet, WantedFonts};
 pub use gardens::Gardens;
 pub use images::{Icons, OgImages, Previews};
 pub use inputs::{
-    Dir, EntryKind, FileStamp, HashIndex, Head, HeadCommit, Settings, SiteSettings, Stamp,
+    Dir, EntryKind, FileStamp, HashIndex, Head, HeadCommit, ROOTS, Settings, SiteSettings, Stamp,
     Unreadable,
 };
 pub use io::{Disk, Io, SiteIo};

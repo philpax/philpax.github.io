@@ -171,6 +171,7 @@ fn main() -> anyhow::Result<()> {
             port,
             public,
             drafts: !no_drafts,
+            verbose: cli.verbose,
         }),
     }
 }

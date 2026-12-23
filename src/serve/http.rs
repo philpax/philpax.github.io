@@ -11,16 +11,40 @@ use axum::{
     body::Body,
     extract::{Request, State},
     http::{HeaderValue, StatusCode, Uri, header},
-    response::{IntoResponse, Redirect, Response},
+    response::{Html, IntoResponse, Redirect, Response},
+    routing::get,
 };
 use tower::ServiceExt as _;
 use tower_http::services::ServeFile;
 
-use super::Server;
-use crate::site::{Output, Outputs, Script, Served, Stylesheet};
+use super::{Server, live};
+use crate::{
+    diagnostics::Diagnostic,
+    site::{Output, Outputs, Script, Served, Stylesheet},
+};
 
 pub fn router(server: Arc<Server>) -> Router {
-    Router::new().fallback(respond).with_state(server)
+    Router::new()
+        .route("/__live", get(live::connect))
+        .route("/__live.js", get(async || script(live::SCRIPT)))
+        .fallback(respond)
+        .with_state(server)
+}
+
+/// The path in the output that a URL's path names, or `None` if it leads out of there.
+pub fn output_path(path: &str) -> Option<PathBuf> {
+    let path = percent_encoding::percent_decode_str(path);
+    let path = path.decode_utf8().ok()?;
+    let path = path.strip_prefix('/')?;
+    let is_directory = path.is_empty() || path.ends_with('/');
+    let mut path = PathBuf::from(path);
+    if is_directory {
+        path.push(INDEX);
+    }
+    let mut parts = path.components();
+    parts
+        .all(|part| matches!(part, Component::Normal(_)))
+        .then_some(path)
 }
 
 // --- Private implementation details ---
@@ -33,12 +57,17 @@ async fn respond(State(server): State<Arc<Server>>, request: Request) -> Respons
     })
 }
 
+fn script(source: &'static str) -> Response {
+    let content_type = [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")];
+    (NO_STORE, content_type, source).into_response()
+}
+
 /// For what is made anew by each edit.
 const NO_STORE: [(header::HeaderName, &str); 1] = [(header::CACHE_CONTROL, "no-store")];
 
 impl Server {
     async fn respond(&self, request: Request) -> anyhow::Result<Response> {
-        let Some(path) = output_path(request.uri()) else {
+        let Some(path) = output_path(request.uri().path()) else {
             return Ok(StatusCode::BAD_REQUEST.into_response());
         };
         let engine = self.site.engine();
@@ -77,40 +106,42 @@ impl Server {
         Ok((NO_STORE, content_type, text).into_response())
     }
 
-    /// The page at `path`, or the one that says there is none.
+    /// The page at `path`, or the one that says there is none. One with errors says what they
+    /// are, and is reloaded like any other once they are gone.
     async fn page(&self, path: PathBuf) -> anyhow::Result<Response> {
         let page = self.site.engine().get(Served(path)).await?;
-        let status = match page.is_there {
-            true => StatusCode::OK,
-            false => StatusCode::NOT_FOUND,
+        let (status, html) = match &page.rendered.text {
+            Some(html) if page.is_there => (StatusCode::OK, html.clone()),
+            Some(html) => (StatusCode::NOT_FOUND, html.clone()),
+            None => {
+                let errors = error_page(&page.rendered.diagnostics);
+                (StatusCode::INTERNAL_SERVER_ERROR, errors)
+            }
         };
-        let html = page.rendered.text.clone();
-        let html = html.ok_or_else(|| {
-            let errors = page.rendered.diagnostics.iter().map(ToString::to_string);
-            anyhow::anyhow!("{}", errors.collect::<Vec<_>>().join("\n"))
-        })?;
-        Ok((status, NO_STORE, axum::response::Html(html)).into_response())
+        let html = html + &live::script_tag(&page.version);
+        Ok((status, NO_STORE, Html(html)).into_response())
     }
+}
+
+/// Stands in for a page that can't be rendered.
+fn error_page(errors: &[Diagnostic]) -> String {
+    let errors: Vec<_> = errors
+        .iter()
+        .map(|error| escape(&error.to_string()))
+        .collect();
+    format!(
+        "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>Errors</title></head>\
+         <body><h1>This page has errors</h1><pre>{}</pre></body></html>",
+        errors.join("\n")
+    )
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;")
 }
 
 /// What a directory's URL shows.
 const INDEX: &str = "index.html";
-
-/// The path in the output that a URL names, or `None` if it leads out of there.
-fn output_path(uri: &Uri) -> Option<PathBuf> {
-    let path = percent_encoding::percent_decode_str(uri.path());
-    let path = path.decode_utf8().ok()?;
-    let path = path.strip_prefix('/')?;
-    let is_directory = path.is_empty() || path.ends_with('/');
-    let mut path = PathBuf::from(path);
-    if is_directory {
-        path.push(INDEX);
-    }
-    let mut parts = path.components();
-    parts
-        .all(|part| matches!(part, Component::Normal(_)))
-        .then_some(path)
-}
 
 /// Leads from `/foo` to `/foo/`. Not for good, since either can become something else.
 fn to_directory(uri: &Uri) -> Response {
