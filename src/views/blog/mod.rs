@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    data::{DocumentPage, Listed},
+    *,
+};
 use crate::views::{
     document,
     listings::{page_head, year_groups},
@@ -7,9 +10,8 @@ use crate::views::{
 /// Under the page's title, here and in its preview.
 pub const LEDE: &str = "slightly more thought-out pieces";
 
-pub fn index<'a>(context: ViewContext<'a>) -> paxhtml::Document<'a> {
+pub fn index<'a>(context: ViewContext<'a>, documents: &[Listed]) -> paxhtml::Document<'a> {
     let bump = context.bump;
-    let documents: Vec<&Document> = context.content.blog.documents.iter().collect();
     layout(
         context,
         SocialMeta {
@@ -26,40 +28,16 @@ pub fn index<'a>(context: ViewContext<'a>) -> paxhtml::Document<'a> {
         html! { in bump;
             <div class="frame-narrow page-column">
                 {page_head(bump, html! { in bump; {CurrentPage::Blog.name()} }, Some(html! { in bump; {LEDE} }))}
-                {year_groups(context, &documents)}
+                {year_groups(context, documents)}
             </div>
         },
     )
 }
 
-pub fn post<'a>(context: ViewContext<'a>, document: &Document) -> paxhtml::Document<'a> {
-    let og_image_url = format!("{}{}", context.website_base_url, document.og_image_path());
-
+pub fn post<'a>(context: ViewContext<'a>, document: &DocumentPage) -> paxhtml::Document<'a> {
     layout(
         context,
-        SocialMeta {
-            title: Some(document.metadata.title.clone()),
-            description: Some(crate::markdown::plain_text(
-                &document
-                    .metadata
-                    .short_markdown()
-                    .unwrap_or_else(|| document.description.clone()),
-            )),
-            image: Some(og_image_url.clone()),
-            url: Some(document.route_path().abs_url(context.website_base_url)),
-            type_: Some("article".to_string()),
-            twitter_card: Some("summary_large_image".to_string()),
-            twitter_image: Some(og_image_url),
-            article_published_time: document.metadata.datetime,
-            article_tag: document.tags().map(|t| t.join(", ")),
-            noindex: document.metadata.draft,
-            standard_site_uri: document
-                .metadata
-                .standard_site
-                .as_ref()
-                .map(|s| s.uri.clone()),
-            ..Default::default()
-        },
+        SocialMeta::of_post(context, document),
         CurrentPage::Blog,
         document::page(context, document),
     )

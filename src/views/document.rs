@@ -3,16 +3,15 @@
 
 use paxhtml::bumpalo::Bump;
 
-use super::*;
+use super::{
+    data::{DocumentPage, Folders},
+    *,
+};
 use crate::{
-    content::DocumentType,
-    markdown::{HeadingHierarchy, MarkdownConverter, document_root},
+    markdown::{HeadingHierarchy, MarkdownConverter},
     views::{
-        components::{
-            Heading, HeadingProps, MetadataLayout, collect_pr_entries, document_meta,
-            note_index_entries, notes_index,
-        },
-        listings::{gap, inline_markdown, note_folders},
+        components::{Heading, HeadingProps, collect_pr_entries, document_meta, notes_index},
+        listings::{gap, inline_markdown},
     },
 };
 
@@ -22,7 +21,7 @@ pub const CONTENTS: &str = "Contents";
 pub const DRAFT: &str = "draft";
 
 /// A post or update page: the article beside its contents, in the wide frame.
-pub fn page<'a>(context: ViewContext<'a>, document: &Document) -> Element<'a> {
+pub fn page<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Element<'a> {
     let bump = context.bump;
     let body = Body::new(context, document);
     let aside = body.toc.clone().map(|toc| {
@@ -44,7 +43,7 @@ pub fn page<'a>(context: ViewContext<'a>, document: &Document) -> Element<'a> {
 /// A document's heading and body, with a contents disclosure between them (narrow pages only).
 pub fn article<'a>(
     context: ViewContext<'a>,
-    document: &Document,
+    document: &DocumentPage,
     mut body: Body<'a>,
 ) -> Element<'a> {
     let bump = context.bump;
@@ -73,25 +72,23 @@ pub struct Body<'a> {
     pub toc: Option<Element<'a>>,
 }
 impl<'a> Body<'a> {
-    pub fn new(context: ViewContext<'a>, document: &Document) -> Self {
-        let root = document_root(document);
-        let url = document.route_path().url_path();
-        let mut converter = MarkdownConverter::new(context, &document.source_path);
-        if document.document_type != DocumentType::Note {
+    pub fn new(context: ViewContext<'a>, document: &DocumentPage) -> Self {
+        let summary = &document.summary;
+        let root = &document.body.root;
+        let mut converter = MarkdownConverter::new(context, &summary.source_path);
+        if !summary.is_note() {
             converter = converter
-                .with_document_base_url(url.clone())
-                .with_pr_entries(collect_pr_entries(context.bump, &root));
+                .with_document_base_url(summary.url_path())
+                .with_pr_entries(collect_pr_entries(context.bump, root));
         }
-        let blocks = converter.convert_blocks(&root);
-        let entries = note_index_entries(context.content, document);
         Self {
             blocks: html! { in context.bump;
                 <>
-                    {blocks}
-                    {notes_index(context, &entries)}
+                    {converter.convert_blocks(root)}
+                    {notes_index(context, &document.children)}
                 </>
             },
-            toc: toc(context, document, &root),
+            toc: toc(context, document),
         }
     }
 
@@ -103,26 +100,30 @@ impl<'a> Body<'a> {
 
 /// The document heading: a note's breadcrumb, the title and summary, the meta row,
 /// and a post's hero image.
-pub fn head<'a>(context: ViewContext<'a>, document: &Document) -> Element<'a> {
+pub fn head<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Element<'a> {
     let bump = context.bump;
-    let is_note = document.document_type == DocumentType::Note;
-    let title = &document.metadata.title;
-    let short = document.metadata.short.as_deref().map(
-        |short| html! { in bump; <p>{inline_markdown(context, short, &document.source_path)}</p> },
+    let summary = &document.summary;
+    let title = inline_markdown(context, &summary.title_markdown, &summary.source_path);
+    let short = summary.short.as_ref().map(
+        |short| html! { in bump; <p>{inline_markdown(context, short, &summary.source_path)}</p> },
     );
-    let hero = document.hero_filename_and_alt.as_ref().map(|(filename, alt)| {
-        html! { in bump;
-            <img src={document.route_path().with_filename(filename).url_path()} alt={alt.as_str()} />
-        }
+    let hero = document.hero_alt.as_deref().map(|alt| {
+        let url = summary
+            .location
+            .route_path()
+            .with_filename(paxsite_content::HERO_IMAGE)
+            .url_path();
+        html! { in bump; <img src={url} alt={alt} /> }
     });
     html! { in bump;
         <header class="document-header">
-            {(is_note && !document.id.is_empty()).then(|| breadcrumb(context, document))}
+            {(summary.is_note() && !summary.location.id.is_empty())
+                .then(|| breadcrumb(bump, &document.folders))}
             <hgroup>
-                <Heading level={1} id={"page-title".to_string()}>{inline_markdown(context, title, &document.source_path)}</Heading>
+                <Heading level={1} id={"page-title".to_string()}>{title}</Heading>
                 {short}
             </hgroup>
-            {document_meta(context, document, MetadataLayout::Document, vec![])}
+            {document_meta(context, summary, Some(document.body.word_count), &vec![])}
             {hero}
         </header>
     }
@@ -132,16 +133,13 @@ pub fn head<'a>(context: ViewContext<'a>, document: &Document) -> Element<'a> {
 
 /// The contents: a link to the top of the document, then an outline of every heading.
 /// Posts need more than one heading; notes, which have no aside, need one.
-fn toc<'a>(
-    context: ViewContext<'a>,
-    document: &Document,
-    root: &crate::markdown::Node,
-) -> Option<Element<'a>> {
+fn toc<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Option<Element<'a>> {
     let bump = context.bump;
-    let headings = HeadingHierarchy::from_node(context, root, &document.source_path);
-    let minimum = match document.document_type {
-        DocumentType::Note => 1,
-        _ => 2,
+    let summary = &document.summary;
+    let headings = HeadingHierarchy::from_node(context, &document.body.root, &summary.source_path);
+    let minimum = match summary.is_note() {
+        true => 1,
+        false => 2,
     };
     (count(&headings) >= minimum).then(|| {
         // Lowercase to match the headings when they're all lowercase.
@@ -185,17 +183,16 @@ fn toc_list<'a>(
 }
 
 /// A note's breadcrumb: the notes, then each parent folder, linking to its page if it has one.
-fn breadcrumb<'a>(context: ViewContext<'a>, document: &Document) -> Element<'a> {
-    let bump = context.bump;
+fn breadcrumb<'a>(bump: &'a Bump, folders: &Folders) -> Element<'a> {
     html! { in bump;
         <nav ariaLabel="Breadcrumb" class="breadcrumb">
             <ol>
                 <li><A href={CurrentPage::Notes.url_path()}>{CurrentPage::Notes.name()}</A></li>
-                #{note_folders(context, document).into_iter().map(|(name, route)| html! { in bump;
+                #{folders.iter().map(|(name, route)| html! { in bump;
                     <li>
                         {match route {
-                            Some(route) => html! { in bump; <A href={route}>{name}</A> },
-                            None => html! { in bump; {name} },
+                            Some(route) => html! { in bump; <A href={route.clone()}>{name.as_str()}</A> },
+                            None => html! { in bump; {name.as_str()} },
                         }}
                     </li>
                 })}

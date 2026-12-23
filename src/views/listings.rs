@@ -1,18 +1,18 @@
 //! Pieces shared by the indexes, tag pages and front page: page heads, index rows,
 //! summaries and dated one-line rows.
 
-use std::{collections::HashSet, path::Path};
+use std::path::Path;
 
 use chrono::Datelike;
 use paxhtml::bumpalo::Bump;
 
-use super::*;
+use super::{
+    data::{Listed, Summary},
+    *,
+};
 use crate::{
-    content::{DocumentId, DocumentType},
-    markdown::MarkdownConverter,
-    views::components::{
-        Heading, HeadingProps, MetadataLayout, document_meta, document_time, folder_path,
-    },
+    markdown::{MarkdownConverter, Node},
+    views::components::{Heading, HeadingProps, document_meta, document_time, folder_path},
 };
 
 /// The heading that opens every index, tag page and plain page.
@@ -46,15 +46,15 @@ pub fn index_row<'a>(
 
 /// Posts or updates grouped into index rows by year, newest first, or a line saying there
 /// are none.
-pub fn year_groups<'a>(context: ViewContext<'a>, documents: &[&Document]) -> Element<'a> {
+pub fn year_groups<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Element<'a> {
     let bump = context.bump;
-    let year = |doc: &Document| doc.metadata.datetime.map(|datetime| datetime.year());
+    let year = |doc: &Listed| doc.summary.datetime.map(|datetime| datetime.year());
     let mut years: Vec<i32> = vec![];
     for doc in documents {
         match year(doc) {
             Some(year) if !years.contains(&year) => years.push(year),
             Some(_) => {}
-            None => context.missing_datetime(doc),
+            None => context.missing_datetime(&doc.summary),
         }
     }
     html! { in bump;
@@ -70,7 +70,7 @@ pub fn year_groups<'a>(context: ViewContext<'a>, documents: &[&Document]) -> Ele
                     &group_year.to_string(),
                     html! { in bump; {group_year.to_string()} },
                     None,
-                    summary_list(context, group.copied(), "8"),
+                    summary_list(context, group, "8"),
                 )
             })}
         </div>
@@ -81,74 +81,56 @@ pub fn year_groups<'a>(context: ViewContext<'a>, documents: &[&Document]) -> Ele
 /// A column of summaries, `step` apart on the spacing scale.
 pub fn summary_list<'a, 'd>(
     context: ViewContext<'a>,
-    documents: impl Iterator<Item = &'d Document>,
+    documents: impl IntoIterator<Item = &'d Listed>,
     step: &str,
 ) -> Element<'a> {
     let bump = context.bump;
     html! { in bump;
         <ul class="stack" style={gap(step)}>
-            #{documents.map(|doc| html! { in bump; <li>{summary(context, doc)}</li> })}
+            #{documents.into_iter().map(|doc| html! { in bump; <li>{summary(context, doc)}</li> })}
         </ul>
     }
 }
 
 /// A document's title, date, tags, parent folders and short description.
-pub fn summary<'a>(context: ViewContext<'a>, doc: &Document) -> Element<'a> {
+pub fn summary<'a>(context: ViewContext<'a>, Listed { summary, folders }: &Listed) -> Element<'a> {
     let bump = context.bump;
-    let url = doc.route_path().url_path();
-    let folders = if doc.document_type == DocumentType::Note {
-        note_folders(context, doc)
-    } else {
-        vec![]
-    };
-    let short = match doc.document_type {
-        DocumentType::Note => paxsite_content::md::note_excerpt(&doc.description)
-            .map(|excerpt| html! { in bump; {excerpt} }),
-        _ => doc
-            .metadata
-            .short
-            .as_deref()
-            .map(|short| inline_markdown(context, short, &doc.source_path)),
+    let Summary { source_path, .. } = &**summary;
+    let title = inline_markdown(context, &summary.title_markdown, source_path);
+    let short = match summary.is_note() {
+        true => (summary.excerpt.as_deref()).map(|excerpt| html! { in bump; {excerpt} }),
+        false => (summary.short.as_ref()).map(|short| inline_markdown(context, short, source_path)),
     };
     html! { in bump;
         <article class="summary">
-            <Heading level={3} id={crate::util::slugify(&doc.metadata.title)} contains_link={true}>
-                <A href={url.clone()}>
-                    <span>{inline_markdown(context, &doc.metadata.title, &doc.source_path)}</span>
+            <Heading level={3} id={crate::util::slugify(&summary.title)} contains_link={true}>
+                <A href={summary.url_path()}>
+                    <span>{title}</span>
                 </A>
             </Heading>
-            {document_meta(context, doc, MetadataLayout::Summary, folders)}
+            {document_meta(context, summary, None, folders)}
             {short.map(|short| html! { in bump; <p>{short}</p> })}
         </article>
     }
 }
 
 /// Dated one-liners for updates and notes. A note's parent folders stack under its title.
-pub fn dated_list<'a>(context: ViewContext<'a>, documents: &[&Document]) -> Element<'a> {
+pub fn dated_list<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Element<'a> {
     let bump = context.bump;
-    let note_ids = note_ids(context);
     html! { in bump;
         <ul class="stack" style={gap("2-5")}>
-            #{documents.iter().map(|doc| {
-                let folders = folders(doc, &note_ids);
-                html! { in bump;
-                    <li class="dated-row">
-                        {document_time(context, doc)}
-                        <span class="dated-entry">
-                            <A href={doc.route_path().url_path()}>{doc.metadata.title.clone()}</A>
-                            {doc.metadata.draft.then(|| html! { in bump; <em>{document::DRAFT}</em> })}
-                            {(!folders.is_empty()).then(|| folder_path(bump, folders))}
-                        </span>
-                    </li>
-                }
+            #{documents.iter().map(|Listed { summary, folders }| html! { in bump;
+                <li class="dated-row">
+                    {document_time(context, summary)}
+                    <span class="dated-entry">
+                        <A href={summary.url_path()}>{summary.title.clone()}</A>
+                        {summary.draft.then(|| html! { in bump; <em>{document::DRAFT}</em> })}
+                        {(!folders.is_empty()).then(|| folder_path(bump, folders))}
+                    </span>
+                </li>
             })}
         </ul>
     }
-}
-
-/// A note's parent folders by name, with each one's page route if it has one.
-pub fn note_folders(context: ViewContext<'_>, doc: &Document) -> Vec<(String, Option<String>)> {
-    folders(doc, &note_ids(context))
 }
 
 /// A `.stack`'s gap, from the spacing scale.
@@ -160,126 +142,38 @@ pub fn gap(step: &str) -> String {
 /// summaries, tag descriptions.
 pub fn inline_markdown<'a>(
     context: ViewContext<'a>,
-    markdown: &str,
+    markdown: &Node,
     source_path: &Path,
 ) -> Element<'a> {
     MarkdownConverter::new(context, source_path)
         .without_blocking_elements()
-        .convert(&crate::content::parse_markdown(markdown), None)
-}
-
-// --- Private implementation details ---
-
-/// Every note's id.
-fn note_ids<'a>(context: ViewContext<'a>) -> HashSet<&'a DocumentId> {
-    context
-        .content
-        .notes
-        .documents
-        .all_documents()
-        .into_iter()
-        .map(|d| &d.id)
-        .collect()
-}
-
-/// A note's parent folders by name, with each one's page route.
-fn folders(doc: &Document, note_ids: &HashSet<&DocumentId>) -> Vec<(String, Option<String>)> {
-    if doc.document_type != DocumentType::Note {
-        return vec![];
-    }
-    let depth = doc.display_path.len().saturating_sub(1);
-    (0..depth)
-        .map(|i| {
-            let id = doc.id[..=i].to_vec();
-            let route = note_ids
-                .contains(&id)
-                .then(|| Route::Note { note_id: id }.url_path());
-            (doc.display_path[i].clone(), route)
-        })
-        .collect()
+        .convert(markdown, None)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
-    use crate::diagnostics::Diagnostics;
-    use crate::{
-        content::{Content, DocumentLeafNode, DocumentNode},
-        image_store::ImageStore,
-        syntax::SyntaxHighlighter,
-    };
+    use crate::views::testing::{note, post, render};
 
     #[test]
     fn note_paths_link_each_parent_and_use_slashes() {
-        let make_note = |parts: &[&str]| {
-            let mut note = Document::empty();
-            note.base.document_type = DocumentType::Note;
-            note.base.display_path = parts.iter().map(|part| (*part).to_string()).collect();
-            note.base.id = paxsite_content::display_path_to_id(&note.display_path);
-            note.base.metadata.title = parts.last().unwrap().to_string();
-            note.base.metadata.datetime = Some(chrono::Utc::now());
-            note.base.metadata.taxonomies = Some(paxsite_content::DocumentTaxonomies {
-                tags: vec!["ai".into()],
-            });
-            note.description = crate::content::parse_markdown("A < B & C. Another sentence.");
-            note
-        };
-        let mut content = Content::empty();
-        content.notes.documents.children.insert(
-            "AI".into(),
-            DocumentNode::Folder(crate::content::DocumentFolderNode {
-                index: Some(DocumentLeafNode::Document(Box::new(make_note(&["AI"])))),
-                folder_name: "AI".into(),
-                children: std::collections::BTreeMap::from([(
-                    "Links".into(),
-                    DocumentNode::Folder(crate::content::DocumentFolderNode {
-                        index: Some(DocumentLeafNode::Document(Box::new(make_note(&[
-                            "AI", "Links",
-                        ])))),
-                        folder_name: "Links".into(),
-                        children: std::collections::BTreeMap::from([(
-                            "Agents".into(),
-                            DocumentNode::Leaf(DocumentLeafNode::Document(Box::new(make_note(&[
-                                "AI", "Links", "Agents",
-                            ])))),
-                        )]),
-                    }),
-                )]),
+        let note = Listed {
+            summary: Arc::new(Summary {
+                tags: Some(vec!["ai".into()]),
+                excerpt: Some("A < B & C.".into()),
+                ..note(&["AI", "Links", "Agents"])
             }),
-        );
-        let note = content
-            .document_by_id(
-                DocumentType::Note,
-                &vec!["ai".into(), "links".into(), "agents".into()],
-            )
-            .unwrap();
-        let syntax = SyntaxHighlighter::default();
-        let image_store = ImageStore::new(&content);
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let context = ViewContextBase {
-            website_author: "test",
-            website_name: "test",
-            website_description: "test",
-            website_base_url: "https://example.com",
-            syntax: &syntax,
-            content: &content,
-            image_store: &image_store,
-            generation_date: chrono::Utc::now(),
-        };
-        let context = context.with_bump(&bump, &diagnostics);
-        let folders = note_folders(context, note);
-        assert_eq!(
-            folders,
-            [
+            folders: Arc::new(vec![
                 ("AI".into(), Some("/notes/ai/".into())),
                 ("Links".into(), Some("/notes/ai/links/".into())),
-            ]
-        );
-        for element in [dated_list(context, &[note]), summary(context, note)] {
-            let html = paxhtml::Document::new(&bump, [element])
-                .write_to_string()
-                .unwrap();
+            ]),
+        };
+        for (html, _) in [
+            render(|context| dated_list(context, std::slice::from_ref(&note))),
+            render(|context| summary(context, &note)),
+        ] {
             assert!(html.contains("href=\"/notes/ai/\""));
             assert!(html.contains("href=\"/notes/ai/links/\""));
             assert!(html.contains("<span aria-hidden=\"true\"> / </span>"));
@@ -295,77 +189,26 @@ mod tests {
                         < meta.find("class=\"tag-list\"").unwrap()
                 );
                 assert!(html.contains("<p>A &lt; B &amp; C.</p>"));
-                assert!(!html.contains("Another sentence"));
             }
         }
     }
 
     #[test]
     fn a_post_with_no_date_is_an_error_in_its_index() {
-        let content = Content::empty();
-        let syntax = SyntaxHighlighter::default();
-        let image_store = ImageStore::new(&content);
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let context = ViewContextBase {
-            website_author: "test",
-            website_name: "test",
-            website_description: "test",
-            website_base_url: "https://example.com",
-            syntax: &syntax,
-            content: &content,
-            image_store: &image_store,
-            generation_date: chrono::Utc::now(),
+        let listed = |summary| Listed {
+            summary: Arc::new(summary),
+            folders: Arc::default(),
         };
-        let context = context.with_bump(&bump, &diagnostics);
-        let mut undated = Document::empty();
-        undated.base.source_path = "content/blog/a/index.md".into();
-        undated.base.id = vec!["a".into()];
-        let mut dated = Document::empty();
-        dated.base.id = vec!["b".into()];
-        dated.base.metadata.datetime = Some(chrono::DateTime::UNIX_EPOCH);
-        let html = paxhtml::Document::new(&bump, [year_groups(context, &[&dated, &undated])])
-            .write_to_string()
-            .unwrap();
-        assert!(html.contains("1970") && html.contains("href=\"/blog/b/\""));
-        let errors = diagnostics.take();
-        assert_eq!(errors.len(), 1);
-        assert!(errors[0].is_error());
+        let undated = listed(Summary {
+            datetime: None,
+            ..post("a")
+        });
+        let dated = listed(post("b"));
+        let (html, errors) = render(|context| year_groups(context, &[dated.clone(), undated]));
+        assert!(html.contains("2025") && html.contains("href=\"/blog/b/\""));
         assert_eq!(
-            errors[0].source.as_deref(),
-            Some(Path::new("content/blog/a/index.md"))
-        );
-    }
-
-    #[test]
-    fn missing_parent_pages_remain_unlinked() {
-        let mut content = Content::empty();
-        let mut parent = Document::empty();
-        parent.base.document_type = DocumentType::Note;
-        parent.base.id = vec!["ai".into()];
-        content.notes.documents.children.insert(
-            "AI".into(),
-            DocumentNode::Leaf(DocumentLeafNode::Document(Box::new(parent))),
-        );
-        let mut note = Document::empty();
-        note.base.document_type = DocumentType::Note;
-        note.base.id = vec!["ai".into(), "missing".into(), "note".into()];
-        note.base.display_path = vec!["AI".into(), "Missing".into(), "Note".into()];
-        assert_eq!(
-            folders(
-                &note,
-                &content
-                    .notes
-                    .documents
-                    .all_documents()
-                    .into_iter()
-                    .map(|d| &d.id)
-                    .collect()
-            ),
-            [
-                ("AI".into(), Some("/notes/ai/".into())),
-                ("Missing".into(), None),
-            ]
+            errors,
+            ["error: content/blog/a/index.md: no datetime in the frontmatter"]
         );
     }
 }

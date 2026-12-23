@@ -1,7 +1,6 @@
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use arborium::{Config, GrammarStore, Highlighter, HtmlFormat, theme::builtin};
-use paxhtml::bumpalo::Bump;
 
 /// Where a piece of code appears. Only block code reports unknown languages;
 /// inline code is usually untagged prose, so a colon in it is not a request.
@@ -11,11 +10,10 @@ pub enum CodeKind {
     Inline,
 }
 
-/// Highlighted code.
-pub struct Highlighted<'bump> {
-    pub element: paxhtml::Element<'bump>,
-    /// The language, if there's no grammar for it and the code is left plain.
-    pub unsupported: Option<String>,
+/// The highlighter, shared because loading its grammars takes far longer than using them.
+pub fn highlighter() -> &'static SyntaxHighlighter {
+    static HIGHLIGHTER: LazyLock<SyntaxHighlighter> = LazyLock::new(Default::default);
+    &HIGHLIGHTER
 }
 
 pub struct SyntaxHighlighter {
@@ -65,10 +63,10 @@ impl SyntaxHighlighter {
         Self::normalize_language(language)
     }
 
-    /// Check if a language token maps to a grammar we can actually highlight.
-    fn is_valid_language(&self, language: &str) -> bool {
-        let normalized = Self::highlight_language(Self::normalize_language(Some(language)));
-        self.store.get(normalized).is_some()
+    /// The grammar that highlights a language, if there is one.
+    pub fn grammar<'a>(&self, language: Option<&'a str>) -> Option<&'a str> {
+        let grammar = Self::highlight_language(Self::normalize_language(language));
+        self.store.get(grammar).is_some().then_some(grammar)
     }
 
     /// Parse inline code with optional language prefix (e.g., "rs:Option<T>")
@@ -80,7 +78,7 @@ impl SyntaxHighlighter {
             // Must be non-empty, alphabetic, and a valid language
             if !potential_lang.is_empty()
                 && potential_lang.chars().all(|c| c.is_ascii_alphabetic())
-                && self.is_valid_language(potential_lang)
+                && self.grammar(Some(potential_lang)).is_some()
             {
                 return (Some(potential_lang), &code[colon_pos + 1..]);
             }
@@ -88,26 +86,11 @@ impl SyntaxHighlighter {
         (None, code)
     }
 
-    pub fn highlight_code<'bump>(
-        &self,
-        bump: &'bump Bump,
-        language: Option<&str>,
-        code: &str,
-    ) -> Result<Highlighted<'bump>, arborium::Error> {
-        let language = Self::highlight_language(Self::normalize_language(language));
-        let mut highlighter =
-            Highlighter::with_store_and_config(self.store.clone(), self.config.clone());
-        match highlighter.highlight(language, code) {
-            Ok(html) => Ok(Highlighted {
-                element: paxhtml::Element::raw(bump, &html),
-                unsupported: None,
-            }),
-            Err(arborium::Error::UnsupportedLanguage { language }) => Ok(Highlighted {
-                element: paxhtml::Element::text(bump, code),
-                unsupported: (language != "text").then_some(language),
-            }),
-            Err(e) => Err(e),
-        }
+    /// The code's HTML, highlighted by one of the grammars that [`Self::grammar`] gives.
+    pub fn highlight(&self, grammar: &str, code: &str) -> Result<String, String> {
+        Highlighter::with_store_and_config(self.store.clone(), self.config.clone())
+            .highlight(grammar, code)
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -142,11 +125,11 @@ mod tests {
     fn fence_language_aliases_resolve_to_a_grammar() {
         let syntax = SyntaxHighlighter::default();
 
-        assert!(syntax.is_valid_language("re"));
-        assert!(syntax.is_valid_language("regex"));
-        assert!(syntax.is_valid_language("crystal"));
+        assert!(syntax.grammar(Some("re")).is_some());
+        assert!(syntax.grammar(Some("regex")).is_some());
+        assert!(syntax.grammar(Some("crystal")).is_some());
 
         // Anything else is prose, not a language: see `CodeKind::Inline`.
-        assert!(!syntax.is_valid_language("std"));
+        assert!(syntax.grammar(Some("std")).is_none());
     }
 }

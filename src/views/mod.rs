@@ -1,16 +1,10 @@
 use paxhtml::bumpalo::Bump;
 
-use crate::{
-    Route,
-    content::{Content, Document, DocumentMetadataExt},
-    diagnostics::Diagnostics,
-    elements::*,
-    image_store::ImageStore,
-    syntax::SyntaxHighlighter,
-};
+use crate::{Route, diagnostics::Diagnostics, elements::*, resolved::Resolved};
 
 pub mod blog;
 pub mod credits;
+pub mod data;
 pub mod document;
 pub mod frontpage;
 pub mod listings;
@@ -21,6 +15,8 @@ pub mod updates;
 
 pub mod components;
 use components::{A, AProps, display_date};
+#[cfg(test)]
+pub mod testing;
 
 /// Base context without bump allocator - can be shared across threads
 #[derive(Copy, Clone)]
@@ -29,13 +25,24 @@ pub struct ViewContextBase<'a> {
     pub website_name: &'a str,
     pub website_description: &'a str,
     pub website_base_url: &'a str,
-    pub syntax: &'a SyntaxHighlighter,
-    pub content: &'a Content,
-    pub image_store: &'a ImageStore,
+    /// Everything outside the page that its Markdown refers to.
+    pub resolved: &'a Resolved,
     /// When the site's sources were last committed.
     pub generation_date: chrono::DateTime<chrono::Utc>,
 }
 impl<'a> ViewContextBase<'a> {
+    pub fn new(resolved: &'a Resolved, generation_date: chrono::DateTime<chrono::Utc>) -> Self {
+        let config = paxsite_content::CONFIG;
+        Self {
+            website_author: config.author,
+            website_name: config.name,
+            website_description: config.description,
+            website_base_url: config.base_url,
+            resolved,
+            generation_date,
+        }
+    }
+
     /// Create a ViewContext for one render, with its bump allocator and the sink for what
     /// is found wrong with it. Their lifetime must be shorter than the base context's.
     pub fn with_bump<'bump>(
@@ -70,7 +77,7 @@ impl<'a> std::ops::Deref for ViewContext<'a> {
 
 impl ViewContext<'_> {
     /// Reports a document with no date to show or sort it by.
-    pub fn missing_datetime(&self, document: &Document) {
+    pub fn missing_datetime(&self, document: &data::Summary) {
         self.diagnostics
             .error(&document.source_path, "no datetime in the frontmatter");
     }
@@ -162,6 +169,29 @@ pub struct SocialMeta {
     standard_site_uri: Option<String>,
 }
 impl SocialMeta {
+    /// For the page of a post or an update.
+    pub fn of_post(context: ViewContext, document: &data::DocumentPage) -> Self {
+        let summary = &document.summary;
+        let description = summary.short.as_ref().unwrap_or(&document.body.description);
+        Self {
+            title: Some(summary.title.clone()),
+            description: Some(crate::markdown::plain_text(description)),
+            url: Some(
+                summary
+                    .location
+                    .route_path()
+                    .abs_url(context.website_base_url),
+            ),
+            type_: Some("article".to_string()),
+            article_published_time: summary.datetime,
+            article_tag: summary.tags.as_ref().map(|tags| tags.join(", ")),
+            noindex: summary.draft,
+            standard_site_uri: summary.standard_site_uri.clone(),
+            ..Default::default()
+        }
+        .with_preview(context.website_base_url, &summary.location.og_image_path())
+    }
+
     /// Uses the generated preview at `path` (see `crate::og_image`) as a large card.
     pub fn with_preview(self, base_url: &str, path: &str) -> Self {
         let url = format!("{base_url}{path}");
@@ -376,21 +406,10 @@ mod tests {
 
     #[test]
     fn meta_tags_keep_their_order() {
-        let syntax = SyntaxHighlighter::default();
-        let content = Content::empty();
-        let image_store = ImageStore::new(&content);
+        let resolved = Resolved::default();
         let bump = Bump::new();
         let diagnostics = Diagnostics::default();
-        let context = ViewContextBase {
-            website_author: "Author",
-            website_name: "Site",
-            website_description: "test",
-            website_base_url: "https://example.com",
-            syntax: &syntax,
-            content: &content,
-            image_store: &image_store,
-            generation_date: chrono::DateTime::UNIX_EPOCH,
-        };
+        let context = ViewContextBase::new(&resolved, chrono::DateTime::UNIX_EPOCH);
         let meta = SocialMeta {
             title: Some("Title".into()),
             type_: Some("article".into()),

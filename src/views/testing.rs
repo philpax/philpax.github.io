@@ -1,0 +1,92 @@
+//! Plain data for tests of the views, and rendering without a site.
+
+use std::{path::PathBuf, sync::Arc};
+
+use chrono::TimeZone as _;
+use paxhtml::{Element, bumpalo::Bump};
+use paxsite_content::{Document, Location, display_name_to_filename};
+
+use super::{
+    ViewContext, ViewContextBase,
+    data::{Body, DocumentPage, Summary},
+};
+use crate::{diagnostics::Diagnostics, resolved::Resolved};
+
+/// The HTML of an element whose Markdown refers to nothing, and the errors in it.
+pub fn render(view: impl for<'a> FnOnce(ViewContext<'a>) -> Element<'a>) -> (String, Vec<String>) {
+    render_with(&Resolved::default(), view)
+}
+
+pub fn render_with(
+    resolved: &Resolved,
+    view: impl for<'a> FnOnce(ViewContext<'a>) -> Element<'a>,
+) -> (String, Vec<String>) {
+    render_any(resolved, |context| {
+        paxhtml::Document::new(context.bump, [view(context)])
+    })
+}
+
+/// Like [`render`], for a whole page.
+pub fn render_document(
+    view: impl for<'a> FnOnce(ViewContext<'a>) -> paxhtml::Document<'a>,
+) -> (String, Vec<String>) {
+    render_any(&Resolved::default(), view)
+}
+
+/// A post at `content/blog/<slug>/index.md`, from 2025-01-01.
+pub fn post(slug: &str) -> Summary {
+    summary(format!("content/blog/{slug}/index.md").into())
+}
+
+/// A note in the folders before its name.
+pub fn note(path: &[&str]) -> Summary {
+    let file = display_name_to_filename(&path.join("/"));
+    summary(format!("content/notes/{file}.md").into())
+}
+
+/// The page of a document with the given Markdown, around the separator if there is a `rest`.
+pub fn document_page(summary: Summary, description: &str, rest: Option<&str>) -> DocumentPage {
+    DocumentPage {
+        summary: Arc::new(summary),
+        body: Arc::new(Body::parse(description, rest)),
+        hero_alt: None,
+        folders: Arc::default(),
+        children: vec![],
+    }
+}
+
+// --- Private implementation details ---
+
+fn summary(source_path: PathBuf) -> Summary {
+    let location = Location::of(&source_path).expect("the path is a document's");
+    let date = |day| chrono::Utc.with_ymd_and_hms(2025, 1, day, 0, 0, 0).single();
+    let mut metadata = Document::empty().metadata;
+    metadata.title = location.title();
+    metadata.datetime = date(1);
+    metadata.last_modified = date(2);
+    Summary::new(
+        source_path,
+        location,
+        &metadata,
+        &paxsite_content::parse_markdown(""),
+    )
+}
+
+fn render_any(
+    resolved: &Resolved,
+    view: impl for<'a> FnOnce(ViewContext<'a>) -> paxhtml::Document<'a>,
+) -> (String, Vec<String>) {
+    let bump = Bump::new();
+    let diagnostics = Diagnostics::default();
+    let base = ViewContextBase::new(resolved, chrono::DateTime::UNIX_EPOCH);
+    let html = view(base.with_bump(&bump, &diagnostics))
+        .write_to_string()
+        .unwrap();
+    let errors = diagnostics
+        .take()
+        .iter()
+        .filter(|diagnostic| diagnostic.is_error())
+        .map(ToString::to_string)
+        .collect();
+    (html, errors)
+}

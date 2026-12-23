@@ -1,9 +1,10 @@
 use paxhtml::bumpalo::Bump;
 
-use super::*;
-
+use super::{
+    data::{FrontPage, ListenedAlbum},
+    *,
+};
 use crate::{
-    content::DocumentType,
     markdown::MarkdownConverter,
     views::{
         components::{Heading, HeadingProps},
@@ -11,9 +12,9 @@ use crate::{
     },
 };
 
-pub fn index<'a>(context: ViewContext<'a>) -> paxhtml::Document<'a> {
+pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> paxhtml::Document<'a> {
     let bump = context.bump;
-    let content = &context.content;
+    let listening = &page.listening;
     // Elsewhere buttons: `(image in static/88x31, site)`.
     let list_88x31 = [
         ("philpax.png", "https://philpax.me"),
@@ -25,11 +26,6 @@ pub fn index<'a>(context: ViewContext<'a>) -> paxhtml::Document<'a> {
         ("goatcorp.png", "https://goatcorp.github.io"),
         ("88x31.png", "https://eightyeightthirty.one"),
     ];
-
-    let posts = content.blog.documents.iter().take(3);
-    let updates: Vec<&Document> = content.updates.documents.iter().take(5).collect();
-    let notes = recent_notes(content, 5);
-    let listening = most_listened(content, paxsite_music::MOST_LISTENED);
 
     layout(
         context,
@@ -49,7 +45,7 @@ pub fn index<'a>(context: ViewContext<'a>) -> paxhtml::Document<'a> {
                 <section class="page-column" ariaLabel="Introduction">
                     <Heading level={1} id={"page-title".to_string()}>"I've seen things you people wouldn't believe..."</Heading>
                     <div class="prose">
-                        {MarkdownConverter::new(context, &content.about.source_path).convert_blocks(&crate::markdown::document_root(&content.about))}
+                        {MarkdownConverter::new(context, paxsite_content::about_path()).convert_blocks(&page.about.root)}
                     </div>
                 </section>
 
@@ -59,7 +55,7 @@ pub fn index<'a>(context: ViewContext<'a>) -> paxhtml::Document<'a> {
                     feed: Some(Route::BlogRss.url_path()),
                     section: Some("blog"),
                     tone: None,
-                }, summary_list(context, posts, "5"))}
+                }, summary_list(context, &page.posts, "5"))}
 
                 {section(bump, Section {
                     title: CurrentPage::Updates.name(),
@@ -67,7 +63,7 @@ pub fn index<'a>(context: ViewContext<'a>) -> paxhtml::Document<'a> {
                     feed: Some(Route::UpdatesRss.url_path()),
                     section: Some("updates"),
                     tone: None,
-                }, dated_list(context, &updates))}
+                }, dated_list(context, &page.updates))}
 
                 {section(bump, Section {
                     title: CurrentPage::Notes.name(),
@@ -75,7 +71,7 @@ pub fn index<'a>(context: ViewContext<'a>) -> paxhtml::Document<'a> {
                     feed: None,
                     section: Some("notes"),
                     tone: None,
-                }, dated_list(context, &notes))}
+                }, dated_list(context, &page.notes))}
 
                 {(!listening.albums.is_empty()).then(|| section(bump, Section {
                     title: listening.title,
@@ -108,99 +104,6 @@ pub fn index<'a>(context: ViewContext<'a>) -> paxhtml::Document<'a> {
 }
 
 // --- Private implementation details ---
-
-/// Most recently touched notes, newest first.
-fn recent_notes(content: &Content, count: usize) -> Vec<&Document> {
-    let mut notes: Vec<&Document> = content
-        .notes
-        .documents
-        .all_documents()
-        .into_iter()
-        // The section's own page is the index, not a note.
-        .filter(|d| !d.id.is_empty())
-        .collect();
-    notes.sort_by_key(|d| std::cmp::Reverse(d.metadata.last_modified.or(d.metadata.datetime)));
-    notes.truncate(count);
-    notes
-}
-
-struct Listening {
-    title: &'static str,
-    /// The page of the whole library.
-    href: Option<String>,
-    albums: Vec<ListenedAlbum>,
-}
-
-struct ListenedAlbum {
-    artist: String,
-    album: String,
-    plays: u64,
-    /// Cover art URL, if the export saved one.
-    cover: Option<String>,
-    /// The album's and artist's locations in the library.
-    album_href: Option<String>,
-    artist_href: Option<String>,
-}
-
-/// The listening block's data: top albums from the month before the export (or lifetime
-/// if it has no recent plays), and the note holding the library.
-fn most_listened(content: &Content, count: usize) -> Listening {
-    let library = &content.music_library;
-    let recent = library.has_recent_plays();
-    let href = content
-        .notes
-        .documents
-        .all_documents()
-        .into_iter()
-        .find(|d| {
-            d.document_type == DocumentType::Note
-                && (d.description_raw.contains("<MusicLibrary")
-                    || d.rest_of_content_raw
-                        .as_deref()
-                        .is_some_and(|r| r.contains("<MusicLibrary")))
-        })
-        .map(|d| d.route_path().url_path());
-    let anchors = library.anchors();
-    let in_library = |anchor: Option<&str>| {
-        href.as_ref()
-            .zip(anchor)
-            .map(|(href, anchor)| format!("{href}#{anchor}"))
-    };
-
-    let albums = library
-        .most_listened(count)
-        .into_iter()
-        .map(|album| {
-            let index = library.albums.iter().position(|a| std::ptr::eq(a, album));
-            ListenedAlbum {
-                artist: album.artist.clone(),
-                album: album.album.clone(),
-                plays: if recent {
-                    album.recent_plays
-                } else {
-                    album.play_count()
-                },
-                cover: album
-                    .cover
-                    .as_ref()
-                    .map(|file| format!("/{}/{file}", paxsite_music::COVERS_DIR)),
-                album_href: in_library(index.map(|i| anchors.album(i))),
-                artist_href: in_library(anchors.artist(&album.artist)),
-            }
-        })
-        .collect();
-    let title = if recent {
-        "Most listened this month"
-    } else {
-        "Most played"
-    };
-
-    Listening {
-        title,
-        href,
-        albums,
-    }
-}
 
 struct Section<'s> {
     title: &'s str,

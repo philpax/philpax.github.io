@@ -1,44 +1,39 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use paxsite_content::md::Node;
 
-use crate::{Route, RoutePath, diagnostics::Diagnostic};
+use crate::{
+    Route, RoutePath,
+    diagnostics::Diagnostic,
+    image_store::ImageStore,
+    notes_tree::{NotesTree, child_notes, parent_folders},
+    resolved::{Component, Embed, Needs, Resolved, component},
+    syntax::highlighter,
+    views::data::{Body, DocumentPage, FrontPage, Listed, Listening, Summary, TagPage},
+};
 
 pub use paxsite_content::{
     DocumentId, DocumentLeafNode, DocumentNode, DocumentType, HasDocumentId, RedirectNode, Tag,
-    parse_markdown,
 };
 
-pub type DocumentMetadata = paxsite_content::DocumentMetadata;
 pub type DocumentFolderNode = paxsite_content::DocumentFolderNode<Document>;
 pub type DocumentCollection = paxsite_content::DocumentCollection<Document>;
 pub type NotesCollection = paxsite_content::NotesCollection<Document>;
 
 const MUSIC_LIBRARY_PATH: &str = "assets/baked/music.json";
-pub const TAG_DESCRIPTIONS_PATH: &str = "content/tags.toml";
-
-// ── DocumentMetadataExt ─────────────────────────────────────────────────────
-
-pub trait DocumentMetadataExt {
-    fn short_markdown(&self) -> Option<Node>;
-}
-impl DocumentMetadataExt for DocumentMetadata {
-    fn short_markdown(&self) -> Option<Node> {
-        self.short.as_deref().map(parse_markdown)
-    }
-}
+const TAG_DESCRIPTIONS_PATH: &str = "content/tags.toml";
 
 // ── Document ────────────────────────────────────────────────────────────────
 
 #[derive(Debug)]
 pub struct Document {
     pub base: paxsite_content::Document,
-    pub description: Node,
-    pub rest_of_content: Option<Node>,
-    pub word_count: usize,
+    pub summary: Arc<Summary>,
+    pub body: Arc<Body>,
 }
 impl std::ops::Deref for Document {
     type Target = paxsite_content::Document;
@@ -59,42 +54,21 @@ impl HasDocumentId for Document {
 impl Document {
     #[cfg(test)]
     pub fn empty() -> Self {
-        Self {
-            base: paxsite_content::Document::empty(),
-            description: parse_markdown(""),
-            rest_of_content: None,
-            word_count: 0,
-        }
+        Self::from_base(paxsite_content::Document::empty())
     }
 
     pub fn from_base(base: paxsite_content::Document) -> Self {
-        let description = parse_markdown(&base.description_raw);
-        let rest_of_content = base.rest_of_content_raw.as_deref().map(parse_markdown);
-
-        let ignore_node = |node: &Node| {
-            matches!(
-                node,
-                Node::Code(_) | Node::FootnoteReference(_) | Node::FootnoteDefinition(_)
-            )
-        };
-
-        let inner_text = format!(
-            "{}\n{}",
-            super::markdown::inner_text(&description, Some(ignore_node)),
-            rest_of_content
-                .as_ref()
-                .map(|n| super::markdown::inner_text(n, Some(ignore_node)))
-                .unwrap_or_default()
-        )
-        .trim()
-        .to_string();
-        let word_count = inner_text.split_whitespace().count();
-
+        let body = Body::parse(&base.description_raw, base.rest_of_content_raw.as_deref());
+        let summary = Summary::new(
+            base.source_path.clone(),
+            base.location(),
+            &base.metadata,
+            &body.description,
+        );
         Self {
             base,
-            description,
-            rest_of_content,
-            word_count,
+            summary: Arc::new(summary),
+            body: Arc::new(body),
         }
     }
 
@@ -139,12 +113,14 @@ pub struct Content {
     pub tag_aliases: HashMap<Tag, Tag>,
     pub about: Document,
     pub credits: Document,
-    pub music_library: paxsite_music::MusicLibrary,
+    pub music_library: Arc<paxsite_music::MusicLibrary>,
     pub bluesky_posts: HashMap<(String, PathBuf), paxsite_content::bluesky::BlueskyPostData>,
     /// Map from a document's route URL (e.g. `/blog/foo/`) to the set of
     /// heading-slug anchors valid on that page. Used to validate `[a](#x)` and
     /// `[c](../c.md#d)` links during the content-phase pre-pass.
     pub anchors: HashMap<String, HashSet<String>>,
+    notes_tree: NotesTree,
+    note_ids: HashSet<DocumentId>,
     /// Broken markdown links/anchors found by the content-phase pre-pass (see
     /// [`crate::markdown::validate_document_links`]). Empty when content is sound.
     pub link_errors: Vec<Diagnostic>,
@@ -152,6 +128,12 @@ pub struct Content {
 impl Content {
     #[cfg(test)]
     pub fn empty() -> Self {
+        let notes_tree = NotesTree {
+            index: None,
+            folder_name: String::new(),
+            children: Default::default(),
+        };
+        let note_ids = HashSet::new();
         Self {
             base: paxsite_content::Content::empty(),
             blog: DocumentCollection::empty(),
@@ -162,21 +144,130 @@ impl Content {
             tag_aliases: HashMap::new(),
             about: Document::empty(),
             credits: Document::empty(),
-            music_library: paxsite_music::MusicLibrary::empty(),
+            music_library: Arc::default(),
             bluesky_posts: HashMap::new(),
             anchors: HashMap::new(),
+            notes_tree,
+            note_ids,
             link_errors: Vec::new(),
         }
+    }
+
+    /// A document as a list shows it.
+    pub fn listed(&self, document: &Document) -> Listed {
+        Listed {
+            summary: Arc::clone(&document.summary),
+            folders: Arc::new(parent_folders(&document.summary.location, &self.note_ids)),
+        }
+    }
+
+    /// Everything on a document's own page.
+    pub fn document_page(&self, document: &Document) -> DocumentPage {
+        let summary = &document.summary;
+        DocumentPage {
+            summary: Arc::clone(summary),
+            body: Arc::clone(&document.body),
+            hero_alt: document
+                .hero_filename_and_alt
+                .as_ref()
+                .map(|(_, alt)| alt.clone()),
+            folders: self.listed(document).folders,
+            children: match summary.is_note() {
+                true => child_notes(&self.notes_tree, &summary.location.id),
+                false => vec![],
+            },
+        }
+    }
+
+    pub fn rail(&self) -> Vec<crate::views::data::Branch> {
+        crate::notes_tree::branches(&self.notes_tree, &[])
+    }
+
+    pub fn tag_page(&self, tag: &str) -> TagPage {
+        TagPage {
+            tag: tag.to_string(),
+            description: self
+                .tag_descriptions
+                .get(tag)
+                .map(|description| paxsite_content::parse_markdown(description)),
+            documents: self
+                .tags
+                .get(tag)
+                .into_iter()
+                .flatten()
+                .filter_map(|(kind, id)| self.document_by_id(*kind, id))
+                .map(|document| self.listed(document))
+                .collect(),
+        }
+    }
+
+    pub fn front_page(&self) -> FrontPage {
+        let list = |documents: &[Document], count| -> Vec<Listed> {
+            documents
+                .iter()
+                .take(count)
+                .map(|document| self.listed(document))
+                .collect()
+        };
+        let all_notes = self.notes.documents.all_documents();
+        // The section's own page is the index, not a note.
+        let mut notes: Vec<_> = all_notes.iter().filter(|d| !d.id.is_empty()).collect();
+        notes.sort_by_key(|note| std::cmp::Reverse(note.summary.date()));
+        let library = all_notes
+            .iter()
+            .find(|note| {
+                let mut needs = Needs::default();
+                needs.add(&note.body.root, &note.source_path);
+                needs.music_library
+            })
+            .map(|note| note.summary.url_path());
+        FrontPage {
+            about: Arc::clone(&self.about.body),
+            posts: list(&self.blog.documents, 3),
+            updates: list(&self.updates.documents, 5),
+            notes: notes.iter().take(5).map(|note| self.listed(note)).collect(),
+            listening: Arc::new(Listening::new(&self.music_library, library)),
+        }
+    }
+
+    /// Looks up what some Markdown refers to.
+    pub fn resolve(&self, images: &ImageStore, needs: Needs) -> Resolved {
+        let mut resolved = Resolved::default();
+        for link in needs.links {
+            // Only the directory counts.
+            let from = link.directory.join("file");
+            let target = self.resolve_markdown_link(&from, &link.url);
+            resolved.links.insert(link, target);
+        }
+        for image in needs.images {
+            let source = paxsite_content::normalize_path(&image.directory.join(&image.url));
+            resolved
+                .previews
+                .insert(image, images.needs_preview(&source));
+        }
+        for embed in needs.embeds {
+            let key = (embed.url.clone(), embed.directory.clone());
+            let post = match self.bluesky_posts.get(&key) {
+                Some(post) => Embed::Archived(Box::new(post.clone())),
+                None => Embed::Missing,
+            };
+            resolved.embeds.insert(embed, Arc::new(post));
+        }
+        for code in needs.code {
+            let html = highlighter().highlight(&code.grammar, &code.source);
+            resolved.insert_code(code, Arc::new(html));
+        }
+        if needs.music_library {
+            resolved.music_library = Some(Arc::clone(&self.music_library));
+        }
+        resolved
     }
 
     pub fn document_asset_paths(&self, document: &Document) -> Vec<PathBuf> {
         let mut paths = document.files.clone();
         let directory = document.source_path.parent().unwrap();
         let mut posts = Vec::new();
-        extract_bluesky_urls(&document.description, directory, &mut posts);
-        if let Some(rest) = &document.rest_of_content {
-            extract_bluesky_urls(rest, directory, &mut posts);
-        }
+        extract_bluesky_urls(&document.body.root, directory, &mut posts);
         for key in posts {
             if let Some(post) = self.bluesky_posts.get(&key) {
                 paths.extend(
@@ -260,6 +351,12 @@ impl Content {
             source_path_to_og_image: raw.source_path_to_og_image,
         };
 
+        let notes_tree = summaries(&notes.documents);
+        let note_ids = notes_tree
+            .all_documents()
+            .into_iter()
+            .map(|note| note.location.id.clone())
+            .collect();
         let mut content = Content {
             base,
             blog,
@@ -270,9 +367,11 @@ impl Content {
             tag_aliases,
             about,
             credits,
-            music_library,
+            music_library: Arc::new(music_library),
             bluesky_posts: HashMap::new(),
             anchors: HashMap::new(),
+            notes_tree,
+            note_ids,
             link_errors: Vec::new(),
         };
 
@@ -385,10 +484,7 @@ impl Content {
             let Some(route) = self.base.source_path_to_route.get(&doc.source_path) else {
                 continue;
             };
-            let mut doc_anchors = super::markdown::collect_heading_anchors(&doc.description);
-            if let Some(rest) = &doc.rest_of_content {
-                doc_anchors.extend(super::markdown::collect_heading_anchors(rest));
-            }
+            let doc_anchors = super::markdown::collect_heading_anchors(&doc.body.root);
             anchors.insert(route.clone(), doc_anchors);
         }
         anchors
@@ -400,10 +496,7 @@ impl Content {
         let mut posts = Vec::new();
         for doc in self.all_documents() {
             let content_dir = doc.source_path.parent().unwrap().to_path_buf();
-            extract_bluesky_urls(&doc.description, &content_dir, &mut posts);
-            if let Some(rest) = &doc.rest_of_content {
-                extract_bluesky_urls(rest, &content_dir, &mut posts);
-            }
+            extract_bluesky_urls(&doc.body.root, &content_dir, &mut posts);
         }
         paxsite_content::bluesky::ensure_posts_cached(
             Path::new(paxsite_content::CONTENT_DIR),
@@ -456,14 +549,36 @@ fn validate_tag_descriptions(
 
 fn extract_bluesky_urls(node: &Node, content_dir: &Path, out: &mut Vec<(String, PathBuf)>) {
     if let Node::Html(h) = node
-        && let Ok(element) = paxhtml::parse_html(&paxhtml::bumpalo::Bump::new(), h.value.trim())
-        && element.tag() == Some("BlueskyPost")
-        && let Some(url) = element.attr("post").and_then(|a| a.value_as_str())
+        && let Some(Component::BlueskyPost { url }) = component(&h.value)
     {
-        out.push((url.to_string(), content_dir.to_path_buf()));
+        out.push((url, content_dir.to_path_buf()));
     }
     for child in node.children() {
         extract_bluesky_urls(child, content_dir, out);
+    }
+}
+
+fn summaries(folder: &DocumentFolderNode) -> NotesTree {
+    let leaf = |leaf: &DocumentLeafNode<Document>| match leaf {
+        DocumentLeafNode::Document(note) => {
+            DocumentLeafNode::Document(Box::new(Arc::clone(&note.summary)))
+        }
+        DocumentLeafNode::Redirect(redirect) => DocumentLeafNode::Redirect(redirect.clone()),
+    };
+    NotesTree {
+        index: folder.index.as_ref().map(leaf),
+        folder_name: folder.folder_name.clone(),
+        children: folder
+            .children
+            .iter()
+            .map(|(name, node)| {
+                let node = match node {
+                    DocumentNode::Folder(folder) => DocumentNode::Folder(summaries(folder)),
+                    DocumentNode::Leaf(note) => DocumentNode::Leaf(leaf(note)),
+                };
+                (name.clone(), node)
+            })
+            .collect(),
     }
 }
 
@@ -471,17 +586,23 @@ fn extract_bluesky_urls(node: &Node, content_dir: &Path, out: &mut Vec<(String, 
 mod tests {
     use super::*;
 
+    /// A note in `directory` with `embeds` copies of an embedded post.
+    fn note(directory: &str, embed: &str, embeds: usize) -> Document {
+        let mut base = paxsite_content::Document::empty();
+        base.source_path = Path::new(directory).join("example.md");
+        base.document_type = DocumentType::Note;
+        base.rest_of_content_raw = Some(vec![embed; embeds].join("\n\n"));
+        Document::from_base(base)
+    }
+
     #[test]
     fn document_assets_include_fetched_media_before_a_second_file_scan() {
         let mut content = Content::empty();
-        let mut doc = Document::empty();
-        doc.base.source_path = PathBuf::from("content/notes/Projects/example.md");
         let url = "https://bsky.app/profile/example.test/post/123";
         let embed = format!("<BlueskyPost post=\"{url}\" />");
-        doc.description = parse_markdown(&embed);
-        doc.rest_of_content = Some(parse_markdown(&embed));
+        let doc = note("content/notes/Projects", &embed, 2);
         content.bluesky_posts.insert(
-            (url.into(), doc.source_path.parent().unwrap().to_path_buf()),
+            (url.into(), "content/notes/Projects".into()),
             serde_json::from_value(serde_json::json!({
                 "url": url,
                 "author_display_name": "Example",
@@ -509,29 +630,21 @@ mod tests {
                 PathBuf::from("content/notes/Projects/_bluesky/123/poster.jpg"),
             ]
         );
-        let mut other = Document::empty();
-        other.base.source_path = PathBuf::from("content/notes/Other/example.md");
-        other.description = parse_markdown(&embed);
+        let other = note("content/notes/Other", &embed, 1);
         let mut other_post = content.bluesky_posts.values().next().unwrap().clone();
         other_post.author_avatar_filename =
             Some("/_bluesky/avatars/other.test-fedcba9876543210.webp".into());
         other_post.images[0].filename = "different-image.png".into();
         other_post.video = None;
-        content.bluesky_posts.insert(
-            (
-                url.into(),
-                other.source_path.parent().unwrap().to_path_buf(),
-            ),
-            other_post,
-        );
+        content
+            .bluesky_posts
+            .insert((url.into(), "content/notes/Other".into()), other_post);
         assert_eq!(
             content.document_asset_paths(&other),
             vec![PathBuf::from("content/notes/Other/different-image.png")]
         );
-        doc.description = parse_markdown("");
-        assert_eq!(content.document_asset_paths(&doc).len(), 2);
-        doc.rest_of_content = None;
-        assert_eq!(content.document_asset_paths(&doc), doc.files);
+        let without = note("content/notes/Projects", &embed, 0);
+        assert_eq!(content.document_asset_paths(&without), without.files);
     }
 
     #[test]

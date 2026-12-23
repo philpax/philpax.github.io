@@ -1,7 +1,7 @@
 use paxhtml::{bumpalo::Bump, html};
-use paxsite_music::{Album, Track};
+use paxsite_music::{Album, MusicLibrary, Track};
 
-use crate::{util, views::ViewContext};
+use crate::util;
 
 /// The music library, laid out like Blackbird (the player it comes from), with
 /// a likes filter. Albums and artists have fragment IDs (`MusicLibrary::anchors`)
@@ -9,9 +9,8 @@ use crate::{util, views::ViewContext};
 ///
 /// The per-album and per-track YouTube search links are written by the site's
 /// script, not here: there are tens of thousands and they would double the page.
-pub fn music_library<'a>(context: ViewContext<'a>) -> paxhtml::Element<'a> {
-    let bump = context.bump;
-    let albums = &context.content.music_library.albums;
+pub fn music_library<'a>(bump: &'a Bump, library: &MusicLibrary) -> paxhtml::Element<'a> {
+    let albums = &library.albums;
     let album_count = albums.len();
     let track_count = albums.iter().map(|g| g.tracks.len()).sum::<usize>();
     let liked_album_count = albums.iter().filter(|g| g.starred).count();
@@ -22,7 +21,7 @@ pub fn music_library<'a>(context: ViewContext<'a>) -> paxhtml::Element<'a> {
         .count();
     let count = util::number_to_comma_separated_string;
     let liked = |n: usize| (n > 0).then(|| format!(" ({} liked)", count(n)));
-    let anchors = context.content.music_library.anchors();
+    let anchors = library.anchors();
     let mut seen_artists = std::collections::HashSet::new();
 
     html! { in bump;

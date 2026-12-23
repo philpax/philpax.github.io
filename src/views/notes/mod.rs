@@ -5,49 +5,55 @@
 
 use paxhtml::bumpalo::Bump;
 
-use super::*;
-use crate::{
-    content::{DocumentFolderNode, DocumentId, DocumentLeafNode, DocumentNode},
-    views::{
-        components::{display_timestamp, note_index_entries},
-        document::{self, Body},
-    },
+use paxsite_content::DocumentId;
+
+use super::{
+    data::{Branch, DocumentPage},
+    *,
+};
+use crate::views::{
+    components::display_timestamp,
+    document::{self, Body},
 };
 
-pub fn note<'a>(context: ViewContext<'a>, note: &Document) -> paxhtml::Document<'a> {
+/// A note beside the rail, which has `tree` in it.
+pub fn note<'a>(
+    context: ViewContext<'a>,
+    note: &DocumentPage,
+    tree: &[Branch],
+) -> paxhtml::Document<'a> {
     let bump = context.bump;
-    let title = note.metadata.title.clone();
-
-    if note.rest_of_content.is_none() {
+    let summary = &note.summary;
+    if !note.body.has_separator {
         context.diagnostics.error(
-            &note.source_path,
+            &summary.source_path,
             format!(
                 "no {} to end the note's description",
                 paxsite_content::MORE_SEPARATOR
             ),
         );
     }
-    let description = crate::markdown::plain_text(&note.description);
-
-    let og_image_url = format!("{}{}", context.website_base_url, note.og_image_path());
 
     let body = Body::new(context, note);
-    let rail = rail(context, note, body.toc.clone());
+    let rail = rail(context, note, tree, body.toc.clone());
 
     layout(
         context,
         SocialMeta {
-            title: Some(title),
-            description: Some(description),
-            image: Some(og_image_url.clone()),
-            url: Some(note.route_path().abs_url(context.website_base_url)),
+            title: Some(summary.title.clone()),
+            description: Some(crate::markdown::plain_text(&note.body.description)),
+            url: Some(
+                summary
+                    .location
+                    .route_path()
+                    .abs_url(context.website_base_url),
+            ),
             type_: Some("website".to_string()),
-            twitter_card: Some("summary_large_image".to_string()),
-            twitter_image: Some(og_image_url),
-            article_modified_time: note.metadata.datetime,
-            article_tag: note.tags().map(|tags| tags.join(", ")),
+            article_modified_time: summary.datetime,
+            article_tag: summary.tags.as_ref().map(|tags| tags.join(", ")),
             ..Default::default()
-        },
+        }
+        .with_preview(context.website_base_url, &summary.location.og_image_path()),
         CurrentPage::Notes,
         html! { in bump;
             <div class="frame page-grid notes-layout">
@@ -68,12 +74,15 @@ pub fn note<'a>(context: ViewContext<'a>, note: &Document) -> paxhtml::Document<
 // --- Private implementation details ---
 
 /// The rail: index link, narrow-page toggle, filter, tree and the note's contents.
-fn rail<'a>(context: ViewContext<'a>, current: &Document, toc: Option<Element<'a>>) -> Element<'a> {
+fn rail<'a>(
+    context: ViewContext<'a>,
+    current: &DocumentPage,
+    tree: &[Branch],
+    toc: Option<Element<'a>>,
+) -> Element<'a> {
     let bump = context.bump;
-    let tree = branches(&context.content.notes.documents, &[]);
     // Notes with child pages keep the tree open on narrow screens.
-    let open = (!note_index_entries(context.content, current).is_empty())
-        .then(|| paxhtml::Attribute::boolean(bump, "checked"));
+    let open = (!current.children.is_empty()).then(|| paxhtml::Attribute::boolean(bump, "checked"));
     html! { in bump;
         <nav ariaLabel={CurrentPage::Notes.name()} class="notes-rail stack">
             <div class="rail-heading">
@@ -93,7 +102,7 @@ fn rail<'a>(context: ViewContext<'a>, current: &Document, toc: Option<Element<'a
                     <span class="sr-only">"Filter notes by title or section"</span>
                     <input r#type="search" placeholder="title or section" class="rail-search" />
                 </label>
-                {level(bump, &tree, &current.id)}
+                {level(bump, tree, &current.summary.location.id)}
                 // Shown when the filter matches nothing.
                 <p class="rail-empty" role="status" hidden>"nothing by that name"</p>
             </div>
@@ -107,76 +116,6 @@ fn rail<'a>(context: ViewContext<'a>, current: &Document, toc: Option<Element<'a
             })}
         </nav>
     }
-}
-
-/// A rail row: a note, or a folder that may have its own page.
-struct Branch {
-    /// Ids of notes beneath a folder start with this; a note's is its id.
-    path: DocumentId,
-    label: String,
-    route: Option<String>,
-    /// Last touch of this note, or of the freshest note under this folder.
-    at: Option<chrono::DateTime<chrono::Utc>>,
-    children: Vec<Branch>,
-}
-
-/// A folder's children as branches: folders first, then notes, each by name.
-/// A folder holding only its own page is a note.
-fn branches(folder: &DocumentFolderNode, path: &[String]) -> Vec<Branch> {
-    let mut branches: Vec<Branch> = folder
-        .children
-        .values()
-        .filter_map(|node| match node {
-            DocumentNode::Folder(f) if f.is_leaf() => match f.index.as_ref()? {
-                DocumentLeafNode::Document(d) => Some(leaf(d)),
-                DocumentLeafNode::Redirect(_) => None,
-            },
-            DocumentNode::Folder(f) => {
-                if !f.has_visible_content() {
-                    return None;
-                }
-                let path: DocumentId = path
-                    .iter()
-                    .cloned()
-                    .chain([crate::util::slugify(&f.folder_name)])
-                    .collect();
-                let route = match &f.index {
-                    Some(DocumentLeafNode::Document(d)) => Some(d.route_path().url_path()),
-                    _ => None,
-                };
-                Some(Branch {
-                    label: f.folder_name.clone(),
-                    route,
-                    at: f.all_documents().into_iter().filter_map(touched).max(),
-                    children: branches(f, &path),
-                    path,
-                })
-            }
-            DocumentNode::Leaf(DocumentLeafNode::Document(d)) => Some(leaf(d)),
-            DocumentNode::Leaf(DocumentLeafNode::Redirect(_)) => None,
-        })
-        .filter(|b| !b.label.trim().is_empty())
-        .collect();
-    branches.sort_by_cached_key(|b| (b.children.is_empty(), b.label.to_lowercase()));
-    branches
-}
-
-fn leaf(document: &Document) -> Branch {
-    Branch {
-        path: document.id.clone(),
-        label: document.metadata.title.clone(),
-        route: Some(document.route_path().url_path()),
-        at: touched(document),
-        children: vec![],
-    }
-}
-
-/// When a note was last touched.
-fn touched(document: &Document) -> Option<chrono::DateTime<chrono::Utc>> {
-    document
-        .metadata
-        .last_modified
-        .or(document.metadata.datetime)
 }
 
 /// One level of the tree. Folders open via the checkbox before them (the label is the
@@ -246,35 +185,13 @@ fn row_inner<'a>(bump: &'a Bump, branch: &Branch) -> Element<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{diagnostics::Diagnostics, image_store::ImageStore, syntax::SyntaxHighlighter};
+    use crate::views::testing::{self, document_page, render_document};
 
     #[test]
     fn a_note_without_a_more_separator_is_an_error() {
-        let content = Content::empty();
-        let syntax = SyntaxHighlighter::default();
-        let image_store = ImageStore::new(&content);
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let context = ViewContextBase {
-            website_author: "test",
-            website_name: "test",
-            website_description: "test",
-            website_base_url: "https://example.com",
-            syntax: &syntax,
-            content: &content,
-            image_store: &image_store,
-            generation_date: chrono::DateTime::UNIX_EPOCH,
-        };
-        let mut document = Document::empty();
-        document.base.document_type = crate::content::DocumentType::Note;
-        document.base.source_path = "content/notes/A.md".into();
-        document.base.metadata.datetime = Some(chrono::DateTime::UNIX_EPOCH);
-        document.description = crate::content::parse_markdown("All of it.");
-        let html = note(context.with_bump(&bump, &diagnostics), &document)
-            .write_to_string()
-            .unwrap();
+        let page = document_page(testing::note(&["A"]), "All of it.", None);
+        let (html, errors) = render_document(|context| note(context, &page, &[]));
         assert!(html.contains("All of it."));
-        let errors: Vec<_> = diagnostics.take().iter().map(|d| d.to_string()).collect();
         assert_eq!(
             errors,
             ["error: content/notes/A.md: no <!-- more --> to end the note's description"]

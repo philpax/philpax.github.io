@@ -2,6 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
 };
 
 use paxhtml::{builder::Builder, html};
@@ -9,7 +10,9 @@ use paxhtml::{builder::Builder, html};
 use crate::{
     content::{Content, Document},
     diagnostics::Diagnostic,
-    syntax::CodeKind,
+    image_store,
+    resolved::Embed,
+    syntax::{CodeKind, highlighter},
     views::{
         ViewContext,
         components::{
@@ -186,10 +189,10 @@ impl<'a> MarkdownConverter<'a> {
             }
             // Language defaults to `text`.
             Node::Code(c) => {
-                let language = c.lang.as_deref().map(str::trim).filter(|l| !l.is_empty());
+                let language = c.language();
                 let highlighted = self.highlight(language, &c.value, CodeKind::Block);
                 html! { in bump;
-                    <CodeBlock language={self.context.syntax.language_name(language)}>
+                    <CodeBlock language={highlighter().language_name(language)}>
                         {highlighted}
                     </CodeBlock>
                 }
@@ -204,7 +207,7 @@ impl<'a> MarkdownConverter<'a> {
             }
             Node::Break => b.br([]),
             Node::InlineCode(c) => {
-                let (language, code) = self.context.syntax.parse_inline_code(&c.value);
+                let (language, code) = highlighter().parse_inline_code(&c.value);
                 let highlighted = self.highlight(language, code, CodeKind::Inline);
                 html! { in bump; <InlineCode>{highlighted}</InlineCode> }
             }
@@ -229,15 +232,9 @@ impl<'a> MarkdownConverter<'a> {
                     ])(paxhtml::Element::Empty)
                 } else {
                     // Local images show their preview, linking to the original.
-                    let is_local = !i.url.starts_with("http://")
-                        && !i.url.starts_with("https://")
-                        && !i.url.starts_with("//");
-                    let src_url = if is_local {
-                        self.context
-                            .image_store
-                            .resolve_preview_url(self.directory(), &i.url)
-                    } else {
-                        i.url.clone()
+                    let src_url = match self.has_preview(&i.url) {
+                        true => image_store::preview_url(&i.url),
+                        false => i.url.clone(),
                     };
                     let title = i.title.as_ref().map(|t| b.attr(("title", t.as_str())));
                     b.a([b.attr(("href", self.resolve_relative_url(&i.url)))])(
@@ -379,18 +376,40 @@ impl<'a> MarkdownConverter<'a> {
         format!("{base}{stripped}")
     }
 
-    /// Resolves a `.md` URL to its output route. Links are validated up front (see
-    /// [`validate_document_links`]), so on failure this falls back to the raw URL.
+    /// The page to link to for the file of another document. A broken link stays as it is
+    /// written: the link checker reports it.
     fn resolve_link_url(&self, url: &str) -> String {
-        let is_md_link = url.ends_with(".md") || url.contains(".md#");
-        let is_absolute_url = url.contains("://");
-        if !is_md_link || is_absolute_url {
+        if !is_document_link(url) {
             return url.to_string();
         }
-        self.context
-            .content
-            .resolve_markdown_link(&self.source_path, url)
-            .unwrap_or_else(|| url.to_string())
+        match self.context.resolved.links.get(self.directory(), url) {
+            Some(target) => target.clone().unwrap_or_else(|| url.to_string()),
+            None => {
+                self.not_gathered("link", url);
+                url.to_string()
+            }
+        }
+    }
+
+    /// Whether an image of the document's has smaller versions.
+    fn has_preview(&self, url: &str) -> bool {
+        if !image_store::is_local_image(url) {
+            return false;
+        }
+        match self.context.resolved.previews.get(self.directory(), url) {
+            Some(has_preview) => *has_preview,
+            None => {
+                self.not_gathered("image", url);
+                false
+            }
+        }
+    }
+
+    /// Reports something that [`crate::resolved::Needs`] missed, which is a bug in it.
+    fn not_gathered(&self, what: &str, url: &str) -> paxhtml::Element<'a> {
+        self.error(format!(
+            "the {what} {url} was not looked up before rendering"
+        ))
     }
 
     /// The directory the document is in, which its relative URLs start from.
@@ -424,23 +443,25 @@ impl<'a> MarkdownConverter<'a> {
             CodeKind::Block => "code block",
             CodeKind::Inline => "inline code",
         };
-        let highlighted =
-            match self
-                .context
-                .syntax
-                .highlight_code(self.context.bump, language, code)
+        let Some(grammar) = highlighter().grammar(language) else {
+            if kind == CodeKind::Block
+                && let Some(language) = language
+                && language != "text"
             {
-                Ok(highlighted) => highlighted,
-                Err(e) => return self.error(format!("failed to highlight {what}: {e}")),
-            };
-        if let Some(language) = highlighted.unsupported
-            && kind == CodeKind::Block
-        {
-            self.warn(format!(
-                "unsupported language '{language}', rendering as plain text"
-            ));
+                self.warn(format!(
+                    "unsupported language '{language}', rendering as plain text"
+                ));
+            }
+            return paxhtml::Element::text(self.context.bump, code);
+        };
+        let highlighted = match self.context.resolved.highlighted(grammar, code) {
+            Some(highlighted) => highlighted,
+            None => &highlighter().highlight(grammar, code),
+        };
+        match highlighted {
+            Ok(html) => paxhtml::Element::raw(self.context.bump, html),
+            Err(e) => self.error(format!("failed to highlight {what}: {e}")),
         }
-        highlighted.element
     }
 
     /// A row's cells as `cell` elements, padded with empty ones to `columns`.
@@ -498,21 +519,30 @@ impl<'a> MarkdownConverter<'a> {
         };
         let no_year = element.attr("noyear").is_some();
         match element.tag() {
-            Some("MusicLibrary") => components::music_library(self.context),
+            Some("MusicLibrary") => match &self.context.resolved.music_library {
+                Some(library) => components::music_library(bump, library),
+                None => self.not_gathered("music library", ""),
+            },
             Some("MonthDayDate") => self.or_error(
                 attr("date").and_then(|date| components::month_day_date(bump, &date, no_year)),
             ),
             Some("MonthDayDateRange") => self.or_error(attr("start").and_then(|start| {
                 components::month_day_date_range(bump, &start, &attr("end")?, no_year)
             })),
-            Some("BlueskyPost") => self.or_error(attr("post").and_then(|url| {
-                self.context
-                    .content
-                    .bluesky_posts
-                    .get(&(url.clone(), self.directory().to_path_buf()))
-                    .map(|post| components::bluesky_post(bump, post))
-                    .ok_or_else(|| format!("no archive of the Bluesky post {url}"))
-            })),
+            Some("BlueskyPost") => {
+                let url = match attr("post") {
+                    Ok(url) => url,
+                    Err(message) => return self.error(message),
+                };
+                let embed = self.context.resolved.embeds.get(self.directory(), &url);
+                match embed.map(Arc::as_ref) {
+                    Some(Embed::Archived(post)) => components::bluesky_post(bump, post),
+                    Some(Embed::Missing) => {
+                        self.error(format!("no archive of the Bluesky post {url}"))
+                    }
+                    None => self.not_gathered("Bluesky post", &url),
+                }
+            }
             Some("PrMeta") => self.or_error(render_pr_meta(bump, &element, None)),
             Some("PrTimeline") => components::pr_timeline(bump, &self.pr_entries),
             _ => element,
@@ -696,10 +726,10 @@ impl<'a> MarkdownConverter<'a> {
                 else {
                     return self.error("<CityPoster> requires an 'image' attribute");
                 };
-                let small_url = self
-                    .context
-                    .image_store
-                    .resolve_small_preview_url(self.directory(), image_attr);
+                let small_url = match self.has_preview(image_attr) {
+                    true => image_store::small_preview_url(image_attr),
+                    false => image_attr.to_string(),
+                };
                 let body = paxhtml::Element::Fragment { children };
                 components::city_poster(
                     bump,
@@ -817,17 +847,9 @@ pub fn heading_id(heading: &Node) -> String {
     crate::util::slugify(inner_text(heading, None).trim())
 }
 
-/// A document's body as one tree: the description and the rest, rejoined after the
-/// `<!-- more -->` split.
-pub fn document_root(document: &Document) -> Node {
-    let children = document
-        .description
-        .children()
-        .iter()
-        .chain(document.rest_of_content.iter().flat_map(Node::children))
-        .cloned()
-        .collect();
-    Node::Root(paxsite_content::md::Root { children })
+/// Whether a link's URL is the path of another document's file, rather than of a page.
+pub fn is_document_link(url: &str) -> bool {
+    (url.ends_with(".md") || url.contains(".md#")) && !url.contains("://")
 }
 
 /// Scan a string for `[^ident]` footnote-reference patterns. Identifiers are
@@ -958,9 +980,7 @@ pub fn validate_document_links(content: &Content, doc: &Document) -> Vec<Diagnos
 
     let mut check = |raw_url: &str| {
         // `.md` links must resolve to a real route.
-        let is_md = raw_url.ends_with(".md") || raw_url.contains(".md#");
-        if is_md
-            && !raw_url.contains("://")
+        if is_document_link(raw_url)
             && content
                 .resolve_markdown_link(source_path, raw_url)
                 .is_none()
@@ -984,10 +1004,7 @@ pub fn validate_document_links(content: &Content, doc: &Document) -> Vec<Diagnos
         }
     };
 
-    walk_links(&doc.description, &mut check);
-    if let Some(rest) = &doc.rest_of_content {
-        walk_links(rest, &mut check);
-    }
+    walk_links(&doc.body.root, &mut check);
     errors
 }
 
@@ -1085,96 +1102,110 @@ impl<'a> HeadingHierarchy<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::diagnostics::Diagnostics;
     use crate::{
-        content::{Content, parse_markdown},
-        syntax::SyntaxHighlighter,
-        views::ViewContextBase,
+        resolved::{Reference, Resolved},
+        views::{
+            data::{Body, DocumentPage, Summary},
+            testing::{self, document_page, render, render_with},
+        },
     };
-    use paxhtml::bumpalo::Bump;
+    use paxsite_content::parse_markdown;
 
-    fn view_context_base<'a>(
-        syntax: &'a SyntaxHighlighter,
-        content: &'a Content,
-        image_store: &'a crate::image_store::ImageStore,
-    ) -> ViewContextBase<'a> {
-        ViewContextBase {
-            website_author: "test",
-            website_name: "test",
-            website_description: "test",
-            website_base_url: "test",
-            syntax,
-            content,
-            image_store,
-            generation_date: chrono::Utc::now(),
-        }
+    /// The HTML of a document that refers to nothing, which has no errors.
+    fn convert(markdown: &str) -> String {
+        let (errors, html) = convert_with_errors(markdown);
+        assert_eq!(errors, [""; 0]);
+        html
+    }
+
+    /// The errors from converting `markdown`, and the HTML it still gives.
+    fn convert_with_errors(markdown: &str) -> (Vec<String>, String) {
+        let root = parse_markdown(markdown);
+        let (html, errors) = render(|context| {
+            MarkdownConverter::new(context, "content/test.md")
+                .with_pr_entries(components::collect_pr_entries(context.bump, &root))
+                .convert_blocks(&root)
+        });
+        let errors = errors
+            .iter()
+            .map(|error| {
+                error
+                    .strip_prefix("error: content/test.md: ")
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        (errors, html)
     }
 
     #[test]
     fn bluesky_embed_uses_the_source_directorys_archive() {
         let url = "https://bsky.app/profile/example.test/post/123";
-        let mut content = Content::empty();
+        let mut resolved = Resolved::default();
         for (directory, text, filename) in [
             ("content/one", "First archive", "first.jpg"),
             ("content/two", "Second archive", "second.webp"),
         ] {
-            content.bluesky_posts.insert(
-                (url.into(), PathBuf::from(directory)),
-                serde_json::from_value(serde_json::json!({
-                    "url": url, "author_display_name": "Example", "author_handle": "example.test",
-                    "author_avatar_filename": filename, "text": text, "facets": [],
-                    "created_at": "2026-01-01T00:00:00Z", "fetched_at": "2026-01-02T00:00:00Z",
-                    "like_count": 0, "reply_count": 0, "repost_count": 0, "quote_count": 0
-                }))
-                .unwrap(),
-            );
+            let post = serde_json::from_value(serde_json::json!({
+                "url": url, "author_display_name": "Example", "author_handle": "example.test",
+                "author_avatar_filename": filename, "text": text, "facets": [],
+                "created_at": "2026-01-01T00:00:00Z", "fetched_at": "2026-01-02T00:00:00Z",
+                "like_count": 0, "reply_count": 0, "repost_count": 0, "quote_count": 0
+            }))
+            .unwrap();
+            let reference = Reference {
+                directory: directory.into(),
+                url: url.into(),
+            };
+            resolved
+                .embeds
+                .insert(reference, Arc::new(Embed::Archived(post)));
         }
         let ast = parse_markdown(&format!("<BlueskyPost post=\"{url}\" />"));
-        let syntax = SyntaxHighlighter::default();
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let image_store = crate::image_store::ImageStore::new(&content);
-        let context =
-            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
-        let result = MarkdownConverter::new(context, "content/two/index.md").convert_blocks(&ast);
-        let html = paxhtml::Document::new(&bump, [result])
-            .write_to_string()
-            .unwrap();
+        let (html, errors) = render_with(&resolved, |context| {
+            MarkdownConverter::new(context, "content/two/index.md").convert_blocks(&ast)
+        });
+        assert_eq!(errors, [""; 0]);
         assert!(html.contains("Second archive"));
         assert!(html.contains("src=\"second.webp\""));
         assert!(!html.contains("First archive"));
         assert!(!html.contains("first.jpg"));
     }
 
-    /// The errors from converting `markdown`, and the HTML it still gives.
-    fn convert_with_errors(markdown: &str) -> (Vec<String>, String) {
-        let syntax = SyntaxHighlighter::default();
-        let content = Content::empty();
-        let image_store = crate::image_store::ImageStore::new(&content);
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let context =
-            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
-        let root = parse_markdown(markdown);
-        let result = MarkdownConverter::new(context, "content/test.md")
-            .with_pr_entries(components::collect_pr_entries(&bump, &root))
-            .convert_blocks(&root);
-        let html = paxhtml::Document::new(&bump, [result])
-            .write_to_string()
-            .unwrap();
-        let errors = diagnostics
-            .take()
-            .into_iter()
-            .filter(|diagnostic| diagnostic.is_error())
-            .map(|diagnostic| {
-                assert_eq!(
-                    diagnostic.source.as_deref(),
-                    Some(Path::new("content/test.md"))
-                );
-                diagnostic.message
-            })
-            .collect();
-        (errors, html)
+    #[test]
+    fn links_and_images_are_what_they_resolved_to() {
+        let reference = |url: &str| Reference {
+            directory: "content".into(),
+            url: url.into(),
+        };
+        let mut resolved = Resolved::default();
+        for (url, target) in [
+            ("a.md#part", Some("/notes/a/#part".to_string())),
+            ("gone.md", None),
+        ] {
+            resolved.links.insert(reference(url), target);
+        }
+        for (url, has_preview) in [("wide.png", true), ("./small.png", false)] {
+            resolved.previews.insert(reference(url), has_preview);
+        }
+        let ast = parse_markdown(
+            "[a](a.md#part) [b](gone.md)\n\n![](wide.png) ![](./small.png)\n\n[c](unknown.md)",
+        );
+        let (html, errors) = render_with(&resolved, |context| {
+            MarkdownConverter::new(context, "content/test.md").convert_blocks(&ast)
+        });
+        for expected in [
+            r##"href="/notes/a/#part""##,
+            r#"href="gone.md""#,
+            r#"<a href="wide.png"><img src="wide_preview.png""#,
+            r#"<a href="./small.png"><img src="./small.png""#,
+        ] {
+            assert!(html.contains(expected), "no {expected} in {html}");
+        }
+        assert_eq!(
+            errors,
+            ["error: content/test.md: the link unknown.md was not looked up before rendering"]
+        );
     }
 
     #[test]
@@ -1203,7 +1234,7 @@ mod tests {
             ),
             (
                 "<BlueskyPost post=\"https://bsky.app/profile/a.test/post/1\" />",
-                "no archive of the Bluesky post https://bsky.app/profile/a.test/post/1",
+                "the Bluesky post https://bsky.app/profile/a.test/post/1 was not looked up",
             ),
             (
                 "See <PrMeta add=1 /> here.",
@@ -1258,55 +1289,28 @@ mod tests {
 
     #[test]
     fn a_footnote_split_by_the_separator_is_an_error() {
-        let mut document = Document::empty();
-        document.description = parse_markdown("Intro[^N].");
-        document.rest_of_content = Some(parse_markdown("Body.\n\n[^n]: The note."));
-        let syntax = SyntaxHighlighter::default();
-        let content = Content::empty();
-        let image_store = crate::image_store::ImageStore::new(&content);
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let context =
-            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
-        MarkdownConverter::new(context, "test").convert_blocks(&document_root(&document));
-        let errors = diagnostics.take();
+        let body = Body::parse("Intro[^N].", Some("Body.\n\n[^n]: The note."));
+        let (_, errors) =
+            render(|context| MarkdownConverter::new(context, "test").convert_blocks(&body.root));
         assert_eq!(errors.len(), 1);
-        assert!(errors[0].message.contains("other side of <!-- more -->"));
+        assert!(errors[0].contains("other side of <!-- more -->"));
     }
 
     #[test]
     fn a_heading_with_a_footnote_has_a_contents_entry_without_it() {
         let ast = parse_markdown("# One[^a]\n\nText.\n\n[^a]: Note.");
-        let syntax = SyntaxHighlighter::default();
-        let content = Content::empty();
-        let image_store = crate::image_store::ImageStore::new(&content);
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let context =
-            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
-        let headings = HeadingHierarchy::from_node(context, &ast, Path::new("test"));
-        assert_eq!(headings[0].heading_text, "One");
-        let html = paxhtml::Document::new(&bump, [headings[0].heading.clone()])
-            .write_to_string()
-            .unwrap();
+        let (html, errors) = render(|context| {
+            let headings = HeadingHierarchy::from_node(context, &ast, Path::new("test"));
+            assert_eq!(headings[0].heading_text, "One");
+            headings[0].heading.clone()
+        });
         assert_eq!(html.trim(), "One");
-        assert_eq!(diagnostics.take(), []);
+        assert_eq!(errors, [""; 0]);
     }
 
     #[test]
     fn a_link_within_the_page_says_so() {
-        let ast = parse_markdown("See [below](#below) and [the blog](/blog/).\n");
-        let syntax = SyntaxHighlighter::default();
-        let content = Content::empty();
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let image_store = crate::image_store::ImageStore::new(&content);
-        let context =
-            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
-        let result = MarkdownConverter::new(context, "test").convert_blocks(&ast);
-        let html = paxhtml::Document::new(&bump, [result])
-            .write_to_string()
-            .unwrap();
+        let html = convert("See [below](#below) and [the blog](/blog/).\n");
         assert!(
             html.contains(r##"<a href="#below" class="link-here">below</a>"##),
             "{html}"
@@ -1319,18 +1323,7 @@ mod tests {
 
     #[test]
     fn a_short_table_row_is_padded_to_the_header() {
-        let ast = parse_markdown("| a | b | c |\n| - | - | - |\n| 1 |\n");
-        let syntax = SyntaxHighlighter::default();
-        let content = Content::empty();
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let image_store = crate::image_store::ImageStore::new(&content);
-        let context =
-            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
-        let result = MarkdownConverter::new(context, "test").convert_blocks(&ast);
-        let html = paxhtml::Document::new(&bump, [result])
-            .write_to_string()
-            .unwrap();
+        let html = convert("| a | b | c |\n| - | - | - |\n| 1 |\n");
         let html: String = html.split_whitespace().collect();
         assert!(
             html.contains("<tr><td>1</td><td></td><td></td></tr>"),
@@ -1339,52 +1332,19 @@ mod tests {
     }
 
     #[test]
-    fn test_heading_hierarchy() {
-        use HeadingHierarchy as HH;
-
-        let input = r#"
-# test
-## test123
-### test456
-## test789
-# test2
-"#
-        .trim();
-
-        let ast = parse_markdown(input);
-        let syntax = SyntaxHighlighter::default();
-        let content = Content::empty();
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let image_store = crate::image_store::ImageStore::new(&content);
-        let context =
-            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
-
-        fn hh<'bump>(
-            bump: &'bump Bump,
-            heading: &str,
-            children: impl IntoIterator<Item = HH<'bump>>,
-        ) -> HH<'bump> {
-            HH::new(
-                Builder::new(bump).text(heading),
-                heading.to_string(),
-                children,
-            )
+    fn heading_hierarchy_nests_by_level() {
+        fn outline(headings: &[HeadingHierarchy]) -> String {
+            headings
+                .iter()
+                .map(|h| format!("{}({})", h.heading_text, outline(&h.children)))
+                .collect()
         }
-
-        let result = HH::from_node(context, &ast, Path::new("test"));
-        let expected = vec![
-            hh(
-                &bump,
-                "test",
-                [
-                    hh(&bump, "test123", [hh(&bump, "test456", [])]),
-                    hh(&bump, "test789", []),
-                ],
-            ),
-            hh(&bump, "test2", []),
-        ];
-        assert_eq!(result, expected);
+        let ast = parse_markdown("# a\n## b\n### c\n## d\n# e");
+        render(|context| {
+            let headings = HeadingHierarchy::from_node(context, &ast, Path::new("test"));
+            assert_eq!(outline(&headings), "a(b(c())d())e()");
+            paxhtml::Element::Empty
+        });
     }
 
     #[test]
@@ -1396,20 +1356,7 @@ Here is some text with a footnote[^note1] and another[^note2].
 [^note2]: This is the second footnote.
 "#;
 
-        let ast = parse_markdown(input);
-        let syntax = SyntaxHighlighter::default();
-        let content = Content::empty();
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let image_store = crate::image_store::ImageStore::new(&content);
-        let context =
-            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
-        let mut converter = MarkdownConverter::new(context, "test");
-
-        let result = converter.convert(&ast, None);
-        let html = paxhtml::Document::new(&bump, [result])
-            .write_to_string()
-            .unwrap();
+        let html = convert(input);
 
         // Notes sit beside their markers, numbered in order of reference.
         assert!(html.contains(
@@ -1436,18 +1383,7 @@ fn main() {}
 ```
 "#;
 
-        let ast = parse_markdown(input);
-        let syntax = SyntaxHighlighter::default();
-        let content = Content::empty();
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let image_store = crate::image_store::ImageStore::new(&content);
-        let context =
-            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
-        let result = MarkdownConverter::new(context, "test").convert_blocks(&ast);
-        let html = paxhtml::Document::new(&bump, [result])
-            .write_to_string()
-            .unwrap();
+        let html = convert(input);
 
         // One section, with no prose runs inside: the caller's element is the prose.
         assert_eq!(html.matches("<section>").count(), 1);
@@ -1460,83 +1396,38 @@ fn main() {}
 
     #[test]
     fn note_body_automatically_appends_child_excerpts_after_all_prose() {
-        use crate::content::{
-            Document, DocumentFolderNode, DocumentLeafNode, DocumentNode, DocumentType,
+        let child = Summary {
+            excerpt: Some("A < B & C.".into()),
+            ..testing::note(&["Projects", "blackbird"])
+        };
+        let mut index = document_page(
+            testing::note(&["Projects", "index"]),
+            "Intro.",
+            Some("# Final heading\n\nThe final parent paragraph."),
+        );
+        index.children = vec![Arc::new(child.clone())];
+        let body = |page: &DocumentPage| {
+            let (html, errors) = render(|context| {
+                crate::views::document::Body::new(context, page).into_prose(context.bump)
+            });
+            assert_eq!(errors, [""; 0]);
+            html
         };
 
-        let mut content = Content::empty();
-        let mut index = paxsite_content::Document::empty();
-        index.document_type = DocumentType::Note;
-        index.id = vec!["projects".into()];
-        index.display_path = vec!["Projects".into()];
-        index.source_path = "content/notes/Projects/index.md".into();
-        index.metadata.title = "Projects".into();
-        index.metadata.datetime = Some(chrono::Utc::now());
-        index.description_raw = "Intro.".into();
-        index.rest_of_content_raw = Some("# Final heading\n\nThe final parent paragraph.".into());
-        let mut child = paxsite_content::Document::empty();
-        child.document_type = DocumentType::Note;
-        child.id = vec!["projects".into(), "blackbird".into()];
-        child.display_path = vec!["Projects".into(), "blackbird".into()];
-        child.metadata.title = "blackbird".into();
-        child.metadata.datetime = Some(chrono::Utc::now());
-        child.description_raw = "A < B & C. Another sentence.".into();
-        child.rest_of_content_raw = Some("Excluded body.".into());
-        content.notes.documents.children.insert(
-            "Projects".into(),
-            DocumentNode::Folder(DocumentFolderNode {
-                index: Some(DocumentLeafNode::Document(Box::new(Document::from_base(
-                    index,
-                )))),
-                folder_name: "Projects".into(),
-                children: std::collections::BTreeMap::from([(
-                    "blackbird".into(),
-                    DocumentNode::Leaf(DocumentLeafNode::Document(Box::new(Document::from_base(
-                        child,
-                    )))),
-                )]),
-            }),
-        );
-        let syntax = SyntaxHighlighter::default();
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let image_store = crate::image_store::ImageStore::new(&content);
-        let context =
-            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
-        let index = content
-            .document_by_id(DocumentType::Note, &vec!["projects".into()])
-            .unwrap();
-        let body = crate::views::document::Body::new(context, index).into_prose(&bump);
-        let html = paxhtml::Document::new(&bump, [body])
-            .write_to_string()
-            .unwrap();
+        let html = body(&index);
         assert!(html.contains("class=\"document-body prose\""));
-        assert!(html.contains("class=\"notes-index embed\""));
         assert_eq!(html.matches("class=\"notes-index-entry\"").count(), 1);
         assert!(!html.contains("class=\"metadata"));
         assert!(html.contains("href=\"/notes/projects/blackbird/\""));
         assert!(html.contains("<p>A &lt; B &amp; C.</p>"));
-        assert!(!html.contains("Another sentence"));
-        assert!(!html.contains("Excluded body"));
-        assert!(!html.contains("NotesIndex"));
-
         let index_start = html.find("<nav class=\"notes-index embed\"").unwrap();
         assert!(html.find("The final parent paragraph.").unwrap() < index_start);
         assert!(html[..index_start].trim_end().ends_with("</section>"));
         assert_eq!(html.matches("class=\"notes-index embed\"").count(), 1);
 
-        let child = content
-            .document_by_id(
-                DocumentType::Note,
-                &vec!["projects".into(), "blackbird".into()],
-            )
-            .unwrap();
-        let body = crate::views::document::Body::new(context, child).into_prose(&bump);
-        let html = paxhtml::Document::new(&bump, [body])
-            .write_to_string()
-            .unwrap();
+        let html = body(&document_page(child, "Not a folder.", Some("Body.")));
         assert!(!html.contains("notes-index"));
-        assert!(html.contains("Excluded body."));
+        assert!(html.contains("Body."));
     }
 
     #[test]
@@ -1559,18 +1450,7 @@ Under it.
 Under B1.
 "#;
 
-        let ast = parse_markdown(input);
-        let syntax = SyntaxHighlighter::default();
-        let content = Content::empty();
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let image_store = crate::image_store::ImageStore::new(&content);
-        let context =
-            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
-        let result = MarkdownConverter::new(context, "test").convert_blocks(&ast);
-        let html = paxhtml::Document::new(&bump, [result])
-            .write_to_string()
-            .unwrap();
+        let html = convert(input);
 
         // The outline, as the order the sections and headings open in.
         let markers = [

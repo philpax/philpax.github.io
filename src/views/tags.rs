@@ -1,26 +1,22 @@
-use std::path::Path;
+use paxsite_content::{DocumentType, Tag, tags_path};
 
-use super::*;
-use crate::{
-    content::{DocumentType, TAG_DESCRIPTIONS_PATH},
-    views::{
-        components::{A, AProps, TagLabel, TagLabelProps, TagLink, TagLinkProps},
-        listings::{index_row, inline_markdown, page_head, summary_list},
-    },
+use super::{
+    data::{Listed, TagPage},
+    *,
+};
+use crate::views::{
+    components::{A, AProps, TagLabel, TagLabelProps, TagLink, TagLinkProps},
+    listings::{index_row, inline_markdown, page_head, summary_list},
 };
 
 /// Under the page's title, here and in its preview.
 pub const LEDE: &str = "all tags across the 'site";
 
-pub fn index<'a>(context: ViewContext<'a>) -> paxhtml::Document<'a> {
+/// Every tag with the number of documents that have it.
+pub fn index<'a>(context: ViewContext<'a>, tags: &[(Tag, usize)]) -> paxhtml::Document<'a> {
     let bump = context.bump;
-    let content = &context.content;
     // Most used first, then alphabetical.
-    let mut tags: Vec<(&String, usize)> = content
-        .tags
-        .iter()
-        .map(|(tag, docs)| (tag, docs.len()))
-        .collect();
+    let mut tags = tags.to_vec();
     tags.sort_by(|(a, a_count), (b, b_count)| b_count.cmp(a_count).then_with(|| a.cmp(b)));
     let max = tags.iter().map(|(_, count)| *count).max().unwrap_or(1);
 
@@ -51,7 +47,7 @@ pub fn index<'a>(context: ViewContext<'a>) -> paxhtml::Document<'a> {
                             <ul class="tag-index">
                                 #{tags.iter().map(|(tag, count)| html! { in bump;
                                     <li>
-                                        <TagLink tag={tag.to_string()} />
+                                        <TagLink tag={tag.clone()} />
                                         <span ariaHidden="true" class="tag-index-bar" style={format!("width: {:.1}%", *count as f64 / max as f64 * 100.0)}></span>
                                         <span class="tag-index-count">{count.to_string()}</span>
                                     </li>
@@ -87,25 +83,14 @@ pub fn tag_alias_redirect<'a>(
     )
 }
 
-pub fn tag<'a>(context: ViewContext<'a>, tag_id: &str) -> paxhtml::Document<'a> {
+pub fn tag<'a>(context: ViewContext<'a>, page: &TagPage) -> paxhtml::Document<'a> {
     let bump = context.bump;
-    let content = &context.content;
-
-    let source_path = Path::new(TAG_DESCRIPTIONS_PATH);
-    let description = content.tag_descriptions.get(tag_id).map(String::as_str);
-    if description.is_none() {
+    let tag_id = &page.tag;
+    if page.description.is_none() {
         context
             .diagnostics
-            .error(source_path, format!("no description for \"{tag_id}\""));
+            .error(&tags_path(), format!("no description for \"{tag_id}\""));
     }
-
-    let tagged_documents: Vec<_> = content
-        .tags
-        .get(tag_id)
-        .into_iter()
-        .flatten()
-        .filter_map(|(kind, id)| content.document_by_id(*kind, id))
-        .collect();
 
     layout(
         context,
@@ -132,19 +117,19 @@ pub fn tag<'a>(context: ViewContext<'a>, tag_id: &str) -> paxhtml::Document<'a> 
                 {page_head(
                     bump,
                     html! { in bump; <TagLabel tag={tag_id.to_string()} /> },
-                    description.map(|description| inline_markdown(context, description, source_path)),
+                    page.description.as_ref().map(|description| inline_markdown(context, description, &tags_path())),
                 )}
                 <p><A href={Route::Tags.url_path()}>"All tags →"</A></p>
-                {tagged_documents.is_empty().then(|| html! { in bump;
+                {page.documents.is_empty().then(|| html! { in bump;
                     <p class="empty-message">"nothing has this tag"</p>
                 })}
-                {tag_groups(context, &tagged_documents)}
+                {tag_groups(context, &page.documents)}
             </div>
         },
     )
 }
 
-fn tag_groups<'a>(context: ViewContext<'a>, documents: &[&Document]) -> Element<'a> {
+fn tag_groups<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Element<'a> {
     let bump = context.bump;
     html! { in bump;
         <div class="index-groups">
@@ -153,22 +138,19 @@ fn tag_groups<'a>(context: ViewContext<'a>, documents: &[&Document]) -> Element<
                 (DocumentType::Update, "Updates"),
                 (DocumentType::Note, "Notes"),
             ].into_iter().filter_map(|(kind, label)| {
-                let mut group: Vec<_> = documents.iter().copied()
-                    .filter(|document| document.document_type == kind)
+                let mut group: Vec<_> = documents.iter()
+                    .filter(|document| document.summary.document_type() == kind)
                     .collect();
                 group.sort_by(|a, b| {
-                    let when = |doc: &Document| match kind {
-                        DocumentType::Note => doc.metadata.last_modified.or(doc.metadata.datetime),
-                        _ => doc.metadata.datetime,
-                    };
-                    when(b).cmp(&when(a)).then_with(|| a.id.cmp(&b.id))
+                    let (a, b) = (&a.summary, &b.summary);
+                    b.date().cmp(&a.date()).then_with(|| a.location.id.cmp(&b.location.id))
                 });
                 (!group.is_empty()).then(|| index_row(
                     bump,
                     &crate::util::slugify(label),
                     html! { in bump; {label} },
                     None,
-                    summary_list(context, group.into_iter(), "8"),
+                    summary_list(context, group, "8"),
                 ))
             })}
         </div>
@@ -177,184 +159,91 @@ fn tag_groups<'a>(context: ViewContext<'a>, documents: &[&Document]) -> Element<
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use chrono::TimeZone as _;
+    use paxsite_content::parse_markdown;
+
     use super::*;
-    use crate::diagnostics::Diagnostics;
-    use crate::{
-        content::{Content, DocumentCollection, DocumentLeafNode},
-        image_store::ImageStore,
-        syntax::SyntaxHighlighter,
+    use crate::views::{
+        data::Summary,
+        testing::{self, document_page, render, render_document},
     };
-    use paxhtml::bumpalo::Bump;
-    use std::collections::HashMap;
 
-    fn document(kind: DocumentType, title: &str, day: u32, modified_day: u32) -> Document {
-        let mut document = Document::empty();
-        document.base.document_type = kind;
-        document.base.id = vec!["shared".into()];
-        document.base.display_path = vec![title.into()];
-        document.base.metadata.title = title.into();
-        document.base.metadata.datetime = Some(
-            chrono::DateTime::parse_from_rfc3339(&format!("2025-01-{day:02}T00:00:00Z"))
-                .unwrap()
-                .to_utc(),
-        );
-        document.base.metadata.last_modified = Some(
-            chrono::DateTime::parse_from_rfc3339(&format!("2025-01-{modified_day:02}T00:00:00Z"))
-                .unwrap()
-                .to_utc(),
-        );
-        document.base.metadata.taxonomies = Some(paxsite_content::DocumentTaxonomies {
-            tags: vec!["shared".into()],
-        });
-        document
+    /// Published in January 2025 on one day, and changed on another.
+    fn document(kind: DocumentType, title: &str, day: u32, modified_day: u32) -> Listed {
+        let date = |day| chrono::Utc.with_ymd_and_hms(2025, 1, day, 0, 0, 0).single();
+        let mut summary = match kind {
+            DocumentType::Note => testing::note(&["shared"]),
+            _ => testing::post("shared"),
+        };
+        summary.location.document_type = kind;
+        summary = Summary {
+            title: title.into(),
+            title_markdown: parse_markdown(title),
+            datetime: date(day),
+            last_modified: date(modified_day),
+            tags: Some(vec!["shared".into()]),
+            ..summary
+        };
+        Listed {
+            summary: Arc::new(summary),
+            folders: Arc::default(),
+        }
     }
 
-    fn render_tag(content: &Content) -> String {
-        let syntax = SyntaxHighlighter::default();
-        let image_store = ImageStore::new(content);
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let context = ViewContextBase {
-            website_author: "test",
-            website_name: "test",
-            website_description: "test",
-            website_base_url: "https://example.com",
-            syntax: &syntax,
-            content,
-            image_store: &image_store,
-            generation_date: chrono::Utc::now(),
+    fn render_tag(documents: Vec<Listed>) -> String {
+        let page = TagPage {
+            tag: "shared".into(),
+            description: Some(parse_markdown("Shared subject")),
+            documents,
         };
-        tag(context.with_bump(&bump, &diagnostics), "shared")
-            .write_to_string()
-            .unwrap()
-    }
-
-    fn render_tag_alias_redirect(content: &Content, canonical_tag: &str) -> String {
-        let syntax = SyntaxHighlighter::default();
-        let image_store = ImageStore::new(content);
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let context = ViewContextBase {
-            website_author: "test",
-            website_name: "test",
-            website_description: "test",
-            website_base_url: "https://example.com",
-            syntax: &syntax,
-            content,
-            image_store: &image_store,
-            generation_date: chrono::Utc::now(),
-        };
-        tag_alias_redirect(context.with_bump(&bump, &diagnostics), canonical_tag)
-            .write_to_string()
-            .unwrap()
-    }
-
-    fn render_index(content: &Content) -> String {
-        let syntax = SyntaxHighlighter::default();
-        let image_store = ImageStore::new(content);
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let context = ViewContextBase {
-            website_author: "test",
-            website_name: "test",
-            website_description: "test",
-            website_base_url: "https://example.com",
-            syntax: &syntax,
-            content,
-            image_store: &image_store,
-            generation_date: chrono::Utc::now(),
-        };
-        index(context.with_bump(&bump, &diagnostics))
-            .write_to_string()
-            .unwrap()
+        let (html, errors) = render_document(|context| tag(context, &page));
+        assert_eq!(errors, [""; 0]);
+        html
     }
 
     #[test]
     fn tag_alias_redirects_to_canonical_tag_with_canonical_preview() {
-        let html = render_tag_alias_redirect(&Content::empty(), "canonical");
+        let (html, _) = render_document(|context| tag_alias_redirect(context, "canonical"));
         let parsed = scraper::Html::parse_document(&html);
-        let refresh = scraper::Selector::parse("meta[http-equiv='refresh']").unwrap();
+        let attribute = |selector: &str, name: &str| {
+            let selector = scraper::Selector::parse(selector).unwrap();
+            let element = parsed.select(&selector).next().unwrap();
+            element.value().attr(name).unwrap().to_string()
+        };
         assert_eq!(
-            parsed
-                .select(&refresh)
-                .next()
-                .unwrap()
-                .value()
-                .attr("content"),
-            Some("0; url=/tags/canonical/")
+            attribute("meta[http-equiv='refresh']", "content"),
+            "0; url=/tags/canonical/"
         );
-        let preview = scraper::Selector::parse("meta[property='og:image']").unwrap();
         assert_eq!(
-            parsed
-                .select(&preview)
-                .next()
-                .unwrap()
-                .value()
-                .attr("content"),
-            Some("https://example.com/og-images/tags/canonical.png")
+            attribute("meta[property='og:image']", "content"),
+            "https://philpax.me/og-images/tags/canonical.png"
         );
-        let canonical = scraper::Selector::parse("link[rel='canonical']").unwrap();
         assert_eq!(
-            parsed
-                .select(&canonical)
-                .next()
-                .unwrap()
-                .value()
-                .attr("href"),
-            Some("https://example.com/tags/canonical/")
+            attribute("link[rel='canonical']", "href"),
+            "https://philpax.me/tags/canonical/"
         );
         assert!(html.contains("<a href=\"/tags/canonical/\""));
         assert!(!html.contains("class=\"frame-narrow\""));
-        assert!(!html.contains("class=\"tag-index\""));
-        assert!(!html.contains("index-groups"));
-        assert!(!html.contains("#alias"));
     }
 
     #[test]
-    fn tag_index_omits_alias_names() {
-        let mut content = Content::empty();
-        content.tags.insert("canonical".into(), Vec::new());
-        content
-            .tag_aliases
-            .insert("alias".into(), "canonical".into());
-
-        let html = render_index(&content);
-        assert!(html.contains("href=\"/tags/canonical/\""));
-        assert!(!html.contains("href=\"/tags/alias/\""));
-        assert!(!html.contains(">#alias<"));
+    fn tags_are_listed_by_use_and_then_by_name() {
+        let tags = [("b".into(), 1), ("c".into(), 2), ("a".into(), 1)];
+        let (html, _) = render_document(|context| index(context, &tags));
+        let at = |tag: &str| html.find(&format!("href=\"/tags/{tag}/\"")).unwrap();
+        assert!(at("c") < at("a") && at("a") < at("b"));
     }
 
     #[test]
     fn tag_page_separates_document_types_with_identical_ids() {
-        let mut content = Content::empty();
-        content.blog = DocumentCollection {
-            documents: vec![document(DocumentType::Blog, "The post", 2, 2)],
-            document_key_to_id: HashMap::from([(vec!["shared".into()], 0)]),
-        };
-        content.updates = DocumentCollection {
-            documents: vec![document(DocumentType::Update, "The update", 3, 3)],
-            document_key_to_id: HashMap::from([(vec!["shared".into()], 0)]),
-        };
-        content.notes.documents.index = Some(DocumentLeafNode::Document(Box::new(document(
-            DocumentType::Note,
-            "The note",
-            1,
-            4,
-        ))));
-        content.tags.insert(
-            "shared".into(),
-            [DocumentType::Blog, DocumentType::Update, DocumentType::Note]
-                .into_iter()
-                .map(|kind| (kind, vec!["shared".into()]))
-                .collect(),
-        );
-        content
-            .tag_descriptions
-            .insert("shared".into(), "Shared subject".into());
-        let html = render_tag(&content);
-        assert!(
-            html.contains("<link rel=\"canonical\" href=\"https://example.com/tags/shared/\">")
-        );
+        let html = render_tag(vec![
+            document(DocumentType::Note, "The note", 1, 4),
+            document(DocumentType::Blog, "The post", 2, 2),
+            document(DocumentType::Update, "The update", 3, 3),
+        ]);
+        assert!(html.contains("<link rel=\"canonical\" href=\"https://philpax.me/tags/shared/\">"));
         let html = html.split_whitespace().collect::<Vec<_>>().join(" ");
         let posts = html.find("<h2 id=\"posts\">").unwrap();
         let updates = html.find("<h2 id=\"updates\">").unwrap();
@@ -374,26 +263,13 @@ mod tests {
 
     #[test]
     fn a_tag_without_a_description_is_an_error() {
-        let content = Content::empty();
-        let syntax = SyntaxHighlighter::default();
-        let image_store = ImageStore::new(&content);
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let context = ViewContextBase {
-            website_author: "test",
-            website_name: "test",
-            website_description: "test",
-            website_base_url: "https://example.com",
-            syntax: &syntax,
-            content: &content,
-            image_store: &image_store,
-            generation_date: chrono::Utc::now(),
+        let page = TagPage {
+            tag: "new".into(),
+            description: None,
+            documents: vec![],
         };
-        let html = tag(context.with_bump(&bump, &diagnostics), "new")
-            .write_to_string()
-            .unwrap();
+        let (html, errors) = render_document(|context| tag(context, &page));
         assert!(html.contains("nothing has this tag"));
-        let errors: Vec<_> = diagnostics.take().iter().map(|d| d.to_string()).collect();
         assert_eq!(
             errors,
             ["error: content/tags.toml: no description for \"new\""]
@@ -402,24 +278,7 @@ mod tests {
 
     #[test]
     fn note_only_tag_omits_empty_groups() {
-        let mut content = Content::empty();
-        content.notes.documents.index = Some(DocumentLeafNode::Document(Box::new(document(
-            DocumentType::Note,
-            "The note",
-            1,
-            4,
-        ))));
-        content.tags.insert(
-            "shared".into(),
-            vec![(DocumentType::Note, vec!["shared".into()])],
-        );
-        content
-            .tag_descriptions
-            .insert("shared".into(), "Shared subject".into());
-        let html = render_tag(&content)
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
+        let html = render_tag(vec![document(DocumentType::Note, "The note", 1, 4)]);
         assert!(html.contains("<h2 id=\"notes\">"));
         assert!(!html.contains("<h2 id=\"posts\">"));
         assert!(!html.contains("<h2 id=\"updates\">"));
@@ -427,32 +286,13 @@ mod tests {
 
     #[test]
     fn tag_groups_sort_posts_by_publication_and_notes_by_modification() {
-        let post_old = document(DocumentType::Blog, "Old post", 1, 5);
-        let post_new = document(DocumentType::Blog, "New post", 2, 2);
-        let note_old = document(DocumentType::Note, "Old note", 3, 3);
-        let note_new = document(DocumentType::Note, "New note", 1, 4);
-        let content = Content::empty();
-        let syntax = SyntaxHighlighter::default();
-        let image_store = ImageStore::new(&content);
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let context = ViewContextBase {
-            website_author: "test",
-            website_name: "test",
-            website_description: "test",
-            website_base_url: "https://example.com",
-            syntax: &syntax,
-            content: &content,
-            image_store: &image_store,
-            generation_date: chrono::Utc::now(),
-        };
-        let groups = tag_groups(
-            context.with_bump(&bump, &diagnostics),
-            &[&post_old, &note_old, &note_new, &post_new],
-        );
-        let html = paxhtml::Document::new(&bump, [groups])
-            .write_to_string()
-            .unwrap();
+        let documents = [
+            document(DocumentType::Blog, "Old post", 1, 5),
+            document(DocumentType::Note, "Old note", 3, 3),
+            document(DocumentType::Note, "New note", 1, 4),
+            document(DocumentType::Blog, "New post", 2, 2),
+        ];
+        let (html, _) = render(|context| tag_groups(context, &documents));
         assert!(html.find("New post").unwrap() < html.find("Old post").unwrap());
         assert!(html.find("New note").unwrap() < html.find("Old note").unwrap());
     }
@@ -460,25 +300,8 @@ mod tests {
     #[test]
     fn note_header_renders_native_tags() {
         let note = document(DocumentType::Note, "The note", 1, 4);
-        let content = Content::empty();
-        let syntax = SyntaxHighlighter::default();
-        let image_store = ImageStore::new(&content);
-        let bump = Bump::new();
-        let diagnostics = Diagnostics::default();
-        let context = ViewContextBase {
-            website_author: "test",
-            website_name: "test",
-            website_description: "test",
-            website_base_url: "https://example.com",
-            syntax: &syntax,
-            content: &content,
-            image_store: &image_store,
-            generation_date: chrono::Utc::now(),
-        };
-        let head = document::head(context.with_bump(&bump, &diagnostics), &note);
-        let html = paxhtml::Document::new(&bump, [head])
-            .write_to_string()
-            .unwrap();
+        let page = document_page((*note.summary).clone(), "", Some(""));
+        let (html, _) = render(|context| document::head(context, &page));
         assert!(html.contains("href=\"/tags/shared/\""));
         assert!(html.contains("class=\"tag-list\""));
     }

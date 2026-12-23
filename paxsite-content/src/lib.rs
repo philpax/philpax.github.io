@@ -75,8 +75,23 @@ const NOTES_ROOT_TITLE: &str = "Notes";
 /// The root note's preview, which has no id to name it after.
 const NOTES_ROOT_OG_IMAGE: &str = "index";
 const REDIRECT_PREFIX: &str = "#REDIRECT=";
-pub const ABOUT_FILENAME: &str = "about.md";
-pub const CREDITS_FILENAME: &str = "credits.md";
+const ABOUT_FILENAME: &str = "about.md";
+const CREDITS_FILENAME: &str = "credits.md";
+const TAGS_FILENAME: &str = "tags.toml";
+
+/// The page that introduces the site, on the front page.
+pub fn about_path() -> PathBuf {
+    Path::new(CONTENT_DIR).join(ABOUT_FILENAME)
+}
+
+pub fn credits_path() -> PathBuf {
+    Path::new(CONTENT_DIR).join(CREDITS_FILENAME)
+}
+
+/// The tags' descriptions and old names.
+pub fn tags_path() -> PathBuf {
+    Path::new(CONTENT_DIR).join(TAGS_FILENAME)
+}
 
 // ── Core types ──────────────────────────────────────────────────────────────
 
@@ -582,7 +597,7 @@ fn route_segments(doc_type: DocumentType, id: &DocumentId) -> impl Iterator<Item
 
 // ── Tree types ──────────────────────────────────────────────────────────────
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RedirectNode {
     pub id: DocumentId,
     pub target_url: String,
@@ -590,7 +605,7 @@ pub struct RedirectNode {
     pub source_path: PathBuf,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocumentLeafNode<D> {
     Document(Box<D>),
     Redirect(RedirectNode),
@@ -604,7 +619,7 @@ impl<D> DocumentLeafNode<D> {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentFolderNode<D> {
     pub index: Option<DocumentLeafNode<D>>,
     pub folder_name: String,
@@ -668,25 +683,9 @@ impl<D: HasDocumentId> DocumentFolderNode<D> {
             _ => None,
         })
     }
-
-    pub fn find_folder_for_document(&self, id: &DocumentId) -> Option<&DocumentFolderNode<D>> {
-        if let Some(DocumentLeafNode::Document(doc)) = &self.index
-            && doc.document_id() == id
-        {
-            return Some(self);
-        }
-        for child in self.children.values() {
-            if let DocumentNode::Folder(f) = child
-                && let Some(result) = f.find_folder_for_document(id)
-            {
-                return Some(result);
-            }
-        }
-        None
-    }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocumentNode<D> {
     Folder(DocumentFolderNode<D>),
     Leaf(DocumentLeafNode<D>),
@@ -850,7 +849,7 @@ impl Content {
     }
 
     pub fn read(fast: bool, include_drafts: bool) -> anyhow::Result<Self> {
-        let tag_config = tags::TagConfig::read(&Path::new(CONTENT_DIR).join("tags.toml"))?;
+        let tag_config = tags::TagConfig::read(&tags_path())?;
         let canonicalize = |mut document: Document| {
             tag_config.canonicalize_document(&mut document);
             document
@@ -873,7 +872,7 @@ impl Content {
             .map_documents(canonicalize);
 
         let about = canonicalize(Document::read(
-            &Path::new(CONTENT_DIR).join(ABOUT_FILENAME),
+            &about_path(),
             vec!["about".to_string()],
             vec!["About".to_string()],
             DocumentType::Page,
@@ -881,7 +880,7 @@ impl Content {
         )?);
 
         let credits = canonicalize(Document::read(
-            &Path::new(CONTENT_DIR).join(CREDITS_FILENAME),
+            &credits_path(),
             vec!["credits".to_string()],
             vec!["Credits".to_string()],
             DocumentType::Page,

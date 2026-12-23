@@ -15,6 +15,33 @@ const SMALL_PREVIEW_WIDTH: u32 = 864;
 
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
 
+/// The URL of an image's preview, for an image that has them.
+pub fn preview_url(url: &str) -> String {
+    suffixed_path(Path::new(url), "_preview")
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Like [`preview_url`], for the small preview: [`SMALL_PREVIEW_WIDTH`] wide, for layouts
+/// like CityPoster.
+pub fn small_preview_url(url: &str) -> String {
+    suffixed_path(Path::new(url), "_small")
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Whether an image's URL is the path of a file, which may have previews.
+pub fn is_local_image(url: &str) -> bool {
+    is_image_path(Path::new(url)) && !url.contains("://") && !url.starts_with("//")
+}
+
+/// Returns whether the given path has an image extension.
+fn is_image_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_lowercase().as_str()))
+}
+
 /// Tracks which images need preview variants (because they exceed the size threshold).
 #[derive(Debug)]
 pub struct ImageStore {
@@ -44,18 +71,6 @@ impl ImageStore {
     /// Returns `true` if this image needs a preview (is larger than the threshold).
     pub fn needs_preview(&self, source_path: &Path) -> bool {
         self.needs_preview.contains(source_path)
-    }
-
-    /// Returns the URL of an image's preview if it has one, otherwise `url`. The `url` is one
-    /// written in a document in `directory`, like `foo.png` or `./foo.png`.
-    pub fn resolve_preview_url(&self, directory: &Path, url: &str) -> String {
-        self.resolve_preview_url_with_suffix(directory, url, "_preview")
-    }
-
-    /// Like [`Self::resolve_preview_url`], for the small preview: [`SMALL_PREVIEW_WIDTH`]
-    /// wide, for layouts like CityPoster.
-    pub fn resolve_small_preview_url(&self, directory: &Path, url: &str) -> String {
-        self.resolve_preview_url_with_suffix(directory, url, "_small")
     }
 
     /// Spawn a background thread to generate preview images for all documents.
@@ -124,17 +139,6 @@ impl ImageStore {
     }
 }
 impl ImageStore {
-    fn resolve_preview_url_with_suffix(&self, directory: &Path, url: &str, suffix: &str) -> String {
-        let path = Path::new(url);
-        let source = paxsite_content::normalize_path(&directory.join(path));
-        if is_image_path(path) && self.needs_preview(&source) {
-            let preview = suffixed_path(path, suffix);
-            preview.to_string_lossy().into_owned()
-        } else {
-            url.to_string()
-        }
-    }
-
     /// Generate a preview of a source image, fit within `max_width` by `max_height`.
     fn write_preview(
         &self,
@@ -153,13 +157,6 @@ impl ImageStore {
     }
 }
 
-/// Returns whether the given path has an image extension.
-fn is_image_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_lowercase().as_str()))
-}
-
 /// Returns a suffixed path for an image (e.g. `foo.png` with `_preview` -> `foo_preview.png`).
 fn suffixed_path(path: &Path, suffix: &str) -> PathBuf {
     let stem = path.file_stem().unwrap().to_string_lossy();
@@ -172,29 +169,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn previews_belong_to_the_documents_own_image() {
-        let store = ImageStore {
-            needs_preview: HashSet::from([PathBuf::from("content/blog/large/photo.png")]),
-        };
-        let large = Path::new("content/blog/large");
-        let small = Path::new("content/blog/small");
-        for (directory, url, expected) in [
-            (large, "photo.png", "photo_preview.png"),
-            (large, "./photo.png", "./photo_preview.png"),
-            (small, "photo.png", "photo.png"),
-            (small, "../large/photo.png", "../large/photo_preview.png"),
-            (large, "/photo.png", "/photo.png"),
-            (large, "photo.mp4", "photo.mp4"),
+    fn previews_are_beside_their_image() {
+        for (url, preview, small) in [
+            ("photo.png", "photo_preview.png", "photo_small.png"),
+            ("./photo.jpg", "./photo_preview.jpg", "./photo_small.jpg"),
+            (
+                "../other/a.b.png",
+                "../other/a.b_preview.png",
+                "../other/a.b_small.png",
+            ),
         ] {
-            assert_eq!(store.resolve_preview_url(directory, url), expected);
+            assert_eq!(preview_url(url), preview);
+            assert_eq!(small_preview_url(url), small);
         }
-        assert_eq!(
-            store.resolve_small_preview_url(large, "photo.png"),
-            "photo_small.png"
-        );
-        assert_eq!(
-            store.resolve_small_preview_url(small, "photo.png"),
-            "photo.png"
-        );
+        assert!(is_local_image("a/PHOTO.JPG"));
+        for url in [
+            "clip.mp4",
+            "https://example.com/a.png",
+            "//example.com/a.png",
+            "",
+        ] {
+            assert!(!is_local_image(url), "{url}");
+        }
     }
 }

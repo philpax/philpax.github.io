@@ -1,26 +1,45 @@
+use std::sync::Arc;
+
 use paxhtml::bumpalo::Bump;
 
 use crate::{
     Route,
-    content::{Document, DocumentCollection},
     diagnostics::Diagnostics,
     markdown::MarkdownConverter,
-    views::ViewContextBase,
+    resolved::Needs,
+    views::{
+        ViewContextBase,
+        data::{Body, Summary},
+    },
 };
+
+/// A post or an update in a feed.
+pub struct Item {
+    pub summary: Arc<Summary>,
+    pub body: Arc<Body>,
+}
+
+/// Lists what the descriptions of `items` refer to.
+pub fn needs(items: &[Item]) -> Needs {
+    let mut needs = Needs::default();
+    for item in items {
+        needs.add(&item.body.description, &item.summary.source_path);
+    }
+    needs
+}
 
 pub fn generate(
     context: ViewContextBase<'_>,
-    collection: &DocumentCollection,
+    items: &[Item],
     title_suffix: &str,
     description: &str,
     route: Route,
     diagnostics: &Diagnostics,
 ) -> anyhow::Result<String> {
-    let items = collection
-        .documents
+    let items = items
         .iter()
-        .filter(|d| !d.metadata.draft)
-        .map(|doc| build_item(context, doc, diagnostics))
+        .filter(|item| !item.summary.draft)
+        .map(|item| build_item(context, item, diagnostics))
         .collect::<Vec<_>>();
 
     let atom_ext = rss::extension::atom::AtomExtensionBuilder::default()
@@ -52,15 +71,11 @@ pub fn generate(
 
 fn build_item(
     context: ViewContextBase<'_>,
-    doc: &Document,
+    Item { summary, body }: &Item,
     diagnostics: &Diagnostics,
 ) -> rss::Item {
     let bump = Bump::new();
-    let url = format!(
-        "{}{}",
-        context.website_base_url,
-        doc.route_path().url_path()
-    );
+    let url = format!("{}{}", context.website_base_url, summary.url_path());
 
     let guid = rss::GuidBuilder::default()
         .value(url.clone())
@@ -70,21 +85,21 @@ fn build_item(
     let description = paxhtml::Document::new(
         &bump,
         [
-            MarkdownConverter::new(context.with_bump(&bump, diagnostics), &doc.source_path)
+            MarkdownConverter::new(context.with_bump(&bump, diagnostics), &summary.source_path)
                 .with_document_base_url(url.clone())
                 .with_website_base_url(context.website_base_url)
-                .convert(&doc.description, None),
+                .convert(&body.description, None),
         ],
     )
     .write_to_string()
     .unwrap();
 
     rss::ItemBuilder::default()
-        .title(doc.metadata.title.clone())
+        .title(summary.title.clone())
         .link(url)
         .guid(guid)
         .description(description)
         .author(context.website_author.to_string())
-        .pub_date(doc.metadata.datetime.map(|d| d.to_rfc2822()))
+        .pub_date(summary.datetime.map(|d| d.to_rfc2822()))
         .build()
 }

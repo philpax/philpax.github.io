@@ -97,6 +97,16 @@ impl Node {
     }
 }
 
+impl Code {
+    /// The language the code is marked with.
+    pub fn language(&self) -> Option<&str> {
+        self.lang
+            .as_deref()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+    }
+}
+
 /// Parses GitHub-flavoured Markdown with footnotes. Any text parses.
 pub fn parse_markdown(md: &str) -> Node {
     let arena = Arena::new();

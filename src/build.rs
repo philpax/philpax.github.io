@@ -12,7 +12,10 @@ use paxhtml::{RoutePath, bumpalo::Bump};
 use crate::{
     Route, content,
     diagnostics::{Diagnostic, Diagnostics},
-    fonts, git, image_store, js, og_image, output, rss, serve, styles, syntax, timer, util, views,
+    fonts, git, image_store, js, og_image, output,
+    resolved::Needs,
+    rss, serve, styles, syntax, timer, util,
+    views::{self, data::needs_of_list},
 };
 
 /// Builds the site and waits for every image.
@@ -94,7 +97,7 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         let content_reports: Mutex<Vec<(&'static str, std::time::Duration)>> =
             Mutex::new(Vec::new());
 
-        let (syntax, content) = rayon::join(syntax::SyntaxHighlighter::default, || {
+        let (syntax, content) = rayon::join(syntax::highlighter, || {
             content::Content::read(drafts, &mut |label, elapsed| {
                 content_reports.lock().unwrap().push((label, elapsed));
             })
@@ -117,24 +120,14 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         chrono::Utc::now()
     });
 
-    // ViewContextBase can be shared across threads (no bump reference). Site
-    // identity is sourced from the shared config so the SSG and CLI agree.
-    let view_context = views::ViewContextBase {
-        website_author: paxsite_content::CONFIG.author,
-        website_name: paxsite_content::CONFIG.name,
-        website_description: paxsite_content::CONFIG.description,
-        website_base_url: paxsite_content::CONFIG.base_url,
-        content: &content,
-        image_store: &image_store,
-        syntax: &syntax,
-        generation_date,
-    };
-
     let pages = PageWriter {
         output_dir,
-        view_context,
+        content: &content,
+        image_store: &image_store,
+        generation_date,
         diagnostics: Mutex::default(),
     };
+    let base_url = paxsite_content::CONFIG.base_url;
 
     pages.report(content.link_errors.clone());
     if check {
@@ -187,13 +180,12 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     })?;
 
     timer.step("Wrote redirects", |_| {
-        let redirects =
-            document_redirects(view_context.website_base_url, &all_docs, &all_redirects);
+        let redirects = document_redirects(base_url, &all_docs, &all_redirects);
         for redirect in redirects {
             let bump = Bump::new();
             views::redirect(
                 &bump,
-                view_context.website_base_url,
+                base_url,
                 &redirect.to_url,
                 redirect.og_image_url.as_deref(),
             )
@@ -202,17 +194,21 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         anyhow::Ok(())
     })?;
 
+    let rail = content.rail();
     timer.step("Wrote content", |_| {
         use rayon::prelude::*;
 
         all_docs.par_iter().try_for_each(|doc| {
-            pages.write(doc.route_path(), |context| match doc.document_type {
-                content::DocumentType::Blog => views::blog::post(context, doc),
-                content::DocumentType::Update => views::updates::post(context, doc),
-                content::DocumentType::Note => views::notes::note(context, doc),
-                // Pages aren't in this list: each one is written by its own view.
-                content::DocumentType::Page => {
-                    unreachable!("page {:?} is not written by the document loop", doc.id)
+            let page = content.document_page(doc);
+            pages.write(doc.route_path(), page.needs(), |context| {
+                match doc.document_type {
+                    content::DocumentType::Blog => views::blog::post(context, &page),
+                    content::DocumentType::Update => views::updates::post(context, &page),
+                    content::DocumentType::Note => views::notes::note(context, &page, &rail),
+                    // Pages aren't in this list: each one is written by its own view.
+                    content::DocumentType::Page => {
+                        unreachable!("page {:?} is not written by the document loop", doc.id)
+                    }
                 }
             })
         })
@@ -224,23 +220,38 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     let og_image_handle = og_image::spawn_generation(
         Arc::clone(&content),
         output_dir,
-        view_context.website_author,
+        paxsite_content::CONFIG.author,
         styles::tokens_css(&style_sources)?,
     );
     let preview_handle =
         Arc::clone(&image_store).spawn_preview_generation(Arc::clone(&content), output_dir);
 
     timer.step("Wrote blog index", |_| {
-        pages.write(Route::Blog, views::blog::index)
+        let listed: Vec<_> = (content.blog.documents.iter())
+            .map(|document| content.listed(document))
+            .collect();
+        pages.write(Route::Blog, needs_of_list(&listed), |context| {
+            views::blog::index(context, &listed)
+        })
     })?;
 
     timer.step("Wrote updates index", |_| {
-        pages.write(Route::Updates, views::updates::index)
+        let listed: Vec<_> = (content.updates.documents.iter())
+            .map(|document| content.listed(document))
+            .collect();
+        pages.write(Route::Updates, needs_of_list(&listed), |context| {
+            views::updates::index(context, &listed)
+        })
     })?;
 
     timer.step("Wrote tags", |substeps| {
         substeps.step("Wrote tags index", || {
-            pages.write(Route::Tags, views::tags::index)
+            let tags: Vec<_> = (content.tags.iter())
+                .map(|(tag, documents)| (tag.clone(), documents.len()))
+                .collect();
+            pages.write(Route::Tags, Needs::default(), |context| {
+                views::tags::index(context, &tags)
+            })
         })?;
 
         substeps.step("Wrote individual tags", || {
@@ -248,7 +259,10 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
                 let route = Route::Tag {
                     tag_id: tag_id.to_string(),
                 };
-                pages.write(route, |context| views::tags::tag(context, tag_id))?;
+                let page = content.tag_page(tag_id);
+                pages.write(route, page.needs(), |context| {
+                    views::tags::tag(context, &page)
+                })?;
             }
 
             for (alias, canonical_tag) in &content.tag_aliases {
@@ -259,7 +273,7 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
                 let route = Route::Tag {
                     tag_id: alias.to_string(),
                 };
-                pages.write(route, |context| {
+                pages.write(route, Needs::default(), |context| {
                     views::tags::tag_alias_redirect(context, canonical_tag)
                 })?;
             }
@@ -270,26 +284,27 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     })?;
 
     timer.step("Wrote credits", |_| {
-        pages.write(Route::Credits, views::credits::index)
+        let page = content.document_page(&content.credits);
+        pages.write(Route::Credits, page.needs(), |context| {
+            views::credits::index(context, &page)
+        })
     })?;
 
     timer.step("Wrote not found page", |_| {
-        pages.write(Route::NotFound, views::not_found::index)
+        pages.write(Route::NotFound, Needs::default(), views::not_found::index)
     })?;
 
     timer.step("Wrote frontpage", |substeps| {
         substeps.step("Wrote index", || {
-            pages.write(Route::Index, views::frontpage::index)
+            let page = content.front_page();
+            pages.write(Route::Index, page.needs(), |context| {
+                views::frontpage::index(context, &page)
+            })
         })?;
         substeps.step("Wrote deprecated about redirect", || {
             let bump = Bump::new();
-            views::redirect(
-                &bump,
-                view_context.website_base_url,
-                &Route::Index.url_path(),
-                None,
-            )
-            .write_to_route(output_dir, Route::DeprecatedAbout)
+            views::redirect(&bump, base_url, &Route::Index.url_path(), None)
+                .write_to_route(output_dir, Route::DeprecatedAbout)
         })?;
         anyhow::Ok(())
     })?;
@@ -314,7 +329,7 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
                 Route::BlogRss,
                 &content.blog,
                 "blog",
-                view_context.website_description,
+                paxsite_content::CONFIG.description,
             ),
             (
                 Route::UpdatesRss,
@@ -330,10 +345,17 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
             substeps.step(
                 &format!("Wrote {title_suffix} RSS"),
                 || -> anyhow::Result<()> {
+                    let items: Vec<_> = (collection.documents.iter())
+                        .map(|document| rss::Item {
+                            summary: Arc::clone(&document.summary),
+                            body: Arc::clone(&document.body),
+                        })
+                        .collect();
+                    let resolved = content.resolve(&image_store, rss::needs(&items));
                     let diagnostics = Diagnostics::default();
                     let output = rss::generate(
-                        view_context,
-                        collection,
+                        views::ViewContextBase::new(&resolved, generation_date),
+                        &items,
                         title_suffix,
                         description,
                         route.clone(),
@@ -356,7 +378,7 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     // Fonts are subset from the built pages, so this must come after them.
     timer.step("Wrote bundled styles and fonts", |substeps| {
         let sheet = substeps.step("Generated styles", || {
-            styles::bundle(&style_sources, &syntax).map_err(|error| anyhow::anyhow!("{error}"))
+            styles::bundle(&style_sources, syntax).map_err(|error| anyhow::anyhow!("{error}"))
         })?;
         let fonts = substeps.step("Subset fonts", || {
             fonts::generate(output_dir, &sheet, &script)
@@ -403,7 +425,9 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
 /// Renders pages and writes them, keeping what was found wrong with them.
 struct PageWriter<'a> {
     output_dir: &'a Path,
-    view_context: views::ViewContextBase<'a>,
+    content: &'a content::Content,
+    image_store: &'a image_store::ImageStore,
+    generation_date: chrono::DateTime<chrono::Utc>,
     diagnostics: Mutex<Vec<Diagnostic>>,
 }
 
@@ -411,12 +435,14 @@ impl PageWriter<'_> {
     fn write(
         &self,
         route: impl Into<RoutePath>,
+        needs: Needs,
         view: impl for<'a> FnOnce(views::ViewContext<'a>) -> paxhtml::Document<'a>,
     ) -> anyhow::Result<()> {
         let bump = Bump::new();
         let diagnostics = Diagnostics::default();
-        view(self.view_context.with_bump(&bump, &diagnostics))
-            .write_to_route(self.output_dir, route)?;
+        let resolved = self.content.resolve(self.image_store, needs);
+        let context = views::ViewContextBase::new(&resolved, self.generation_date);
+        view(context.with_bump(&bump, &diagnostics)).write_to_route(self.output_dir, route)?;
         self.keep(diagnostics);
         Ok(())
     }

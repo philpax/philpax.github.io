@@ -21,7 +21,7 @@ pub const SHARED_AVATAR_DIRECTORY: &str = "_bluesky/avatars";
 /// The archived fields of a post. Migrating a legacy archive edits the stored JSON in place, so
 /// fields a newer version added survive it. Enriching a text-only cache writes this struct
 /// instead, which keeps only the fields declared here.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlueskyPostData {
     pub url: String,
     pub author_display_name: String,
@@ -85,14 +85,14 @@ impl BlueskyPostData {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Facet {
     pub byte_start: usize,
     pub byte_end: usize,
     pub features: Vec<FacetFeature>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FacetFeature {
     Link { uri: String },
     Mention { did: String },
