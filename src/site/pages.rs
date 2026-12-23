@@ -56,8 +56,8 @@ pub enum Page {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Rendered {
-    /// `None` if there are errors: such a page can't be published.
-    pub html: Option<String>,
+    /// The HTML, or a feed's XML. `None` if there are errors: such a page can't be published.
+    pub text: Option<String>,
     /// The page's elements as JSON.
     #[cfg(feature = "dump_tree")]
     pub tree: Option<String>,
@@ -277,7 +277,7 @@ fn render<Q: Query>(
     let diagnostics = [errors, found.take()].concat();
     let publishable = !diagnostics.iter().any(Diagnostic::is_error);
     Rendered {
-        html: publishable.then_some(html),
+        text: publishable.then_some(html),
         #[cfg(feature = "dump_tree")]
         tree: serde_json::to_string_pretty(&document).ok(),
         diagnostics,

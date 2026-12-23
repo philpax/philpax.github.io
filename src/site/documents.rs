@@ -62,6 +62,19 @@ impl Query for DocumentBody {
     }
 }
 
+/// A document's Markdown before the separator, which is all that a feed shows of it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Description(pub PathBuf);
+
+impl Query for Description {
+    type Output = Node;
+    const LEVEL: u32 = level::FACT;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        cx.get(DocumentBody(self.0)).await.description.clone()
+    }
+}
+
 /// The fragments that links to a document can have, or `None` if it can't be read.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Anchors(pub PathBuf);

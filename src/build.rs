@@ -8,14 +8,15 @@ use std::{
 
 use anyhow::Context;
 use paxhtml::RoutePath;
-use paxsite_engine::Limits;
+use paxsite_content::DocumentType;
+use paxsite_engine::{Limits, Query};
 
 use crate::{
     Route, content,
-    diagnostics::{Diagnostic, Diagnostics},
-    fonts, image_store, js, og_image, output, rss, serve,
-    site::{Disk, Head, Page, Site, SiteSettings},
-    styles, syntax, timer, util, views,
+    diagnostics::Diagnostic,
+    fonts, image_store, js, og_image, output, serve,
+    site::{Disk, Feed, Head, Page, Rendered, Site, SiteSettings},
+    styles, syntax, timer, util,
 };
 
 /// Builds the site and waits for every image.
@@ -126,11 +127,9 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         |_| {},
     );
     let runtime = tokio::runtime::Runtime::new()?;
-    let head = site.engine().input(&Head);
-    if head.is_none() {
+    if site.engine().input(&Head).is_none() {
         eprintln!("warning: failed to read the date of HEAD from Git, using the current time");
     }
-    let generation_date = head.map_or_else(chrono::Utc::now, |head| head.time);
 
     let pages = PageWriter {
         output_dir,
@@ -301,50 +300,12 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     })?;
 
     timer.step("Wrote RSS feeds", |substeps| {
-        for (route, collection, title_suffix, description) in [
-            (
-                Route::BlogRss,
-                &content.blog,
-                "blog",
-                paxsite_content::CONFIG.description,
-            ),
-            (
-                Route::UpdatesRss,
-                &content.updates,
-                "updates",
-                concat!(
-                    "More-frequent, less-formal updates from Philpax, ",
-                    "your friendly neighbourhood polyglot programmer/engineer, ",
-                    "cursed with more projects than time."
-                ),
-            ),
-        ] {
-            substeps.step(
-                &format!("Wrote {title_suffix} RSS"),
-                || -> anyhow::Result<()> {
-                    let items: Vec<_> = (collection.documents.iter())
-                        .map(|document| rss::Item {
-                            summary: Arc::clone(&document.summary),
-                            body: Arc::clone(&document.body),
-                        })
-                        .collect();
-                    let resolved = content.resolve(&image_store, rss::needs(&items));
-                    let diagnostics = Diagnostics::default();
-                    let output = rss::generate(
-                        views::ViewContextBase::new(&resolved, generation_date),
-                        &items,
-                        title_suffix,
-                        description,
-                        route.clone(),
-                        &diagnostics,
-                    )?;
-                    pages.keep(diagnostics);
-                    RoutePath::from(route).write(output_dir, output)?;
-                    Ok(())
-                },
-            )?;
-        }
-        anyhow::Ok(())
+        substeps.step("Wrote blog RSS", || {
+            pages.write_page(Route::BlogRss, Feed(DocumentType::Blog))
+        })?;
+        substeps.step("Wrote updates RSS", || {
+            pages.write_page(Route::UpdatesRss, Feed(DocumentType::Update))
+        })
     })?;
 
     pages.finish();
@@ -408,8 +369,12 @@ struct PageWriter<'a> {
 }
 
 impl PageWriter<'_> {
-    /// Writes a page that the graph renders.
-    fn write_page(&self, route: impl Into<RoutePath>, page: Page) -> anyhow::Result<()> {
+    /// Writes a page or a feed.
+    fn write_page(
+        &self,
+        route: impl Into<RoutePath>,
+        page: impl Query<Output = Rendered>,
+    ) -> anyhow::Result<()> {
         let rendered = self.runtime.block_on(self.site.engine().get(page))?;
         self.report(rendered.diagnostics.clone());
         let route = route.into();
@@ -421,14 +386,10 @@ impl PageWriter<'_> {
                 .with_filename(name)
                 .write(self.output_dir, tree)?;
         }
-        if let Some(html) = &rendered.html {
-            route.write(self.output_dir, html)?;
+        if let Some(text) = &rendered.text {
+            route.write(self.output_dir, text)?;
         }
         Ok(())
-    }
-
-    fn keep(&self, diagnostics: Diagnostics) {
-        self.report(diagnostics.take());
     }
 
     fn report(&self, diagnostics: Vec<Diagnostic>) {

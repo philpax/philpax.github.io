@@ -9,10 +9,8 @@ use paxsite_content::md::Node;
 use crate::{
     Route, RoutePath,
     diagnostics::Diagnostic,
-    image_store::ImageStore,
-    resolved::{Component, Embed, Needs, Resolved, component},
-    syntax::highlighter,
-    views::data::{Body, Summary},
+    resolved::{Component, component},
+    views::data::Body,
 };
 
 pub use paxsite_content::{
@@ -31,7 +29,6 @@ const TAG_DESCRIPTIONS_PATH: &str = "content/tags.toml";
 #[derive(Debug)]
 pub struct Document {
     pub base: paxsite_content::Document,
-    pub summary: Arc<Summary>,
     pub body: Arc<Body>,
 }
 impl std::ops::Deref for Document {
@@ -58,15 +55,8 @@ impl Document {
 
     pub fn from_base(base: paxsite_content::Document) -> Self {
         let body = Body::parse(&base.description_raw, base.rest_of_content_raw.as_deref());
-        let summary = Summary::new(
-            base.source_path.clone(),
-            base.location(),
-            &base.metadata,
-            &body.description,
-        );
         Self {
             base,
-            summary: Arc::new(summary),
             body: Arc::new(body),
         }
     }
@@ -112,7 +102,6 @@ pub struct Content {
     pub tag_aliases: HashMap<Tag, Tag>,
     pub about: Document,
     pub credits: Document,
-    pub music_library: Arc<paxsite_music::MusicLibrary>,
     pub bluesky_posts: HashMap<(String, PathBuf), paxsite_content::bluesky::BlueskyPostData>,
     /// Map from a document's route URL (e.g. `/blog/foo/`) to the set of
     /// heading-slug anchors valid on that page. Used to validate `[a](#x)` and
@@ -135,44 +124,10 @@ impl Content {
             tag_aliases: HashMap::new(),
             about: Document::empty(),
             credits: Document::empty(),
-            music_library: Arc::default(),
             bluesky_posts: HashMap::new(),
             anchors: HashMap::new(),
             link_errors: Vec::new(),
         }
-    }
-
-    /// Looks up what some Markdown refers to.
-    pub fn resolve(&self, images: &ImageStore, needs: Needs) -> Resolved {
-        let mut resolved = Resolved::default();
-        for link in needs.links {
-            // Only the directory counts.
-            let from = link.directory.join("file");
-            let target = self.resolve_markdown_link(&from, &link.url);
-            resolved.links.insert(link, target);
-        }
-        for image in needs.images {
-            let source = paxsite_content::normalize_path(&image.directory.join(&image.url));
-            resolved
-                .previews
-                .insert(image, images.needs_preview(&source));
-        }
-        for embed in needs.embeds {
-            let key = (embed.url.clone(), embed.directory.clone());
-            let post = match self.bluesky_posts.get(&key) {
-                Some(post) => Embed::Archived(Box::new(post.clone())),
-                None => Embed::Missing,
-            };
-            resolved.embeds.insert(embed, Arc::new(post));
-        }
-        for code in needs.code {
-            let html = highlighter().highlight(&code.grammar, &code.source);
-            resolved.insert_code(code, Arc::new(html));
-        }
-        if needs.music_library {
-            resolved.music_library = Some(Arc::clone(&self.music_library));
-        }
-        resolved
     }
 
     pub fn document_asset_paths(&self, document: &Document) -> Vec<PathBuf> {
@@ -237,9 +192,10 @@ impl Content {
         report("Parse about/credits markdown", now.elapsed());
 
         let now = std::time::Instant::now();
-        let music_library = serde_json::from_str::<paxsite_music::MusicLibrary>(
-            &std::fs::read_to_string(MUSIC_LIBRARY_PATH)?,
-        )?;
+        // Only to find out that it is there and valid. The graph reads it for the pages.
+        serde_json::from_str::<paxsite_music::MusicLibrary>(&std::fs::read_to_string(
+            MUSIC_LIBRARY_PATH,
+        )?)?;
         report("Read music library", now.elapsed());
 
         // Keep the base Content's indices (source path mappings) for link resolution.
@@ -273,7 +229,6 @@ impl Content {
             tag_aliases,
             about,
             credits,
-            music_library: Arc::new(music_library),
             bluesky_posts: HashMap::new(),
             anchors: HashMap::new(),
             link_errors: Vec::new(),

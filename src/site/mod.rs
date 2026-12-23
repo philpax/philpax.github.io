@@ -4,6 +4,7 @@
 //! covered by an input that changes when the answer would.
 
 mod documents;
+mod feeds;
 mod files;
 mod inputs;
 mod io;
@@ -25,6 +26,7 @@ use std::{
 
 use paxsite_engine::{Engine, Limits, Revision};
 
+pub use feeds::Feed;
 pub use inputs::{
     Dir, EntryKind, FileStamp, HashIndex, Head, HeadCommit, Settings, SiteSettings, Stamp,
 };
