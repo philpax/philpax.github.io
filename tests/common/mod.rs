@@ -12,8 +12,6 @@ const SHARED: &[&str] = &[
     "assets/source/fonts",
     "assets/source/icon.png",
     "assets/styles/site/tokens.css",
-    "assets/baked/static/icon.png",
-    "assets/baked/static/favicon.ico",
     "assets/source/eglantine/figures/abeille.png",
     "assets/source/eglantine/src",
 ];

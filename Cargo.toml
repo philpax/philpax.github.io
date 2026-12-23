@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = [".", "bake_assets", "music-export", "paxsite-content", "paxsite-cli", "paxsite-engine", "paxsite-music"]
+members = [".", "music-export", "paxsite-content", "paxsite-cli", "paxsite-engine", "paxsite-music"]
 
 [workspace.dependencies]
 anyhow = "1.0"
