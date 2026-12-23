@@ -41,24 +41,27 @@ impl Query for Gardens {
             cx.get(GardenNames).await,
         );
         let mut plot = Plot::default();
-        let table = match &*table {
-            Ok(table) => table,
-            Err(error) => {
-                plot.errors.push(error.clone());
-                return plot;
-            }
+        if let Err(error) = &*table {
+            plot.errors.push(error.clone());
+        }
+        if let (Err(error), _) | (_, Err(error)) = (&*library, &*names) {
+            plot.errors.push(error.clone());
+        }
+        let Ok(table) = &*table else {
+            return plot;
         };
         plot.names = Some(table.keys().cloned().collect());
-        let (library, names) = match (&*library, &*names) {
-            (Ok(library), Ok(names)) => (library, names),
-            (Err(error), _) | (_, Err(error)) => {
-                plot.errors.push(error.clone());
-                return plot;
-            }
+        let (Ok(library), Ok(names)) = (&*library, &*names) else {
+            return plot;
         };
         for (name, settings) in table {
+            if let Some(error) = settings.error(name) {
+                let error = format!("{name:?}: {error}");
+                plot.errors.push(Diagnostic::error(gardens::TABLE, error));
+                continue;
+            }
             let unknown = |what: &str, value: &str| {
-                let error = format!("{name}: Églantine has no {what} {value:?}");
+                let error = format!("{name:?}: Églantine has no {what} {value:?}");
                 Diagnostic::error(gardens::TABLE, error)
             };
             if !names.plants.contains(&settings.plant) {
@@ -73,6 +76,10 @@ impl Query for Gardens {
                 Some(guest) => sources(&cx, vec![gardens::figure_path(guest)]).await.pop(),
                 None => None,
             };
+            if let Some(figure) = figure.as_ref().filter(|figure| figure.is_missing()) {
+                plot.errors.push(Diagnostic::error(&figure.path, MISSING));
+                continue;
+            }
             let library = Arc::clone(library);
             let garden = Garden::new(name.clone(), settings.clone(), figure, library);
             plot.gardens.insert(gardens::output(name), garden);
@@ -82,6 +89,9 @@ impl Query for Gardens {
 }
 
 // --- Private implementation details ---
+
+const MISSING: &str = "it is part of a submodule, and isn't there. \
+    Run `git submodule update --init` to get it";
 
 /// The settings of each garden, by name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -116,8 +126,7 @@ impl Query for Eglantine {
             name.ends_with(".ts") && !name.ends_with(".d.ts")
         });
         if paths.is_empty() {
-            let error = "the submodule isn't there. Run `git submodule update --init` to get it";
-            return Err(Diagnostic::error(root, error));
+            return Err(Diagnostic::error(root, MISSING));
         }
         let texts = cx.all(paths.iter().cloned().map(Text).collect()).await;
         let mut library = BTreeMap::new();
@@ -216,7 +225,7 @@ mod tests {
         let errors: Vec<_> = plot.errors.iter().map(ToString::to_string).collect();
         assert_eq!(
             errors,
-            ["error: assets/source/gardens.toml: one: Églantine has no plant \"du plastique\""]
+            ["error: assets/source/gardens.toml: \"one\": Églantine has no plant \"du plastique\""]
         );
         // The other still grows.
         assert!(plot.gardens.keys().eq([Path::new("margins/two.svg")]));
@@ -238,5 +247,20 @@ mod tests {
                 .message
                 .contains("git submodule update --init")
         );
+
+        // One mistake doesn't hide the other.
+        site.save(gardens::TABLE, "[");
+        assert_eq!(site.get(Gardens).await.errors.len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_missing_figure_is_an_error() {
+        let site = TestSite::fixture();
+        site.save(gardens::TABLE, TWO.replace("abeille", "pigeon"));
+        let plot = site.get(Gardens).await;
+        assert_eq!(plot.errors.len(), 1);
+        let path = Some(gardens::figure_path("pigeon"));
+        assert_eq!(plot.errors[0].source, path);
+        assert!(plot.gardens.keys().eq([Path::new("margins/one.svg")]));
     }
 }

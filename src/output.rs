@@ -152,6 +152,11 @@ const SITE_FILE: &str = "assets/styles/site/site.css";
 fn directories_of(files: &BTreeMap<PathBuf, Contents>) -> anyhow::Result<BTreeSet<PathBuf>> {
     let mut directories = BTreeSet::new();
     for path in files.keys() {
+        let mut parts = path.components();
+        anyhow::ensure!(
+            parts.all(|part| matches!(part, Component::Normal(_))),
+            "{path:?} is not a path inside the site"
+        );
         let above = path.ancestors().skip(1);
         directories.extend(
             above
@@ -574,6 +579,12 @@ mod tests {
         write(&output, &[("a", "file"), ("b/c/d", "file")]).await;
         write(&output, &[("a/b", "file"), ("b", "file")]).await;
         assert_eq!(std::fs::read(output.path().join("a/b")).unwrap(), b"file");
+        assert_eq!(std::fs::read(output.path().join("b")).unwrap(), b"file");
+
+        for outside in ["../out", "/out", "a/../../out"] {
+            let files = [(outside.into(), Contents::Text(String::new()))];
+            assert!(write_all(&output, files.into()).await.is_err(), "{outside}");
+        }
         assert_eq!(std::fs::read(output.path().join("b")).unwrap(), b"file");
 
         // Not both at once, and then nothing is touched.

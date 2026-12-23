@@ -31,6 +31,10 @@ pub struct Source {
 }
 
 impl Source {
+    pub fn is_missing(&self) -> bool {
+        self.hash.is_empty()
+    }
+
     /// Reads the file. Fails if it has changed since the work was asked for, or the result
     /// would be kept as if it were made from the earlier contents.
     pub fn read(&self, root: &Path) -> anyhow::Result<Vec<u8>> {

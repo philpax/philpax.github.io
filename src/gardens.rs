@@ -10,6 +10,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use anyhow::Context as _;
@@ -38,6 +39,26 @@ pub struct Settings {
     pub guest: Option<String>,
     pub t: f64,
     pub fullness: f64,
+}
+
+impl Settings {
+    /// What is wrong with a garden of this name, if anything is. A bad name could be written
+    /// anywhere, and a number that JSON doesn't have would be mistaken for another in the cache.
+    pub fn error(&self, name: &str) -> Option<String> {
+        let is_plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+        if name.is_empty() || !name.chars().all(is_plain) {
+            return Some("a name can only have a-z, 0-9 and -".to_string());
+        }
+        if !WIDTHS.contains(&self.width) {
+            let (least, most) = (WIDTHS.start(), WIDTHS.end());
+            return Some(format!("width is not from {least} to {most}"));
+        }
+        let fields = [("t", self.t), ("fullness", self.fullness)];
+        let outside = fields
+            .iter()
+            .find(|(_, value)| !(0.0..=1.0).contains(value));
+        outside.map(|(field, _)| format!("{field} is not from 0 to 1"))
+    }
 }
 
 /// The library as JavaScript.
@@ -181,6 +202,14 @@ pub fn named_in(sheet: &str) -> BTreeSet<&str> {
 
 const DIRECTORY: &str = "margins";
 
+/// In centimetres. A wider garden takes minutes to grow.
+const WIDTHS: std::ops::RangeInclusive<u32> = 1..=30;
+
+/// How long the library may run, and with how much memory. Many times what it needs, so that
+/// only a mistake in it gets there.
+const TIME_LIMIT: Duration = Duration::from_secs(120);
+const MEMORY_LIMIT: usize = 1 << 30;
+
 /// One module's TypeScript as JavaScript, with nothing else lowered.
 fn strip_types(path: &str, source: &str) -> anyhow::Result<String> {
     use oxc::{
@@ -201,6 +230,7 @@ fn strip_types(path: &str, source: &str) -> anyhow::Result<String> {
     let mut program = parsed.program;
 
     let scoping = SemanticBuilder::new()
+        .with_enum_eval(true)
         .build(&program)
         .semantic
         .into_scoping();
@@ -234,6 +264,9 @@ impl Library {
         }
         let runtime = Runtime::new()?;
         runtime.set_loader(resolver, loader);
+        runtime.set_memory_limit(MEMORY_LIMIT);
+        let start = Instant::now();
+        runtime.set_interrupt_handler(Some(Box::new(move || start.elapsed() > TIME_LIMIT)));
         Context::full(&runtime)?.with(|ctx| {
             let loaded = Module::evaluate(ctx.clone(), "driver.js", DRIVER)
                 .and_then(|promise| promise.finish::<()>());
@@ -311,6 +344,87 @@ mod tests {
             let svg = String::from_utf8(garden.await.unwrap()).unwrap();
             assert!(svg.starts_with("<svg") && svg.len() > 10_000);
         }
+    }
+
+    fn settings() -> Settings {
+        Settings {
+            plant: "du trèfle".into(),
+            width: 6,
+            guest: None,
+            t: 0.6,
+            fullness: 0.0,
+        }
+    }
+
+    #[test]
+    fn settings_out_of_range_are_errors() {
+        assert_eq!(settings().error("a-garden-2"), None);
+        for name in ["", "../escaped", "a/b", "A", "a.b"] {
+            assert!(settings().error(name).is_some(), "{name:?}");
+        }
+        let wrong: [fn(&mut Settings); 6] = [
+            |settings| settings.t = f64::NAN,
+            |settings| settings.t = -0.1,
+            |settings| settings.fullness = f64::INFINITY,
+            |settings| settings.fullness = 1.1,
+            |settings| settings.width = 0,
+            |settings| settings.width = 5000,
+        ];
+        for wrong in wrong {
+            let mut settings = settings();
+            wrong(&mut settings);
+            assert!(settings.error("a").is_some(), "{settings:?}");
+        }
+    }
+
+    /// The site's copy of the library.
+    fn library() -> BTreeMap<String, String> {
+        fn read(root: &Path, directory: &Path, sources: &mut BTreeMap<String, String>) {
+            for entry in std::fs::read_dir(root.join(directory)).unwrap() {
+                let entry = entry.unwrap();
+                let path = directory.join(entry.file_name());
+                if entry.path().is_dir() {
+                    read(root, &path, sources);
+                } else {
+                    let source = std::fs::read_to_string(entry.path()).unwrap();
+                    sources.insert(path.to_str().unwrap().to_string(), source);
+                }
+            }
+        }
+        let mut sources = BTreeMap::new();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(LIBRARY);
+        read(&root, Path::new("src"), &mut sources);
+        sources
+    }
+
+    #[test]
+    fn each_setting_changes_the_drawing() {
+        let library = Arc::new(Library::new(&library()).unwrap());
+        let grow = |settings: Settings| {
+            let garden = Garden::new("a".into(), settings, None, Arc::clone(&library));
+            String::from_utf8(garden.make(Path::new("")).unwrap()).unwrap()
+        };
+        let plain = grow(settings());
+        assert!(plain.starts_with("<svg"));
+        let later = grow(Settings {
+            t: 0.75,
+            ..settings()
+        });
+        let fuller = grow(Settings {
+            fullness: 1.0,
+            ..settings()
+        });
+        assert!(plain != later && plain != fuller && later != fuller);
+    }
+
+    #[test]
+    fn enums_in_the_library_are_understood() {
+        let source = "export enum Kind { A = 1, B = A * 2 }\nexport const b: Kind = Kind.B;";
+        let module = strip_types("src/a.ts", source).unwrap();
+        assert!(
+            !module.contains("enum") && module.contains("Kind"),
+            "{module}"
+        );
     }
 
     #[test]

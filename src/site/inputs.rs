@@ -13,6 +13,7 @@ use chrono::{DateTime, Utc};
 use paxsite_engine::{Edit, Engine, Input};
 
 use super::{files::KnownFiles, io::Io};
+use crate::gardens;
 
 /// The entries of a directory, given from the site root.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -105,6 +106,15 @@ pub const ROOTS: &[&str] = &[
 /// the ones being edited, and an interrupted write can leave part of one.
 pub fn is_source(path: &Path) -> bool {
     if !ROOTS.iter().any(|root| path.starts_with(root)) {
+        return false;
+    }
+    // The library's own tools, tests and dependencies are no part of the site.
+    if let Ok(inside) = path.strip_prefix(gardens::LIBRARY)
+        && !inside.as_os_str().is_empty()
+        && !["src", "figures"]
+            .iter()
+            .any(|used| inside.starts_with(used))
+    {
         return false;
     }
     let is_temporary = |name: &str| {
@@ -316,9 +326,13 @@ mod tests {
             ("static/CNAME", "example.com"),
             ("src/main.rs", ""),
             ("assets/source/fonts/a.ttf", ""),
+            ("assets/source/eglantine/src/a.ts", ""),
+            ("assets/source/eglantine/node_modules/a/index.js", ""),
         ]);
         assert_eq!(names(&site, "content/notes").unwrap(), ["A.md"]);
-        assert_eq!(names(&site, "assets/source").unwrap(), ["fonts"]);
+        let sources = names(&site, "assets/source").unwrap();
+        assert_eq!(sources, ["eglantine", "fonts"]);
+        assert_eq!(names(&site, "assets/source/eglantine").unwrap(), ["src"]);
         assert_eq!(names(&site, "src"), None);
         assert_eq!(stamp(&site, "static/CNAME").unwrap().size, 11);
         assert_eq!(stamp(&site, "content/notes/A.md~"), None);
