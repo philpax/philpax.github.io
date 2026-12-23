@@ -14,3 +14,7 @@ serde_json = { workspace = true }
 reqwest = { workspace = true }
 sha2 = { workspace = true }
 comrak = { workspace = true }
+
+[dev-dependencies]
+paxsite-engine = { path = "../paxsite-engine" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

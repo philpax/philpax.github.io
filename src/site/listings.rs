@@ -15,12 +15,13 @@ use paxsite_engine::{Cx, Query};
 
 use super::{
     Dir, EntryKind, Settings, Stamp,
-    documents::{Raw, Source},
+    documents::{Embeds, Raw, Source},
     level,
     summaries::DocumentSummary,
 };
 use crate::{
     notes_tree::{HasLocation, branches, child_notes, parent_folders},
+    resolved::Reference,
     views::data::{Branch, Folders, Listed},
 };
 
@@ -228,6 +229,31 @@ impl Query for DocumentPaths {
         let notes = notes.all_documents().into_iter();
         paths.extend(notes.map(|note| note.path.clone()));
         paths
+    }
+}
+
+/// Every embedded Bluesky post, with a document that embeds it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AllEmbeds;
+
+impl Query for AllEmbeds {
+    type Output = BTreeMap<Reference, PathBuf>;
+    const LEVEL: u32 = level::LIST + 1;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let paths = cx.get(DocumentPaths).await;
+        let embeds = cx.all(paths.iter().cloned().map(Embeds).collect()).await;
+        let mut all = BTreeMap::new();
+        for (path, urls) in paths.iter().zip(embeds) {
+            for url in urls.iter() {
+                let post = Reference {
+                    directory: path.parent().unwrap_or(Path::new("")).to_path_buf(),
+                    url: url.clone(),
+                };
+                all.entry(post).or_insert_with(|| path.clone());
+            }
+        }
+        all
     }
 }
 

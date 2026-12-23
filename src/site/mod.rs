@@ -25,12 +25,21 @@ mod testing;
 mod tests;
 
 use std::{
+    collections::BTreeSet,
     fmt::Debug,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-use paxsite_engine::{Engine, Limits, Revision};
+use paxsite_content::{
+    CONTENT_DIR,
+    bluesky::{SHARED_AVATAR_DIRECTORY, archive_path},
+};
+use paxsite_engine::{Engine, Limits, Panicked, Revision};
+
+use listings::AllEmbeds;
+
+use crate::diagnostics::Diagnostic;
 
 pub use bundles::{Script, Sheet};
 pub use checks::SiteReport;
@@ -90,6 +99,39 @@ impl Site {
     pub fn rescan(&self, paths: impl IntoIterator<Item = PathBuf>) -> Revision {
         self.engine
             .edit(|edit| inputs::rescan(&self.engine, &*self.io, paths, true, edit))
+    }
+
+    /// Fetches every embedded Bluesky post that isn't archived, checks the archives of the
+    /// others, and looks again at those that changed. Gives what went wrong.
+    pub async fn fetch_posts(&self) -> Result<Vec<Diagnostic>, Panicked> {
+        let embeds = self.engine.get(AllEmbeds).await?;
+        let io = Arc::clone(&self.io);
+        // One after another, since posts by one author share a picture.
+        let archive = move || {
+            let archived = embeds.iter().map(|(post, document)| {
+                let failed = |error| Diagnostic::error(document, format!("{error:#}"));
+                let error = io.archive_post(post).err().map(failed);
+                let archive = archive_path(&post.directory, &post.url).ok();
+                let state = archive.map(|archive| (io.stamp(&archive).ok(), archive));
+                (error, state)
+            });
+            archived.collect::<Vec<_>>()
+        };
+
+        let mut errors = Vec::new();
+        let mut changed = BTreeSet::new();
+        for (error, archive) in self.engine.blocking(archive).await {
+            errors.extend(error);
+            if let Some((state, archive)) = archive {
+                let before = self.engine.input(&Stamp(archive.clone()));
+                if state != before.map(|stamp| (stamp.size, stamp.modified)) {
+                    changed.extend(archive.parent().map(Path::to_path_buf));
+                    changed.insert(Path::new(CONTENT_DIR).join(SHARED_AVATAR_DIRECTORY));
+                }
+            }
+        }
+        self.rescan(changed);
+        Ok(errors)
     }
 
     /// Looks again at which commit is checked out.

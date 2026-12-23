@@ -4311,10 +4311,12 @@ dependencies = [
  "chrono",
  "comrak",
  "paxhtml",
+ "paxsite-engine",
  "reqwest",
  "serde",
  "serde_json",
  "sha2",
+ "tokio",
  "toml",
  "toml-datetime-compat",
 ]

@@ -8,11 +8,13 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use anyhow::Context as _;
 use chrono::DateTime;
-use paxsite_content::FileDates;
+use paxsite_content::{FileDates, bluesky::archive_path};
 use paxsite_engine::{Limits, Query};
 
 use super::{EntryKind, HeadCommit, Io, Site, SiteSettings, io::Readable};
+use crate::resolved::Reference;
 
 /// A site whose files are in memory. Everything else about it is real.
 pub struct TestSite {
@@ -100,6 +102,8 @@ struct State {
     clock: u64,
     dates: HashMap<PathBuf, FileDates>,
     head: Option<HeadCommit>,
+    /// The posts there are to fetch, as their archives, by URL.
+    posts: HashMap<String, String>,
 }
 
 impl Memory {
@@ -165,6 +169,12 @@ impl Memory {
         (state.files).retain(|path, _| !path.starts_with(directory.as_ref()));
     }
 
+    /// Lets the post at `url` be fetched, as the archive `post`.
+    pub fn publish_post(&self, url: &str, post: &str) {
+        let mut state = self.0.lock().unwrap();
+        state.posts.insert(url.to_string(), post.to_string());
+    }
+
     /// Commits every file, `days` after the start of 2025.
     pub fn commit(&self, days: i64) {
         let time =
@@ -226,5 +236,16 @@ impl Io for Memory {
 
     fn commit_dates(&self, file: &Path) -> Option<FileDates> {
         self.0.lock().unwrap().dates.get(file).copied()
+    }
+
+    fn archive_post(&self, post: &Reference) -> anyhow::Result<()> {
+        let archive = archive_path(&post.directory, &post.url)?;
+        if self.stamp(&archive).is_ok() {
+            return Ok(());
+        }
+        let posts = self.0.lock().unwrap().posts.clone();
+        let post = posts.get(&post.url).context("nobody posted that")?;
+        self.write(archive, post);
+        Ok(())
     }
 }

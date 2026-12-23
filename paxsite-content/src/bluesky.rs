@@ -893,6 +893,15 @@ mod tests {
 
     const POST_URL: &str = "https://bsky.app/profile/example.test/post/3test";
 
+    /// A blocking client panics if it is made on a thread that runs async tasks. The site's
+    /// builder fetches from one.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn client_builds_inside_engine_blocking() {
+        let limits = paxsite_engine::Limits::all_cores();
+        let engine = paxsite_engine::Engine::new((), "".into(), "".into(), limits);
+        assert!(engine.blocking(|| http_client().is_ok()).await);
+    }
+
     fn old_cache_json() -> Value {
         json!({
             "url": POST_URL,

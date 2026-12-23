@@ -537,7 +537,8 @@ impl<'a> MarkdownConverter<'a> {
                 match embed.map(Arc::as_ref) {
                     Some(Embed::Archived(post)) => components::bluesky_post(bump, post),
                     Some(Embed::Missing) => {
-                        self.error(format!("no archive of the Bluesky post {url}"))
+                        self.warn(format!("the Bluesky post {url} has not been fetched yet"));
+                        components::bluesky_placeholder(bump, &url)
                     }
                     Some(Embed::Invalid(error)) => {
                         self.error(format!("the Bluesky post {url}: {error}"))

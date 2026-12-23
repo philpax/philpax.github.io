@@ -8,10 +8,10 @@ use std::{
     time::SystemTime,
 };
 
-use paxsite_content::FileDates;
+use paxsite_content::{CONTENT_DIR, FileDates, bluesky::ensure_posts_cached};
 
 use super::inputs::{EntryKind, HeadCommit};
-use crate::git;
+use crate::{git, resolved::Reference};
 
 /// Everything the graph reads that isn't an input. Paths are given from the site root.
 pub trait Io: Send + Sync + 'static {
@@ -28,6 +28,10 @@ pub trait Io: Send + Sync + 'static {
 
     /// When a file was first and last committed, if it ever was. Slow: it starts a process.
     fn commit_dates(&self, file: &Path) -> Option<FileDates>;
+
+    /// Makes sure that a Bluesky post and its media are archived in the directory of the
+    /// document that embeds it, and fetches what isn't. Slow.
+    fn archive_post(&self, post: &Reference) -> anyhow::Result<()>;
 
     fn read(&self, file: &Path) -> Result<Vec<u8>> {
         let mut contents = Vec::new();
@@ -96,5 +100,12 @@ impl Io for Disk {
 
     fn commit_dates(&self, file: &Path) -> Option<FileDates> {
         git::file_dates(&self.root, file)
+    }
+
+    fn archive_post(&self, post: &Reference) -> anyhow::Result<()> {
+        let content = self.root.join(CONTENT_DIR);
+        let directory = self.root.join(&post.directory);
+        ensure_posts_cached(&content, &[(post.url.clone(), directory)])?;
+        Ok(())
     }
 }

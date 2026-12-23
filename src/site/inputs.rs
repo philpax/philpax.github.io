@@ -286,6 +286,7 @@ mod tests {
 
     use super::*;
     use crate::{
+        resolved::Reference,
         site::{
             Disk, Site,
             io::Readable,
@@ -640,6 +641,10 @@ mod tests {
 
         fn commit_dates(&self, _: &Path) -> Option<FileDates> {
             None
+        }
+
+        fn archive_post(&self, _: &Reference) -> anyhow::Result<()> {
+            Ok(())
         }
     }
 }

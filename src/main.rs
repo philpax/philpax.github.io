@@ -3,11 +3,10 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 use paxhtml::RoutePath;
 
-use crate::content::DocumentId;
+use paxsite_content::DocumentId;
 
 mod artifacts;
 mod build;
-mod content;
 mod diagnostics;
 mod elements;
 mod fonts;

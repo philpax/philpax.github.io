@@ -18,6 +18,7 @@ use super::{
     listings::DocumentPaths,
     testing::{TestSite, settings},
 };
+use crate::resolved::Reference;
 
 const ENGINE: &str = "content/notes/Projects/Engine.md";
 const FIRST_POST: &str = "content/blog/first-post/index.md";
@@ -243,6 +244,64 @@ async fn link_to_new_redirect_is_an_error() {
     }
 }
 
+const POST: &str = "https://bsky.app/profile/example.test/post/3new";
+
+/// The fixture's archived post under another name, and a note that embeds it.
+fn new_embed(site: &TestSite) -> (String, Page) {
+    let archive = "content/notes/Projects/_bluesky/3abcxyz/post.json";
+    let post = site.io().text(archive);
+    let post = post
+        .replace("An archived post", "A new post")
+        .replace("3abcxyz", "3new");
+    let note = "content/notes/Projects/New.md";
+    let embed = format!("Text.\n\n<!-- more -->\n\n<BlueskyPost post=\"{POST}\" />");
+    site.save(note, embed);
+    (post, Page::Document(note.into()))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn missing_embed_is_a_placeholder() {
+    let site = TestSite::fixture();
+    let (_, page) = new_embed(&site);
+    let rendered = site.get(page).await;
+    assert!(rendered.text.unwrap().contains("has not been fetched yet"));
+    let found: Vec<_> = rendered
+        .diagnostics
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        found,
+        [format!(
+            "warning: content/notes/Projects/New.md: the Bluesky post {POST} \
+             has not been fetched yet"
+        )]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn build_fetches_missing_embeds() {
+    let site = TestSite::fixture();
+    let (post, page) = new_embed(&site);
+    let errors = site.fetch_posts().await.unwrap();
+    let errors: Vec<_> = errors.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        errors,
+        ["error: content/notes/Projects/New.md: nobody posted that"]
+    );
+
+    site.io().publish_post(POST, &post);
+    assert_eq!(site.fetch_posts().await.unwrap(), []);
+    let rendered = site.get(page).await;
+    assert!(rendered.text.unwrap().contains("A new post"));
+    assert_eq!(rendered.diagnostics, []);
+
+    // With nothing to fetch, nothing counts as changed.
+    let revision = site.engine().revision();
+    assert_eq!(site.fetch_posts().await.unwrap(), []);
+    assert_eq!(site.engine().revision(), revision);
+}
+
 /// The site's own files, some of them edited, without writing to any.
 struct Edited {
     disk: Disk,
@@ -274,6 +333,10 @@ impl Io for Edited {
 
     fn commit_dates(&self, file: &Path) -> Option<FileDates> {
         self.disk.commit_dates(file)
+    }
+
+    fn archive_post(&self, post: &Reference) -> anyhow::Result<()> {
+        self.disk.archive_post(post)
     }
 }
 

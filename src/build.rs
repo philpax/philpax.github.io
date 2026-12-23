@@ -12,7 +12,7 @@ use futures_util::future::try_join_all;
 use paxsite_engine::{Engine, Limits};
 
 use crate::{
-    Route, content,
+    Route,
     diagnostics::Diagnostic,
     js,
     output::{self, Contents},
@@ -29,18 +29,17 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
     let output = output::claim_directory(Path::new("."), out)?;
     tokio::runtime::Runtime::new()?.block_on(async {
         let mut steps = Steps::new(verbose);
-        // Fetches new Bluesky posts, which are then files like any other.
-        content::Content::read(drafts)?;
-        steps.done("Fetched Bluesky posts");
         let site = scan(drafts);
         let engine = site.engine();
-        steps.done("Found the site's files");
+        let mut found = site.fetch_posts().await?;
+        steps.done("Read the documents and fetched Bluesky posts");
 
         // Fonts are cut to what the pages say, and the stylesheet names the result.
         let fonts = engine.get(WantedFonts).await?;
         engine.edit(|edit| edit.set(FontCut, Vec::clone(&fonts)));
         steps.done("Rendered every page");
-        report(&engine.get(SiteReport).await?)?;
+        found.extend(engine.get(SiteReport).await?.iter().cloned());
+        report(&found)?;
         steps.done("Checked the site");
 
         let outputs = engine.get(Outputs).await?;

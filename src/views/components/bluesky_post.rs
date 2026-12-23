@@ -3,6 +3,15 @@ use paxsite_content::bluesky::{self, BlueskyPostData, Facet, FacetFeature};
 
 use super::{A, AProps};
 
+/// Stands in for the post at `url` until it has been fetched.
+pub fn bluesky_placeholder<'bump>(bump: &'bump Bump, url: &str) -> paxhtml::Element<'bump> {
+    paxhtml::html! { in bump;
+        <figure class="social-card embed">
+            <blockquote><a href={url}>"This Bluesky post"</a>" has not been fetched yet."</blockquote>
+        </figure>
+    }
+}
+
 /// An archived Bluesky post with local images, remote video and a link to the original.
 pub fn bluesky_post<'bump>(bump: &'bump Bump, post: &BlueskyPostData) -> paxhtml::Element<'bump> {
     let avatar = post.author_avatar_filename.as_ref().map(|filename| {
