@@ -1,8 +1,13 @@
 use std::{collections::BTreeMap, path::Path};
 
 use anyhow::Context as _;
+use lightningcss::{
+    bundler::{Bundler, ResolveResult, SourceProvider},
+    error::ErrorLocation,
+    stylesheet::{MinifyOptions, ParserOptions, PrinterOptions},
+};
 
-use crate::syntax::SyntaxHighlighter;
+use crate::{diagnostics::Diagnostic, syntax::SyntaxHighlighter};
 
 /// Where the sheet's source files are, from the site root.
 pub const DIRECTORY: &str = "assets/styles";
@@ -30,13 +35,28 @@ pub fn read(root: &Path) -> anyhow::Result<Sources> {
     Ok(sources)
 }
 
-/// Bundles the document styles, `site/` (with `@import`s inlined) and the
-/// highlighter's token colours into one sheet. The `@font-face` rules come
-/// from `crate::fonts` and are prepended by the caller.
-pub fn bundle(sources: &Sources, syntax: &SyntaxHighlighter) -> anyhow::Result<String> {
-    let site = inline_imports(source(sources, "site/site.css")?, sources)?;
-    let css = [source(sources, "document.css")?, &site, &syntax_css(syntax)].join("\n");
-    Ok(css)
+/// Bundles the document styles, `site/` (with its `@import`s) and the highlighter's token
+/// colours into one minified sheet. The `@font-face` rules come from `crate::fonts` and are
+/// prepended by the caller.
+pub fn bundle(sources: &Sources, syntax: &SyntaxHighlighter) -> Result<String, Diagnostic> {
+    let files = Files {
+        sources,
+        syntax: syntax_css(syntax),
+    };
+    // No browser targets, so newer syntax such as `light-dark()` and `@scope` is kept.
+    let mut sheet = Bundler::new(&files, None, ParserOptions::default())
+        .bundle(Path::new(ENTRY))
+        .map_err(|error| diagnostic(error.kind.to_string(), error.loc))?;
+    sheet
+        .minify(MinifyOptions::default())
+        .map_err(|error| diagnostic(error.kind.to_string(), error.loc))?;
+    let printed = sheet
+        .to_css(PrinterOptions {
+            minify: true,
+            ..Default::default()
+        })
+        .map_err(|error| diagnostic(error.kind.to_string(), error.loc))?;
+    Ok(printed.code)
 }
 
 /// The sheet's design tokens, which the preview images are drawn with too.
@@ -53,29 +73,64 @@ fn source<'a>(sources: &'a Sources, name: &str) -> anyhow::Result<&'a str> {
         .with_context(|| format!("no {name} in {DIRECTORY}"))
 }
 
-/// Replaces each `@import './name.css';` line with that file's contents.
-fn inline_imports(entry: &str, sources: &Sources) -> anyhow::Result<String> {
-    let mut out = String::new();
-    for line in entry.lines() {
-        let Some(name) = import_name(line) else {
-            out.push_str(line);
-            out.push('\n');
-            continue;
-        };
-        out.push_str(source(sources, &format!("site/{name}"))?);
-        out.push('\n');
-    }
-    Ok(out)
+/// The file the bundle starts from, which only imports the others.
+const ENTRY: &str = "entry.css";
+const ENTRY_SOURCE: &str =
+    "@import './document.css'; @import './site/site.css'; @import './syntax.css';";
+/// The highlighter's generated theme.
+const SYNTAX: &str = "syntax.css";
+
+/// The files the bundler reads: the sheet's sources and the two that are generated.
+struct Files<'a> {
+    sources: &'a Sources,
+    syntax: String,
 }
 
-fn import_name(line: &str) -> Option<&str> {
-    let rest = line.trim().strip_prefix("@import")?.trim();
-    let rest = rest.strip_suffix(';')?.trim();
-    let quoted = rest
-        .strip_prefix('\'')
-        .and_then(|r| r.strip_suffix('\''))
-        .or_else(|| rest.strip_prefix('"').and_then(|r| r.strip_suffix('"')))?;
-    Some(quoted.strip_prefix("./").unwrap_or(quoted))
+impl Files<'_> {
+    fn get(&self, name: &str) -> Option<&str> {
+        match name {
+            ENTRY => Some(ENTRY_SOURCE),
+            SYNTAX => Some(&self.syntax),
+            _ => self.sources.get(name).map(String::as_str),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct NoSuchFile(String);
+impl std::fmt::Display for NoSuchFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no such file: {DIRECTORY}/{}", self.0)
+    }
+}
+impl std::error::Error for NoSuchFile {}
+
+impl SourceProvider for Files<'_> {
+    type Error = NoSuchFile;
+
+    fn read<'a>(&'a self, file: &Path) -> Result<&'a str, Self::Error> {
+        let name = file.to_string_lossy();
+        self.get(&name).ok_or_else(|| NoSuchFile(name.into_owned()))
+    }
+
+    fn resolve(&self, specifier: &str, importer: &Path) -> Result<ResolveResult, Self::Error> {
+        let directory = importer.parent().unwrap_or(Path::new(""));
+        let path = paxsite_content::normalize_path(&directory.join(specifier));
+        // Checked here, so that the error is placed at the import.
+        self.read(&path)?;
+        Ok(ResolveResult::File(path))
+    }
+}
+
+/// A problem at a place in the sheet's sources, whose lines Lightning CSS counts from 0.
+fn diagnostic(message: String, location: Option<ErrorLocation>) -> Diagnostic {
+    match location {
+        Some(at) => Diagnostic::error(
+            Path::new(DIRECTORY).join(at.filename),
+            format!("line {}, column {}: {message}", at.line + 1, at.column),
+        ),
+        None => Diagnostic::error(DIRECTORY, message),
+    }
 }
 
 /// The highlighter's colours. Light is the default; dark follows the system
@@ -152,19 +207,97 @@ fn theme_rules(css: &str) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn every_import_is_bundled() {
-        let sources = read(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
-        let css = bundle(&sources, &SyntaxHighlighter::default()).unwrap();
-        assert!(!css.contains("@import"));
-        assert!(css.contains("--canvas-dark"));
+    fn site_sources() -> Sources {
+        read(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    /// The smallest set of files that bundles, with `site` as `site/site.css`.
+    fn sources(site: &str) -> Sources {
+        Sources::from([
+            ("document.css".into(), "html { height: 100%; }".into()),
+            ("site/site.css".into(), site.into()),
+            ("site/a.css".into(), ".a { color: red; }".into()),
+        ])
     }
 
     #[test]
-    fn import_names() {
-        assert_eq!(import_name("@import './tokens.css';"), Some("tokens.css"));
-        assert_eq!(import_name("  @import \"a.css\" ;"), Some("a.css"));
-        assert_eq!(import_name("@layer site-element;"), None);
+    fn files_are_bundled_in_order() {
+        let css = bundle(
+            &sources("@import './a.css'; .b { color: blue; }"),
+            &SyntaxHighlighter::default(),
+        )
+        .unwrap();
+        let at = |text: &str| {
+            css.find(text)
+                .unwrap_or_else(|| panic!("no {text} in {css}"))
+        };
+        assert!(at("html{height:100%}") < at(".a{color:red}"));
+        assert!(at(".a{color:red}") < at(".b{color:"));
+        assert!(at(".b{color:") < at("--code-background"));
+        assert!(!css.contains("@import"));
+    }
+
+    #[test]
+    fn errors_name_the_file_and_line() {
+        let syntax = SyntaxHighlighter::default();
+        let error = bundle(&sources("\n@import './gone.css';"), &syntax).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "error: assets/styles/site/site.css: line 2, column 1: \
+             no such file: assets/styles/site/gone.css"
+        );
+        let error = bundle(&sources("\n\n.x { color: red; } }"), &syntax).unwrap_err();
+        assert_eq!(
+            error.source.as_deref(),
+            Some(Path::new("assets/styles/site/site.css"))
+        );
+        assert!(error.message.starts_with("line 3, "), "{error}");
+    }
+
+    #[test]
+    fn minified_sheet_keeps_modern_rules() {
+        let sources = site_sources();
+        let source: String = sources.values().map(String::as_str).collect();
+        let css = bundle(&sources, &SyntaxHighlighter::default()).unwrap();
+        for rule in [
+            "@scope",
+            "@container",
+            "@property",
+            "@layer",
+            "light-dark(",
+            "color-mix(",
+            "oklch(",
+        ] {
+            assert!(source.contains(rule), "the sheet no longer uses {rule}");
+            assert!(css.contains(rule), "minifying lost {rule}");
+        }
+        assert!(css.len() < source.len());
+    }
+
+    /// Lightning CSS folds `animation-timeline` into the `animation` shorthand, and browsers
+    /// then drop the whole declaration.
+    #[test]
+    fn scroll_timelines_stay_out_of_the_shorthand() {
+        let css = bundle(&site_sources(), &SyntaxHighlighter::default()).unwrap();
+        let shorthands: Vec<_> = css
+            .split(['{', '}', ';'])
+            .filter(|declaration| declaration.starts_with("animation:"))
+            .filter(|declaration| declaration.contains("scroll(") || declaration.contains("view("))
+            .collect();
+        assert_eq!(shorthands, [""; 0]);
+        assert!(css.contains("animation-timeline:scroll("));
+    }
+
+    #[test]
+    fn content_strings_survive_minifying() {
+        let sources = site_sources();
+        let characters = |css: &str| -> std::collections::BTreeSet<char> {
+            crate::fonts::css_content_strings(css).chars().collect()
+        };
+        let source: String = sources.values().map(String::as_str).collect();
+        let css = bundle(&sources, &SyntaxHighlighter::default()).unwrap();
+        assert!(!characters(&source).is_empty());
+        assert_eq!(characters(&css), characters(&source));
     }
 
     #[test]

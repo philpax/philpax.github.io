@@ -220,7 +220,7 @@ impl Characters {
 const BROWSER_GENERATED: &str = "…“”‘’▸▾";
 
 /// Every `content:` string in the sheet, escapes decoded.
-fn css_content_strings(sheet: &str) -> String {
+pub fn css_content_strings(sheet: &str) -> String {
     let mut out = String::new();
     let mut rest = sheet;
     while let Some(start) = rest.find("content:") {

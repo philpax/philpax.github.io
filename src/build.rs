@@ -366,7 +366,7 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     // Fonts are subset from the built pages, so this must come after them.
     timer.step("Wrote bundled styles and fonts", |substeps| {
         let sheet = substeps.step("Generated styles", || {
-            styles::bundle(&style_sources, &syntax)
+            styles::bundle(&style_sources, &syntax).map_err(|error| anyhow::anyhow!("{error}"))
         })?;
         let fonts = substeps.step("Subset fonts", || {
             fonts::generate(output_dir, &sheet, &script)

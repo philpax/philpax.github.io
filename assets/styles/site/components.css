@@ -45,7 +45,11 @@ h1 .tag-prefix {
       black calc(100% - var(--fade-end)),
       transparent
     );
-    animation: scroll-fade linear both;
+    /* Longhands, because minifying moves the timeline into an `animation` shorthand,
+       where browsers reject it. */
+    animation-name: scroll-fade;
+    animation-timing-function: linear;
+    animation-fill-mode: both;
     animation-timeline: scroll(self inline);
   }
 }

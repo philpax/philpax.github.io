@@ -34,6 +34,14 @@ impl std::fmt::Display for Diagnostic {
 }
 
 impl Diagnostic {
+    pub fn error(source: impl Into<PathBuf>, message: impl Into<String>) -> Self {
+        Self {
+            severity: Severity::Error,
+            source: Some(source.into()),
+            message: message.into(),
+        }
+    }
+
     pub fn is_error(&self) -> bool {
         self.severity == Severity::Error
     }

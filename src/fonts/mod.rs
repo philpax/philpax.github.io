@@ -8,6 +8,8 @@ use rayon::prelude::*;
 
 mod subset;
 mod text;
+#[cfg(test)]
+pub use text::css_content_strings;
 
 pub struct GenerateOutput {
     /// The `@font-face` rules for every face.

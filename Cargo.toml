@@ -51,6 +51,8 @@ chrono = { version = "0.4.37", default-features = false, features = [
 toml = "0.8.12"
 toml-datetime-compat = { version = "0.3.0", features = ["chrono"] }
 sha2 = "0.10"
+# An alpha release, so it is pinned exactly.
+lightningcss = { version = "=1.0.0-alpha.72", default-features = false, features = ["bundler"] }
 comrak = { version = "1.4", default-features = false }
 paxhtml = { git = "https://github.com/philpax/paxhtml.git" }
 # paxhtml = { path = "../paxhtml/paxhtml" }
@@ -83,6 +85,7 @@ fontdb = { workspace = true }
 ttf-parser = { workspace = true }
 rayon = { workspace = true }
 sha2 = { workspace = true }
+lightningcss = { workspace = true }
 # Fonts: HarfBuzz subsetter/instancer (the `sys` module exposes the axis calls
 # the safe API lacks), WOFF2 encoder, HTML parser.
 mkwebfont_hb-subset = "0.5"
@@ -99,6 +102,9 @@ crc32fast.opt-level = 3
 miniz_oxide.opt-level = 3
 png.opt-level = 3
 comrak.opt-level = 3
+lightningcss.opt-level = 3
+cssparser.opt-level = 3
+parcel_selectors.opt-level = 3
 arborium.opt-level = 3
 arborium-bash.opt-level = 3
 arborium-c.opt-level = 3
