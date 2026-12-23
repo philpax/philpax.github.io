@@ -1,7 +1,7 @@
 //! Builds the whole site into the output directory.
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashSet},
     path::Path,
     sync::{Arc, Mutex},
 };
@@ -15,7 +15,7 @@ use crate::{
     Route, content,
     diagnostics::Diagnostic,
     fonts, image_store, js, og_image, output, serve,
-    site::{Disk, Feed, Head, Page, Rendered, Script, Sheet, Site, SiteSettings, Text},
+    site::{Disk, Feed, Head, Page, Rendered, Script, Sheet, Site, SiteReport, SiteSettings, Text},
     styles, timer, util,
 };
 
@@ -126,7 +126,10 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         diagnostics: Mutex::default(),
     };
 
-    pages.report(content.link_errors.clone());
+    let report = timer.step("Checked links", |_| {
+        anyhow::Ok(runtime.block_on(site.engine().get(SiteReport))?)
+    })?;
+    pages.report(Vec::clone(&report));
     if check {
         pages.finish();
         eprintln!("check: all links valid");
@@ -147,8 +150,6 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     all_docs.extend(&content.blog.documents);
     all_docs.extend(&content.updates.documents);
     collect_notes(&content.notes.documents, &mut all_docs, &mut all_redirects);
-
-    pages.report(colliding_documents(&all_docs));
 
     // Where two outputs share a path, the later step wins: baked assets and documents'
     // files, then static files, then redirects, then pages.
@@ -305,14 +306,9 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     let script = timer.step("Generated the script", |_| {
         anyhow::Ok(runtime.block_on(site.engine().get(Script))?)
     })?;
-    let errors = [
-        sheet.as_ref().as_ref().err(),
-        script.as_ref().as_ref().err(),
-    ];
-    pages.report(errors.into_iter().flatten().cloned().collect());
     pages.finish();
     let (Ok(sheet), Ok(script)) = (&*sheet, &*script) else {
-        unreachable!("errors end the process");
+        unreachable!("the report has their errors, which end the process");
     };
     let script = match mode {
         Mode::Serve { .. } => &[js::RELOAD, script].join("\n"),
@@ -415,29 +411,6 @@ impl PageWriter<'_> {
     }
 }
 
-/// Documents whose page or preview would be written over an earlier document's. Their
-/// names differ, but not once they are made into URLs.
-fn colliding_documents(documents: &[&content::Document]) -> Vec<Diagnostic> {
-    let mut owners: HashMap<String, &content::Document> = HashMap::new();
-    let mut errors = Vec::new();
-    for document in documents {
-        for output in [document.route_path().url_path(), document.og_image_path()] {
-            if let Some(owner) = owners.get(&output) {
-                errors.push(Diagnostic::error(
-                    &document.source_path,
-                    format!(
-                        "{output} is already used by {}",
-                        owner.source_path.display()
-                    ),
-                ));
-            } else {
-                owners.insert(output, document);
-            }
-        }
-    }
-    errors
-}
-
 /// Flatten the notes tree into the documents (and redirects) it contains.
 fn collect_notes<'a>(
     folder: &'a content::DocumentFolderNode,
@@ -482,35 +455,6 @@ mod tests {
             "fetched_at": "2026-01-02T00:00:00Z"
         }))
         .unwrap()
-    }
-
-    #[test]
-    fn documents_that_share_an_output_are_errors() {
-        let note = |id: &[&str], source: &str| {
-            let mut note = content::Document::empty();
-            note.base.document_type = content::DocumentType::Note;
-            note.base.id = id.iter().map(|part| part.to_string()).collect();
-            note.base.source_path = source.into();
-            note
-        };
-        let notes = [
-            note(&["c"], "content/notes/C++.md"),
-            note(&["c"], "content/notes/C.md"),
-            note(&["a", "b"], "content/notes/A/B.md"),
-            note(&["a-b"], "content/notes/A-B.md"),
-        ];
-        let errors: Vec<_> = colliding_documents(&notes.iter().collect::<Vec<_>>())
-            .iter()
-            .map(Diagnostic::to_string)
-            .collect();
-        assert_eq!(
-            errors,
-            [
-                "error: content/notes/C.md: /notes/c/ is already used by content/notes/C++.md",
-                "error: content/notes/C.md: /og-images/notes/c.png is already used by content/notes/C++.md",
-                "error: content/notes/A-B.md: /og-images/notes/a-b.png is already used by content/notes/A/B.md",
-            ]
-        );
     }
 
     #[test]

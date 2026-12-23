@@ -273,6 +273,22 @@ impl Query for TagMembers {
     }
 }
 
+/// The notes that only redirect.
+pub fn redirects(folder: &DocumentFolderNode<NoteFile>) -> Vec<PathBuf> {
+    let leaf = |leaf: &DocumentLeafNode<NoteFile>| match leaf {
+        DocumentLeafNode::Redirect(redirect) => vec![redirect.source_path.clone()],
+        DocumentLeafNode::Document(_) => vec![],
+    };
+    let mut paths: Vec<_> = folder.index.iter().flat_map(leaf).collect();
+    for child in folder.children.values() {
+        paths.extend(match child {
+            DocumentNode::Folder(folder) => redirects(folder),
+            DocumentNode::Leaf(note) => leaf(note),
+        });
+    }
+    paths
+}
+
 /// Everything that lists show of the documents at `paths`.
 pub async fn listed<Q: Query>(cx: &Cx<Q>, paths: &[PathBuf]) -> Vec<Listed> {
     let summaries = cx.all(paths.iter().cloned().map(DocumentSummary).collect());

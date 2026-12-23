@@ -8,8 +8,6 @@ use std::{
 use paxhtml::{builder::Builder, html};
 
 use crate::{
-    content::{Content, Document},
-    diagnostics::Diagnostic,
     image_store,
     resolved::Embed,
     syntax::{CodeKind, highlighter},
@@ -933,34 +931,6 @@ pub fn collect_heading_anchors(node: &Node) -> HashSet<String> {
     anchors
 }
 
-/// Resolve a link's checkable `(route_url, fragment)` anchor target, or `None` if
-/// there's nothing to validate (external, no fragment, or an untracked route).
-/// Same resolution rules used when rendering hrefs, kept here so the content-phase
-/// validator and the converter can't drift apart.
-fn resolve_anchor_target(
-    content: &Content,
-    source_path: Option<&Path>,
-    document_base_url: Option<&str>,
-    raw_url: &str,
-) -> Option<(String, String)> {
-    let resolved: Option<String> = if let Some(frag) = raw_url.strip_prefix('#') {
-        Some(frag)
-            .filter(|f| !f.is_empty())
-            .and_then(|f| document_base_url.map(|b| format!("{b}#{f}")))
-    } else if raw_url.ends_with(".md") || raw_url.contains(".md#") {
-        source_path.and_then(|p| content.resolve_markdown_link(p, raw_url))
-    } else if raw_url.starts_with('/') && !raw_url.contains("://") {
-        Some(raw_url.to_string())
-    } else {
-        None
-    };
-    resolved
-        .as_deref()
-        .and_then(|r| r.split_once('#'))
-        .filter(|(_, f)| !f.is_empty())
-        .map(|(r, f)| (r.to_string(), f.to_string()))
-}
-
 /// The URL of every link, as it is written.
 pub fn collect_links(node: &Node) -> Vec<String> {
     fn walk(node: &Node, links: &mut Vec<String>) {
@@ -974,49 +944,6 @@ pub fn collect_links(node: &Node) -> Vec<String> {
     let mut links = Vec::new();
     walk(node, &mut links);
     links
-}
-
-/// Validate every link in a document: `.md` links must resolve to a real output
-/// route, and `#fragment`s must point at a known anchor on the target page.
-/// Returns one error per broken link. This is the single source of link
-/// validation — run as a content-phase pre-pass, so the converter can assume
-/// links are valid by the time it renders them.
-pub fn validate_document_links(content: &Content, doc: &Document) -> Vec<Diagnostic> {
-    let mut errors = Vec::new();
-    let source_path = doc.source_path.as_path();
-    // The doc's own route URL keys both same-page anchors and the registry.
-    let document_base_url = content.route_url_for(source_path);
-
-    let mut check = |raw_url: &str| {
-        // `.md` links must resolve to a real route.
-        if is_document_link(raw_url)
-            && content
-                .resolve_markdown_link(source_path, raw_url)
-                .is_none()
-        {
-            errors.push(Diagnostic::error(
-                source_path,
-                format!("broken .md link '{raw_url}'"),
-            ));
-            return;
-        }
-        // Fragments must hit a known anchor on the target page.
-        if let Some((route_url, fragment)) =
-            resolve_anchor_target(content, Some(source_path), document_base_url, raw_url)
-            && let Some(anchors) = content.anchors.get(&route_url)
-            && !anchors.contains(&fragment)
-        {
-            errors.push(Diagnostic::error(
-                source_path,
-                format!("broken anchor '{raw_url}' → '{route_url}#{fragment}'"),
-            ));
-        }
-    };
-
-    for url in collect_links(&doc.body.root) {
-        check(&url);
-    }
-    errors
 }
 
 // `inner_text` is the canonical markdown→plaintext walker; it lives in

@@ -1016,30 +1016,6 @@ impl Content {
         items
     }
 
-    /// Resolves a relative `.md` link from a document's source path to the corresponding route URL.
-    /// Fragments are preserved. Returns `None` if the resolved path doesn't correspond to any known document.
-    pub fn resolve_markdown_link(
-        &self,
-        from_source_path: &Path,
-        relative_link: &str,
-    ) -> Option<String> {
-        let (path_part, fragment) = match relative_link.split_once('#') {
-            Some((p, f)) => (p, Some(f)),
-            None => (relative_link, None),
-        };
-
-        let base_dir = from_source_path.parent()?;
-        let resolved = base_dir.join(path_part);
-        let normalized = normalize_path(&resolved);
-
-        let route_url = self.source_path_to_route.get(&normalized)?;
-
-        Some(match fragment {
-            Some(f) => format!("{route_url}#{f}"),
-            None => route_url.clone(),
-        })
-    }
-
     /// Iterates over all associated files across all documents.
     pub fn all_associated_files(&self) -> impl Iterator<Item = &PathBuf> {
         fn collect_note_files(
@@ -2066,55 +2042,6 @@ mod tests {
         assert_eq!(
             document_url_path(DocumentType::Page, &vec!["credits".to_string()]),
             "/credits/"
-        );
-    }
-
-    #[test]
-    fn test_resolve_markdown_link() {
-        let mut content = Content::empty();
-        content.source_path_to_route.insert(
-            PathBuf::from("content/notes/Programming/Reasons_I_do_not_like_Python.md"),
-            "/notes/programming/reasons-i-do-not-like-python/".to_string(),
-        );
-        content.source_path_to_route.insert(
-            PathBuf::from("content/blog/ocufabulous/index.md"),
-            "/blog/ocufabulous/".to_string(),
-        );
-
-        // Same directory
-        assert_eq!(
-            content.resolve_markdown_link(
-                Path::new("content/notes/Programming/Using_uv.md"),
-                "Reasons_I_do_not_like_Python.md"
-            ),
-            Some("/notes/programming/reasons-i-do-not-like-python/".to_string())
-        );
-
-        // Parent traversal
-        assert_eq!(
-            content.resolve_markdown_link(
-                Path::new("content/notes/Hardware/VR_Headsets.md"),
-                "../../blog/ocufabulous/index.md"
-            ),
-            Some("/blog/ocufabulous/".to_string())
-        );
-
-        // With fragment
-        assert_eq!(
-            content.resolve_markdown_link(
-                Path::new("content/notes/Programming/Using_uv.md"),
-                "Reasons_I_do_not_like_Python.md#section"
-            ),
-            Some("/notes/programming/reasons-i-do-not-like-python/#section".to_string())
-        );
-
-        // Non-existent target
-        assert_eq!(
-            content.resolve_markdown_link(
-                Path::new("content/notes/Programming/Using_uv.md"),
-                "nonexistent.md"
-            ),
-            None
         );
     }
 }

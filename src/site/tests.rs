@@ -2,9 +2,9 @@
 //! and looks at which were rendered again.
 
 use super::{
-    Page,
+    Page, Settings, SiteReport,
     listings::{DocumentPaths, TagIndex},
-    testing::TestSite,
+    testing::{TestSite, settings},
 };
 
 const ENGINE: &str = "content/notes/Projects/Engine.md";
@@ -43,6 +43,11 @@ impl TestSite {
         let documents = documents.into_iter().map(Page::Document);
         let tags = tags.into_keys().map(Page::Tag);
         documents.chain(tags).chain([Page::Front]).collect()
+    }
+
+    async fn errors(&self) -> Vec<String> {
+        let found = self.get(SiteReport).await;
+        found.iter().map(ToString::to_string).collect()
     }
 }
 
@@ -138,6 +143,56 @@ async fn date_change_does_not_reparse() {
         assert!(
             !ran.iter().any(|query| query.starts_with(parsing)),
             "{parsing}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn heading_rename_rechecks_inbound_links() {
+    let site = TestSite::fixture();
+    site.save("content/notes/A.md", "[to its heading](B.md#one)");
+    site.save("content/notes/B.md", "# One");
+    site.save("content/notes/C.md", "[to the page](B.md)");
+    assert_eq!(site.errors().await, [""; 0]);
+    site.ran();
+
+    site.save("content/notes/B.md", "# Two");
+    assert_eq!(
+        site.errors().await,
+        ["error: content/notes/A.md: broken anchor 'B.md#one' → '/notes/b/#one'"]
+    );
+    let mut checked = site.ran();
+    checked.retain(|query| query.starts_with("LinkErrors("));
+    assert_eq!(checked, ["LinkErrors(\"content/notes/A.md\")"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn link_to_draft_follows_drafts_setting() {
+    let site = TestSite::fixture();
+    let link = "[soon](../blog/unfinished/index.md)";
+    site.save("content/notes/A.md", link);
+    assert_eq!(site.errors().await, [""; 0]);
+    site.engine()
+        .edit(|edit| edit.set(Settings, settings(false)));
+    assert_eq!(
+        site.errors().await,
+        ["error: content/notes/A.md: broken .md link '../blog/unfinished/index.md'"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn link_to_new_redirect_is_an_error() {
+    let site = TestSite::fixture();
+    site.save("content/notes/A.md", "[old](B.md)");
+    site.save("content/notes/B.md", "Text.");
+    assert_eq!(site.errors().await, [""; 0]);
+    site.save("content/notes/B.md", "#REDIRECT=Projects/Engine.md");
+    for drafts in [true, false] {
+        site.engine()
+            .edit(|edit| edit.set(Settings, settings(drafts)));
+        assert_eq!(
+            site.errors().await,
+            ["error: content/notes/A.md: broken .md link 'B.md'"]
         );
     }
 }

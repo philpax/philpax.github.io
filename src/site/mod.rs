@@ -4,6 +4,7 @@
 //! covered by an input that changes when the answer would.
 
 mod bundles;
+mod checks;
 mod documents;
 mod feeds;
 mod files;
@@ -28,6 +29,7 @@ use std::{
 use paxsite_engine::{Engine, Limits, Revision};
 
 pub use bundles::{Script, Sheet};
+pub use checks::SiteReport;
 pub use feeds::Feed;
 pub use files::Text;
 pub use inputs::{
@@ -112,4 +114,5 @@ mod level {
     pub const COLLECTION: u32 = SUMMARY + 1;
     pub const LIST: u32 = COLLECTION + 1;
     pub const PAGE: u32 = LIST + 3;
+    pub const REPORT: u32 = PAGE + 1;
 }

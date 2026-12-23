@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -8,7 +8,6 @@ use paxsite_content::md::Node;
 
 use crate::{
     Route, RoutePath,
-    diagnostics::Diagnostic,
     resolved::{Component, component},
     views::data::Body,
 };
@@ -22,7 +21,6 @@ pub type DocumentCollection = paxsite_content::DocumentCollection<Document>;
 pub type NotesCollection = paxsite_content::NotesCollection<Document>;
 
 const MUSIC_LIBRARY_PATH: &str = "assets/baked/music.json";
-const TAG_DESCRIPTIONS_PATH: &str = "content/tags.toml";
 
 // ── Document ────────────────────────────────────────────────────────────────
 
@@ -91,7 +89,6 @@ impl Document {
 // ── Content ─────────────────────────────────────────────────────────────────
 
 pub struct Content {
-    base: paxsite_content::Content,
     pub blog: DocumentCollection,
     pub updates: DocumentCollection,
     pub notes: NotesCollection,
@@ -103,19 +100,11 @@ pub struct Content {
     pub about: Document,
     pub credits: Document,
     pub bluesky_posts: HashMap<(String, PathBuf), paxsite_content::bluesky::BlueskyPostData>,
-    /// Map from a document's route URL (e.g. `/blog/foo/`) to the set of
-    /// heading-slug anchors valid on that page. Used to validate `[a](#x)` and
-    /// `[c](../c.md#d)` links during the content-phase pre-pass.
-    pub anchors: HashMap<String, HashSet<String>>,
-    /// Broken markdown links/anchors found by the content-phase pre-pass (see
-    /// [`crate::markdown::validate_document_links`]). Empty when content is sound.
-    pub link_errors: Vec<Diagnostic>,
 }
 impl Content {
     #[cfg(test)]
     pub fn empty() -> Self {
         Self {
-            base: paxsite_content::Content::empty(),
             blog: DocumentCollection::empty(),
             updates: DocumentCollection::empty(),
             notes: NotesCollection::empty(),
@@ -125,8 +114,6 @@ impl Content {
             about: Document::empty(),
             credits: Document::empty(),
             bluesky_posts: HashMap::new(),
-            anchors: HashMap::new(),
-            link_errors: Vec::new(),
         }
     }
 
@@ -191,77 +178,23 @@ impl Content {
         let credits = Document::from_base(raw.credits);
         report("Parse about/credits markdown", now.elapsed());
 
-        let now = std::time::Instant::now();
-        // Only to find out that it is there and valid. The graph reads it for the pages.
-        serde_json::from_str::<paxsite_music::MusicLibrary>(&std::fs::read_to_string(
-            MUSIC_LIBRARY_PATH,
-        )?)?;
-        report("Read music library", now.elapsed());
-
-        // Keep the base Content's indices (source path mappings) for link resolution.
-        // Documents have been consumed by map_documents, so we replace them with empties.
-        let tags = raw.tags;
-
-        let now = std::time::Instant::now();
-        let tag_descriptions = raw.tag_config.descriptions;
-        let tag_aliases = raw.tag_config.aliases;
-        validate_tag_descriptions(&tags, &tag_descriptions, include_drafts)?;
-        report("Read tag descriptions", now.elapsed());
-        let base = paxsite_content::Content {
-            blog: paxsite_content::DocumentCollection::empty(),
-            updates: paxsite_content::DocumentCollection::empty(),
-            notes: paxsite_content::NotesCollection::empty(),
-            about: paxsite_content::Document::empty(),
-            credits: paxsite_content::Document::empty(),
-            tags: HashMap::new(),
-            tag_config: paxsite_content::tags::TagConfig::default(),
-            source_path_to_route: raw.source_path_to_route,
-            source_path_to_og_image: raw.source_path_to_og_image,
-        };
-
         let mut content = Content {
-            base,
             blog,
             updates,
             notes,
-            tags,
-            tag_descriptions,
-            tag_aliases,
+            tags: raw.tags,
+            tag_descriptions: raw.tag_config.descriptions,
+            tag_aliases: raw.tag_config.aliases,
             about,
             credits,
             bluesky_posts: HashMap::new(),
-            anchors: HashMap::new(),
-            link_errors: Vec::new(),
         };
 
         let now = std::time::Instant::now();
         content.bluesky_posts = content.load_bluesky_posts()?;
         report("Fetched Bluesky posts", now.elapsed());
 
-        let now = std::time::Instant::now();
-        content.anchors = content.build_anchor_registry();
-        report("Built anchor registry", now.elapsed());
-
-        // Pre-pass: validate every markdown link/anchor now that the registry is
-        // built. The converter leaves the links it can't resolve to these errors.
-        let now = std::time::Instant::now();
-        let link_errors: Vec<Diagnostic> = content
-            .all_documents()
-            .flat_map(|doc| super::markdown::validate_document_links(&content, doc))
-            .collect();
-        content.link_errors = link_errors;
-        report("Validated links", now.elapsed());
-
         Ok(content)
-    }
-
-    /// The canonical output route URL for a source path, matching the keys used
-    /// by the anchor registry and `resolve_markdown_link`.
-    pub fn route_url_for(&self, source_path: &Path) -> Option<&str> {
-        self.base
-            .source_path_to_route
-            .get(source_path)
-            .map(String::as_str)
     }
 
     /// Returns an iterator over all documents in the content.
@@ -273,16 +206,6 @@ impl Content {
             .chain(std::iter::once(&self.about))
             .chain(std::iter::once(&self.credits))
             .chain(self.notes.documents.all_documents())
-    }
-
-    /// Resolves a relative `.md` link from a document's source path to the corresponding route URL.
-    pub fn resolve_markdown_link(
-        &self,
-        from_source_path: &Path,
-        relative_link: &str,
-    ) -> Option<String> {
-        self.base
-            .resolve_markdown_link(from_source_path, relative_link)
     }
 
     /// Iterates over all associated files across all documents.
@@ -319,21 +242,6 @@ impl Content {
             .chain(collect_note_files(&self.notes.documents))
     }
 
-    /// Build a map from each document's route URL to its set of heading-slug
-    /// anchors. Keyed on the same route URLs that `resolve_markdown_link`
-    /// produces so cross-page lookups can be validated against the registry.
-    fn build_anchor_registry(&self) -> HashMap<String, HashSet<String>> {
-        let mut anchors = HashMap::new();
-        for doc in self.all_documents() {
-            let Some(route) = self.base.source_path_to_route.get(&doc.source_path) else {
-                continue;
-            };
-            let doc_anchors = super::markdown::collect_heading_anchors(&doc.body.root);
-            anchors.insert(route.clone(), doc_anchors);
-        }
-        anchors
-    }
-
     fn load_bluesky_posts(
         &self,
     ) -> anyhow::Result<HashMap<(String, PathBuf), paxsite_content::bluesky::BlueskyPostData>> {
@@ -347,48 +255,6 @@ impl Content {
             &posts,
         )
     }
-}
-
-/// A used tag without a description is an error; an unused description is a warning.
-fn validate_tag_descriptions(
-    tags: &HashMap<Tag, Vec<(DocumentType, DocumentId)>>,
-    descriptions: &HashMap<Tag, String>,
-    include_drafts: bool,
-) -> anyhow::Result<()> {
-    let mut undescribed: Vec<&Tag> = tags
-        .keys()
-        .filter(|tag| !descriptions.contains_key(*tag))
-        .collect();
-    if !undescribed.is_empty() {
-        undescribed.sort();
-        anyhow::bail!(
-            "{TAG_DESCRIPTIONS_PATH}: no description for {}",
-            undescribed
-                .iter()
-                .map(|tag| format!("\"{tag}\""))
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-    }
-
-    // Only draft builds see every used tag; otherwise draft-only tags look unused.
-    let mut unused: Vec<&Tag> = descriptions
-        .keys()
-        .filter(|tag| !tags.contains_key(*tag))
-        .collect();
-    if include_drafts && !unused.is_empty() {
-        unused.sort();
-        eprintln!(
-            "warning: {TAG_DESCRIPTIONS_PATH}: described but unused: {}",
-            unused
-                .iter()
-                .map(|tag| tag.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-    }
-
-    Ok(())
 }
 
 fn extract_bluesky_urls(node: &Node, content_dir: &Path, out: &mut Vec<(String, PathBuf)>) {
@@ -465,54 +331,5 @@ mod tests {
         );
         let without = note("content/notes/Projects", &embed, 0);
         assert_eq!(content.document_asset_paths(&without), without.files);
-    }
-
-    #[test]
-    fn test_resolve_markdown_link() {
-        let mut content = Content::empty();
-        content.base.source_path_to_route.insert(
-            PathBuf::from("content/notes/Programming/Reasons_I_do_not_like_Python.md"),
-            "/notes/programming/reasons-i-do-not-like-python/".to_string(),
-        );
-        content.base.source_path_to_route.insert(
-            PathBuf::from("content/blog/ocufabulous/index.md"),
-            "/blog/ocufabulous/".to_string(),
-        );
-
-        // Same directory
-        assert_eq!(
-            content.resolve_markdown_link(
-                Path::new("content/notes/Programming/Using_uv.md"),
-                "Reasons_I_do_not_like_Python.md"
-            ),
-            Some("/notes/programming/reasons-i-do-not-like-python/".to_string())
-        );
-
-        // Parent traversal
-        assert_eq!(
-            content.resolve_markdown_link(
-                Path::new("content/notes/Hardware/VR_Headsets.md"),
-                "../../blog/ocufabulous/index.md"
-            ),
-            Some("/blog/ocufabulous/".to_string())
-        );
-
-        // With fragment
-        assert_eq!(
-            content.resolve_markdown_link(
-                Path::new("content/notes/Programming/Using_uv.md"),
-                "Reasons_I_do_not_like_Python.md#section"
-            ),
-            Some("/notes/programming/reasons-i-do-not-like-python/#section".to_string())
-        );
-
-        // Non-existent target
-        assert_eq!(
-            content.resolve_markdown_link(
-                Path::new("content/notes/Programming/Using_uv.md"),
-                "nonexistent.md"
-            ),
-            None
-        );
     }
 }
