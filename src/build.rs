@@ -9,7 +9,7 @@ use std::{
 };
 
 use anyhow::Context as _;
-use futures_util::future::try_join_all;
+use futures_util::future::join_all;
 use paxsite_engine::{Engine, Limits};
 
 use crate::{
@@ -45,22 +45,32 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
         steps.done("Checked the site");
 
         let outputs = engine.get(Outputs).await?;
-        let files = outputs.iter().map(async |(path, output)| {
+        let made = join_all(outputs.iter().map(async |(path, output)| {
             let contents = contents(engine, output.clone()).await;
-            let contents = contents.with_context(|| format!("failed to make {path:?}"))?;
-            anyhow::Ok((path.clone(), contents))
-        });
-        let files: BTreeMap<_, _> = try_join_all(files).await?.into_iter().collect();
+            (path.clone(), contents)
+        }));
+        let mut files = BTreeMap::new();
+        let mut errors = 0;
+        for (path, contents) in made.await {
+            match contents {
+                Ok(contents) => _ = files.insert(path, contents),
+                Err(error) => {
+                    eprintln!("error: failed to make {}: {error:#}", path.display());
+                    errors += 1;
+                }
+            }
+        }
+        fail_if(errors)?;
         steps.done("Made fonts, images and gardens");
 
         let count = files.len();
         let written = output.write(engine, files).await?;
         steps.done("Wrote the site");
-        engine.prune(UNUSED)?;
         let hashes = engine.get(FileHashes).await?;
         if engine.input(&HashIndex).as_ref() != Some(&hashes) {
-            cache::save(Path::new("."), cache::HASHES, &*hashes)?;
+            warn(cache::save(Path::new("."), cache::HASHES, &*hashes));
         }
+        warn(engine.prune(UNUSED));
         steps.done("Tidied the cache");
         println!(
             "Built {count} files in {:.2?}: wrote {}, deleted {}",
@@ -148,13 +158,24 @@ fn report(found: &[Diagnostic]) -> anyhow::Result<()> {
     for diagnostic in &found {
         eprintln!("{diagnostic}");
     }
-    let errors = found.iter().filter(|found| found.is_error()).count();
+    fail_if(found.iter().filter(|found| found.is_error()).count())
+}
+
+fn fail_if(errors: usize) -> anyhow::Result<()> {
     anyhow::ensure!(
         errors == 0,
         "the site has {errors} {}",
         pluralize("error", errors)
     );
     Ok(())
+}
+
+/// Says what went wrong with the cache. The site is fine without it, and the next build only
+/// takes longer.
+fn warn<T>(result: anyhow::Result<T>) {
+    if let Err(error) = result {
+        eprintln!("warning: {error:#}");
+    }
 }
 
 async fn contents(engine: &Engine, output: Output) -> anyhow::Result<Contents> {
