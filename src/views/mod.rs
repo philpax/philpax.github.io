@@ -7,7 +7,6 @@ use crate::{
     image_store::ImageStore,
     syntax::SyntaxHighlighter,
 };
-use std::collections::HashMap;
 
 pub mod blog;
 pub mod credits;
@@ -164,33 +163,33 @@ impl SocialMeta {
         title
     }
 
-    pub fn into_social_meta(self, context: &ViewContext) -> HashMap<String, String> {
-        HashMap::from_iter(
-            [
-                ("og:title", self.title.clone()),
-                ("og:description", self.description.clone()),
-                ("og:image", self.image),
-                ("og:site_name", Some(context.website_name.into())),
-                ("og:url", self.url),
-                ("og:type", self.type_),
-                ("twitter:card", self.twitter_card),
-                ("twitter:title", self.title),
-                ("twitter:description", self.description),
-                ("twitter:image", self.twitter_image),
-                (
-                    "article:published_time",
-                    self.article_published_time.map(|t| t.to_rfc3339()),
-                ),
-                (
-                    "article:modified_time",
-                    self.article_modified_time.map(|t| t.to_rfc3339()),
-                ),
-                ("article:author", Some(context.website_author.into())),
-                ("article:tag", self.article_tag),
-            ]
-            .into_iter()
-            .filter_map(|(k, v)| Some((k.to_string(), v?))),
-        )
+    /// The page's meta tags, as names and values, in the order they are written.
+    pub fn into_social_meta(self, context: &ViewContext) -> Vec<(&'static str, String)> {
+        [
+            ("og:title", self.title.clone()),
+            ("og:description", self.description.clone()),
+            ("og:image", self.image),
+            ("og:site_name", Some(context.website_name.into())),
+            ("og:url", self.url),
+            ("og:type", self.type_),
+            ("twitter:card", self.twitter_card),
+            ("twitter:title", self.title),
+            ("twitter:description", self.description),
+            ("twitter:image", self.twitter_image),
+            (
+                "article:published_time",
+                self.article_published_time.map(|t| t.to_rfc3339()),
+            ),
+            (
+                "article:modified_time",
+                self.article_modified_time.map(|t| t.to_rfc3339()),
+            ),
+            ("article:author", Some(context.website_author.into())),
+            ("article:tag", self.article_tag),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| Some((k, v?)))
+        .collect()
     }
 }
 
@@ -349,5 +348,52 @@ fn footer<'a>(context: ViewContext<'a>) -> Element<'a> {
                 </p>
             </div>
         </footer>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn meta_tags_keep_their_order() {
+        let syntax = SyntaxHighlighter::default();
+        let content = Content::empty();
+        let image_store = ImageStore::new(&content);
+        let bump = Bump::new();
+        let context = ViewContextBase {
+            website_author: "Author",
+            website_name: "Site",
+            website_description: "test",
+            website_base_url: "https://example.com",
+            syntax: &syntax,
+            content: &content,
+            image_store: &image_store,
+            generation_date: chrono::DateTime::UNIX_EPOCH,
+        };
+        let meta = SocialMeta {
+            title: Some("Title".into()),
+            type_: Some("article".into()),
+            ..Default::default()
+        }
+        .with_preview("https://example.com", "/og.png");
+        let names: Vec<_> = meta
+            .into_social_meta(&context.with_bump(&bump))
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "og:title",
+                "og:image",
+                "og:site_name",
+                "og:type",
+                "twitter:card",
+                "twitter:title",
+                "twitter:image",
+                "article:author",
+            ]
+        );
     }
 }

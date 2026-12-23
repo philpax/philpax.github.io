@@ -176,6 +176,7 @@ mod tests {
         syntax::SyntaxHighlighter,
     };
     use paxhtml::bumpalo::Bump;
+    use std::collections::HashMap;
 
     fn document(kind: DocumentType, title: &str, day: u32, modified_day: u32) -> Document {
         let mut document = Document::empty();
