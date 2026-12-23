@@ -2,9 +2,10 @@
 //! them. That keeps both starting and editing quick, and a query reads the file it needs.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet, HashMap},
     io::ErrorKind,
     path::{Path, PathBuf},
+    sync::Arc,
     time::SystemTime,
 };
 
@@ -118,176 +119,176 @@ pub fn is_source(path: &Path) -> bool {
         .all(|part| part.to_str().is_some_and(|name| !is_temporary(name)))
 }
 
-/// Looks at files and directories, and sets the inputs that follow from them.
-pub struct Scan<'a> {
-    /// Holds the inputs as they were.
-    pub engine: &'a Engine,
-    pub io: &'a dyn Io,
-    pub edit: &'a mut Edit,
-    /// Whether the site has been scanned before, so that a file which wasn't there has been
-    /// reported.
-    pub again: bool,
-}
-
-impl Scan<'_> {
-    /// Sets the inputs for the file or directory at `path`, for everything in it, and for the
-    /// directory it is in. Anything else that has come or gone beside it is looked at too, so
-    /// that a listing never names what the inputs don't have, or the reverse.
-    pub fn path(&mut self, path: &Path) {
-        if !is_source(path) {
+/// Looks at `paths`, and at everything in those that are directories, and sets the inputs to
+/// what is there now. `again` is whether the site has been scanned before, so that a file which
+/// wasn't there has been reported. Only one call may run at a time.
+///
+/// The inputs always describe one whole tree: each entry of a listing has an input of its own,
+/// and nothing else has one. So each path is read once, and what was read replaces everything
+/// there was at that path, whatever else happens to it meanwhile. That is reported in its turn.
+pub fn rescan(
+    engine: &Engine,
+    io: &dyn Io,
+    paths: impl IntoIterator<Item = PathBuf>,
+    again: bool,
+    edit: &mut Edit,
+) {
+    let mut is_known = HashMap::new();
+    let mut changed = BTreeSet::new();
+    for path in paths {
+        if is_source(&path) {
+            changed.insert(outermost_change(engine, io, &path, &mut is_known));
+        } else {
             // One that holds some of the roots, such as `assets`.
-            for root in ROOTS.iter().map(Path::new) {
-                if root.starts_with(path) {
-                    self.path(root);
-                }
-            }
-            return;
-        }
-        let path = self.outermost_change(path);
-        match self.list(path) {
-            Some(entries) => self.directory(path, entries),
-            None => self.file(path),
-        }
-        if let Some(parent) = path.parent().filter(|parent| is_source(parent)) {
-            match self.list(parent) {
-                Some(entries) => {
-                    let before = self.engine.input(&Dir(parent.to_path_buf()));
-                    let before = before.unwrap_or_default();
-                    let is_new = |name: &str, kind| {
-                        before.get(name) != Some(&kind) && parent.join(name) != path
-                    };
-                    self.entries(parent, entries, is_new);
-                }
-                None => self.forget(parent),
-            }
+            let roots = ROOTS.iter().map(PathBuf::from);
+            changed.extend(roots.filter(|root| root.starts_with(&path)));
         }
     }
 
-    // --- Private implementation details ---
-
-    /// The outermost directory around `path` that has come or gone, or `path` if none has. A
-    /// file can be reported without the new directory it is in.
-    fn outermost_change<'p>(&self, path: &'p Path) -> &'p Path {
-        let mut path = path;
-        while let Some(parent) = path.parent().filter(|parent| is_source(parent)) {
-            let known = self.engine.input(&Dir(parent.to_path_buf())).is_some();
-            if known && self.io.list(parent).is_ok() {
-                break;
-            }
-            path = parent;
+    let mut found = Found::default();
+    let mut listings = BTreeMap::new();
+    let mut unreadable = engine.input(&Unreadable).unwrap_or_default();
+    for path in &changed {
+        if path
+            .ancestors()
+            .skip(1)
+            .any(|above| changed.contains(above))
+        {
+            continue;
         }
-        path
-    }
-
-    /// The entries of a directory that are part of the site, or `None` if it isn't there or
-    /// can't be read.
-    fn list(&mut self, directory: &Path) -> Option<Entries> {
-        let (entries, error) = match self.io.list(directory) {
-            Ok(entries) => {
-                let mut entries: Entries = entries.into_iter().collect();
-                entries.retain(|name, _| is_source(&directory.join(name)));
-                (Some(entries), None)
-            }
-            Err(error) => {
-                let absent = [ErrorKind::NotFound, ErrorKind::NotADirectory];
-                let error = (!absent.contains(&error.kind())).then(|| error.to_string());
-                (None, error)
-            }
-        };
-        let directory = directory.to_path_buf();
-        self.edit.update(Unreadable, move |before| {
-            let mut all = before.cloned().unwrap_or_default();
-            all.remove(&directory);
-            all.extend(error.map(|error| (directory, error)));
-            (!all.is_empty()).then_some(all)
-        });
-        entries
-    }
-
-    fn directory(&mut self, path: &Path, entries: Entries) {
-        self.edit.remove(Stamp(path.to_path_buf()));
-        self.entries(path, entries, |_, _| true);
-    }
-
-    /// Sets a directory's listing, forgets what is no longer in it, and looks at those of its
-    /// entries that are `chosen`.
-    fn entries(
-        &mut self,
-        directory: &Path,
-        entries: Entries,
-        chosen: impl Fn(&str, EntryKind) -> bool,
-    ) {
-        if let Some(before) = self.engine.input(&Dir(directory.to_path_buf())) {
-            for name in before.keys().filter(|name| !entries.contains_key(*name)) {
-                self.forget(&directory.join(name));
-            }
-        }
-        for (name, kind) in entries.iter().filter(|(name, kind)| chosen(name, **kind)) {
-            let path = directory.join(name);
+        let kind = found.look(io, path);
+        forget(engine, path, &found, edit);
+        Arc::make_mut(&mut unreadable).retain(|directory, _| !directory.starts_with(path));
+        if let Some((parent, name)) = place(path) {
+            let listing = listings.entry(parent.to_path_buf()).or_insert_with(|| {
+                let before = engine.input(&Dir(parent.to_path_buf()));
+                before.map_or_else(Entries::new, |before| Entries::clone(&before))
+            });
             match kind {
-                EntryKind::File => self.file(&path),
-                EntryKind::Directory => {
-                    let entries = self.list(&path).unwrap_or_default();
-                    self.directory(&path, entries);
-                }
-            }
+                Some(kind) => listing.insert(name.to_string(), kind),
+                None => listing.remove(name),
+            };
         }
-        self.edit.set(Dir(directory.to_path_buf()), entries);
     }
 
-    fn file(&mut self, path: &Path) {
-        self.forget_entries(path);
-        let state = self.io.stamp(path).ok();
-        let first = u64::from(self.again);
-        self.edit.update(Stamp(path.to_path_buf()), move |before| {
-            state.map(|(size, modified)| FileStamp {
+    Arc::make_mut(&mut unreadable).extend(found.unreadable);
+    edit.update(Unreadable, move |_| {
+        (!unreadable.is_empty()).then(|| BTreeMap::clone(&unreadable))
+    });
+    for (path, entries) in found.directories.into_iter().chain(listings) {
+        edit.set(Dir(path), entries);
+    }
+    let first = u64::from(again);
+    for (path, (size, modified)) in found.files {
+        edit.update(Stamp(path), move |before| {
+            Some(FileStamp {
                 size,
                 modified,
                 reports: before.map_or(first, |before| before.reports + 1),
             })
         });
     }
-
-    /// Unsets the inputs for what was at `path`.
-    fn forget(&mut self, path: &Path) {
-        self.forget_entries(path);
-        self.edit.remove(Stamp(path.to_path_buf()));
-        let path = path.to_path_buf();
-        self.edit.update(Unreadable, move |before| {
-            let mut all = before?.clone();
-            all.retain(|directory, _| !directory.starts_with(&path));
-            (!all.is_empty()).then_some(all)
-        });
-    }
-
-    /// Unsets the inputs for everything that was in a directory, if there was one at `path`.
-    fn forget_entries(&mut self, path: &Path) {
-        let Some(entries) = self.engine.input(&Dir(path.to_path_buf())) else {
-            return;
-        };
-        for (name, kind) in entries.iter() {
-            let path = path.join(name);
-            match kind {
-                EntryKind::File => self.edit.remove(Stamp(path)),
-                EntryKind::Directory => self.forget_entries(&path),
-            }
-        }
-        self.edit.remove(Dir(path.to_path_buf()));
-    }
 }
+
+// --- Private implementation details ---
 
 type Entries = BTreeMap<String, EntryKind>;
 
+/// What there is at the paths that were looked at.
+#[derive(Default)]
+struct Found {
+    files: BTreeMap<PathBuf, (u64, SystemTime)>,
+    /// Those that can't be read are here too, as if they were empty.
+    directories: BTreeMap<PathBuf, Entries>,
+    unreadable: BTreeMap<PathBuf, String>,
+}
+
+impl Found {
+    /// Adds what is at `path` and in it, if there is anything.
+    fn look(&mut self, io: &dyn Io, path: &Path) -> Option<EntryKind> {
+        let entries = match io.list(path) {
+            Ok(entries) => entries,
+            Err(error)
+                if [ErrorKind::NotFound, ErrorKind::NotADirectory].contains(&error.kind()) =>
+            {
+                self.files.insert(path.to_path_buf(), io.stamp(path).ok()?);
+                return Some(EntryKind::File);
+            }
+            Err(error) => {
+                self.unreadable
+                    .insert(path.to_path_buf(), error.to_string());
+                vec![]
+            }
+        };
+        let mut listing = Entries::new();
+        for (name, _) in entries {
+            let path = path.join(&name);
+            if is_source(&path)
+                && let Some(kind) = self.look(io, &path)
+            {
+                listing.insert(name, kind);
+            }
+        }
+        self.directories.insert(path.to_path_buf(), listing);
+        Some(EntryKind::Directory)
+    }
+}
+
+/// The outermost directory around `path` that has come or gone, or `path` if none has. A file
+/// can be reported without the new directory it is in.
+fn outermost_change(
+    engine: &Engine,
+    io: &dyn Io,
+    path: &Path,
+    is_known: &mut HashMap<PathBuf, bool>,
+) -> PathBuf {
+    let mut path = path;
+    while let Some((parent, _)) = place(path) {
+        let is_known = is_known.entry(parent.to_path_buf()).or_insert_with(|| {
+            engine.input(&Dir(parent.to_path_buf())).is_some() && io.list(parent).is_ok()
+        });
+        if *is_known {
+            break;
+        }
+        path = parent;
+    }
+    path.to_path_buf()
+}
+
+/// The directory that lists `path`, and its name there. A root is in no listing.
+fn place(path: &Path) -> Option<(&Path, &str)> {
+    let parent = path.parent().filter(|parent| is_source(parent))?;
+    Some((parent, path.file_name()?.to_str()?))
+}
+
+/// Unsets the inputs for what was at `path`, apart from what has been `found` there again.
+fn forget(engine: &Engine, path: &Path, found: &Found, edit: &mut Edit) {
+    if !found.files.contains_key(path) {
+        edit.remove(Stamp(path.to_path_buf()));
+    }
+    let Some(entries) = engine.input(&Dir(path.to_path_buf())) else {
+        return;
+    };
+    for name in entries.keys() {
+        forget(engine, &path.join(name), found, edit);
+    }
+    if !found.directories.contains_key(path) {
+        edit.remove(Dir(path.to_path_buf()));
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::{io::Result, sync::Mutex};
 
+    use paxsite_content::FileDates;
     use paxsite_engine::Limits;
 
     use super::*;
     use crate::{
         site::{
             Disk, Site,
+            io::Readable,
             testing::{TestSite, settings},
         },
         test_dir::TestDir,
@@ -447,11 +448,48 @@ mod tests {
         );
     }
 
-    /// A path's listing, and the size and time of its file.
-    type State = (PathBuf, Option<Arc<Entries>>, Option<(u64, SystemTime)>);
+    /// Changes a directory at random, also in the middle of being read, and reports the changes
+    /// late, in batches of any size, or not at all and then everything. Once it is left alone,
+    /// the inputs end up as a fresh scan has them.
+    #[test]
+    fn rescans_end_up_the_same_as_a_fresh_scan() {
+        for seed in 1..=400 {
+            let world = Arc::new(World::new(seed));
+            let io = Arc::clone(&world) as Arc<dyn Io>;
+            let scan = || {
+                let limits = Limits::all_cores();
+                Site::scan(
+                    Arc::clone(&io),
+                    Path::new(""),
+                    settings(true),
+                    limits,
+                    |_| {},
+                )
+            };
+            let site = scan();
+            for _ in 0..40 {
+                world.change();
+                let batch = world.with(|state| {
+                    let batch = state.random(state.unreported.len() * 2 + 1);
+                    let batch = batch.min(state.unreported.len());
+                    state.unreported.drain(..batch).collect::<Vec<_>>()
+                });
+                site.rescan(batch);
+            }
+            world.with(|state| state.is_restless = false);
+            match seed % 2 == 0 {
+                true => site.rescan(ROOTS.iter().map(PathBuf::from)),
+                false => site.rescan(world.with(|state| std::mem::take(&mut state.unreported))),
+            };
+            assert_eq!(all_inputs(&site), all_inputs(&scan()), "seed {seed}");
+        }
+    }
 
-    /// What the inputs hold for every path that the test below could have made.
-    fn inputs(site: &Site) -> Vec<State> {
+    const NAMES: [&str; 2] = ["a", "b.md"];
+    const DEPTH: usize = 3;
+
+    /// Every input there is for a path that a [`World`] can have.
+    fn all_inputs(site: &Site) -> Vec<String> {
         let mut paths = vec![PathBuf::from("content")];
         let mut deepest = paths.clone();
         for _ in 0..DEPTH {
@@ -462,94 +500,146 @@ mod tests {
             paths.extend(deepest.clone());
         }
         let engine = site.engine();
-        let state = |path: PathBuf| {
+        let mut inputs = vec![format!("{:?}", engine.input(&Unreadable))];
+        for path in paths {
             let stamp = engine.input(&Stamp(path.clone()));
             let stamp = stamp.map(|stamp| (stamp.size, stamp.modified));
-            (path.clone(), engine.input(&Dir(path)), stamp)
-        };
-        paths.into_iter().map(state).collect()
+            let listing = engine.input(&Dir(path.clone()));
+            inputs.push(format!("{path:?}: {stamp:?} {listing:?}"));
+        }
+        inputs
     }
 
-    const NAMES: [&str; 2] = ["a", "b.md"];
-    const DEPTH: usize = 3;
+    /// Files that change by themselves, even while they are being read.
+    struct World(Mutex<State>);
 
-    /// Changes a directory at random, and reports the changes late, in batches of any size, or
-    /// not at all and then everything. Either way the inputs end up as a fresh scan has them.
-    #[test]
-    fn rescans_end_up_the_same_as_a_fresh_scan() {
-        for seed in 1..=300 {
-            for overflow in [false, true] {
-                random_changes(seed, overflow);
-            }
+    struct State {
+        random: u64,
+        /// Everything there is. A directory has no size.
+        paths: BTreeMap<PathBuf, Option<u64>>,
+        locked: BTreeSet<PathBuf>,
+        unreported: Vec<PathBuf>,
+        is_restless: bool,
+    }
+
+    impl World {
+        fn new(seed: u64) -> Self {
+            Self(Mutex::new(State {
+                random: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1,
+                paths: BTreeMap::from([("content".into(), None)]),
+                locked: BTreeSet::new(),
+                unreported: Vec::new(),
+                is_restless: true,
+            }))
+        }
+
+        fn with<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
+            f(&mut self.0.lock().unwrap())
+        }
+
+        fn change(&self) {
+            self.with(State::change);
+        }
+
+        /// What is at a path once something may have changed.
+        fn at(&self, path: &Path) -> Result<Option<u64>> {
+            self.with(|state| {
+                if state.is_restless && state.random(6) == 0 {
+                    state.change();
+                }
+                let is_locked = path
+                    .ancestors()
+                    .skip(1)
+                    .any(|above| state.locked.contains(above));
+                match state.paths.get(path) {
+                    _ if is_locked => Err(ErrorKind::PermissionDenied.into()),
+                    Some(size) => Ok(*size),
+                    None => Err(ErrorKind::NotFound.into()),
+                }
+            })
         }
     }
 
-    fn random_changes(seed: u64, overflow: bool) {
-        let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
-        let mut random = move |below: usize| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state % below as u64) as usize
-        };
-        let directory = TestDir::new("rescan");
-        let root = directory.path();
-        std::fs::create_dir(root.join("content")).unwrap();
-        let scan = || {
-            let io = Arc::new(Disk { root: root.into() });
-            Site::scan(io, root, settings(true), Limits::all_cores(), |_| {})
-        };
-        let site = scan();
+    impl State {
+        fn random(&mut self, below: usize) -> usize {
+            self.random ^= self.random << 13;
+            self.random ^= self.random >> 7;
+            self.random ^= self.random << 17;
+            (self.random % below as u64) as usize
+        }
 
-        let mut unreported: Vec<PathBuf> = Vec::new();
-        for _ in 0..40 {
+        fn change(&mut self) {
             let mut path = PathBuf::from("content");
-            for _ in 0..=random(DEPTH) {
-                path.push(NAMES[random(NAMES.len())]);
+            for _ in 0..=self.random(DEPTH) {
+                path.push(NAMES[self.random(NAMES.len())]);
             }
-            let full = root.join(&path);
-            let has_place = full.parent().unwrap().is_dir();
-            match random(4) {
-                0 | 1 if has_place && !full.is_dir() => {
-                    std::fs::write(&full, "x".repeat(random(5))).unwrap();
-                    unreported.push(path);
+            let is_directory = |path: &Path| self.paths.get(path) == Some(&None);
+            let has_place = is_directory(path.parent().unwrap());
+            let (is_directory, is_there) = (is_directory(&path), self.paths.contains_key(&path));
+            match self.random(6) {
+                0 | 1 if has_place && !is_directory => {
+                    let size = self.random(5) as u64;
+                    self.paths.insert(path.clone(), Some(size));
                 }
-                2 if has_place && !full.exists() => {
-                    std::fs::create_dir(&full).unwrap();
-                    unreported.push(path);
+                2 if has_place && !is_there => {
+                    self.paths.insert(path.clone(), None);
                 }
-                3 if full.exists() => {
-                    remove(root, &path, &mut unreported);
+                3 | 4 if is_there => {
+                    // From the inside out, as a file watcher sees it.
+                    let gone = |at: &PathBuf| at.starts_with(&path);
+                    let removed = self.paths.keys().rev().filter(|at| gone(at)).cloned();
+                    self.unreported.extend(removed);
+                    self.paths.retain(|at, _| !gone(at));
+                    self.locked.retain(|at| !gone(at));
+                    return;
                 }
-                _ => {}
+                5 if is_directory => {
+                    if !self.locked.remove(&path) {
+                        self.locked.insert(path.clone());
+                    }
+                }
+                _ => return,
             }
-            if random(3) == 0 {
-                let batch = random(unreported.len() + 1);
-                site.rescan(unreported.drain(..batch));
-            }
+            self.unreported.push(path);
         }
-        match overflow {
-            true => site.rescan(ROOTS.iter().map(PathBuf::from)),
-            false => site.rescan(unreported),
-        };
-        assert_eq!(
-            inputs(&site),
-            inputs(&scan()),
-            "seed {seed}, overflow {overflow}"
-        );
     }
 
-    /// Removes what is at a path from the inside out, as a file watcher sees it.
-    fn remove(root: &Path, path: &Path, removed: &mut Vec<PathBuf>) {
-        let full = root.join(path);
-        if full.is_dir() {
-            for entry in std::fs::read_dir(&full).unwrap() {
-                remove(root, &path.join(entry.unwrap().file_name()), removed);
+    impl Io for World {
+        fn list(&self, directory: &Path) -> Result<Vec<(String, EntryKind)>> {
+            if self.at(directory)?.is_some() {
+                return Err(ErrorKind::NotADirectory.into());
             }
-            std::fs::remove_dir(&full).unwrap();
-        } else {
-            std::fs::remove_file(&full).unwrap();
+            self.with(|state| {
+                if state.locked.contains(directory) {
+                    return Err(ErrorKind::PermissionDenied.into());
+                }
+                let inside = state.paths.iter();
+                let inside = inside.filter(|(path, _)| path.parent() == Some(directory));
+                let entry = |(path, size): (&PathBuf, &Option<u64>)| {
+                    let kind = match size {
+                        Some(_) => EntryKind::File,
+                        None => EntryKind::Directory,
+                    };
+                    (path.file_name().unwrap().to_str().unwrap().into(), kind)
+                };
+                Ok(inside.map(entry).collect())
+            })
         }
-        removed.push(path.to_path_buf());
+
+        fn stamp(&self, file: &Path) -> Result<(u64, SystemTime)> {
+            Ok((self.at(file)?.unwrap_or(0), SystemTime::UNIX_EPOCH))
+        }
+
+        fn open(&self, _: &Path) -> Result<Box<dyn Readable>> {
+            unreachable!("scanning opens nothing")
+        }
+
+        fn head(&self) -> Option<HeadCommit> {
+            None
+        }
+
+        fn commit_dates(&self, _: &Path) -> Option<FileDates> {
+            None
+        }
     }
 }

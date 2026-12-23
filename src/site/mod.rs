@@ -30,8 +30,7 @@ use std::{
     sync::Arc,
 };
 
-use inputs::Scan;
-use paxsite_engine::{Edit, Engine, Limits, Revision};
+use paxsite_engine::{Engine, Limits, Revision};
 
 pub use bundles::{Script, Sheet};
 pub use checks::SiteReport;
@@ -74,10 +73,8 @@ impl Site {
         let site = Self { engine, io };
         site.engine.edit(|edit| {
             edit.set(Settings, settings);
-            let mut scan = site.look(edit, false);
-            for root in inputs::ROOTS {
-                scan.path(Path::new(root));
-            }
+            let roots = inputs::ROOTS.iter().map(PathBuf::from);
+            inputs::rescan(&site.engine, &*site.io, roots, false, edit);
         });
         site.rescan_head();
         site
@@ -91,27 +88,14 @@ impl Site {
     /// is in those that are directories. Each file counts as changed, even if its size and
     /// its time are the same: two quick saves can share both.
     pub fn rescan(&self, paths: impl IntoIterator<Item = PathBuf>) -> Revision {
-        self.engine.edit(|edit| {
-            let mut scan = self.look(edit, true);
-            for path in paths {
-                scan.path(&path);
-            }
-        })
+        self.engine
+            .edit(|edit| inputs::rescan(&self.engine, &*self.io, paths, true, edit))
     }
 
     /// Looks again at which commit is checked out.
     pub fn rescan_head(&self) -> Revision {
         let head = self.io.head();
         self.engine.edit(|edit| edit.update(Head, |_| head))
-    }
-
-    fn look<'a>(&'a self, edit: &'a mut Edit, again: bool) -> Scan<'a> {
-        Scan {
-            engine: &self.engine,
-            io: &*self.io,
-            edit,
-            again,
-        }
     }
 }
 
