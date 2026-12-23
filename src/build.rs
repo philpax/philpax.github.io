@@ -83,10 +83,6 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         timer.step("Copied baked static content", |_| {
             util::copy_dir(Path::new("assets/baked/static"), output_dir)
         })?;
-
-        timer.step("Copied static content", |_| {
-            util::copy_dir(Path::new("static"), output_dir)
-        })?;
     }
 
     let (syntax, content) = timer.step("Loaded syntax and read content", |substeps| {
@@ -154,35 +150,21 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         )
     })?;
 
-    fn write_redirect(
-        output_dir: &Path,
-        base_url: &str,
-        to_url: &str,
-        og_image_url: Option<&str>,
-        route_path: impl Into<RoutePath>,
-    ) -> anyhow::Result<()> {
-        let bump = paxhtml::bumpalo::Bump::new();
-        views::redirect(&bump, base_url, to_url, og_image_url)
-            .write_to_route(output_dir, route_path)?;
-        Ok(())
-    }
+    let mut all_docs: Vec<&content::Document> = Vec::new();
+    let mut all_redirects: Vec<&content::RedirectNode> = Vec::new();
+    all_docs.extend(&content.blog.documents);
+    all_docs.extend(&content.updates.documents);
+    collect_notes(&content.notes.documents, &mut all_docs, &mut all_redirects);
 
-    timer.step("Wrote content", |_| {
+    // Where two outputs share a path, the later step wins: baked assets and documents'
+    // files, then static files, then redirects, then pages.
+    timer.step("Copied documents' files", |_| {
         use rayon::prelude::*;
 
-        fn write_post(
-            output_dir: &Path,
-            view_context: views::ViewContextBase<'_>,
-            doc: &content::Document,
-            view: paxhtml::Document,
-        ) -> anyhow::Result<()> {
-            let route_path = doc.route_path();
-            view.write_to_route(output_dir, route_path.clone())?;
-
-            // Include Bluesky assets fetched after the document's initial file scan.
-            let post_output_dir = route_path.dir_path(output_dir);
-            let files = view_context.content.document_asset_paths(doc);
-            for path in &files {
+        all_docs.par_iter().try_for_each(|doc| {
+            // Includes Bluesky assets fetched after the document's initial file scan.
+            let post_output_dir = doc.route_path().dir_path(output_dir);
+            for path in &content.document_asset_paths(doc) {
                 let output_path = util::document_asset_output_path(
                     doc.source_path.parent().unwrap(),
                     &post_output_dir,
@@ -192,67 +174,46 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
                 std::fs::copy(path, &output_path)
                     .with_context(|| format!("failed to copy {path:?} to {output_path:?}"))?;
             }
+            anyhow::Ok(())
+        })
+    })?;
 
-            // Write redirect for alternate URL if needed
-            if let Some(alternate_route_path) = doc.alternate_route_path() {
-                let og_image_url =
-                    format!("{}{}", view_context.website_base_url, doc.og_image_path());
-                write_redirect(
-                    output_dir,
-                    view_context.website_base_url,
-                    &route_path.url_path(),
-                    Some(&og_image_url),
-                    alternate_route_path,
-                )?;
-            }
-            Ok(())
+    timer.step("Copied static content", |_| {
+        util::copy_dir(Path::new("static"), output_dir)
+    })?;
+
+    timer.step("Wrote redirects", |_| {
+        let redirects =
+            document_redirects(view_context.website_base_url, &all_docs, &all_redirects);
+        for redirect in redirects {
+            let bump = Bump::new();
+            views::redirect(
+                &bump,
+                view_context.website_base_url,
+                &redirect.to_url,
+                redirect.og_image_url.as_deref(),
+            )
+            .write_to_route(output_dir, redirect.route)?;
         }
+        anyhow::Ok(())
+    })?;
 
-        let mut all_docs: Vec<&content::Document> = Vec::new();
-        let mut all_redirects: Vec<&content::RedirectNode> = Vec::new();
-        all_docs.extend(&content.blog.documents);
-        all_docs.extend(&content.updates.documents);
-        collect_notes(&content.notes.documents, &mut all_docs, &mut all_redirects);
+    timer.step("Wrote content", |_| {
+        use rayon::prelude::*;
 
         all_docs.par_iter().try_for_each(|doc| {
             let bump = Bump::new();
             let ctx = view_context.with_bump(&bump);
-
-            match doc.document_type {
-                content::DocumentType::Blog => {
-                    let view = views::blog::post(ctx, doc);
-                    write_post(output_dir, view_context, doc, view)?;
-                }
-                content::DocumentType::Update => {
-                    let view = views::updates::post(ctx, doc);
-                    write_post(output_dir, view_context, doc, view)?;
-                }
-                content::DocumentType::Note => {
-                    let view = views::notes::note(ctx, doc);
-                    write_post(output_dir, view_context, doc, view)?;
-                }
+            let view = match doc.document_type {
+                content::DocumentType::Blog => views::blog::post(ctx, doc),
+                content::DocumentType::Update => views::updates::post(ctx, doc),
+                content::DocumentType::Note => views::notes::note(ctx, doc),
                 // Pages aren't in this list: each one is written by its own view.
                 content::DocumentType::Page => {
                     anyhow::bail!("page {:?} is not written by the document loop", doc.id)
                 }
-            }
-            anyhow::Ok(())
-        })?;
-
-        all_redirects.par_iter().try_for_each(|r| {
-            let og_image_url = r
-                .target_og_image_path
-                .as_deref()
-                .map(|p| format!("{}{}", view_context.website_base_url, p));
-            write_redirect(
-                output_dir,
-                view_context.website_base_url,
-                &r.target_url,
-                og_image_url.as_deref(),
-                Route::Note {
-                    note_id: r.id.clone(),
-                },
-            )?;
+            };
+            view.write_to_route(output_dir, doc.route_path())?;
             anyhow::Ok(())
         })
     })?;
@@ -340,13 +301,14 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
                 .write_to_route(output_dir, Route::Index)
         })?;
         substeps.step("Wrote deprecated about redirect", || {
-            write_redirect(
-                output_dir,
+            let bump = Bump::new();
+            views::redirect(
+                &bump,
                 view_context.website_base_url,
                 &Route::Index.url_path(),
                 None,
-                Route::DeprecatedAbout,
             )
+            .write_to_route(output_dir, Route::DeprecatedAbout)
         })?;
         anyhow::Ok(())
     })?;
@@ -449,6 +411,45 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     Ok(())
 }
 
+/// A redirect page to write.
+struct Redirect {
+    route: RoutePath,
+    to_url: String,
+    og_image_url: Option<String>,
+}
+
+/// The notes that redirect, then the documents with an alternate URL. Where two share a
+/// route, the first is kept.
+fn document_redirects(
+    base_url: &str,
+    documents: &[&content::Document],
+    redirects: &[&content::RedirectNode],
+) -> Vec<Redirect> {
+    let notes = redirects.iter().map(|redirect| Redirect {
+        route: Route::Note {
+            note_id: redirect.id.clone(),
+        }
+        .route_path(),
+        to_url: redirect.target_url.clone(),
+        og_image_url: redirect
+            .target_og_image_path
+            .as_ref()
+            .map(|path| format!("{base_url}{path}")),
+    });
+    let alternates = documents.iter().filter_map(|document| {
+        Some(Redirect {
+            route: document.alternate_route_path()?,
+            to_url: document.route_path().url_path(),
+            og_image_url: Some(format!("{base_url}{}", document.og_image_path())),
+        })
+    });
+    let mut seen = HashSet::new();
+    notes
+        .chain(alternates)
+        .filter(|redirect| seen.insert(redirect.route.url_path()))
+        .collect()
+}
+
 /// Flatten the notes tree into the documents (and redirects) it contains.
 fn collect_notes<'a>(
     folder: &'a content::DocumentFolderNode,
@@ -493,6 +494,32 @@ mod tests {
             "fetched_at": "2026-01-02T00:00:00Z"
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn the_first_redirect_at_a_route_is_kept() {
+        let mut document = content::Document::empty();
+        document.base.document_type = content::DocumentType::Note;
+        document.base.id = vec!["new".into()];
+        document.base.alternate_id = Some(vec!["old".into()]);
+        let mut other = content::Document::empty();
+        other.base.document_type = content::DocumentType::Note;
+        other.base.id = vec!["other".into()];
+        other.base.alternate_id = Some(vec!["old".into()]);
+        let redirect = content::RedirectNode {
+            id: vec!["old".into()],
+            target_url: "/notes/target/".into(),
+            target_og_image_path: None,
+            source_path: "content/notes/old.md".into(),
+        };
+        let targets = |redirects: &[&content::RedirectNode]| -> Vec<String> {
+            document_redirects("https://example.com", &[&document, &other], redirects)
+                .into_iter()
+                .map(|redirect| redirect.to_url)
+                .collect()
+        };
+        assert_eq!(targets(&[]), ["/notes/new/"]);
+        assert_eq!(targets(&[&redirect]), ["/notes/target/"]);
     }
 
     #[test]

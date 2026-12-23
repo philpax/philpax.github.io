@@ -383,8 +383,7 @@ impl Document {
         let mut files = vec![];
         let mut hero_filename = None;
         let mut hero_alt = None;
-        for entry in std::fs::read_dir(path.parent().unwrap())? {
-            let path = entry?.path();
+        for path in sorted_entries(path.parent().unwrap())? {
             if path.extension().is_some_and(|e| e == MD_EXTENSION) {
                 continue;
             }
@@ -634,8 +633,7 @@ impl DocumentCollection<Document> {
         include_drafts: bool,
     ) -> anyhow::Result<Self> {
         let mut documents = vec![];
-        for entry in std::fs::read_dir(collection_path)? {
-            let path = entry?.path();
+        for path in sorted_entries(collection_path)? {
             if !path.is_dir() {
                 continue;
             }
@@ -657,8 +655,7 @@ impl DocumentCollection<Document> {
             }
             documents.push(document);
         }
-        documents.sort_by_key(|d| d.metadata.datetime);
-        documents.reverse();
+        sort_newest_first(&mut documents);
 
         let document_key_to_id = build_document_index(&documents);
         Ok(DocumentCollection {
@@ -1230,6 +1227,27 @@ fn parse_note_frontmatter(file: &str) -> anyhow::Result<(NoteFrontmatter, &str)>
     anyhow::bail!("missing closing +++ delimiter");
 }
 
+/// A directory's entries in name order. `read_dir` gives them in whatever order the
+/// file system keeps them.
+fn sorted_entries(directory: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let mut paths = std::fs::read_dir(directory)
+        .with_context(|| format!("failed to read {directory:?}"))?
+        .map(|entry| Ok(entry?.path()))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    paths.sort();
+    Ok(paths)
+}
+
+/// Newest first, and by id where dates are equal.
+fn sort_newest_first(documents: &mut [Document]) {
+    documents.sort_by(|a, b| {
+        b.metadata
+            .datetime
+            .cmp(&a.metadata.datetime)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
+
 fn build_tag_index<'a>(
     documents: impl Iterator<Item = &'a Document>,
 ) -> HashMap<Tag, Vec<(DocumentType, DocumentId)>> {
@@ -1318,9 +1336,7 @@ fn read_notes_folder(
     };
 
     let mut children = BTreeMap::new();
-    for entry in std::fs::read_dir(path)? {
-        let path = entry?.path();
-
+    for path in sorted_entries(path)? {
         if path
             .file_name()
             .is_some_and(|f| f == INDEX_FILENAME || f == bluesky::ARCHIVE_DIRECTORY)
@@ -1457,6 +1473,28 @@ fn collect_note_content_items(folder: &DocumentFolderNode<Document>, items: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn documents_with_equal_dates_are_ordered_by_id() {
+        let document = |id: &str, day: u32| {
+            let mut document = Document::empty();
+            document.id = vec![id.into()];
+            document.metadata.datetime =
+                chrono::DateTime::parse_from_rfc3339(&format!("2025-01-{day:02}T00:00:00Z"))
+                    .ok()
+                    .map(|date| date.to_utc());
+            document
+        };
+        let mut documents = [
+            document("c", 1),
+            document("b", 2),
+            document("a", 1),
+            document("d", 3),
+        ];
+        sort_newest_first(&mut documents);
+        let ids: Vec<_> = documents.iter().map(|d| d.id[0].as_str()).collect();
+        assert_eq!(ids, ["d", "b", "a", "c"]);
+    }
 
     #[test]
     fn project_status_reads_a_table_with_and_without_a_year() {
