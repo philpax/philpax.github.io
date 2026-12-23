@@ -12,6 +12,9 @@ use crate::{
 
 /// The world as the query `C` sees it: the inputs and the other queries, all in one
 /// revision.
+///
+/// Once a newer revision exists, every read stops the query. It is as if the read never
+/// returned, so a query needs no code for it.
 pub struct Cx<C: Query> {
     shared: Arc<Shared>,
     snapshot: Arc<Snapshot>,
@@ -58,6 +61,7 @@ impl<C: Query> Cx<C> {
 
     /// An input's value, or `None` if it was never set or has been removed.
     pub fn input<I: Input>(&self, input: I) -> Option<Arc<I::Value>> {
+        self.stop_if_superseded();
         let value = self.snapshot.value(&input);
         self.reads.lock().list.push(Read::input(input));
         value
@@ -78,6 +82,7 @@ impl<C: Query> Cx<C> {
 
     /// Runs short blocking work off the async threads (see [`crate::Engine::blocking`]).
     pub async fn blocking<T: Send + 'static>(&self, f: impl FnOnce() -> T + Send + 'static) -> T {
+        self.stop_if_superseded();
         crate::blocking(&self.shared.blocking, f).await
     }
 
@@ -102,6 +107,7 @@ impl<C: Query> Cx<C> {
                 "a query can only read queries of a lower level"
             )
         };
+        self.stop_if_superseded();
         let nodes: Vec<_> = queries
             .iter()
             .map(|query| self.shared.nodes.get(query))
@@ -112,5 +118,11 @@ impl<C: Query> Cx<C> {
             .iter()
             .map(|node| node.begin(&self.shared, &self.snapshot))
             .collect()
+    }
+
+    fn stop_if_superseded(&self) {
+        if self.snapshot.superseded.is_cancelled() {
+            stop();
+        }
     }
 }

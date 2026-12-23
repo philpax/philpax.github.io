@@ -392,3 +392,80 @@ async fn result_built_on_a_discarded_value_is_not_kept() {
     engine.edit(|edit| edit.set(Number("unrelated"), 1));
     assert_eq!(engine.value(HeldAfterReading()).await, 100);
 }
+
+/// A change and its undo, with the task for the change held until the undo is answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn superseded_get_answers_from_the_newest_revision() {
+    let (hold, holder) = hold();
+    let engine = Logged::new(hold);
+    engine.edit(|edit| edit.set(Number("a"), 0));
+    assert_eq!(engine.value(HeldAfterReading()).await, 100);
+
+    engine.edit(|edit| edit.set(Number("a"), 1));
+    let asked = engine.ask(HeldAfterReading());
+    holder.reached().await;
+    engine.edit(|edit| edit.set(Number("a"), 0));
+    // It does not wait for the task it started, which still has its thread.
+    assert_eq!(asked.await.unwrap(), 100);
+    holder.release();
+    assert_eq!(engine.value(HeldAfterReading()).await, 100);
+}
+
+/// With one thread, everything a query asks for at once waits in a queue. An edit made
+/// meanwhile must empty that queue rather than work through it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn queued_superseded_queries_never_run() {
+    query!(Queued(u64) -> u64, level 0, |Queued(n), cx| {
+        cx.io::<HoldOnce>().wait();
+        n
+    });
+    query!(Queue() -> u64, level 1, |Queue(), cx| {
+        cx.all((0..200).map(Queued).collect()).await.iter().map(|n| **n).sum()
+    });
+    let (hold, holder) = hold();
+    let engine = Logged::new(HoldOnce::new(hold));
+    let asked = engine.ask(Queue());
+    holder.reached().await;
+    engine.edit(|edit| edit.set(Number("a"), 1));
+    holder.release();
+    assert_eq!(asked.await.unwrap(), 199 * 200 / 2);
+    // Two of `Queue`, all 200 for the new revision, and only the held one for the old.
+    assert_eq!(engine.ran().len(), 2 + 200 + 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn blocking_limit_counts_cancelled_work() {
+    query!(Blocks() -> u64, level 0, |Blocks(), cx| {
+        let n = *cx.input(Number("a")).unwrap();
+        if n == 1 {
+            let hold = Arc::clone(cx.io::<Arc<Hold>>());
+            cx.blocking(move || hold.wait()).await;
+        }
+        n
+    });
+    let (hold, holder) = hold();
+    let mut limits = Limits::all_cores();
+    limits.blocking = 1;
+    let engine = Logged::with_limits(Arc::new(hold), limits);
+    engine.edit(|edit| edit.set(Number("a"), 1));
+    let asked = engine.ask(Blocks());
+    holder.reached().await;
+    engine.edit(|edit| edit.set(Number("a"), 2));
+    // The query has stopped waiting for its work, which is still running.
+    assert_eq!(asked.await.unwrap(), 2);
+
+    let started = Arc::new(AtomicBool::new(false));
+    let next = {
+        let (engine, started) = (engine.engine.clone(), Arc::clone(&started));
+        tokio::spawn(async move {
+            engine
+                .blocking(move || started.store(true, Ordering::SeqCst))
+                .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!started.load(Ordering::SeqCst), "two ran at once");
+    holder.release();
+    next.await.unwrap();
+    assert!(started.load(Ordering::SeqCst));
+}

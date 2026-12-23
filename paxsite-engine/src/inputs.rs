@@ -8,6 +8,8 @@ use std::{
     sync::Arc,
 };
 
+use tokio_util::sync::CancellationToken;
+
 /// A value the graph is given rather than computes. The value of the type names it, such as
 /// "the entries of this directory".
 pub trait Input: Clone + Eq + Hash + Debug + Send + Sync + 'static {
@@ -52,6 +54,8 @@ impl Edit {
 pub(crate) struct Snapshot {
     pub revision: Revision,
     inputs: Inputs,
+    /// Cancelled once a newer revision is in place.
+    pub superseded: CancellationToken,
 }
 
 impl Snapshot {
@@ -74,7 +78,11 @@ impl Snapshot {
         for change in edit.changes {
             changed |= change(&mut inputs, revision);
         }
-        changed.then(|| Snapshot { revision, inputs })
+        changed.then(|| Snapshot {
+            revision,
+            inputs,
+            superseded: CancellationToken::new(),
+        })
     }
 }
 

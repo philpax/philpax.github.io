@@ -443,7 +443,12 @@ struct Task<Q: Query> {
 
 impl<Q: Query> Task<Q> {
     async fn run(mut self, shared: Arc<Shared>, snapshot: Arc<Snapshot>) {
-        self.outcome = Some(self.node.compute(&shared, &snapshot).await);
+        // This looks at the token before it starts the work, so the hundreds of tasks that
+        // can be waiting for a thread when an edit lands end at once.
+        self.outcome = snapshot
+            .superseded
+            .run_until_cancelled(self.node.compute(&shared, &snapshot))
+            .await;
     }
 }
 

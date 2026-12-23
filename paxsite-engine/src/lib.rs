@@ -106,15 +106,22 @@ impl Engine {
     /// value set was already the input's.
     ///
     /// This never waits for running work. Work for the previous revision
-    /// finishes, but its result is not kept.
+    /// stops at its next `await`.
     pub fn edit(&self, f: impl FnOnce(&mut Edit)) -> Revision {
         let mut edit = Edit::default();
         f(&mut edit);
-        let mut current = self.shared.current.write();
-        if let Some(next) = current.edited(edit) {
-            *current = Arc::new(next);
-        }
-        current.revision
+        let (previous, revision) = {
+            let mut current = self.shared.current.write();
+            let Some(next) = current.edited(edit) else {
+                return current.revision;
+            };
+            let revision = next.revision;
+            (std::mem::replace(&mut *current, Arc::new(next)), revision)
+        };
+        // After the new revision is in place, so that work which stops here and starts
+        // again finds it.
+        previous.superseded.cancel();
+        revision
     }
 
     /// The newest revision.
@@ -136,7 +143,8 @@ impl Engine {
             let snapshot = Arc::clone(&self.shared.current.read());
             let node = self.shared.nodes.get(&query);
             let outcome = node.begin(&self.shared, &snapshot).outcome();
-            let outcome = Some(outcome.await);
+            // The token too, since a superseded task ends only once it lets go of its thread.
+            let outcome = snapshot.superseded.run_until_cancelled(outcome).await;
             if let Some(Outcome::Ready { value, .. }) = outcome
                 && self.revision() == snapshot.revision
             {

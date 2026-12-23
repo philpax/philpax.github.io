@@ -8,6 +8,8 @@ dashmap = "6.2"
 futures-util = "0.3"
 parking_lot = "0.12"
 tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+# From 0.7.18, `run_until_cancelled` documents that it checks the token first.
+tokio-util = "0.7.18"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "time"] }
