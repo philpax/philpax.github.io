@@ -1,0 +1,229 @@
+//! What is in files, and when they changed.
+
+use std::{
+    collections::HashMap,
+    io::Read as _,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
+
+use chrono::{DateTime, Utc};
+use paxsite_content::FileDates;
+use paxsite_engine::{Cx, Query};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+
+use super::{FileStamp, HashIndex, Head, SiteIo, Stamp, level};
+
+/// The text of a file, or why there is none.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Text(pub PathBuf);
+
+impl Query for Text {
+    type Output = Result<String, String>;
+    const LEVEL: u32 = level::FILE;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        if cx.input(Stamp(self.0.clone())).is_none() {
+            return Err("there is no such file".to_string());
+        }
+        let contents = (cx.io::<SiteIo>().read(&self.0)).map_err(|e| e.to_string())?;
+        String::from_utf8(contents).map_err(|_| "the file is not UTF-8 text".to_string())
+    }
+}
+
+/// The SHA-256 of a file in hexadecimal, or `None` if it can't be read.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FileHash(pub PathBuf);
+
+impl Query for FileHash {
+    type Output = Option<String>;
+    const LEVEL: u32 = level::FILE;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let stamp = cx.input(Stamp(self.0.clone()))?;
+        if let Some(known) = known(&cx, &self.0, *stamp) {
+            return Some(known.hash);
+        }
+        let io = SiteIo::clone(cx.io());
+        // Media can be large.
+        cx.blocking(move || {
+            let mut file = io.open(&self.0).ok()?;
+            let mut hasher = Sha256::new();
+            let mut buffer = vec![0; 1 << 16];
+            loop {
+                match file.read(&mut buffer).ok()? {
+                    0 => return Some(hex(&hasher.finalize())),
+                    read => hasher.update(&buffer[..read]),
+                }
+            }
+        })
+        .await
+    }
+}
+
+/// The width and height of an image, or `None` if it isn't one.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ImageSize(pub PathBuf);
+
+impl Query for ImageSize {
+    type Output = Option<(u32, u32)>;
+    const LEVEL: u32 = level::FILE;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let format = image::ImageFormat::from_path(&self.0).ok()?;
+        let stamp = cx.input(Stamp(self.0.clone()))?;
+        if let Some(known) = known(&cx, &self.0, *stamp) {
+            return known.image_size;
+        }
+        // Only its first bytes are read.
+        let file = cx.io::<SiteIo>().open(&self.0).ok()?;
+        image::ImageReader::with_format(file, format)
+            .into_dimensions()
+            .ok()
+    }
+}
+
+/// What was found out about a file in an earlier run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownFile {
+    pub size: u64,
+    pub modified: SystemTime,
+    pub hash: String,
+    /// See [`ImageSize`].
+    pub image_size: Option<(u32, u32)>,
+}
+
+pub type KnownFiles = HashMap<PathBuf, KnownFile>;
+
+/// When a file was first and last committed, or `None` if it never was. An edit doesn't
+/// change that, so it only asks again for a new commit.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct GitDates(pub PathBuf);
+
+impl Query for GitDates {
+    type Output = Option<FileDates>;
+    const LEVEL: u32 = level::FILE;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        cx.input(Head)?;
+        let io = SiteIo::clone(cx.io());
+        cx.blocking(move || io.commit_dates(&self.0)).await
+    }
+}
+
+/// When a file was first and last committed. For one that never was, both are when it was
+/// last modified.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Dates(pub PathBuf);
+
+impl Query for Dates {
+    type Output = FileDates;
+    const LEVEL: u32 = level::DATES;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        if let Some(dates) = &*cx.get(GitDates(self.0.clone())).await {
+            return *dates;
+        }
+        let modified = cx.input(Stamp(self.0)).map(|stamp| stamp.modified);
+        let modified = modified.map_or(DateTime::UNIX_EPOCH, DateTime::<Utc>::from);
+        FileDates {
+            first_commit: modified,
+            last_commit: modified,
+        }
+    }
+}
+
+// --- Private implementation details ---
+
+/// What the index says of a file, if the file is still as it was then. A file that has been
+/// reported as changed may only look the same.
+fn known<Q: Query>(cx: &Cx<Q>, path: &Path, stamp: FileStamp) -> Option<KnownFile> {
+    let index = cx.input(HashIndex)?;
+    let known = index.get(path)?;
+    (stamp.reports == 0 && (known.size, known.modified) == (stamp.size, stamp.modified))
+        .then(|| known.clone())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::site::testing::TestSite;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn editing_a_committed_file_does_not_ask_git() {
+        let site = TestSite::of(&[("content/a.md", "one"), ("content/b.md", "one")]);
+        site.io().commit(1);
+        site.rescan_head();
+        let path = PathBuf::from("content/a.md");
+        let committed = site.get(Dates(path.clone())).await;
+        site.ran();
+
+        site.io().write(&path, "two");
+        site.rescan([path.clone()]);
+        assert_eq!(site.get(Dates(path.clone())).await, committed);
+        assert_eq!(site.ran(), [""; 0]);
+
+        site.io().commit(2);
+        site.rescan_head();
+        let dates = site.get(Dates(path)).await;
+        assert_eq!(dates.first_commit, committed.first_commit);
+        assert!(dates.last_commit > committed.last_commit);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn uncommitted_files_are_dated_by_their_modification() {
+        let site = TestSite::of(&[("content/a.md", "one")]);
+        let path = PathBuf::from("content/a.md");
+        let before = site.get(Dates(path.clone())).await;
+        site.io().write(&path, "two");
+        site.rescan([path.clone()]);
+        let after = site.get(Dates(path)).await;
+        assert!(after.first_commit > before.first_commit);
+        assert_eq!(after.first_commit, after.last_commit);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn known_files_are_not_read_until_they_change() {
+        let site = TestSite::of(&[("static/a.txt", "one")]);
+        let path = PathBuf::from("static/a.txt");
+        let hash = site.get(FileHash(path.clone())).await.unwrap();
+        assert!(hash.starts_with("7692c3ad"));
+
+        let stamp = site.engine().input(&Stamp(path.clone())).unwrap();
+        let known = KnownFile {
+            size: stamp.size,
+            modified: stamp.modified,
+            hash: "remembered".into(),
+            image_size: None,
+        };
+        let known = KnownFiles::from([(path.clone(), known)]);
+        site.engine().edit(|edit| edit.set(HashIndex, known));
+        assert_eq!(
+            site.get(FileHash(path.clone())).await.as_deref(),
+            Some("remembered")
+        );
+        // Reported, though nothing about it looks different.
+        site.rescan([path.clone()]);
+        assert_eq!(site.get(FileHash(path)).await, Some(hash));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn files_that_cannot_be_read_say_why() {
+        let site = TestSite::of(&[]);
+        site.io().write("static/bytes", [0xff, 0xfe]);
+        site.rescan(["static/bytes".into()]);
+        assert_eq!(
+            site.get(Text("static/bytes".into())).await,
+            Err("the file is not UTF-8 text".to_string())
+        );
+        let gone = PathBuf::from("static/gone.png");
+        assert!(site.get(Text(gone.clone())).await.is_err());
+        assert_eq!(site.get(FileHash(gone.clone())).await, None);
+        assert_eq!(site.get(ImageSize(gone)).await, None);
+    }
+}

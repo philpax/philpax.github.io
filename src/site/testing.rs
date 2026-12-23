@@ -10,7 +10,7 @@ use std::{
 
 use chrono::DateTime;
 use paxsite_content::FileDates;
-use paxsite_engine::Limits;
+use paxsite_engine::{Limits, Query};
 
 use super::{EntryKind, HeadCommit, Io, Site, SiteSettings, io::Readable};
 
@@ -49,6 +49,14 @@ impl TestSite {
             move |query| log.lock().unwrap().push(format!("{query:?}")),
         );
         Self { site, io, ran }
+    }
+
+    /// A query's value.
+    pub async fn get<Q: Query<Output: Clone>>(&self, query: Q) -> Q::Output {
+        match self.engine().get(query).await {
+            Ok(value) => (*value).clone(),
+            Err(panicked) => panic!("{panicked}"),
+        }
     }
 
     /// The queries that have run since this was last called, sorted.

@@ -3,6 +3,8 @@
 //! Queries read files, Git and the network only through [`SiteIo`], and each such read is
 //! covered by an input that changes when the answer would.
 
+mod documents;
+mod files;
 mod inputs;
 mod io;
 #[cfg(test)]
@@ -16,7 +18,9 @@ use std::{
 
 use paxsite_engine::{Engine, Limits, Revision};
 
-pub use inputs::{Dir, EntryKind, FileStamp, Head, HeadCommit, Settings, SiteSettings, Stamp};
+pub use inputs::{
+    Dir, EntryKind, FileStamp, HashIndex, Head, HeadCommit, Settings, SiteSettings, Stamp,
+};
 pub use io::{Disk, Io, SiteIo};
 
 /// The graph of a site, with the site's files as they were when it was last told to look.
@@ -77,3 +81,15 @@ impl Site {
 
 /// Where slow results and remembered facts are kept, from the site root.
 pub const CACHE_DIRECTORY: &str = ".cache";
+
+/// The levels of the queries. Each can only read those of a lower level.
+mod level {
+    /// Read files, Git or nothing.
+    pub const FILE: u32 = 0;
+    pub const DATES: u32 = FILE + 1;
+    /// Read the text of one file.
+    pub const RAW: u32 = FILE + 1;
+    pub const BODY: u32 = RAW + 1;
+    /// Read one document's Markdown.
+    pub const FACT: u32 = BODY + 1;
+}

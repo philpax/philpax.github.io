@@ -24,11 +24,11 @@ pub fn head(root: &Path) -> Option<HeadCommit> {
 pub fn file_dates(root: &Path, file: &Path) -> Option<FileDates> {
     let file = file.to_str()?;
     let output = git(root, &["log", "--format=%cI", "--follow", "--", file])?;
-    let mut dates = output.lines().filter_map(date);
-    let last_commit = dates.next()?;
+    // Newest first.
+    let dates: Vec<_> = output.lines().filter_map(date).collect();
     Some(FileDates {
-        last_commit,
-        first_commit: dates.last().unwrap_or(last_commit),
+        first_commit: *dates.last()?,
+        last_commit: *dates.first()?,
     })
 }
 

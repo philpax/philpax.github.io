@@ -10,7 +10,7 @@ use std::{
 use chrono::{DateTime, Utc};
 use paxsite_engine::{Edit, Engine, Input};
 
-use super::io::Io;
+use super::{files::KnownFiles, io::Io};
 
 /// The entries of a directory, given from the site root.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -67,6 +67,15 @@ impl Input for Settings {
 pub struct SiteSettings {
     /// Whether drafts are part of the site.
     pub drafts: bool,
+}
+
+/// What was found out about files in earlier runs, so that hundreds of megabytes of media need
+/// not be read again. Set once, after the first scan.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct HashIndex;
+
+impl Input for HashIndex {
+    type Value = KnownFiles;
 }
 
 /// The directories that the site is made from.

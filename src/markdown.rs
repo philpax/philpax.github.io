@@ -958,13 +958,19 @@ fn resolve_anchor_target(
         .map(|(r, f)| (r.to_string(), f.to_string()))
 }
 
-fn walk_links(node: &Node, f: &mut impl FnMut(&str)) {
-    if let Node::Link(l) = node {
-        f(&l.url);
+/// The URL of every link, as it is written.
+pub fn collect_links(node: &Node) -> Vec<String> {
+    fn walk(node: &Node, links: &mut Vec<String>) {
+        if let Node::Link(link) = node {
+            links.push(link.url.clone());
+        }
+        for child in node.children() {
+            walk(child, links);
+        }
     }
-    for child in node.children() {
-        walk_links(child, f);
-    }
+    let mut links = Vec::new();
+    walk(node, &mut links);
+    links
 }
 
 /// Validate every link in a document: `.md` links must resolve to a real output
@@ -1004,7 +1010,9 @@ pub fn validate_document_links(content: &Content, doc: &Document) -> Vec<Diagnos
         }
     };
 
-    walk_links(&doc.body.root, &mut check);
+    for url in collect_links(&doc.body.root) {
+        check(&url);
+    }
     errors
 }
 

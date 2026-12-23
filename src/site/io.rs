@@ -40,6 +40,7 @@ pub trait Readable: BufRead + Seek + Send {}
 impl<T: BufRead + Seek + Send> Readable for T {}
 
 /// What the site's engine is made with, for queries to reach through `cx.io()`.
+#[derive(Clone)]
 pub struct SiteIo(pub Arc<dyn Io>);
 
 impl std::ops::Deref for SiteIo {
