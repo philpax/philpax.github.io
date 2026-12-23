@@ -85,7 +85,6 @@ arborium = { workspace = true }
 toml = { workspace = true }
 paxsite-content = { path = "paxsite-content" }
 paxsite-engine = { path = "paxsite-engine" }
-toml-datetime-compat = { workspace = true }
 image = { workspace = true }
 resvg = { workspace = true }
 usvg = { workspace = true }

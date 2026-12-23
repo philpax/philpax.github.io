@@ -4456,7 +4456,6 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "toml",
- "toml-datetime-compat",
  "tower",
  "tower-http 0.7.1",
  "ttf-parser",
