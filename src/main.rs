@@ -136,7 +136,7 @@ enum Command {
         #[arg(long)]
         drafts: bool,
     },
-    /// Look for everything that would fail a build, without building anything.
+    /// Look for errors in the site without building anything.
     Check {
         /// Include drafts.
         #[arg(long)]
