@@ -1,0 +1,109 @@
+//! The stylesheet and the script that every page loads.
+
+use std::path::Path;
+
+use paxsite_engine::{Cx, Query};
+
+use super::{Dir, EntryKind, files::Text, level};
+use crate::{diagnostics::Diagnostic, js, styles, syntax::highlighter};
+
+/// The stylesheet without its fonts' rules, or what is wrong with it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Sheet;
+
+impl Query for Sheet {
+    type Output = Result<String, Diagnostic>;
+    const LEVEL: u32 = level::RAW;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let names: Vec<String> = styles::FOLDERS
+            .iter()
+            .flat_map(|folder| {
+                let directory = Path::new(styles::DIRECTORY).join(folder);
+                let entries = cx.input(Dir(directory)).unwrap_or_default();
+                let files = entries
+                    .iter()
+                    .filter(|(name, kind)| **kind == EntryKind::File && name.ends_with(".css"));
+                files
+                    .map(|(name, _)| format!("{folder}{name}"))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let sources = read(&cx, styles::DIRECTORY, names).await?;
+        styles::bundle(&sources.into_iter().collect(), highlighter())
+    }
+}
+
+/// The script, or what is wrong with it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Script;
+
+impl Query for Script {
+    type Output = Result<String, Diagnostic>;
+    const LEVEL: u32 = level::RAW;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let names = js::FILES.map(str::to_string).to_vec();
+        js::bundle(&read(&cx, js::DIRECTORY, names).await?)
+    }
+}
+
+// --- Private implementation details ---
+
+/// The text of each of the files `names` in a directory, with its name.
+async fn read<Q: Query>(
+    cx: &Cx<Q>,
+    directory: &str,
+    names: Vec<String>,
+) -> Result<Vec<(String, String)>, Diagnostic> {
+    let path = |name: &String| Path::new(directory).join(name);
+    let texts = cx.all(names.iter().map(|name| Text(path(name))).collect());
+    let mut files = Vec::new();
+    for (name, text) in names.iter().zip(texts.await) {
+        match &*text {
+            Ok(text) => files.push((name.clone(), text.clone())),
+            Err(error) => return Err(Diagnostic::error(path(name), error)),
+        }
+    }
+    Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::site::testing::TestSite;
+
+    const SITE: &str = "assets/styles/site/site.css";
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_sheet_follows_its_files() {
+        let site = TestSite::fixture();
+        let before = site.get(Sheet).await.unwrap();
+        site.ran();
+        site.save("content/blog/first-post/index.md", "Not a style.");
+        assert_eq!(site.get(Sheet).await.unwrap(), before);
+        assert_eq!(site.ran(), [""; 0]);
+
+        let source = site.io().text(SITE);
+        site.save(SITE, format!("@import './new.css';\n{source}"));
+        let error = site.get(Sheet).await.unwrap_err();
+        assert!(error.to_string().contains("new.css"), "{error}");
+        site.save("assets/styles/site/new.css", ".new { color: red; }");
+        assert!(site.get(Sheet).await.unwrap().contains(".new{color:red}"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_script_follows_its_files() {
+        let site = TestSite::fixture();
+        site.save("assets/scripts/website.js", "window.changed = true;");
+        let script = site.get(Script).await.unwrap();
+        assert!(script.contains("window.changed="), "{script}");
+
+        site.io().remove("assets/scripts/shader.js");
+        site.rescan(["assets/scripts/shader.js".into()]);
+        assert_eq!(
+            site.get(Script).await.unwrap_err().to_string(),
+            "error: assets/scripts/shader.js: there is no such file"
+        );
+    }
+}

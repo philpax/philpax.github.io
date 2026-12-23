@@ -15,8 +15,8 @@ use crate::{
     Route, content,
     diagnostics::Diagnostic,
     fonts, image_store, js, og_image, output, serve,
-    site::{Disk, Feed, Head, Page, Rendered, Site, SiteSettings},
-    styles, syntax, timer, util,
+    site::{Disk, Feed, Head, Page, Rendered, Script, Sheet, Site, SiteSettings, Text},
+    styles, timer, util,
 };
 
 /// Builds the site and waits for every image.
@@ -94,23 +94,11 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         })?;
     }
 
-    let (syntax, content) = timer.step("Loaded syntax and read content", |substeps| {
-        let content_reports: Mutex<Vec<(&'static str, std::time::Duration)>> =
-            Mutex::new(Vec::new());
-
-        let (syntax, content) = rayon::join(syntax::highlighter, || {
-            content::Content::read(drafts, &mut |label, elapsed| {
-                content_reports.lock().unwrap().push((label, elapsed));
-            })
+    let content = timer.step("Read content", |substeps| {
+        let content = content::Content::read(drafts, &mut |label, elapsed| {
+            substeps.report(label, elapsed);
         });
-
-        substeps.step_nested("Read content", |nested| {
-            for (label, elapsed) in content_reports.into_inner().unwrap() {
-                nested.report(label, elapsed);
-            }
-        });
-
-        anyhow::Ok((syntax, Arc::new(content?)))
+        anyhow::Ok(Arc::new(content?))
     })?;
     let image_store = timer.step("Built image store", |_| {
         anyhow::Ok(Arc::new(image_store::ImageStore::new(&content)))
@@ -220,14 +208,17 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         anyhow::Ok(())
     })?;
 
-    let style_sources = styles::read(Path::new("."))?;
+    let tokens = Path::new(styles::DIRECTORY).join("site/tokens.css");
+    let tokens = runtime.block_on(site.engine().get(Text(tokens.clone())))?;
+    let tokens = (tokens.as_ref().as_ref())
+        .map_err(|error| anyhow::anyhow!("failed to read the design tokens: {error}"))?;
 
     // Spawn background image generation tasks (non-blocking)
     let og_image_handle = og_image::spawn_generation(
         Arc::clone(&content),
         output_dir,
         paxsite_content::CONFIG.author,
-        styles::tokens_css(&style_sources)?,
+        tokens,
     );
     let preview_handle =
         Arc::clone(&image_store).spawn_preview_generation(Arc::clone(&content), output_dir);
@@ -308,24 +299,39 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         })
     })?;
 
+    let sheet = timer.step("Generated styles", |_| {
+        anyhow::Ok(runtime.block_on(site.engine().get(Sheet))?)
+    })?;
+    let script = timer.step("Generated the script", |_| {
+        anyhow::Ok(runtime.block_on(site.engine().get(Script))?)
+    })?;
+    let errors = [
+        sheet.as_ref().as_ref().err(),
+        script.as_ref().as_ref().err(),
+    ];
+    pages.report(errors.into_iter().flatten().cloned().collect());
     pages.finish();
-
-    let scripts = js::read(Path::new("."), matches!(mode, Mode::Serve { .. }))?;
-    let script = js::bundle(&scripts).map_err(|error| anyhow::anyhow!("{error}"))?;
+    let (Ok(sheet), Ok(script)) = (&*sheet, &*script) else {
+        unreachable!("errors end the process");
+    };
+    let script = match mode {
+        Mode::Serve { .. } => &[js::RELOAD, script].join("\n"),
+        _ => script,
+    };
 
     // Fonts are subset from the built pages, so this must come after them.
     timer.step("Wrote bundled styles and fonts", |substeps| {
-        let sheet = substeps.step("Generated styles", || {
-            styles::bundle(&style_sources, syntax).map_err(|error| anyhow::anyhow!("{error}"))
-        })?;
         let fonts = substeps.step("Subset fonts", || {
-            fonts::generate(output_dir, &sheet, &script)
+            fonts::generate(output_dir, sheet, script)
         })?;
         for face in fonts.faces.iter().filter(|f| verbose || !f.cached) {
             println!("   font {face}");
         }
         substeps.step("Wrote CSS", || {
-            RoutePath::from(Route::Styles).write(output_dir, [fonts.css, sheet].join("\n"))
+            RoutePath::from(Route::Styles).write(
+                output_dir,
+                [&fonts.css, sheet].map(String::as_str).join("\n"),
+            )
         })?;
         anyhow::Ok(())
     })?;

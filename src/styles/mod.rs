@@ -1,6 +1,5 @@
 use std::{collections::BTreeMap, path::Path};
 
-use anyhow::Context as _;
 use lightningcss::{
     bundler::{Bundler, ResolveResult, SourceProvider},
     error::ErrorLocation,
@@ -15,25 +14,8 @@ pub const DIRECTORY: &str = "assets/styles";
 /// The sheet's source files, by path from [`DIRECTORY`].
 pub type Sources = BTreeMap<String, String>;
 
-/// Reads the sheet's source files. `root` is the site's.
-pub fn read(root: &Path) -> anyhow::Result<Sources> {
-    let directory = root.join(DIRECTORY);
-    let mut sources = Sources::new();
-    for folder in ["", "site/"] {
-        let path = directory.join(folder);
-        for entry in std::fs::read_dir(&path).with_context(|| format!("failed to read {path:?}"))? {
-            let path = entry?.path();
-            if path.extension().is_some_and(|extension| extension == "css")
-                && let Some(name) = path.file_name().and_then(|name| name.to_str())
-            {
-                let source = std::fs::read_to_string(&path)
-                    .with_context(|| format!("failed to read {path:?}"))?;
-                sources.insert(format!("{folder}{name}"), source);
-            }
-        }
-    }
-    Ok(sources)
-}
+/// Where in [`DIRECTORY`] there are source files.
+pub const FOLDERS: [&str; 2] = ["", "site/"];
 
 /// Bundles the document styles, `site/` (with its `@import`s) and the highlighter's token
 /// colours into one minified sheet. The `@font-face` rules come from `crate::fonts` and are
@@ -59,19 +41,7 @@ pub fn bundle(sources: &Sources, syntax: &SyntaxHighlighter) -> Result<String, D
     Ok(printed.code)
 }
 
-/// The sheet's design tokens, which the preview images are drawn with too.
-pub fn tokens_css(sources: &Sources) -> anyhow::Result<&str> {
-    source(sources, "site/tokens.css")
-}
-
 // --- Private implementation details ---
-
-fn source<'a>(sources: &'a Sources, name: &str) -> anyhow::Result<&'a str> {
-    sources
-        .get(name)
-        .map(String::as_str)
-        .with_context(|| format!("no {name} in {DIRECTORY}"))
-}
 
 /// The file the bundle starts from, which only imports the others.
 const ENTRY: &str = "entry.css";
@@ -207,8 +177,21 @@ fn theme_rules(css: &str) -> String {
 mod tests {
     use super::*;
 
+    /// The site's own.
     fn site_sources() -> Sources {
-        read(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap()
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(DIRECTORY);
+        let mut sources = Sources::new();
+        for folder in FOLDERS {
+            for entry in std::fs::read_dir(directory.join(folder)).unwrap() {
+                let path = entry.unwrap().path();
+                if path.extension().is_some_and(|extension| extension == "css") {
+                    let name = path.file_name().unwrap().to_str().unwrap();
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    sources.insert(format!("{folder}{name}"), source);
+                }
+            }
+        }
+        sources
     }
 
     /// The smallest set of files that bundles, with `site` as `site/site.css`.

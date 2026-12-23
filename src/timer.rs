@@ -41,31 +41,16 @@ struct BufferedLine {
     indent: usize,
     step: usize,
     label: String,
-    elapsed: Option<Duration>,
-    children: Vec<BufferedLine>,
+    elapsed: Duration,
 }
 
 impl BufferedLine {
-    fn total_elapsed(&self) -> Duration {
-        self.elapsed.unwrap_or(Duration::ZERO)
-            + self
-                .children
-                .iter()
-                .map(|c| c.total_elapsed())
-                .sum::<Duration>()
-    }
-
     fn print(&self) {
-        let indent_str = "   ".repeat(self.indent);
-        let total = self.total_elapsed();
-        if total > Duration::ZERO {
-            println!("{}{}. {} in {:?}", indent_str, self.step, self.label, total);
-        } else {
-            println!("{}{}. {}:", indent_str, self.step, self.label);
-        }
-        for child in &self.children {
-            child.print();
-        }
+        let indent = "   ".repeat(self.indent);
+        println!(
+            "{indent}{}. {} in {:?}",
+            self.step, self.label, self.elapsed
+        );
     }
 }
 
@@ -101,24 +86,7 @@ impl Substeps {
                 indent: self.indent,
                 step: self.step,
                 label: label.to_string(),
-                elapsed: Some(elapsed),
-                children: Vec::new(),
-            });
-        }
-        self.step += 1;
-        result
-    }
-
-    pub fn step_nested<R>(&mut self, label: &str, f: impl FnOnce(&mut Substeps) -> R) -> R {
-        let mut nested = Substeps::new(self.verbose, self.indent + 1);
-        let result = f(&mut nested);
-        if self.verbose {
-            self.buffer.push(BufferedLine {
-                indent: self.indent,
-                step: self.step,
-                label: label.to_string(),
-                elapsed: None, // Will be computed from children
-                children: nested.buffer,
+                elapsed,
             });
         }
         self.step += 1;
@@ -131,8 +99,7 @@ impl Substeps {
                 indent: self.indent,
                 step: self.step,
                 label: label.to_string(),
-                elapsed: Some(elapsed),
-                children: Vec::new(),
+                elapsed,
             });
         }
         self.step += 1;

@@ -3,6 +3,7 @@
 //! Queries read files, Git and the network only through [`SiteIo`], and each such read is
 //! covered by an input that changes when the answer would.
 
+mod bundles;
 mod documents;
 mod feeds;
 mod files;
@@ -26,7 +27,9 @@ use std::{
 
 use paxsite_engine::{Engine, Limits, Revision};
 
+pub use bundles::{Script, Sheet};
 pub use feeds::Feed;
+pub use files::Text;
 pub use inputs::{
     Dir, EntryKind, FileStamp, HashIndex, Head, HeadCommit, Settings, SiteSettings, Stamp,
 };
