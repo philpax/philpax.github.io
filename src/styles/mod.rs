@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -7,7 +7,7 @@ use lightningcss::{
     bundler::{Bundler, ResolveResult, SourceProvider},
     error::ErrorLocation,
     rules::{CssRule, CssRuleList, Location},
-    stylesheet::{MinifyOptions, ParserOptions, PrinterOptions},
+    stylesheet::{MinifyOptions, ParserOptions, PrinterOptions, StyleSheet},
 };
 
 use crate::{diagnostics::Diagnostic, syntax::SyntaxHighlighter};
@@ -37,7 +37,11 @@ pub fn bundle(sources: &Sources, syntax: &SyntaxHighlighter) -> Result<String, D
     // No browser targets, so newer syntax such as `light-dark()` and `@scope` is kept.
     let mut sheet = Bundler::new(&files, None, ParserOptions::default())
         .bundle(Path::new(ENTRY))
-        .map_err(|error| diagnostic(error.kind.to_string(), error.loc))?;
+        .map_err(|error| {
+            // It reads the files side by side, and gives whichever error it comes to first.
+            first_error(&files, ENTRY, &mut BTreeSet::new())
+                .unwrap_or_else(|| diagnostic(error.kind.to_string(), error.loc))
+        })?;
     if let Some(at) = unreadable_media(&sheet.rules) {
         let location = ErrorLocation {
             filename: sheet.sources[at.source_index as usize].clone(),
@@ -110,6 +114,40 @@ impl SourceProvider for Files<'_> {
         self.read(&path)?;
         Ok(ResolveResult::File(path))
     }
+}
+
+/// The first error in reading order, in the file `name` and those it imports that are not in
+/// `seen`.
+fn first_error(files: &Files, name: &str, seen: &mut BTreeSet<String>) -> Option<Diagnostic> {
+    let options = ParserOptions {
+        filename: name.to_string(),
+        ..Default::default()
+    };
+    let sheet = match StyleSheet::parse(files.get(name)?, options) {
+        Ok(sheet) => sheet,
+        Err(error) => return Some(diagnostic(error.kind.to_string(), error.loc)),
+    };
+    sheet.rules.0.iter().find_map(|rule| {
+        let CssRule::Import(import) = rule else {
+            return None;
+        };
+        match files.resolve(&import.url, Path::new(name)) {
+            Ok(ResolveResult::File(path)) => {
+                let path = path.to_string_lossy().into_owned();
+                let is_new = seen.insert(path.clone());
+                is_new.then(|| first_error(files, &path, seen)).flatten()
+            }
+            Ok(_) => None,
+            Err(error) => {
+                let location = ErrorLocation {
+                    filename: name.to_string(),
+                    line: import.loc.line,
+                    column: import.loc.column,
+                };
+                Some(diagnostic(error.to_string(), Some(location)))
+            }
+        }
+    })
 }
 
 /// The first `@media` rule without a query. Lightning CSS leaves out a query that it can't read,
@@ -288,6 +326,18 @@ mod tests {
             error.to_string(),
             "error: assets/styles: no such file: assets/styles/document.css"
         );
+    }
+
+    /// Whichever the bundler finds first, which varies.
+    #[test]
+    fn of_several_errors_the_first_is_given() {
+        let mut sources = sources("@import './a.css';\n@import './gone.css';");
+        sources.insert("site/a.css".into(), "\n.a { color: red; } }".into());
+        let syntax = SyntaxHighlighter::default();
+        for _ in 0..50 {
+            let error = bundle(&sources, &syntax).unwrap_err().to_string();
+            assert!(error.contains("site/a.css: line 2, "), "{error}");
+        }
     }
 
     #[test]
