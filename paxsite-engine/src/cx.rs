@@ -55,7 +55,11 @@ impl<C: Query> Cx<C> {
             match begun.outcome().await {
                 Outcome::Ready { value, .. } => values.push(value),
                 // Not reported a second time: the panic hook ran for the original.
-                Outcome::Panicked(panicked) => std::panic::resume_unwind(Box::new(panicked)),
+                Outcome::Panicked(panicked) => {
+                    // For a query that catches this and gives a value all the same.
+                    self.reads.lock().saw_panic = true;
+                    std::panic::resume_unwind(Box::new(panicked))
+                }
                 Outcome::Superseded => stop(),
             }
         }

@@ -551,6 +551,49 @@ async fn fixing_a_panic_is_noticed_even_if_the_value_is_unchanged() {
     assert_eq!(engine.value(ReadsChecked("a")).await, 2);
 }
 
+/// The query itself is fine, but comparing its output with the last one panics.
+#[tokio::test(flavor = "multi_thread")]
+async fn panic_outside_the_query_reaches_the_caller() {
+    #[derive(Debug, Clone)]
+    struct Incomparable;
+    impl PartialEq for Incomparable {
+        fn eq(&self, _: &Self) -> bool {
+            panic!("not comparable")
+        }
+    }
+    query!(Compared() -> Incomparable, level 0, |_, cx| {
+        cx.input(Number("a"));
+        Incomparable
+    });
+    let engine = Logged::new(());
+    engine.value(Compared()).await;
+    engine.edit(|edit| edit.set(Number("a"), 1));
+    let asked = tokio::time::timeout(PATIENCE, engine.get(Compared())).await;
+    assert_eq!(asked.unwrap().unwrap_err().message, "not comparable");
+    // The value it could not be compared with is gone.
+    engine.value(Compared()).await;
+}
+
+#[test]
+fn get_ends_when_its_runtime_does() {
+    query!(Forever() -> u64, level 0, |_, _cx| std::future::pending().await);
+    let engine = Logged::new(());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let handle = runtime.handle().clone();
+    let (ended, has_ended) = mpsc::channel();
+    let asking = engine.engine.clone();
+    std::thread::spawn(move || {
+        let answer = handle.block_on(asking.get(Forever()));
+        ended.send(answer.unwrap_err().message).unwrap();
+    });
+    while engine.ran().is_empty() {
+        std::thread::yield_now();
+    }
+    runtime.shutdown_background();
+    let message = has_ended.recv_timeout(PATIENCE).unwrap();
+    assert_eq!(message, "the runtime shut down");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn collect_forgets_what_was_not_asked_for() {
     let engine = Logged::new(());

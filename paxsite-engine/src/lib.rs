@@ -177,8 +177,8 @@ impl Engine {
     /// Changes inputs. Returns the newest revision: a new one, or the current one if every
     /// value set was already the input's.
     ///
-    /// This never waits for running work. Work for the previous revision
-    /// stops at its next `await`.
+    /// This never waits for running work. Work for the previous revision stops at its next
+    /// `await`.
     pub fn edit(&self, f: impl FnOnce(&mut Edit)) -> Revision {
         let mut edit = Edit::default();
         f(&mut edit);
@@ -229,6 +229,14 @@ impl Engine {
             let answer = match snapshot.superseded.run_until_cancelled(outcome).await {
                 Some(Outcome::Ready { value, .. }) => Ok(value),
                 Some(Outcome::Panicked(panicked)) => Err(panicked),
+                // A newer revision is in place before the old one's work stops. If there is
+                // none, the runtime is shutting down and would never finish it.
+                Some(Outcome::Superseded) | None if self.revision() == snapshot.revision => {
+                    Err(Panicked {
+                        query: node::query_name(&query),
+                        message: "the runtime shut down".to_string(),
+                    })
+                }
                 Some(Outcome::Superseded) | None => continue,
             };
             if self.revision() == snapshot.revision {
@@ -280,8 +288,7 @@ async fn blocking<T: Send + 'static>(
         Ok(value) => value,
         Err(error) => match error.try_into_panic() {
             Ok(payload) => std::panic::resume_unwind(payload),
-            // The runtime is shutting down, which drops this future too.
-            Err(_) => std::future::pending().await,
+            Err(_) => std::panic::resume_unwind(Box::new("the runtime shut down")),
         },
     }
 }

@@ -17,7 +17,8 @@ use tokio::sync::watch;
 
 use crate::{Cx, Input, Query, Revision, Shared, inputs::Snapshot};
 
-/// A query that panicked, whichever query was asked for.
+/// A query that panicked, whichever query was asked for. Also the end of any query whose
+/// runtime shuts down.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Panicked {
     /// The query, as `Debug` shows it.
@@ -417,28 +418,30 @@ impl<Q: Query> Node<Q> {
         }
         let reads = Arc::new(Mutex::new(Reads::default()));
         let cx = Cx::new(Arc::clone(shared), Arc::clone(snapshot), Arc::clone(&reads));
-        let query = self.query.clone();
-        match AssertUnwindSafe(async move { query.run(cx).await })
-            .catch_unwind()
-            .await
-        {
-            Ok(value) => {
-                let reads = std::mem::take(&mut *reads.lock());
-                self.store(shared, snapshot.revision, value, reads)
-            }
-            Err(payload) if payload.is::<Stop>() => Outcome::Superseded,
-            Err(payload) => {
-                let panicked = match payload.downcast::<Panicked>() {
-                    // From a query that this one read.
-                    Ok(panicked) => *panicked,
-                    Err(payload) => Panicked {
-                        query: format!("{:?}", self.query),
-                        message: panic_message(&*payload),
-                    },
-                };
-                self.discard(shared, snapshot.revision, panicked)
-            }
+        let value = self.query.clone().run(cx).await;
+        let reads = std::mem::take(&mut *reads.lock());
+        self.store(shared, snapshot.revision, value, reads)
+    }
+
+    /// What a panic in [`Self::compute`] means for whoever is waiting.
+    fn unwound(
+        &self,
+        shared: &Shared,
+        revision: Revision,
+        payload: Box<dyn Any + Send>,
+    ) -> Outcome<Q::Output> {
+        if payload.is::<Stop>() {
+            return Outcome::Superseded;
         }
+        let panicked = match payload.downcast::<Panicked>() {
+            // From a query that this one read.
+            Ok(panicked) => *panicked,
+            Err(payload) => Panicked {
+                query: query_name(&self.query),
+                message: panic_message(&*payload),
+            },
+        };
+        self.discard(shared, revision, panicked)
     }
 
     /// Keeps a result, if its revision is still the newest.
@@ -515,12 +518,16 @@ struct Task<Q: Query> {
 
 impl<Q: Query> Task<Q> {
     async fn run(mut self, shared: Arc<Shared>, snapshot: Arc<Snapshot>) {
+        // Around everything, not only the query's own code: comparing its output can panic
+        // too, and a task that ended without an outcome would be asked for again forever.
+        let work = AssertUnwindSafe(self.node.compute(&shared, &snapshot)).catch_unwind();
         // This looks at the token before it starts the work, so the hundreds of tasks that
         // can be waiting for a thread when an edit lands end at once.
-        self.outcome = snapshot
-            .superseded
-            .run_until_cancelled(self.node.compute(&shared, &snapshot))
-            .await;
+        self.outcome = match snapshot.superseded.run_until_cancelled(work).await {
+            Some(Ok(outcome)) => Some(outcome),
+            Some(Err(payload)) => Some(self.node.unwound(&shared, snapshot.revision, payload)),
+            None => None,
+        };
     }
 }
 
@@ -542,6 +549,12 @@ struct Stop;
 /// Ends the running query, whose result would be thrown away.
 pub(crate) fn stop() -> ! {
     resume_unwind(Box::new(Stop))
+}
+
+/// The query as `Debug` shows it, unless that is what panics.
+pub(crate) fn query_name<Q: Query>(query: &Q) -> String {
+    std::panic::catch_unwind(AssertUnwindSafe(|| format!("{query:?}")))
+        .unwrap_or_else(|_| std::any::type_name::<Q>().to_string())
 }
 
 fn panic_message(payload: &(dyn Any + Send)) -> String {
