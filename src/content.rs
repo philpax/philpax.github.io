@@ -184,40 +184,6 @@ impl Content {
             .chain(self.notes.documents.all_documents())
     }
 
-    /// Iterates over all associated files across all documents.
-    pub fn all_associated_files(&self) -> impl Iterator<Item = &PathBuf> {
-        fn collect_note_files(
-            folder: &DocumentFolderNode,
-        ) -> Box<dyn Iterator<Item = &PathBuf> + '_> {
-            let index_files = folder
-                .index
-                .iter()
-                .filter_map(|n| {
-                    if let DocumentLeafNode::Document(d) = n {
-                        Some(d)
-                    } else {
-                        None
-                    }
-                })
-                .flat_map(|d| d.files.iter());
-            let child_files = folder.children.values().flat_map(|node| match node {
-                DocumentNode::Folder(f) => collect_note_files(f),
-                DocumentNode::Leaf(DocumentLeafNode::Document(document)) => {
-                    Box::new(document.files.iter())
-                }
-                DocumentNode::Leaf(DocumentLeafNode::Redirect(_)) => Box::new(std::iter::empty()),
-            });
-            Box::new(index_files.chain(child_files))
-        }
-
-        self.blog
-            .documents
-            .iter()
-            .flat_map(|d| d.files.iter())
-            .chain(self.updates.documents.iter().flat_map(|d| d.files.iter()))
-            .chain(collect_note_files(&self.notes.documents))
-    }
-
     fn load_bluesky_posts(
         &self,
     ) -> anyhow::Result<HashMap<(String, PathBuf), paxsite_content::bluesky::BlueskyPostData>> {

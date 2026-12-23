@@ -1,12 +1,17 @@
 //! Documents: their text, their Markdown, and small facts about it that rarely change when
 //! the rest does.
 
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
-use paxsite_content::{Location, ParsedDocument, md::Node, parse_document, redirect_target};
+use paxsite_content::{
+    Location, ParsedDocument, is_document_asset, md::Node, parse_document, redirect_target,
+};
 use paxsite_engine::{Cx, Query};
 
-use super::{files::Text, level};
+use super::{Dir, EntryKind, files::Text, level};
 use crate::{
     markdown::{collect_heading_anchors, collect_links},
     resolved::Needs,
@@ -130,9 +135,21 @@ impl Query for UsesMusicLibrary {
     }
 }
 
+/// The files beside a document that are served with it. Every note in a folder has all of the
+/// folder's.
+pub fn files_beside<Q: Query>(cx: &Cx<Q>, document: &Path) -> Vec<PathBuf> {
+    let directory = document.parent().unwrap_or(Path::new(""));
+    let entries = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
+    entries
+        .iter()
+        .filter(|(name, kind)| **kind == EntryKind::File && is_document_asset(name))
+        .map(|(name, _)| directory.join(name))
+        .collect()
+}
+
 // --- Private implementation details ---
 
-fn needs(root: &Node, source_path: &std::path::Path) -> Needs {
+fn needs(root: &Node, source_path: &Path) -> Needs {
     let mut needs = Needs::default();
     needs.add(root, source_path);
     needs

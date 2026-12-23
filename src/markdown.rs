@@ -8,7 +8,7 @@ use std::{
 use paxhtml::{builder::Builder, html};
 
 use crate::{
-    image_store,
+    previews,
     resolved::Embed,
     syntax::{CodeKind, highlighter},
     views::{
@@ -231,7 +231,7 @@ impl<'a> MarkdownConverter<'a> {
                 } else {
                     // Local images show their preview, linking to the original.
                     let src_url = match self.has_preview(&i.url) {
-                        true => image_store::preview_url(&i.url),
+                        true => previews::preview_url(&i.url),
                         false => i.url.clone(),
                     };
                     let title = i.title.as_ref().map(|t| b.attr(("title", t.as_str())));
@@ -391,7 +391,7 @@ impl<'a> MarkdownConverter<'a> {
 
     /// Whether an image of the document's has smaller versions.
     fn has_preview(&self, url: &str) -> bool {
-        if !image_store::is_local_image(url) {
+        if !previews::is_local_image(url) {
             return false;
         }
         match self.context.resolved.previews.get(self.directory(), url) {
@@ -728,7 +728,7 @@ impl<'a> MarkdownConverter<'a> {
                     return self.error("<CityPoster> requires an 'image' attribute");
                 };
                 let small_url = match self.has_preview(image_attr) {
-                    true => image_store::small_preview_url(image_attr),
+                    true => previews::small_preview_url(image_attr),
                     false => image_attr.to_string(),
                 };
                 let body = paxhtml::Element::Fragment { children };

@@ -12,7 +12,7 @@ use paxhtml::bumpalo::Bump;
 use paxsite_content::{bluesky::BlueskyPostData, md::Node};
 use paxsite_music::MusicLibrary;
 
-use crate::{image_store::is_local_image, markdown::is_document_link, syntax::highlighter};
+use crate::{markdown::is_document_link, previews::is_local_image, syntax::highlighter};
 
 /// A URL as a document in `directory` writes it. Several documents can be rendered on one
 /// page, and the same URL means something else in each directory.

@@ -13,7 +13,7 @@ use super::{
     music::Music,
 };
 use crate::{
-    image_store,
+    previews,
     resolved::{Code, Embed, Highlighted, Needs, Reference, Resolved},
     syntax::highlighter,
 };
@@ -91,7 +91,7 @@ impl Query for NeedsPreview {
             && cx
                 .get(ImageSize(self.0.clone()))
                 .await
-                .is_some_and(image_store::needs_preview)
+                .is_some_and(previews::needs_preview)
     }
 }
 

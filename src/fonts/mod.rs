@@ -48,6 +48,7 @@ impl Make for Font {
 }
 
 impl Font {
+    #[cfg(test)]
     pub fn face(&self) -> &str {
         &self.face
     }

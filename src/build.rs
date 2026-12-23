@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeSet, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -10,15 +10,15 @@ use anyhow::Context;
 use futures_util::future::try_join_all;
 use paxhtml::RoutePath;
 use paxsite_content::DocumentType;
-use paxsite_engine::{Limits, Query};
+use paxsite_engine::{Engine, Limits, Make, Query};
 
 use crate::{
     Route, content,
     diagnostics::Diagnostic,
-    image_store, js, og_image, output, serve,
+    js, og_image, output, serve,
     site::{
-        Disk, Feed, FontCut, Head, Pages, Rendered, Script, Site, SiteReport, SiteSettings,
-        Stylesheet, Text, WantedFonts,
+        Disk, Feed, FontCut, Head, Pages, Previews, Rendered, Script, Site, SiteReport,
+        SiteSettings, Stylesheet, Text, WantedFonts,
     },
     styles, timer, util,
 };
@@ -104,10 +104,6 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         });
         anyhow::Ok(Arc::new(content?))
     })?;
-    let image_store = timer.step("Built image store", |_| {
-        anyhow::Ok(Arc::new(image_store::ImageStore::new(&content)))
-    })?;
-
     let site = Site::scan(
         Arc::new(Disk { root: ".".into() }),
         Path::new("."),
@@ -200,9 +196,6 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         paxsite_content::CONFIG.author,
         tokens,
     );
-    let preview_handle =
-        Arc::clone(&image_store).spawn_preview_generation(Arc::clone(&content), output_dir);
-
     timer.step("Wrote standard.site well-known", |_| {
         // Emit /.well-known/site.standard.publication pointing at the publication
         // record's (deterministic) AT-URI. No-op when standard.site is disabled.
@@ -244,17 +237,8 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
             runtime.block_on(engine.get(WantedFonts))
         })?;
         substeps.step("Cut fonts", || {
-            runtime.block_on(try_join_all(fonts.iter().map(async |font| {
-                let made = engine.make(Arc::new(font.clone())).await?;
-                let output = output_dir.join(font.output());
-                std::fs::create_dir_all(output.parent().context("a font has a directory")?)?;
-                let size = std::fs::copy(&made.path, &output)
-                    .with_context(|| format!("failed to copy {:?} to {output:?}", made.path))?;
-                if verbose {
-                    println!("   font {}: {:.1} KiB", font.face(), size as f64 / 1024.0);
-                }
-                anyhow::Ok(())
-            })))
+            let fonts = fonts.iter().map(|font| (font.output(), font.clone()));
+            runtime.block_on(make_all(engine, output_dir, fonts, verbose))
         })?;
         engine.edit(|edit| edit.set(FontCut, Vec::clone(&fonts)));
         let sheet = runtime.block_on(engine.get(Stylesheet))?;
@@ -268,11 +252,16 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         anyhow::Ok(())
     })?;
 
+    timer.step("Made image previews", |_| {
+        let previews = runtime.block_on(site.engine().get(Previews))?;
+        let previews = previews
+            .iter()
+            .map(|(path, preview)| (path.clone(), preview.clone()));
+        runtime.block_on(make_all(site.engine(), output_dir, previews, verbose))
+    })?;
+
     // Collect background tasks
-    let background_tasks = vec![
-        ("OG images", og_image_handle),
-        ("Image previews", preview_handle),
-    ];
+    let background_tasks = vec![("OG images", og_image_handle)];
 
     if let Mode::Serve { port, public } = mode {
         for (name, _) in &background_tasks {
@@ -290,6 +279,28 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         })?;
     }
     timer.finish();
+    Ok(())
+}
+
+/// Makes files and copies each to its path in the output.
+async fn make_all<M: Make>(
+    engine: &Engine,
+    output_dir: &Path,
+    files: impl IntoIterator<Item = (PathBuf, M)>,
+    verbose: bool,
+) -> anyhow::Result<()> {
+    let files = files.into_iter().map(async |(path, make)| {
+        let made = engine.make(Arc::new(make)).await?;
+        let output = output_dir.join(&path);
+        std::fs::create_dir_all(output.parent().context("a file has a directory")?)?;
+        let size = std::fs::copy(&made.path, &output)
+            .with_context(|| format!("failed to copy {:?} to {output:?}", made.path))?;
+        if verbose {
+            println!("   {}: {:.1} KiB", path.display(), size as f64 / 1024.0);
+        }
+        anyhow::Ok(())
+    });
+    try_join_all(files).await?;
     Ok(())
 }
 
