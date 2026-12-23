@@ -36,6 +36,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y lld
 
+      # Fonts, images and gardens, each named by a hash of what it was made from. Every run saves
+      # its own, since a cache can't be changed, and starts from the newest one there is.
+      - name: Keep slow results
+        uses: actions/cache@v4
+        with:
+          path: .cache/artifacts
+          key: artifacts-${{ github.sha }}
+          restore-keys: artifacts-
+
       - name: Build site
         run: cargo run --release -- build
 
