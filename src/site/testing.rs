@@ -303,7 +303,12 @@ impl Io for Memory {
 
     fn archive_post(&self, reference: &Reference) -> anyhow::Result<()> {
         let archive = archive_path(&reference.directory, &reference.url)?;
-        if self.stamp(&archive).is_ok() {
+        if let Ok(archive) = self.read(&archive) {
+            // As on disk, one that is broken or has lost its media can't be used.
+            let post: BlueskyPostData = serde_json::from_slice(&archive)?;
+            for name in post.local_asset_filenames() {
+                self.stamp(&reference.directory.join(name))?;
+            }
             return Ok(());
         }
         let posts = self.0.lock().unwrap().posts.clone();

@@ -127,3 +127,66 @@ fn a_build_remembers_hashes_and_deletes_old_artifacts() {
     let error = "\"assets/source/icon.png\" changed while it was in use";
     assert!(errors.contains(error), "{errors}");
 }
+
+/// Nothing but making them shows that they can't be made.
+#[test]
+fn every_output_that_cannot_be_made_is_reported() {
+    let site = FixtureSite::new();
+    let out = site.build("out", &[]);
+    let before = read(&out);
+    let images = [
+        "content/blog/first-post/wide.png",
+        "content/notes/Postcards/tall.png",
+    ];
+    for image in images {
+        let path = site.root().join(image);
+        let bytes = std::fs::read(&path).unwrap();
+        // It still says how large it is.
+        std::fs::write(&path, &bytes[..bytes.len() - 20]).unwrap();
+    }
+    assert!(site.run(&["check"]).status.success());
+    let output = site.run(&["build", "--out", out.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    let errors = String::from_utf8(output.stderr).unwrap();
+    for made in [
+        "blog/first-post/wide_small.png",
+        "notes/postcards/tall_small.png",
+    ] {
+        let error = format!("error: failed to make {made}: ");
+        assert!(errors.contains(&error), "no {error:?} in:\n{errors}");
+    }
+    assert!(before == read(&out));
+}
+
+#[test]
+fn a_cache_that_cannot_be_written_only_slows_the_next_build() {
+    let site = FixtureSite::new();
+    std::fs::create_dir_all(site.root().join(".cache/hashes.json/in the way")).unwrap();
+    let output = site.run(&["build"]);
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{errors}");
+    assert!(errors.contains("warning: failed to write"), "{errors}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_read_fails_the_build() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let site = FixtureSite::new();
+    let file = site.root().join("static/secret.txt");
+    std::fs::write(&file, "text").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&file).is_ok() {
+        // Nothing is closed to root.
+        return;
+    }
+    for command in ["check", "build"] {
+        let output = site.run(&[command]);
+        assert_eq!(output.status.code(), Some(1));
+        let errors = String::from_utf8(output.stderr).unwrap();
+        let error = "error: static/secret.txt: it can't be read\n";
+        assert!(errors.contains(error), "{errors}");
+    }
+    assert!(!site.root().join("public/index.html").exists());
+}

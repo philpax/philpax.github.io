@@ -301,9 +301,18 @@ async fn build_fetches_missing_embeds() {
     assert_eq!(site.fetch_posts().await, []);
     assert_eq!(site.engine().revision(), revision);
 
-    // One that is broken is an error of its page, and not one of fetching too.
-    let archive = "content/notes/Projects/_bluesky/3abcxyz/post.json";
-    site.save(archive, "{");
+    // One that is broken or has lost some of its media is an error of the site, and not one of
+    // fetching too.
+    let archive = Path::new("content/notes/Projects/_bluesky/3abcxyz");
+    let poster = archive.join("poster.png");
+    let picture = site.io().read(&poster).unwrap();
+    site.io().remove(&poster);
+    site.rescan([poster.clone()]);
+    assert_eq!(site.fetch_posts().await, []);
+    let errors = site.errors().await;
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    site.save(poster, picture);
+    site.save(archive.join("post.json"), "{");
     assert_eq!(site.fetch_posts().await, []);
     let errors = site.errors().await;
     assert_eq!(errors.len(), 1, "{errors:#?}");
