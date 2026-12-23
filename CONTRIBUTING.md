@@ -36,7 +36,7 @@ Font subsetting builds HarfBuzz from source, so a C++ compiler is needed too. `.
 ### Commands
 
 - `paxsite build [--out DIR] [--drafts]`: Builds the site and exits. This is the default. It builds into `public/` unless `--out` names another directory. It writes only the files that changed, and none if the site has errors. It deletes everything else in that directory, so it refuses one that holds the site or its sources, and one that is not empty unless paxsite created it. A `.paxsite-output` file marks the directories it created.
-- `paxsite check [--drafts]`: Checks that every Markdown link resolves and every `#anchor` points at a heading, without building anything. It prints one line per broken link and exits non-zero if there are any. Renaming a heading changes its anchor, which can break links in other documents. `build` runs the same check first.
+- `paxsite check [--drafts]`: Reports what is wrong with the site without building anything: links and `#anchor`s that lead nowhere, documents, styles and scripts that can't be parsed, tags without a description, files that are missing or can't be read. It prints a line for each and exits non-zero if any is an error. Renaming a heading changes its anchor, which can break links in other documents. `build` runs the same check first, and also fails if it can't fetch a Bluesky post.
 - `paxsite serve [--port 8192] [--public] [--no-drafts]`: Serves the site, with drafts, rendering each page when it is asked for. It writes nothing to `public/`. `--public` accepts connections from other machines.
 - `-v` / `--verbose`: Shows detailed timing for each step. It works with every command.
 
@@ -60,7 +60,7 @@ Once every page is rendered, the build looks at the HTML of each (those that loa
 
 Each variable font is then instanced with HarfBuzz to what the sheet uses: the weight axis narrowed to the weights it asks of that face, optical size narrowed to that face's sizes on the type scale, and Fraunces' `SOFT` and `WONK` pinned to their defaults. These are set per face in `FACES` in `src/fonts/mod.rs`, which also generates the `@font-face` rules (weight ranges matching the instances, `font-display: swap`). If the sheet starts using a new weight, size range or face, update `FACES`; its tests check the families against `tokens.css` and the `--font-weight-*` tokens against the ranges.
 
-Results are cached in `.cache/artifacts/font/` (gitignored), keyed by the original, the character set and the source of `src/fonts/`, and served as `/fonts/<face>.<key>.woff2`. A build whose text hasn't changed reuses them; a change costs a few seconds. Pass `-v` to print each face's served size.
+Results are cached in `.cache/artifacts/font/` (gitignored), keyed by the original, the character set and the source of `src/fonts/`, and served as `/fonts/<face>.<key>.woff2`. A build whose text hasn't changed reuses them; a change costs a few seconds.
 
 ### Margin Gardens
 
@@ -147,9 +147,10 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 
 | File | Purpose |
 |------|---------|
-| `paxsite-content/src/lib.rs` | Document types, metadata, reading content from disk, Git date retrieval |
+| `paxsite-content/src/lib.rs` | Document types, metadata, where a document's page is, and the loader that `paxsite-cli` lists and edits documents with |
 | `paxsite-content/src/bluesky.rs` | Bluesky API client, post caching, URL helpers |
-| `src/content.rs` | Wraps `paxsite-content` documents with parsed markdown ASTs, Bluesky post loading |
+| `src/site/` | The site as a graph of queries, each run again only when something it read has changed: files, documents, listings, pages, feeds, and what is wrong with any of them. `inputs.rs` is what it reads from disk, `outputs.rs` the files it makes |
+| `src/serve/` | The development server: watches the sources, renders what is open and tells the browser to reload |
 | `src/markdown.rs` | Markdown AST to HTML conversion, custom component dispatch |
 | `src/views/document.rs` | The one document renderer for posts, updates and notes (heading, meta row, contents, body) |
 | `src/views/listings.rs` | Page heads, index rows, summaries and dated rows, shared by the indexes, tag pages and front page |
@@ -160,8 +161,9 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 | `src/og_image/` | OpenGraph image generation (1200x630 PNG): a contour field seeded by the document's path, in its section's colours, or the document's hero image softened into the background where it has one, with the site's faces instanced from `assets/source/fonts/` |
 | `src/fonts/` | Font subsetting: characters from the built pages, HarfBuzz instancing, WOFF2, cache, `@font-face` rules |
 | `src/main.rs` | Commands and routes |
-| `src/build.rs` | Build orchestration, output generation |
-| `src/output.rs` | Which directories the builder may write to and delete from |
+| `src/build.rs` | `build` and `check` |
+| `src/output.rs` | Which directories the builder may write to and delete from, and writing only what differs |
+| `src/cache.rs` | What is remembered between runs, such as the hashes of files |
 
 ### View Rendering
 
@@ -234,10 +236,10 @@ Within each module, organize code as follows:
 
 | Directory | Purpose |
 |-----------|---------|
-| `public/` | Build output (gitignored, cleared on each build) |
-| `static/` | Static files copied as-is to output (CNAME, etc.) |
+| `public/` | Build output (gitignored). A build writes the files that changed and deletes those that are not part of the site |
+| `static/` | Static files copied as-is to output (CNAME, etc.). Here as everywhere, names that editors give their temporary files are ignored: `4913`, `.#…`, and those ending in `~`, `.swp`, `.swo`, `.swx` or `.tmp` |
 | `assets/source/` | What the build makes other files from: `icon.png`, `fonts/` (the faces' originals and licences), `gardens.toml` and `eglantine/` (the margin gardens) |
-| `.cache/artifacts/` | Slow results kept between builds, such as subset fonts (gitignored) |
+| `.cache/` | What is kept between builds (gitignored, and safe to delete): slow results such as subset fonts in `artifacts/`, and the hashes of files in `hashes.json` |
 | `assets/baked/` | The music library and its cover art (generated by `music-export`) |
 | `content/` | Markdown content (blog/, updates/, notes/) |
 | `static/88x31/` | 88x31 button images for the frontpage (must be saved locally, no hotlinking) |
@@ -270,7 +272,7 @@ Component implementations live in `src/views/components/`. `MarkdownConverter::c
 - Video files are not backed up. The page streams Bluesky's remote HLS playlist when playback starts, using native HLS where supported and the vendored hls.js light player otherwise. The non-native player shows a centred play overlay on the poster, then standard video controls during playback. The linked post timestamp remains available when playback fails or JavaScript is disabled.
 - The footer shows the post's ISO 8601 UTC datetime, linked to the original post, followed by engagement counts and `archived <datetime>` from the cache's `fetched_at`. Displayed datetimes use seconds without fractional digits; cached timestamps remain unchanged.
 - Existing text-only caches receive a one-time media upgrade without replacing their archived text, counts or author information. Cache updates use a temporary file and atomic replacement. Subsequent builds use the cache without refreshing the post. Each source directory retains its own archive and local image filenames, including when the same post appears in several directories; avatars are shared.
-- Image downloads have time and size limits. Media created during the content phase is included in the same build's output.
+- Image downloads have time and size limits. Posts are fetched before anything is rendered, so a new one is part of the same build. A post that can't be fetched, or an archive that has lost some of its media, fails the build.
 - Fetching and caching live in `paxsite-content/src/bluesky.rs`; rendering in `src/views/components/bluesky_post.rs`; player setup in `assets/scripts/bluesky.js`. The pinned player version and licence are in `static/vendor/`. Run the player event tests with `node assets/scripts/bluesky.test.cjs`; these use a simulated document and do not start a browser.
 - All Bluesky URL construction is centralised in the bluesky module (`profile_url()`, `hashtag_url()`).
 
@@ -279,7 +281,8 @@ Component implementations live in `src/views/components/`. `MarkdownConverter::c
 | Crate | Purpose |
 |-------|---------|
 | `paxsite` (root) | Main SSG: markdown rendering, views, build orchestration |
-| `paxsite-content` | Content layer: document types, disk I/O, frontmatter parsing, Git dates, Bluesky API/caching |
+| `paxsite-content` | Content layer: document types, frontmatter and Markdown parsing, Bluesky API and archives, and a small loader for `paxsite-cli` |
+| `paxsite-engine` | The incremental query graph that the site is built on. It knows nothing about the site |
 | `paxsite-cli` | CLI tool for creating content and publishing to standard.site (the `atproto` module: OAuth localhost public client + record writes) |
 | `paxsite-music` | Music library types shared by the SSG and `music-export`, plus the front page's `most_listened` |
 | `music-export` | Exports the music library to `assets/baked/music.json` (run manually; see below) |
@@ -354,7 +357,8 @@ action afterwards to remove the record at the old rkey.
 
 A pre-push check runs `paxsite-cli check-standard-site`, which blocks a push if any non-draft
 blog/update post is missing or has a stale record. (No-op when standard.site is disabled, i.e.
-`CONFIG.atproto_did` is `None`.) Git won't auto-run committed hooks, so each clone enables it once.
+`CONFIG.atproto_did` is `None`.) It leaves out `paxsite check`, which would compile the whole site
+builder on a push: a deploy builds the site before publishing it, and stops at the same errors. Git won't auto-run committed hooks, so each clone enables it once.
 
 **Git 2.54+** (config-based hooks — the definition lives in `.githooks/hooks.gitconfig`):
 

@@ -136,7 +136,7 @@ enum Command {
         #[arg(long)]
         drafts: bool,
     },
-    /// Check every link without building anything.
+    /// Look for everything that would fail a build, without building anything.
     Check {
         /// Include drafts.
         #[arg(long)]
