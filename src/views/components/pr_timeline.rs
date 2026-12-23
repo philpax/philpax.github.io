@@ -1,9 +1,8 @@
 use chrono::NaiveDate;
-use markdown::mdast::Node;
 use paxhtml::{bumpalo::Bump, html};
 
 use super::{display_date, month_day};
-use crate::markdown::inner_text;
+use crate::markdown::{Node, inner_text};
 
 #[derive(Debug, Clone)]
 pub struct PrEntry {
@@ -59,7 +58,7 @@ fn pr_anchor_suffix(url: &str) -> Option<String> {
     Some(format!("{owner}-{repo}-{number}"))
 }
 
-/// Walk an mdast tree and collect every Link followed by a `<PrMeta>` HTML node, tagged
+/// Walk a syntax tree and collect every Link followed by a `<PrMeta>` HTML node, tagged
 /// by the most recent `# heading` for project context.
 pub fn collect_pr_entries(bump: &Bump, root: &Node) -> Vec<PrEntry> {
     let mut entries = Vec::new();
@@ -115,18 +114,15 @@ fn walk(bump: &Bump, node: &Node, current_project: &mut String, entries: &mut Ve
     {
         *current_project = inner_text(node, None).trim().to_string();
     }
-    if let Some(children) = node.children() {
-        let mut i = 0;
-        while i < children.len() {
-            if let Node::Link(link) = &children[i]
-                && let Some(j) = find_following_prmeta(children, i)
-                && let Some(entry) = parse_pr_entry(bump, link, &children[j], current_project)
-            {
-                entries.push(entry);
-            }
-            walk(bump, &children[i], current_project, entries);
-            i += 1;
+    let children = node.children();
+    for (i, child) in children.iter().enumerate() {
+        if let Node::Link(link) = child
+            && let Some(j) = find_following_prmeta(children, i)
+            && let Some(entry) = parse_pr_entry(bump, link, &children[j], current_project)
+        {
+            entries.push(entry);
         }
+        walk(bump, child, current_project, entries);
     }
 }
 
@@ -147,7 +143,7 @@ fn find_following_prmeta(children: &[Node], start: usize) -> Option<usize> {
 
 fn parse_pr_entry(
     bump: &Bump,
-    link: &markdown::mdast::Link,
+    link: &paxsite_content::md::Link,
     prmeta_node: &Node,
     current_project: &str,
 ) -> Option<PrEntry> {

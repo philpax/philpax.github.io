@@ -13,4 +13,4 @@ paxhtml = { workspace = true }
 serde_json = { workspace = true }
 reqwest = { workspace = true }
 sha2 = { workspace = true }
-markdown = { workspace = true }
+comrak = { workspace = true }

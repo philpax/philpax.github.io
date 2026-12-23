@@ -139,7 +139,7 @@ pub fn head<'a>(context: ViewContext<'a>, document: &Document) -> Element<'a> {
 fn toc<'a>(
     context: ViewContext<'a>,
     document: &Document,
-    root: &markdown::mdast::Node,
+    root: &crate::markdown::Node,
     url: &str,
 ) -> Option<Element<'a>> {
     let bump = context.bump;

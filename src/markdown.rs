@@ -18,7 +18,7 @@ use crate::{
     },
 };
 
-pub use markdown::mdast::Node;
+pub use paxsite_content::md::Node;
 
 pub struct MarkdownConverter<'a> {
     pub context: ViewContext<'a>,
@@ -108,8 +108,7 @@ impl<'a> MarkdownConverter<'a> {
         self.gather_footnote_definitions(root);
         self.validate_footnote_references(root);
 
-        let nodes = root.children().map(Vec::as_slice).unwrap_or_default();
-        b.fragment(self.sections(nodes, root, false))
+        b.fragment(self.sections(root.children(), root, false))
     }
 
     pub fn convert(&mut self, node: &Node, parent_node: Option<&Node>) -> paxhtml::Element<'a> {
@@ -206,7 +205,7 @@ impl<'a> MarkdownConverter<'a> {
                     b.blockquote([])(children)
                 }
             }
-            Node::Break(_) => b.br([]),
+            Node::Break => b.br([]),
             Node::InlineCode(c) => {
                 let (language, code) = self.context.syntax.parse_inline_code(&c.value);
                 let highlighted = self.highlight(language, code, CodeKind::Inline);
@@ -295,11 +294,7 @@ impl<'a> MarkdownConverter<'a> {
                 }
                 // The header row sets the column count; shorter rows are padded (as in GFM).
                 let mut rows = t.children.iter();
-                let columns = t
-                    .children
-                    .first()
-                    .and_then(Node::children)
-                    .map_or(0, Vec::len);
+                let columns = t.children.first().map_or(0, |row| row.children().len());
                 let head = rows
                     .next()
                     .map(|row| b.thead([])(b.tr([])(self.convert_cells(row, "th", columns))));
@@ -324,7 +319,7 @@ impl<'a> MarkdownConverter<'a> {
                     b.td([])(children)
                 }
             }
-            Node::ThematicBreak(_) => {
+            Node::ThematicBreak => {
                 if self.without_blocking_elements {
                     paxhtml::Element::Empty
                 } else {
@@ -334,22 +329,6 @@ impl<'a> MarkdownConverter<'a> {
 
             // Handled elsewhere
             Node::FootnoteDefinition(_) => paxhtml::Element::Empty,
-
-            // Not supported yet
-            Node::InlineMath(_)
-            | Node::ImageReference(_)
-            | Node::LinkReference(_)
-            | Node::Math(_)
-            | Node::Definition(_) => paxhtml::Element::Empty,
-
-            // Never supported
-            Node::Toml(_)
-            | Node::Yaml(_)
-            | Node::MdxJsxFlowElement(_)
-            | Node::MdxjsEsm(_)
-            | Node::MdxTextExpression(_)
-            | Node::MdxJsxTextElement(_)
-            | Node::MdxFlowExpression(_) => paxhtml::Element::Empty,
         }
     }
 
@@ -446,12 +425,9 @@ impl<'a> MarkdownConverter<'a> {
         let b = Builder::new(self.context.bump);
         let mut cells: Vec<_> = row
             .children()
-            .map(Vec::as_slice)
-            .unwrap_or_default()
             .iter()
             .map(|c| {
-                let children =
-                    self.convert_many(c.children().map(Vec::as_slice).unwrap_or_default(), Some(c));
+                let children = self.convert_many(c.children(), Some(c));
                 b.tag(cell, [], false)(children)
             })
             .collect();
@@ -736,10 +712,8 @@ impl<'a> MarkdownConverter<'a> {
                 .insert(f.identifier.clone(), f.children.clone());
         }
 
-        if let Some(children) = node.children() {
-            for child in children {
-                self.gather_footnote_definitions(child);
-            }
+        for child in node.children() {
+            self.gather_footnote_definitions(child);
         }
     }
 
@@ -752,10 +726,8 @@ impl<'a> MarkdownConverter<'a> {
                 self.footnote_definition(ident);
             }
         }
-        if let Some(children) = node.children() {
-            for child in children {
-                self.validate_footnote_references(child);
-            }
+        for child in node.children() {
+            self.validate_footnote_references(child);
         }
     }
 
@@ -836,15 +808,11 @@ pub fn document_root(document: &Document) -> Node {
     let children = document
         .description
         .children()
-        .into_iter()
-        .chain(document.rest_of_content.as_ref().and_then(Node::children))
-        .flatten()
+        .iter()
+        .chain(document.rest_of_content.iter().flat_map(Node::children))
         .cloned()
         .collect();
-    Node::Root(markdown::mdast::Root {
-        children,
-        position: None,
-    })
+    Node::Root(paxsite_content::md::Root { children })
 }
 
 /// Scan a string for `[^ident]` footnote-reference patterns. Identifiers are
@@ -905,12 +873,9 @@ fn render_pr_meta<'bump>(
 }
 
 fn contains_link(nodes: &[Node]) -> bool {
-    nodes.iter().any(|node| {
-        matches!(node, Node::Link(_))
-            || node
-                .children()
-                .is_some_and(|children| contains_link(children))
-    })
+    nodes
+        .iter()
+        .any(|node| matches!(node, Node::Link(_)) || contains_link(node.children()))
 }
 
 /// Collects the [`heading_id`] of every heading: the anchor set for in-document links.
@@ -919,10 +884,8 @@ pub fn collect_heading_anchors(node: &Node) -> HashSet<String> {
         if matches!(node, Node::Heading(_)) {
             anchors.insert(heading_id(node));
         }
-        if let Some(children) = node.children() {
-            for child in children {
-                walk(child, anchors);
-            }
+        for child in node.children() {
+            walk(child, anchors);
         }
     }
     let mut anchors = HashSet::new();
@@ -962,10 +925,8 @@ fn walk_links(node: &Node, f: &mut impl FnMut(&str)) {
     if let Node::Link(l) = node {
         f(&l.url);
     }
-    if let Some(children) = node.children() {
-        for child in children {
-            walk_links(child, f);
-        }
+    for child in node.children() {
+        walk_links(child, f);
     }
 }
 
@@ -1024,7 +985,7 @@ pub use paxsite_content::inner_text;
 /// Plain-text rendering of a markdown AST (block nodes separated by newlines,
 /// headings by a blank line before), trimmed, for use in meta descriptions. Don't use `Node::to_string()`: it
 /// concatenates children with no separators, running blocks together.
-pub fn plain_text(node: &markdown::mdast::Node) -> String {
+pub fn plain_text(node: &Node) -> String {
     inner_text(node, None).trim().to_string()
 }
 
@@ -1089,20 +1050,18 @@ impl<'a> HeadingHierarchy<'a> {
             headings: &mut Vec<(u8, paxhtml::Element<'a>, String)>,
             error_context: &str,
         ) {
-            if let Some(children) = node.children() {
-                for child in children {
-                    if let Node::Heading(heading) = child {
-                        headings.push((
-                            heading.depth,
-                            MarkdownConverter::new(context, error_context)
-                                .without_blocking_elements()
-                                .strip_links()
-                                .convert(child, Some(child)),
-                            inner_text(child, None).trim().to_string(),
-                        ));
-                    }
-                    collect_headings(context, child, headings, error_context); // Recurse into all children
+            for child in node.children() {
+                if let Node::Heading(heading) = child {
+                    headings.push((
+                        heading.depth,
+                        MarkdownConverter::new(context, error_context)
+                            .without_blocking_elements()
+                            .strip_links()
+                            .convert(child, Some(child)),
+                        inner_text(child, None).trim().to_string(),
+                    ));
                 }
+                collect_headings(context, child, headings, error_context); // Recurse into all children
             }
         }
 

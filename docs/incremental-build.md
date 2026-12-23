@@ -392,3 +392,10 @@ No open blockers. The operator approved building the engine, the parser, the que
 - **Lightning CSS is an alpha crate.** Pin it exactly.
 - **Uncommitted documents** use their modification time, so each save changes their date and re-renders whatever shows it. This matches current behaviour.
 - **Phase 4 is large** because every view changes how it gets data. Convert one page type per commit behind the golden pages.
+
+## Results
+
+Measured results are recorded here as the work proceeds.
+
+- Baseline: `0aacc2e`, cloned to `/tmp/paxsite-pinned` and built with drafts in release mode. It has 704 files, 223 of them HTML. Two builds of it are identical.
+- Parser swap: `markdown_to_plaintext` gives the same text under markdown-rs and comrak for all 160 documents. All 704 output files match the baseline.

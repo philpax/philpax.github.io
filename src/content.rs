@@ -3,10 +3,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use paxsite_content::md::Node;
+
 use crate::{Route, RoutePath};
 
 pub use paxsite_content::{
     DocumentId, DocumentLeafNode, DocumentNode, DocumentType, HasDocumentId, RedirectNode, Tag,
+    parse_markdown,
 };
 
 pub type DocumentMetadata = paxsite_content::DocumentMetadata;
@@ -20,10 +23,10 @@ const TAG_DESCRIPTIONS_PATH: &str = "content/tags.toml";
 // ── DocumentMetadataExt ─────────────────────────────────────────────────────
 
 pub trait DocumentMetadataExt {
-    fn short_markdown(&self) -> Option<markdown::mdast::Node>;
+    fn short_markdown(&self) -> Option<Node>;
 }
 impl DocumentMetadataExt for DocumentMetadata {
-    fn short_markdown(&self) -> Option<markdown::mdast::Node> {
+    fn short_markdown(&self) -> Option<Node> {
         self.short.as_deref().map(parse_markdown)
     }
 }
@@ -33,8 +36,8 @@ impl DocumentMetadataExt for DocumentMetadata {
 #[derive(Debug)]
 pub struct Document {
     pub base: paxsite_content::Document,
-    pub description: markdown::mdast::Node,
-    pub rest_of_content: Option<markdown::mdast::Node>,
+    pub description: Node,
+    pub rest_of_content: Option<Node>,
     pub word_count: usize,
 }
 impl std::ops::Deref for Document {
@@ -58,10 +61,7 @@ impl Document {
     pub fn empty() -> Self {
         Self {
             base: paxsite_content::Document::empty(),
-            description: markdown::mdast::Node::Root(markdown::mdast::Root {
-                children: Default::default(),
-                position: Default::default(),
-            }),
+            description: parse_markdown(""),
             rest_of_content: None,
             word_count: 0,
         }
@@ -71,12 +71,10 @@ impl Document {
         let description = parse_markdown(&base.description_raw);
         let rest_of_content = base.rest_of_content_raw.as_deref().map(parse_markdown);
 
-        let ignore_node = |node: &markdown::mdast::Node| {
+        let ignore_node = |node: &Node| {
             matches!(
                 node,
-                markdown::mdast::Node::Code(_)
-                    | markdown::mdast::Node::FootnoteReference(_)
-                    | markdown::mdast::Node::FootnoteDefinition(_)
+                Node::Code(_) | Node::FootnoteReference(_) | Node::FootnoteDefinition(_)
             )
         };
 
@@ -457,27 +455,17 @@ fn validate_tag_descriptions(
     Ok(())
 }
 
-fn extract_bluesky_urls(
-    node: &markdown::mdast::Node,
-    content_dir: &Path,
-    out: &mut Vec<(String, PathBuf)>,
-) {
-    if let markdown::mdast::Node::Html(h) = node
+fn extract_bluesky_urls(node: &Node, content_dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+    if let Node::Html(h) = node
         && let Ok(element) = paxhtml::parse_html(&paxhtml::bumpalo::Bump::new(), h.value.trim())
         && element.tag() == Some("BlueskyPost")
         && let Some(url) = element.attr("post").and_then(|a| a.value_as_str())
     {
         out.push((url.to_string(), content_dir.to_path_buf()));
     }
-    if let Some(children) = node.children() {
-        for child in children {
-            extract_bluesky_urls(child, content_dir, out);
-        }
+    for child in node.children() {
+        extract_bluesky_urls(child, content_dir, out);
     }
-}
-
-pub fn parse_markdown(md: &str) -> markdown::mdast::Node {
-    markdown::to_mdast(md, &markdown::ParseOptions::gfm()).unwrap()
 }
 
 #[cfg(test)]
