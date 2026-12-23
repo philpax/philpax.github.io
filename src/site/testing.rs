@@ -1,4 +1,5 @@
 //! A site in memory, so that many can be tested side by side.
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},

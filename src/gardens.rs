@@ -322,6 +322,7 @@ mod tests {
     /// `cargo test --release -- --ignored grows_every_garden`.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "slow, and CI runs it optimised"]
+    #[allow(clippy::disallowed_methods)]
     async fn grows_every_garden() {
         use crate::site::{Disk, Gardens, Site, SiteReport};
         use paxsite_engine::Limits;

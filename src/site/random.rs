@@ -1,4 +1,5 @@
 //! After any changes to a site, everything about it is as if it had been read for the first time.
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 

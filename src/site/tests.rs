@@ -1,5 +1,6 @@
 //! How far changes spread. Each test makes one edit to the fixture site, asks for every page,
 //! and looks at which were rendered again.
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 use std::{
     collections::HashMap,

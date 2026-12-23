@@ -1,6 +1,7 @@
 //! `paxsite serve`: the site as it is at each moment.
 //!
 //! Apart from the engine, this is the only place with threads, tasks, locks and channels.
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 mod errors;
 mod follow;

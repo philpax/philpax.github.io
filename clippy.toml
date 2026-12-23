@@ -1,0 +1,44 @@
+# Only `paxsite-engine` and `src/serve/` may have threads, tasks, locks or channels. Everything
+# else that is done at the same time goes through the engine, which knows how much the machine can
+# take and what an edit makes pointless. Tests may do as they like, with an `allow`.
+
+disallowed-types = [
+    "std::sync::Barrier",
+    "std::sync::Condvar",
+    "std::sync::Mutex",
+    "std::sync::RwLock",
+    "std::sync::mpsc::Receiver",
+    "std::sync::mpsc::Sender",
+    "std::sync::mpsc::SyncSender",
+    "std::thread::Builder",
+    "std::thread::JoinHandle",
+    { path = "lock_api::Mutex", allow-invalid = true },
+    { path = "lock_api::RwLock", allow-invalid = true },
+    { path = "parking_lot::Condvar", allow-invalid = true },
+    { path = "parking_lot::Mutex", allow-invalid = true },
+    { path = "parking_lot::RwLock", allow-invalid = true },
+    { path = "tokio::sync::Barrier", allow-invalid = true },
+    { path = "tokio::sync::Mutex", allow-invalid = true },
+    { path = "tokio::sync::Notify", allow-invalid = true },
+    { path = "tokio::sync::RwLock", allow-invalid = true },
+    { path = "tokio::sync::Semaphore", allow-invalid = true },
+    { path = "tokio::task::JoinHandle", allow-invalid = true },
+    { path = "tokio::task::JoinSet", allow-invalid = true },
+    { path = "tokio::task::LocalSet", allow-invalid = true },
+]
+
+disallowed-methods = [
+    "std::sync::mpsc::channel",
+    "std::sync::mpsc::sync_channel",
+    "std::thread::scope",
+    "std::thread::spawn",
+    { path = "tokio::spawn", allow-invalid = true },
+    { path = "tokio::sync::broadcast::channel", allow-invalid = true },
+    { path = "tokio::sync::mpsc::channel", allow-invalid = true },
+    { path = "tokio::sync::mpsc::unbounded_channel", allow-invalid = true },
+    { path = "tokio::sync::oneshot::channel", allow-invalid = true },
+    { path = "tokio::sync::watch::channel", allow-invalid = true },
+    { path = "tokio::task::block_in_place", allow-invalid = true },
+    { path = "tokio::task::spawn_blocking", allow-invalid = true },
+    { path = "tokio::task::spawn_local", allow-invalid = true },
+]

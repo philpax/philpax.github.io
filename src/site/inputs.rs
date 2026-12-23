@@ -321,6 +321,7 @@ fn forget(engine: &Engine, path: &Path, found: &Found, edit: &mut Edit) {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_types)]
 mod tests {
     use std::{io::Result, sync::Mutex};
 
