@@ -1,7 +1,7 @@
 //! What is wrong with the site, apart from the errors met in rendering a page.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
 };
 
@@ -11,12 +11,14 @@ use paxsite_content::{
 use paxsite_engine::{Cx, Query};
 
 use super::{
-    Dir, Feed, Gardens, Pages, Script, Settings, Sheet, Stamp, Unreadable,
+    Dir, Feed, Gardens, Output, Outputs, Pages, Script, Settings, Sheet, Stamp, Unreadable,
     documents::{Anchors, Links},
+    files::FileHash,
     level,
-    links::{LinkTarget, RedirectTarget, linked_file},
-    listings::{DocumentPaths, NotePaths, TagIndex, post_folders, redirects},
+    links::{LinkTarget, MissingMedia, RedirectTarget, linked_file},
+    listings::{AllEmbeds, DocumentPaths, NotePaths, TagIndex, post_folders, redirects},
     music::{Music, music_path},
+    outputs::STATIC,
     summaries::TagsFile,
 };
 use crate::{
@@ -54,6 +56,24 @@ impl Query for SiteReport {
         let paths = cx.get(DocumentPaths).await;
         let links = cx.all(paths.iter().cloned().map(LinkErrors).collect());
         found.extend(links.await.iter().flat_map(|errors| errors.iter().cloned()));
+
+        let outputs = cx.get(Outputs).await;
+        let files = outputs.values().filter_map(|output| match output {
+            Output::File(path) => Some(path),
+            _ => None,
+        });
+        let files: BTreeSet<_> = files.collect();
+        let hashes = cx.all(
+            files
+                .iter()
+                .map(|path| FileHash(PathBuf::clone(path)))
+                .collect(),
+        );
+        for (path, hash) in files.into_iter().zip(hashes.await) {
+            if hash.is_none() {
+                found.push(Diagnostic::error(path, "it can't be read"));
+            }
+        }
         found
     }
 }
@@ -94,9 +114,9 @@ impl Query for SiteDiagnostics {
         }
         // An empty part of the site is not an error, but losing one by accident is: the next
         // build would delete all of its pages.
-        for directory in [DocumentType::Blog, DocumentType::Update, DocumentType::Note]
-            .map(|document_type| document_type.content_dir())
-        {
+        let content = [DocumentType::Blog, DocumentType::Update, DocumentType::Note]
+            .map(|document_type| document_type.content_dir());
+        for directory in content.into_iter().chain(STATIC.map(PathBuf::from)) {
             if cx.input(Dir(directory.clone())).is_none() {
                 found.push(Diagnostic::error(directory, "there is no such directory"));
             }
@@ -125,6 +145,16 @@ impl Query for SiteDiagnostics {
         }
         found.extend(shared_outputs(&cx.get(DocumentPaths).await, &redirects));
         found.extend(tag_problems(&cx).await);
+
+        let embeds = cx.get(AllEmbeds).await;
+        let media = cx.all(embeds.keys().cloned().map(MissingMedia).collect());
+        for ((post, document), missing) in embeds.iter().zip(media.await) {
+            for file in missing.iter() {
+                let (url, file) = (&post.url, file.display());
+                let error = format!("the archive of {url} has no {file}");
+                found.push(Diagnostic::error(document, error));
+            }
+        }
 
         if let Err(error) = &*cx.get(Music).await {
             found.push(Diagnostic::error(music_path(), error));
@@ -356,6 +386,23 @@ mod tests {
         assert!(
             errors.contains(&"error: content/updates: there is no such directory".to_string()),
             "{errors:?}"
+        );
+        for directory in STATIC {
+            let errors = after(|site| {
+                site.io().remove_all(directory);
+                site.rescan([directory.into()]);
+            });
+            let error = format!("error: {directory}: there is no such directory");
+            assert_eq!(errors.await, [error]);
+        }
+        let media = "content/notes/Projects/_bluesky/3abcxyz/poster.png";
+        let errors = after(|site| remove(site, media)).await;
+        assert_eq!(
+            errors,
+            [format!(
+                "error: content/notes/Projects/index.md: the archive of \
+                 https://bsky.app/profile/example.test/post/3abcxyz has no {media}"
+            )]
         );
         for path in [
             "content/credits.md",

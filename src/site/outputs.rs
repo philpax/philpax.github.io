@@ -6,10 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use paxsite_content::{
-    CONFIG, CONTENT_DIR, DocumentType, Location,
-    bluesky::{BlueskyPostData, shared_asset_path},
-};
+use paxsite_content::{CONFIG, CONTENT_DIR, DocumentType, Location};
 use paxsite_engine::{Cx, Engine, Made, Query};
 
 use super::{
@@ -17,7 +14,7 @@ use super::{
     documents::{Embeds, files_beside},
     files::{FileHash, ImageSize, KnownFile, KnownFiles, files_in},
     level,
-    links::BlueskyPost,
+    links::{BlueskyPost, avatar_path},
     listings::DocumentPaths,
 };
 use crate::{
@@ -34,6 +31,10 @@ use crate::{
 /// exists: a build deletes whatever this leaves out.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Outputs;
+
+/// The directories whose files are published as they are, from the site root. Where both have a
+/// file at the same path, the first one's is.
+pub const STATIC: [&str; 2] = ["static", "assets/baked/static"];
 
 /// What a file is made from.
 #[derive(Debug, Clone, PartialEq)]
@@ -117,8 +118,7 @@ impl Query for Outputs {
             add(path.clone(), Output::Artifact(artifact));
         }
 
-        let static_files = Path::new("static");
-        let baked = Path::new("assets/baked/static");
+        let [static_files, baked] = STATIC.map(Path::new);
         for file in files_in(&cx, static_files) {
             let path = file.strip_prefix(static_files).unwrap_or(&file);
             add(path.to_path_buf(), Output::File(file.clone()));
@@ -199,7 +199,10 @@ async fn document_files<Q: Query>(cx: &Cx<Q>) -> Vec<(PathBuf, PathBuf)> {
             Embed::Archived(post) => Some(&**post),
             _ => None,
         });
-        files.extend(posts.clone().filter_map(avatar_file));
+        files.extend(posts.clone().filter_map(|post| {
+            let avatar = avatar_path(post)?;
+            Some((avatar.clone(), Path::new(CONTENT_DIR).join(avatar)))
+        }));
 
         // The pages about the site and its credits are not where their files are.
         let location = Location::of(path);
@@ -211,29 +214,11 @@ async fn document_files<Q: Query>(cx: &Cx<Q>) -> Vec<(PathBuf, PathBuf)> {
             files.push((output.join(file.file_name().unwrap_or_default()), file));
         }
         let media = posts.flat_map(|post| post.local_asset_filenames());
-        files.extend(
-            media
-                .filter(|name| is_inside(Path::new(name)))
-                .map(|name| (output.join(name), directory.join(name))),
-        );
+        files.extend(media.map(|name| (output.join(name), directory.join(name))));
     }
-    // Media that isn't there is an error where it is fetched.
+    // Media that isn't there is an error of the site (see `MissingMedia`).
     files.retain(|(_, file)| cx.input(Stamp(file.clone())).is_some());
     files
-}
-
-/// The picture of a post's author, which every post by them shares, at the root of the site.
-fn avatar_file(post: &BlueskyPostData) -> Option<(PathBuf, PathBuf)> {
-    let name = post.author_avatar_filename.as_deref()?;
-    let output = shared_asset_path(Path::new(""), name).ok()?;
-    let file = Path::new(CONTENT_DIR).join(&output);
-    Some((output, file))
-}
-
-/// Whether a relative path stays in the directory it starts from.
-fn is_inside(path: &Path) -> bool {
-    let mut components = path.components();
-    components.all(|component| matches!(component, std::path::Component::Normal(_)))
 }
 
 #[cfg(test)]
@@ -307,22 +292,19 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn media_of_embeds_stays_in_its_place() {
         let site = TestSite::fixture();
+        let poster = "_bluesky/3abcxyz/poster.png";
+        let output = Path::new("notes/projects").join(poster);
+        let file = Output::File(Path::new("content/notes/Projects").join(poster));
+        assert_eq!(site.get(Outputs).await[&output], file);
+
         let archive = "content/notes/Projects/_bluesky/3abcxyz/post.json";
         let post = site.io().text(archive);
-        site.save(
-            archive,
-            post.replace("_bluesky/3abcxyz/image-0.png", "../../../tags.toml"),
-        );
+        let image = "_bluesky/3abcxyz/image-0.png";
+        site.save(archive, post.replace(image, "../../../tags.toml"));
         let outputs = site.get(Outputs).await;
-        assert!(
-            outputs
-                .values()
-                .all(|output| *output != Output::File("content/tags.toml".into()))
-        );
-        let poster = "_bluesky/3abcxyz/poster.png";
-        assert_eq!(
-            outputs[&Path::new("notes/projects").join(poster)],
-            Output::File(Path::new("content/notes/Projects").join(poster))
-        );
+        let tags = Output::File("content/tags.toml".into());
+        assert!(outputs.values().all(|output| *output != tags));
+        let page = Page::Document("content/notes/Projects/index.md".into());
+        assert_eq!(site.get(page).await.text, None);
     }
 }
