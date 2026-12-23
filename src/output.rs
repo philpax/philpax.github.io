@@ -1,11 +1,20 @@
-//! The output directory: which directories the builder may delete from, and clearing it.
+//! The output directory: which directories the builder may delete from, and making one hold
+//! exactly the site.
 
-use std::path::{Component, Path, PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    io::{ErrorKind, Read},
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+};
 
 use anyhow::Context as _;
+use futures_util::future::try_join_all;
+use paxsite_engine::Engine;
 
 /// Marks a directory the builder created, or claimed while it was empty. It is not part
-/// of the site, so clearing keeps it.
+/// of the site, but it is kept.
 pub const MARKER: &str = ".paxsite-output";
 
 /// A directory the builder may write to and delete from.
@@ -73,12 +82,21 @@ pub fn claim_directory(root: &Path, out: &Path) -> anyhow::Result<OutputDir> {
 pub const DEFAULT: &str = "public";
 
 impl OutputDir {
+    #[cfg(test)]
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Creates the directory if it is missing, and marks it as the builder's.
-    pub fn prepare(&self) -> anyhow::Result<()> {
+    /// Makes the directory hold `files`, by their paths in it, and nothing else. A file that
+    /// is already right is left alone.
+    ///
+    /// Nothing is ever written through what is there: a symlink could lead to a source.
+    pub async fn write(
+        &self,
+        engine: &Engine,
+        files: BTreeMap<PathBuf, Contents>,
+    ) -> anyhow::Result<Written> {
+        let directories = directories_of(&files)?;
         std::fs::create_dir_all(&self.path)
             .with_context(|| format!("failed to create {:?}", self.path))?;
         if self.needs_marker {
@@ -89,28 +107,39 @@ impl OutputDir {
             )
             .with_context(|| format!("failed to write {marker:?}"))?;
         }
-        Ok(())
-    }
-
-    /// Removes everything but the marker. The directory itself stays, so that a server
-    /// can keep serving from it.
-    pub fn clear(&self) -> anyhow::Result<()> {
-        for entry in std::fs::read_dir(&self.path)? {
-            let entry = entry?;
-            if entry.file_name() == MARKER {
-                continue;
-            }
-            // The entry's own type: a symlink to a directory is removed, not followed.
-            let path = entry.path();
-            if entry.file_type()?.is_dir() {
-                std::fs::remove_dir_all(&path)
-            } else {
-                std::fs::remove_file(&path)
-            }
-            .with_context(|| format!("failed to remove {path:?}"))?;
+        // Each comes after the one it is in.
+        for directory in &directories {
+            create_directory(&self.path.join(directory))?;
         }
-        Ok(())
+
+        let files = Arc::new(files);
+        let writes = files.keys().map(async |path| {
+            let (files, path, root) = (Arc::clone(&files), path.clone(), self.path.clone());
+            engine
+                .blocking(move || write_file(&root.join(&path), &files[&path]))
+                .await
+        });
+        let written = try_join_all(writes).await?;
+        Ok(Written {
+            written: written.into_iter().filter(|written| *written).count(),
+            deleted: delete_others(&self.path, Path::new(""), &files, &directories)?,
+        })
     }
+}
+
+/// What a file is to hold.
+#[derive(Debug, Clone)]
+pub enum Contents {
+    Text(String),
+    /// The same as another file, at this path.
+    File(PathBuf),
+}
+
+/// How much [`OutputDir::write`] had to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Written {
+    pub written: usize,
+    pub deleted: usize,
 }
 
 // --- Private implementation details ---
@@ -118,6 +147,151 @@ impl OutputDir {
 /// A file only this site has. Directory names would not do: `content`, `static`, `assets`
 /// and `public` are also a Hugo site's.
 const SITE_FILE: &str = "assets/styles/site/site.css";
+
+/// The directories that `files` are in, each after the one it is in itself.
+fn directories_of(files: &BTreeMap<PathBuf, Contents>) -> anyhow::Result<BTreeSet<PathBuf>> {
+    let mut directories = BTreeSet::new();
+    for path in files.keys() {
+        let above = path.ancestors().skip(1);
+        directories.extend(
+            above
+                .filter(|path| *path != Path::new(""))
+                .map(Path::to_path_buf),
+        );
+    }
+    for path in &directories {
+        anyhow::ensure!(
+            !files.contains_key(path),
+            "the site has both a file and a directory at {path:?}"
+        );
+    }
+    Ok(directories)
+}
+
+/// Makes a directory at `path`, in place of anything else there.
+fn create_directory(path: &Path) -> anyhow::Result<()> {
+    match path.symlink_metadata() {
+        Ok(metadata) if metadata.is_dir() => return Ok(()),
+        Ok(_) => remove(path)?,
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error).with_context(|| format!("failed to look at {path:?}")),
+    }
+    std::fs::create_dir(path).with_context(|| format!("failed to create {path:?}"))
+}
+
+/// Writes a file, in place of anything else there. `false` if it was already right.
+fn write_file(path: &Path, contents: &Contents) -> anyhow::Result<bool> {
+    let context = || format!("failed to write {path:?}");
+    let existing = path.symlink_metadata().ok();
+    if let Some(existing) = &existing
+        && existing.is_file()
+        && holds(path, existing.len(), contents).with_context(context)?
+    {
+        return Ok(false);
+    }
+
+    // Beside it, and then renamed: a rename replaces a symlink and doesn't follow it.
+    let name = path.file_name().context("a file has a name")?;
+    let mut temporary = std::ffi::OsString::from(TEMPORARY);
+    temporary.push(name);
+    let temporary = path.with_file_name(temporary);
+    if temporary.symlink_metadata().is_ok() {
+        remove(&temporary)?;
+    }
+    match contents {
+        Contents::Text(text) => std::fs::write(&temporary, text),
+        Contents::File(source) => std::fs::copy(source, &temporary).map(|_| ()),
+    }
+    .with_context(context)?;
+    if existing.is_some_and(|existing| existing.is_dir()) {
+        remove(path)?;
+    }
+    std::fs::rename(&temporary, path).with_context(context)?;
+    Ok(true)
+}
+
+/// The start of the name of a file that is being written.
+const TEMPORARY: &str = ".paxsite-new-";
+
+/// Whether the file at `path`, of this size, holds `contents`.
+fn holds(path: &Path, size: u64, contents: &Contents) -> std::io::Result<bool> {
+    let mut file = File::open(path)?;
+    match contents {
+        Contents::Text(text) => {
+            Ok(size == text.len() as u64 && same(&mut file, &mut text.as_bytes())?)
+        }
+        Contents::File(source) => {
+            let mut source = File::open(source)?;
+            Ok(size == source.metadata()?.len() && same(&mut file, &mut source)?)
+        }
+    }
+}
+
+fn same(a: &mut impl Read, b: &mut impl Read) -> std::io::Result<bool> {
+    let (mut in_a, mut in_b) = (vec![0; CHUNK], vec![0; CHUNK]);
+    loop {
+        let read = read_chunk(a, &mut in_a)?;
+        if read != read_chunk(b, &mut in_b)? || in_a[..read] != in_b[..read] {
+            return Ok(false);
+        }
+        if read < CHUNK {
+            return Ok(true);
+        }
+    }
+}
+
+const CHUNK: usize = 1 << 16;
+
+/// Fills `buffer` unless the end comes first. Gives how much was read.
+fn read_chunk(from: &mut impl Read, buffer: &mut [u8]) -> std::io::Result<usize> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        match from.read(&mut buffer[filled..]) {
+            Ok(0) => break,
+            Ok(read) => filled += read,
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(filled)
+}
+
+/// Deletes everything in `directory`, given from `root`, that is not one of `files` or
+/// `directories`. Gives how many files that was.
+fn delete_others(
+    root: &Path,
+    directory: &Path,
+    files: &BTreeMap<PathBuf, Contents>,
+    directories: &BTreeSet<PathBuf>,
+) -> anyhow::Result<usize> {
+    let full = root.join(directory);
+    let mut deleted = 0;
+    for entry in std::fs::read_dir(&full).with_context(|| format!("failed to read {full:?}"))? {
+        let entry = entry?;
+        let path = directory.join(entry.file_name());
+        // The entry's own type: a symlink to a directory is removed, not followed.
+        if entry.file_type()?.is_dir() {
+            deleted += delete_others(root, &path, files, directories)?;
+            if !directories.contains(&path) {
+                remove(&root.join(path))?;
+            }
+        } else if !files.contains_key(&path) && path != Path::new(MARKER) {
+            remove(&root.join(path))?;
+            deleted += 1;
+        }
+    }
+    Ok(deleted)
+}
+
+/// Removes whatever is at `path`, without following it if it is a symlink.
+fn remove(path: &Path) -> anyhow::Result<()> {
+    path.symlink_metadata()
+        .and_then(|metadata| match metadata.is_dir() {
+            true => std::fs::remove_dir_all(path),
+            false => std::fs::remove_file(path),
+        })
+        .with_context(|| format!("failed to remove {path:?}"))
+}
 
 /// `path` with every symlink and `..` resolved. Unlike `canonicalize`, its last
 /// components may not exist yet.
@@ -237,32 +411,175 @@ mod tests {
         assert!(!theirs.join(MARKER).exists());
     }
 
-    #[test]
-    fn claims_public_and_empty_and_marked_directories() {
+    #[tokio::test]
+    async fn claims_public_and_empty_and_marked_directories() {
         let dir = site();
         let root = dir.path().join("site");
 
         std::fs::create_dir(root.join("public")).unwrap();
         std::fs::write(root.join("public/old.html"), "").unwrap();
         let public = claim_directory(&root, Path::new(DEFAULT)).unwrap();
-        public.prepare().unwrap();
+        assert_eq!(write(&public, &[]).await, [0, 1]);
         assert!(!public.path().join(MARKER).exists());
 
         for out in ["out", "new/nested"] {
             let path = dir.path().join(out);
             let claimed = claim_directory(&root, &path).unwrap();
             assert!(!path.exists(), "claiming writes nothing");
-            claimed.prepare().unwrap();
-            std::fs::write(path.join("index.html"), "").unwrap();
-            std::fs::create_dir(path.join("blog")).unwrap();
+            write(&claimed, &[("index.html", "a"), ("blog/index.html", "b")]).await;
 
             let again = claim_directory(&root, &path).unwrap();
-            again.clear().unwrap();
+            assert_eq!(write(&again, &[]).await, [0, 2]);
             let left: Vec<_> = std::fs::read_dir(&path)
                 .unwrap()
                 .map(|entry| entry.unwrap().file_name())
                 .collect();
             assert_eq!(left, [MARKER]);
         }
+    }
+
+    /// Writes files with these texts. Gives how many were written and deleted.
+    async fn write(output: &OutputDir, files: &[(&str, &str)]) -> [usize; 2] {
+        let files = files.iter().map(|(path, text)| {
+            let contents = Contents::Text(text.to_string());
+            (path.into(), contents)
+        });
+        write_all(output, files.collect()).await.unwrap()
+    }
+
+    async fn write_all(
+        output: &OutputDir,
+        files: BTreeMap<PathBuf, Contents>,
+    ) -> anyhow::Result<[usize; 2]> {
+        let limits = paxsite_engine::Limits::all_cores();
+        let engine = Engine::new((), "".into(), "".into(), limits);
+        let Written { written, deleted } = output.write(&engine, files).await?;
+        Ok([written, deleted])
+    }
+
+    /// An output directory with nothing in it yet.
+    fn output(dir: &TestDir) -> OutputDir {
+        let out = dir.path().join("out");
+        claim_directory(&dir.path().join("site"), &out).unwrap()
+    }
+
+    #[tokio::test]
+    async fn only_what_differs_is_written() {
+        let dir = site();
+        let output = output(&dir);
+        let read = |path: &str| std::fs::read_to_string(output.path().join(path)).unwrap();
+        let files = [
+            ("a.html", "one"),
+            ("b/c/d.html", "two"),
+            ("b/e.html", "three"),
+        ];
+        assert_eq!(write(&output, &files).await, [3, 0]);
+        assert_eq!(write(&output, &files).await, [0, 0]);
+
+        // The same length, then a different one, and then one less.
+        let files = [
+            ("a.html", "eno"),
+            ("b/c/d.html", "twofold"),
+            ("b/e.html", "three"),
+        ];
+        assert_eq!(write(&output, &files).await, [2, 0]);
+        assert_eq!(
+            (read("a.html"), read("b/c/d.html")),
+            ("eno".into(), "twofold".into())
+        );
+        assert_eq!(write(&output, &files[..1]).await, [0, 2]);
+        assert!(!output.path().join("b").exists());
+    }
+
+    #[tokio::test]
+    async fn copies_are_compared_to_the_end() {
+        let dir = site();
+        let output = output(&dir);
+        let source = dir.path().join("source");
+        let files = || BTreeMap::from([("copy".into(), Contents::File(source.clone()))]);
+        let mut contents = vec![0; 3 * CHUNK];
+        std::fs::write(&source, &contents).unwrap();
+        assert_eq!(write_all(&output, files()).await.unwrap(), [1, 0]);
+        assert_eq!(write_all(&output, files()).await.unwrap(), [0, 0]);
+        *contents.last_mut().unwrap() = 1;
+        std::fs::write(&source, &contents).unwrap();
+        assert_eq!(write_all(&output, files()).await.unwrap(), [1, 0]);
+        assert_eq!(std::fs::read(output.path().join("copy")).unwrap(), contents);
+    }
+
+    /// `public/` can hold links that an earlier version of the builder left there, which lead
+    /// to the sources.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn symlink_is_replaced_not_followed() {
+        use std::os::unix::fs::symlink;
+
+        let dir = site();
+        let output = output(&dir);
+        write(&output, &[]).await;
+        let sources = dir.path().join("site/content");
+        std::fs::write(sources.join("same"), "text").unwrap();
+        std::fs::write(sources.join("source"), "source").unwrap();
+        std::fs::create_dir(sources.join("folder")).unwrap();
+        std::fs::write(sources.join("folder/kept"), "kept").unwrap();
+        let link = |to: &str, name: &str| symlink(sources.join(to), output.path().join(name));
+        link("same", "same").unwrap();
+        link("source", "changed").unwrap();
+        link("folder", "folder").unwrap();
+        link("folder", "unused").unwrap();
+
+        let files = [
+            ("same", "text"),
+            ("changed", "text"),
+            ("folder/new", "text"),
+        ];
+        write(&output, &files).await;
+        for (path, text) in files {
+            let path = output.path().join(path);
+            assert!(path.symlink_metadata().unwrap().is_file());
+            assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+        }
+        assert!(output.path().join("unused").symlink_metadata().is_err());
+        assert_eq!(
+            std::fs::read_to_string(sources.join("source")).unwrap(),
+            "source"
+        );
+        let folder = std::fs::read_dir(sources.join("folder")).unwrap();
+        assert_eq!(folder.count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dangling_symlink_is_replaced() {
+        let dir = site();
+        let output = output(&dir);
+        write(&output, &[]).await;
+        let gone = dir.path().join("site/content/gone");
+        for name in ["file", "directory", ".paxsite-new-file"] {
+            std::os::unix::fs::symlink(&gone, output.path().join(name)).unwrap();
+        }
+        write(&output, &[("file", "a"), ("directory/file", "b")]).await;
+        assert!(!gone.exists());
+        assert!(!output.path().join(".paxsite-new-file").exists());
+        assert_eq!(
+            std::fs::read(output.path().join("directory/file")).unwrap(),
+            b"b"
+        );
+    }
+
+    #[tokio::test]
+    async fn file_and_directory_swap() {
+        let dir = site();
+        let output = output(&dir);
+        write(&output, &[("a", "file"), ("b/c/d", "file")]).await;
+        write(&output, &[("a/b", "file"), ("b", "file")]).await;
+        assert_eq!(std::fs::read(output.path().join("a/b")).unwrap(), b"file");
+        assert_eq!(std::fs::read(output.path().join("b")).unwrap(), b"file");
+
+        // Not both at once, and then nothing is touched.
+        let both = [("a", "one"), ("a/b", "two")]
+            .map(|(path, text)| (PathBuf::from(path), Contents::Text(text.to_string())));
+        assert!(write_all(&output, both.into()).await.is_err());
+        assert_eq!(std::fs::read(output.path().join("a/b")).unwrap(), b"file");
     }
 }

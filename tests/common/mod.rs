@@ -60,7 +60,7 @@ impl FixtureSite {
             .unwrap()
     }
 
-    /// Builds into a new directory, which it returns.
+    /// Builds into the directory of this name beside the site, which it returns.
     pub fn build(&self, name: &str, args: &[&str]) -> PathBuf {
         let out = self.directory.join(name);
         let args = [&["build", "--out", out.to_str().unwrap()], args].concat();

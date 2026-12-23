@@ -253,7 +253,7 @@ impl Engine {
 
 ### Phase 6: `paxsite build`
 
-**Commits:** List every output in the graph · Write only what changed and delete the rest · Remove the old content loader · Fetch Bluesky embeds before rendering · Test that incremental and clean builds match
+**Commits:** List every output in the graph · Write only what changed and delete the rest · Fetch Bluesky embeds before rendering · Remove the old content loader · Test that incremental and clean builds match
 
 1. **`Outputs`** maps every output path to a page, copied file, `Make` or literal. It is the only list of what exists, and the writer deletes anything missing from it, so an omission removes live files. It covers: pages, redirects, alternate URLs, tag aliases, `static/`, baked files, icons, gardens, post media and shared avatars, previews, OG images (tag descriptions feed theirs), fonts, feeds, the stylesheet, the script and the `.well-known` file. A document that does not parse stays in it.
 2. **`build`**: check that the directory may be used, without writing to it; fetch Bluesky; ask for the fonts, `Outputs`, every page and every diagnostic. If there are errors, print them all, write nothing and exit 1. Otherwise ask for every `Make` at once, write the marker if the directory needs one, and write the site.
@@ -332,8 +332,8 @@ Engine tests use small made-up queries. Site tests run on an in-memory `TestSite
 | 1 | `site::tests::body_edit_renders_only_that_page` |
 | 2 | `site::tests::{note_rename_reaches_rail_tags_and_parent, post_title_edit_skips_notes, excerpt_edit_skips_other_notes_and_front_page, heading_rename_rechecks_inbound_links, date_change_does_not_reparse}` |
 | 3 | `site::tests::incremental_matches_clean`: a seeded script of at least 200 random operations over a fixture site covering every page type and component, comparing everything in `Outputs` after each. `Make`s are compared by key, and both engines set `FontCut` from `WantedFonts` first |
-| 4 | `output::tests::{builds_are_reproducible, second_build_writes_nothing}` |
-| 5 | `output::tests::{deleted_document_is_removed, symlink_is_replaced_not_followed, dangling_symlink_is_replaced, file_and_directory_swap, refuses_site_root_and_parents, refuses_unowned_directory}` |
+| 4 | `tests/build_cli.rs::{builds_are_reproducible, a_build_writes_what_changed_and_deletes_the_rest}`, `output::tests::only_what_differs_is_written` |
+| 5 | `tests/build_cli.rs::a_build_writes_what_changed_and_deletes_the_rest`, `output::tests::{symlink_is_replaced_not_followed, dangling_symlink_is_replaced, file_and_directory_swap, refuses_site_root_and_parents, refuses_unowned_directory}` |
 | 6 | `tests/build_cli.rs::errors_exit_1_and_leave_output_untouched`, which runs the binary; one unit test per converted panic and per site error, asserting its diagnostic; `site::tests::unparsable_document_stays_in_outputs` |
 | 7 | Manual: `diff -r` of the pinned clone's output against the baseline, recorded in the last commit message of each phase from 1 to 6. Lasting cover: golden HTML for the fixture site, `tests/golden.rs::{pages_and_feeds_match, file_list_matches}`, whose site has tag aliases, redirects, Bluesky media, shared avatars, large images, the icons and one garden |
 | 8 | `md::tests::{footnote_definitions_keep_source_order, bare_urls_are_links, undefined_footnote_reference_stays_text}` |

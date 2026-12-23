@@ -35,7 +35,7 @@ Font subsetting builds HarfBuzz from source, so a C++ compiler is needed too. `.
 
 ### Commands
 
-- `paxsite build [--out DIR] [--drafts]`: Builds the site and exits. This is the default. It builds into `public/` unless `--out` names another directory. The builder deletes everything else in that directory, so it refuses one that holds the site or its sources, and one that is not empty unless paxsite created it. A `.paxsite-output` file marks the directories it created.
+- `paxsite build [--out DIR] [--drafts]`: Builds the site and exits. This is the default. It builds into `public/` unless `--out` names another directory. It writes only the files that changed, and none if the site has errors. It deletes everything else in that directory, so it refuses one that holds the site or its sources, and one that is not empty unless paxsite created it. A `.paxsite-output` file marks the directories it created.
 - `paxsite check [--drafts]`: Checks that every Markdown link resolves and every `#anchor` points at a heading, without building anything. It prints one line per broken link and exits non-zero if there are any. Renaming a heading changes its anchor, which can break links in other documents. `build` runs the same check first.
 - `paxsite serve [--port 8192] [--public] [--no-drafts]`: Builds the site, with drafts, and serves it. `--public` accepts connections from other machines.
 - `-v` / `--verbose`: Shows detailed timing for each step. It works with every command.

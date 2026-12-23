@@ -1,10 +1,10 @@
 //! `paxsite build` and `paxsite check`: the whole site at once, and then the end.
 
 use std::{
-    collections::BTreeSet,
-    path::{Path, PathBuf},
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use anyhow::Context as _;
@@ -14,11 +14,14 @@ use paxsite_engine::{Engine, Limits};
 use crate::{
     Route, content,
     diagnostics::Diagnostic,
-    js, output, serve,
+    js,
+    output::{self, Contents},
+    serve,
     site::{
         Disk, FontCut, Head, Output, Outputs, Script, Site, SiteReport, SiteSettings, Stylesheet,
         WantedFonts,
     },
+    util::pluralize,
 };
 
 /// Builds the site into `out`. Writes nothing if there are errors.
@@ -44,27 +47,20 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
         let files = outputs.iter().map(async |(path, output)| {
             let contents = contents(engine, output.clone()).await;
             let contents = contents.with_context(|| format!("failed to make {path:?}"))?;
-            anyhow::Ok((path, contents))
+            anyhow::Ok((path.clone(), contents))
         });
-        let files = try_join_all(files).await?;
+        let files: BTreeMap<_, _> = try_join_all(files).await?.into_iter().collect();
         steps.done("Made fonts, images and gardens");
 
-        output.prepare()?;
-        output.clear()?;
-        for (path, contents) in &files {
-            let path = output.path().join(path);
-            std::fs::create_dir_all(path.parent().context("a file has a directory")?)?;
-            match contents {
-                Contents::Text(text) => std::fs::write(&path, text),
-                Contents::File(file) => std::fs::copy(file, &path).map(|_| ()),
-            }
-            .with_context(|| format!("failed to write {path:?}"))?;
-        }
+        let count = files.len();
+        let written = output.write(engine, files).await?;
         steps.done("Wrote the site");
+        engine.prune(UNUSED)?;
         println!(
-            "Built {} files in {:.2?}",
-            files.len(),
-            steps.start.elapsed()
+            "Built {count} files in {:.2?}: wrote {}, deleted {}",
+            steps.start.elapsed(),
+            written.written,
+            written.deleted
         );
         Ok(())
     })
@@ -92,6 +88,9 @@ pub fn serve(drafts: bool, verbose: bool, port: u16, public: bool) -> anyhow::Re
 }
 
 // --- Private implementation details ---
+
+/// How long slow results are kept that no build has used.
+const UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// The time that each part of a build takes.
 struct Steps {
@@ -139,15 +138,12 @@ fn report(found: &[Diagnostic]) -> anyhow::Result<()> {
         eprintln!("{diagnostic}");
     }
     let errors = found.iter().filter(|found| found.is_error()).count();
-    anyhow::ensure!(errors == 0, "the site has {errors} errors");
+    anyhow::ensure!(
+        errors == 0,
+        "the site has {errors} {}",
+        pluralize("error", errors)
+    );
     Ok(())
-}
-
-/// What to write to a file.
-enum Contents {
-    Text(String),
-    /// A copy of the file at this path.
-    File(PathBuf),
 }
 
 async fn contents(engine: &Engine, output: Output) -> anyhow::Result<Contents> {
