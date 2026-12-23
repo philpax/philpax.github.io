@@ -150,8 +150,9 @@ impl Query for NoteChildren {
     const LEVEL: u32 = level::LIST;
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let Some(location) = Location::of(&self.0) else {
-            return vec![];
+        let location = match Location::of(&self.0) {
+            Some(location) if location.document_type == DocumentType::Note => location,
+            _ => return vec![],
         };
         let paths = cx.get(NotePaths).await;
         let children = child_notes(&paths, &location.id);
@@ -452,6 +453,19 @@ mod tests {
         );
         let folders = NoteFolders("content/notes/Loose/Untitled_thing.md".into());
         assert_eq!(site.get(folders).await, [("Loose".to_string(), None)]);
+    }
+
+    /// This post has the same id as the folder.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_post_does_not_list_the_notes_of_a_folder() {
+        let site = TestSite::fixture();
+        let of = async |path: &str| site.get(NoteChildren(path.into())).await;
+        site.save("content/blog/projects/index.md", post("Projects", 1, ""));
+        assert_eq!(
+            of("content/blog/projects/index.md").await,
+            [""; 0].map(PathBuf::from)
+        );
+        assert_eq!(of("content/notes/Projects/index.md").await.len(), 2);
     }
 
     /// `X.md` and `X/index.md` have the same name and the same URL.
