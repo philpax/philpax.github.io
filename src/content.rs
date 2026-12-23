@@ -7,13 +7,13 @@ use std::{
 use paxsite_content::md::Node;
 
 use crate::{
-    Route, RoutePath,
+    RoutePath,
     resolved::{Component, component},
     views::data::Body,
 };
 
 pub use paxsite_content::{
-    DocumentId, DocumentLeafNode, DocumentNode, DocumentType, HasDocumentId, RedirectNode, Tag,
+    DocumentId, DocumentLeafNode, DocumentNode, DocumentType, HasDocumentId, Tag,
 };
 
 pub type DocumentFolderNode = paxsite_content::DocumentFolderNode<Document>;
@@ -64,26 +64,6 @@ impl Document {
         // CLI's standard.site `path` can never drift apart.
         self.base.route_path()
     }
-
-    pub fn alternate_route_path(&self) -> Option<RoutePath> {
-        let alternate_id = self.alternate_id.as_ref()?;
-        Some(match self.document_type {
-            DocumentType::Blog => Route::BlogPost {
-                post_id: alternate_id.clone(),
-            }
-            .route_path(),
-            DocumentType::Update => Route::UpdatePost {
-                post_id: alternate_id.clone(),
-            }
-            .route_path(),
-            DocumentType::Note => Route::Note {
-                note_id: alternate_id.clone(),
-            }
-            .route_path(),
-            // A page has a single route, so it has no alternate one.
-            DocumentType::Page => return None,
-        })
-    }
 }
 
 // ── Content ─────────────────────────────────────────────────────────────────
@@ -95,8 +75,6 @@ pub struct Content {
     pub tags: HashMap<Tag, Vec<(DocumentType, DocumentId)>>,
     /// Tag descriptions (inline Markdown) from `content/tags.toml`.
     pub tag_descriptions: HashMap<Tag, String>,
-    /// Old tag names mapped directly to their canonical tag names.
-    pub tag_aliases: HashMap<Tag, Tag>,
     pub about: Document,
     pub credits: Document,
     pub bluesky_posts: HashMap<(String, PathBuf), paxsite_content::bluesky::BlueskyPostData>,
@@ -110,7 +88,6 @@ impl Content {
             notes: NotesCollection::empty(),
             tags: HashMap::new(),
             tag_descriptions: HashMap::new(),
-            tag_aliases: HashMap::new(),
             about: Document::empty(),
             credits: Document::empty(),
             bluesky_posts: HashMap::new(),
@@ -184,7 +161,6 @@ impl Content {
             notes,
             tags: raw.tags,
             tag_descriptions: raw.tag_config.descriptions,
-            tag_aliases: raw.tag_config.aliases,
             about,
             credits,
             bluesky_posts: HashMap::new(),

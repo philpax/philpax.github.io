@@ -36,7 +36,7 @@ pub use inputs::{
     Dir, EntryKind, FileStamp, HashIndex, Head, HeadCommit, Settings, SiteSettings, Stamp,
 };
 pub use io::{Disk, Io, SiteIo};
-pub use pages::{Page, Rendered};
+pub use pages::{Page, Pages, Rendered};
 
 /// The graph of a site, with the site's files as they were when it was last told to look.
 pub struct Site {

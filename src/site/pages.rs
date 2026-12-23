@@ -1,7 +1,10 @@
 //! The pages. Each first gathers everything it shows, and then renders it in one go: the
 //! elements of a page live in an arena, which can't be held while waiting for something.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use chrono::{DateTime, Utc};
 use paxhtml::bumpalo::Bump;
@@ -17,13 +20,14 @@ use super::{
     level,
     links::{RedirectTarget, resolve},
     listings::{
-        Collection, NoteChildren, NoteFolders, RailTree, RecentNotes, TagIndex, TagMembers, listed,
+        Collection, DocumentPaths, NoteChildren, NoteFolders, NotePaths, RailTree, RecentNotes,
+        TagIndex, TagMembers, listed, redirects,
     },
     music::MostListened,
     summaries::{DocumentSummary, TagDescription, Tags},
 };
 use crate::{
-    Route,
+    Route, RoutePath,
     diagnostics::{Diagnostic, Diagnostics},
     resolved::Resolved,
     views::{
@@ -52,6 +56,82 @@ pub enum Page {
     NotFound,
     /// Leads to the front page, from where a page about the site used to be.
     About,
+}
+
+/// Every page, by the path of its file from the root of the output.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Pages;
+
+impl Query for Pages {
+    type Output = BTreeMap<PathBuf, Page>;
+    const LEVEL: u32 = level::LIST + 2;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let paths = cx.get(DocumentPaths).await;
+        let tags = cx.get(TagIndex).await;
+        let aliases = &cx.get(Tags).await.config.aliases;
+        let note_redirects = redirects(&*cx.get(NotePaths).await);
+        let summaries = cx
+            .all(paths.iter().cloned().map(DocumentSummary).collect())
+            .await;
+
+        // Where two share a path, the first is kept. A redirect must not take the place of
+        // what it could lead to.
+        let mut pages = BTreeMap::new();
+        let mut add = |route: RoutePath, page| {
+            let path = route.file_path(Path::new(""));
+            pages.entry(path).or_insert(page);
+        };
+        for (route, page) in [
+            (Route::Index, Page::Front),
+            (Route::Blog, Page::Blog),
+            (Route::Updates, Page::Updates),
+            (Route::Tags, Page::Tags),
+            (Route::Credits, Page::Credits),
+            (Route::NotFound, Page::NotFound),
+            (Route::DeprecatedAbout, Page::About),
+        ] {
+            add(route.route_path(), page);
+        }
+        for tag in tags.keys() {
+            let route = Route::Tag {
+                tag_id: tag.clone(),
+            };
+            add(route.route_path(), Page::Tag(tag.clone()));
+        }
+        // The pages about the site and its credits are above.
+        let documents =
+            (summaries.iter()).filter(|summary| summary.document_type() != DocumentType::Page);
+        for summary in documents.clone() {
+            let page = Page::Document(summary.source_path.clone());
+            add(summary.location.route_path(), page);
+        }
+
+        for (alias, tag) in aliases {
+            if tags.contains_key(tag) {
+                let route = Route::Tag {
+                    tag_id: alias.clone(),
+                };
+                add(route.route_path(), Page::TagAlias(alias.clone()));
+            }
+        }
+        for path in note_redirects {
+            if let Some(location) = Location::of(&path) {
+                add(location.route_path(), Page::Redirect(path));
+            }
+        }
+        for summary in documents {
+            if let Some(id) = summary.location.alternate_id(&summary.title) {
+                let alternate = Location {
+                    id,
+                    ..summary.location.clone()
+                };
+                let page = Page::Alternate(summary.source_path.clone());
+                add(alternate.route_path(), page);
+            }
+        }
+        pages
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -281,5 +361,33 @@ fn render<Q: Query>(
         #[cfg(feature = "dump_tree")]
         tree: serde_json::to_string_pretty(&document).ok(),
         diagnostics,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::site::testing::TestSite;
+
+    /// Each of these posts has the title that is the other's address.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_redirect_does_not_take_the_place_of_a_page() {
+        let post = |title: &str| {
+            format!("+++\ntitle = \"{title}\"\ndatetime = 2025-01-01T00:00:00Z\n+++\nText.")
+        };
+        let site = TestSite::of(&[
+            ("content/blog/a/index.md", &post("B")),
+            ("content/blog/b/index.md", &post("A")),
+            ("content/blog/c/index.md", &post("Another")),
+        ]);
+        let pages = site.get(Pages).await;
+        let at = |path: &str| pages.get(Path::new(path)).cloned();
+        let document = |path: &str| Some(Page::Document(path.into()));
+        assert_eq!(at("blog/a/index.html"), document("content/blog/a/index.md"));
+        assert_eq!(at("blog/b/index.html"), document("content/blog/b/index.md"));
+        assert_eq!(
+            at("blog/another/index.html"),
+            Some(Page::Alternate("content/blog/c/index.md".into()))
+        );
     }
 }

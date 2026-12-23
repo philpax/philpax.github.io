@@ -15,7 +15,9 @@ use crate::{
     Route, content,
     diagnostics::Diagnostic,
     fonts, image_store, js, og_image, output, serve,
-    site::{Disk, Feed, Head, Page, Rendered, Script, Sheet, Site, SiteReport, SiteSettings, Text},
+    site::{
+        Disk, Feed, Head, Pages, Rendered, Script, Sheet, Site, SiteReport, SiteSettings, Text,
+    },
     styles, timer, util,
 };
 
@@ -146,13 +148,12 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     })?;
 
     let mut all_docs: Vec<&content::Document> = Vec::new();
-    let mut all_redirects: Vec<&content::RedirectNode> = Vec::new();
     all_docs.extend(&content.blog.documents);
     all_docs.extend(&content.updates.documents);
-    collect_notes(&content.notes.documents, &mut all_docs, &mut all_redirects);
+    all_docs.extend(content.notes.documents.all_documents());
 
     // Where two outputs share a path, the later step wins: baked assets and documents'
-    // files, then static files, then redirects, then pages.
+    // files, then static files, then pages.
     timer.step("Copied documents' files", |_| {
         use rayon::prelude::*;
 
@@ -177,34 +178,10 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         util::copy_dir(Path::new("static"), output_dir)
     })?;
 
-    timer.step("Wrote redirects", |_| {
-        let redirects = (all_redirects.iter())
-            .map(|redirect| {
-                let route = Route::Note {
-                    note_id: redirect.id.clone(),
-                };
-                (
-                    route.route_path(),
-                    Page::Redirect(redirect.source_path.clone()),
-                )
-            })
-            .chain(all_docs.iter().filter_map(|document| {
-                let page = Page::Alternate(document.source_path.clone());
-                Some((document.alternate_route_path()?, page))
-            }));
-        let mut seen = HashSet::new();
-        for (route, page) in redirects {
-            // Where two share a route, the first is kept.
-            if seen.insert(route.url_path()) {
-                pages.write_page(route, page)?;
-            }
-        }
-        anyhow::Ok(())
-    })?;
-
-    timer.step("Wrote content", |_| {
-        for doc in &all_docs {
-            pages.write_page(doc.route_path(), Page::Document(doc.source_path.clone()))?;
+    timer.step("Wrote pages", |_| {
+        let all = runtime.block_on(site.engine().get(Pages))?;
+        for (path, page) in all.iter() {
+            pages.write_page(path, page.clone())?;
         }
         anyhow::Ok(())
     })?;
@@ -224,59 +201,6 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     let preview_handle =
         Arc::clone(&image_store).spawn_preview_generation(Arc::clone(&content), output_dir);
 
-    timer.step("Wrote blog index", |_| {
-        pages.write_page(Route::Blog, Page::Blog)
-    })?;
-
-    timer.step("Wrote updates index", |_| {
-        pages.write_page(Route::Updates, Page::Updates)
-    })?;
-
-    timer.step("Wrote tags", |substeps| {
-        substeps.step("Wrote tags index", || {
-            pages.write_page(Route::Tags, Page::Tags)
-        })?;
-
-        substeps.step("Wrote individual tags", || {
-            for tag_id in content.tags.keys() {
-                let route = Route::Tag {
-                    tag_id: tag_id.clone(),
-                };
-                pages.write_page(route, Page::Tag(tag_id.clone()))?;
-            }
-
-            for (alias, canonical_tag) in &content.tag_aliases {
-                if !content.tags.contains_key(canonical_tag) {
-                    continue;
-                }
-                let route = Route::Tag {
-                    tag_id: alias.clone(),
-                };
-                pages.write_page(route, Page::TagAlias(alias.clone()))?;
-            }
-            anyhow::Ok(())
-        })?;
-
-        anyhow::Ok(())
-    })?;
-
-    timer.step("Wrote credits", |_| {
-        pages.write_page(Route::Credits, Page::Credits)
-    })?;
-
-    timer.step("Wrote not found page", |_| {
-        pages.write_page(Route::NotFound, Page::NotFound)
-    })?;
-
-    timer.step("Wrote frontpage", |substeps| {
-        substeps.step("Wrote index", || {
-            pages.write_page(Route::Index, Page::Front)
-        })?;
-        substeps.step("Wrote deprecated about redirect", || {
-            pages.write_page(Route::DeprecatedAbout, Page::About)
-        })
-    })?;
-
     timer.step("Wrote standard.site well-known", |_| {
         // Emit /.well-known/site.standard.publication pointing at the publication
         // record's (deterministic) AT-URI. No-op when standard.site is disabled.
@@ -293,10 +217,12 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
 
     timer.step("Wrote RSS feeds", |substeps| {
         substeps.step("Wrote blog RSS", || {
-            pages.write_page(Route::BlogRss, Feed(DocumentType::Blog))
+            let path = Route::BlogRss.route_path().file_path(Path::new(""));
+            pages.write_page(&path, Feed(DocumentType::Blog))
         })?;
         substeps.step("Wrote updates RSS", || {
-            pages.write_page(Route::UpdatesRss, Feed(DocumentType::Update))
+            let path = Route::UpdatesRss.route_path().file_path(Path::new(""));
+            pages.write_page(&path, Feed(DocumentType::Update))
         })
     })?;
 
@@ -371,25 +297,20 @@ struct PageWriter<'a> {
 }
 
 impl PageWriter<'_> {
-    /// Writes a page or a feed.
-    fn write_page(
-        &self,
-        route: impl Into<RoutePath>,
-        page: impl Query<Output = Rendered>,
-    ) -> anyhow::Result<()> {
+    /// Writes a page or a feed to its path in the output.
+    fn write_page(&self, path: &Path, page: impl Query<Output = Rendered>) -> anyhow::Result<()> {
         let rendered = self.runtime.block_on(self.site.engine().get(page))?;
         self.report(rendered.diagnostics.clone());
-        let route = route.into();
+        let path = self.output_dir.join(path);
+        if let Some(directory) = path.parent() {
+            std::fs::create_dir_all(directory)?;
+        }
         #[cfg(feature = "dump_tree")]
         if let Some(tree) = &rendered.tree {
-            let name = route.filename().replace(".html", ".json");
-            route
-                .clone()
-                .with_filename(name)
-                .write(self.output_dir, tree)?;
+            std::fs::write(path.with_extension("json"), tree)?;
         }
         if let Some(text) = &rendered.text {
-            route.write(self.output_dir, text)?;
+            std::fs::write(path, text)?;
         }
         Ok(())
     }
@@ -407,30 +328,6 @@ impl PageWriter<'_> {
         }
         if found.iter().any(Diagnostic::is_error) {
             std::process::exit(1);
-        }
-    }
-}
-
-/// Flatten the notes tree into the documents (and redirects) it contains.
-fn collect_notes<'a>(
-    folder: &'a content::DocumentFolderNode,
-    docs: &mut Vec<&'a content::Document>,
-    redirects: &mut Vec<&'a content::RedirectNode>,
-) {
-    match &folder.index {
-        Some(content::DocumentLeafNode::Document(doc)) => docs.push(doc.as_ref()),
-        Some(content::DocumentLeafNode::Redirect(r)) => redirects.push(r),
-        None => {}
-    }
-    for child in folder.children.values() {
-        match child {
-            content::DocumentNode::Folder(f) => collect_notes(f, docs, redirects),
-            content::DocumentNode::Leaf(content::DocumentLeafNode::Document(doc)) => {
-                docs.push(doc.as_ref())
-            }
-            content::DocumentNode::Leaf(content::DocumentLeafNode::Redirect(r)) => {
-                redirects.push(r)
-            }
         }
     }
 }

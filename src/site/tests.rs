@@ -13,9 +13,9 @@ use paxsite_content::{FileDates, about_path, credits_path};
 use paxsite_engine::Limits;
 
 use super::{
-    Disk, EntryKind, HeadCommit, Io, Page, Settings, Site, SiteReport,
+    Disk, EntryKind, HeadCommit, Io, Page, Pages, Settings, Site, SiteReport,
     io::Readable,
-    listings::{DocumentPaths, TagIndex},
+    listings::DocumentPaths,
     testing::{TestSite, settings},
 };
 
@@ -32,7 +32,7 @@ impl TestSite {
 
     /// Brings every page up to date, and gives those that were rendered, sorted.
     async fn rendered(&self) -> Vec<String> {
-        for page in self.pages().await {
+        for page in self.get(Pages).await.into_values() {
             self.get(page).await;
         }
         let ran = self.ran().into_iter();
@@ -47,14 +47,6 @@ impl TestSite {
             Some(page.strip_suffix("\")")?.to_string())
         })
         .collect()
-    }
-
-    async fn pages(&self) -> Vec<Page> {
-        let documents = self.get(DocumentPaths).await;
-        let tags = self.get(TagIndex).await;
-        let documents = documents.into_iter().map(Page::Document);
-        let tags = tags.into_keys().map(Page::Tag);
-        documents.chain(tags).chain([Page::Front]).collect()
     }
 
     async fn errors(&self) -> Vec<String> {
@@ -146,7 +138,7 @@ async fn date_change_does_not_reparse() {
     site.rendered().await;
     site.io().commit(3);
     site.rescan_head();
-    for page in site.pages().await {
+    for page in site.get(Pages).await.into_values() {
         site.get(page).await;
     }
     let ran = site.ran();

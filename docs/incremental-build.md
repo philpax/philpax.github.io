@@ -230,7 +230,7 @@ impl Engine {
 
 ### Phase 5: slow work and asset baking
 
-**Commits:** Cut fonts through the engine · Make image previews through the engine · Draw OG images through the engine · Build the icons from source · Add Églantine as a submodule · Grow the margin gardens during the build · Remove bake_assets and its output · Drop rayon · Keep slow results between deploys
+**Commits:** List every page in the graph · Cut fonts through the engine · Make image previews through the engine · Draw OG images through the engine · Build the icons from source · Add Églantine as a submodule · Grow the margin gardens during the build · Remove bake_assets and its output · Drop rayon · Keep slow results between deploys
 
 1. Each kind is a `Make`, and its generator returns bytes instead of writing to the output directory:
    - `Preview`: source path and hash, size, filter. Covers `_preview` and `_small`.
