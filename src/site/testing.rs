@@ -1,0 +1,156 @@
+//! A site in memory, so that many can be tested side by side.
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    io::{Cursor, Error, ErrorKind, Result},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime},
+};
+
+use chrono::DateTime;
+use paxsite_content::FileDates;
+use paxsite_engine::Limits;
+
+use super::{EntryKind, HeadCommit, Io, Site, SiteSettings, io::Readable};
+
+/// A site whose files are in memory. Everything else about it is real.
+pub struct TestSite {
+    site: Site,
+    io: Arc<Memory>,
+    ran: Arc<Mutex<Vec<String>>>,
+}
+
+impl std::ops::Deref for TestSite {
+    type Target = Site;
+    fn deref(&self) -> &Site {
+        &self.site
+    }
+}
+
+impl TestSite {
+    /// A site with the given files, by path from its root.
+    pub fn of(files: &[(&str, &str)]) -> Self {
+        let io = Memory::default();
+        for (path, contents) in files {
+            io.write(path, contents);
+        }
+        Self::with(Arc::new(io), SiteSettings { drafts: true })
+    }
+
+    pub fn with(io: Arc<Memory>, settings: SiteSettings) -> Self {
+        let ran = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&ran);
+        let site = Site::scan(
+            Arc::clone(&io) as Arc<dyn Io>,
+            Path::new("/nonexistent"),
+            settings,
+            Limits::all_cores(),
+            move |query| log.lock().unwrap().push(format!("{query:?}")),
+        );
+        Self { site, io, ran }
+    }
+
+    /// The queries that have run since this was last called, sorted.
+    pub fn ran(&self) -> Vec<String> {
+        let mut ran = std::mem::take(&mut *self.ran.lock().unwrap());
+        ran.sort();
+        ran
+    }
+
+    pub fn io(&self) -> &Arc<Memory> {
+        &self.io
+    }
+}
+
+/// Files, and what a repository would say about them.
+#[derive(Default)]
+pub struct Memory(Mutex<State>);
+
+#[derive(Default, Clone)]
+struct State {
+    files: BTreeMap<PathBuf, (Arc<[u8]>, SystemTime)>,
+    /// Raised by each write, for its time.
+    clock: u64,
+    dates: HashMap<PathBuf, FileDates>,
+    head: Option<HeadCommit>,
+}
+
+impl Memory {
+    pub fn write(&self, path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
+        let mut state = self.0.lock().unwrap();
+        state.clock += 1;
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(state.clock);
+        let contents = Arc::from(contents.as_ref());
+        state
+            .files
+            .insert(path.as_ref().to_path_buf(), (contents, time));
+    }
+
+    pub fn remove(&self, path: impl AsRef<Path>) {
+        self.0.lock().unwrap().files.remove(path.as_ref());
+    }
+
+    /// Commits every file, `days` after the start of 2025.
+    pub fn commit(&self, days: i64) {
+        let time =
+            DateTime::from_timestamp(1_735_689_600, 0).unwrap() + chrono::Days::new(days as u64);
+        let mut state = self.0.lock().unwrap();
+        let state = &mut *state;
+        for path in state.files.keys() {
+            let dates = state.dates.entry(path.clone()).or_insert(FileDates {
+                first_commit: time,
+                last_commit: time,
+            });
+            dates.last_commit = time;
+        }
+        state.head = Some(HeadCommit {
+            id: format!("commit on day {days}"),
+            time,
+        });
+    }
+}
+
+impl Io for Memory {
+    fn list(&self, directory: &Path) -> Result<Vec<(String, EntryKind)>> {
+        let state = self.0.lock().unwrap();
+        let mut entries = BTreeMap::new();
+        for path in state.files.keys() {
+            let Ok(relative) = path.strip_prefix(directory) else {
+                continue;
+            };
+            let mut parts = relative.iter();
+            if let Some(name) = parts.next() {
+                let kind = match parts.next() {
+                    Some(_) => EntryKind::Directory,
+                    None => EntryKind::File,
+                };
+                entries.insert(name.to_str().unwrap().to_string(), kind);
+            }
+        }
+        match entries.is_empty() {
+            true => Err(ErrorKind::NotFound.into()),
+            false => Ok(entries.into_iter().collect()),
+        }
+    }
+
+    fn stamp(&self, file: &Path) -> Result<(u64, SystemTime)> {
+        let state = self.0.lock().unwrap();
+        let (contents, time) = state.files.get(file).ok_or(ErrorKind::NotFound)?;
+        Ok((contents.len() as u64, *time))
+    }
+
+    fn open(&self, file: &Path) -> Result<Box<dyn Readable>> {
+        let state = self.0.lock().unwrap();
+        let (contents, _) = (state.files.get(file)).ok_or(Error::from(ErrorKind::NotFound))?;
+        Ok(Box::new(Cursor::new(Arc::clone(contents))))
+    }
+
+    fn head(&self) -> Option<HeadCommit> {
+        self.0.lock().unwrap().head.clone()
+    }
+
+    fn commit_dates(&self, file: &Path) -> Option<FileDates> {
+        self.0.lock().unwrap().dates.get(file).copied()
+    }
+}

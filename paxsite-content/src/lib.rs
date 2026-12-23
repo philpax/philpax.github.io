@@ -1243,6 +1243,7 @@ pub fn write_frontmatter(
 
 // ── File dates ──────────────────────────────────────────────────────────────
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileDates {
     pub first_commit: chrono::DateTime<chrono::Utc>,
     pub last_commit: chrono::DateTime<chrono::Utc>,

@@ -20,6 +20,12 @@ mod output;
 mod resolved;
 mod rss;
 mod serve;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "pages move to the graph one kind at a time"
+)]
+mod site;
 mod styles;
 mod syntax;
 #[cfg(test)]

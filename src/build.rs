@@ -115,10 +115,13 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         anyhow::Ok(Arc::new(image_store::ImageStore::new(&content)))
     })?;
 
-    let generation_date = git::head_date(Path::new(".")).unwrap_or_else(|| {
-        eprintln!("warning: failed to read the date of HEAD from Git, using the current time");
-        chrono::Utc::now()
-    });
+    let generation_date = git::head(Path::new(".")).map_or_else(
+        || {
+            eprintln!("warning: failed to read the date of HEAD from Git, using the current time");
+            chrono::Utc::now()
+        },
+        |head| head.time,
+    );
 
     let pages = PageWriter {
         output_dir,

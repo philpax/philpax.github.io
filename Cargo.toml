@@ -78,6 +78,7 @@ serde_json = { workspace = true }
 arborium = { workspace = true }
 toml = { workspace = true }
 paxsite-content = { path = "paxsite-content" }
+paxsite-engine = { path = "paxsite-engine" }
 toml-datetime-compat = { workspace = true }
 image = { workspace = true }
 resvg = { workspace = true }
@@ -94,6 +95,9 @@ mkwebfont_hb-subset = "0.5"
 scraper = "0.27"
 ttf2woff2 = { version = "0.13", default-features = false }
 clap = { version = "4.6.10", features = ["derive"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [features]
 dump_tree = ["paxhtml/dump_tree"]
