@@ -45,7 +45,7 @@ cargo run -- check --drafts
 
 ### Styles
 
-The stylesheet is plain CSS in `src/styles/`. `site/` is the site's sheet (`site.css` imports the rest, in order); `src/styles/mod.rs` inlines those imports at build time and bundles them with `document.css` and the syntax highlighter's generated theme into `/styles.css`, behind the fonts' generated `@font-face` rules. A new file in `site/` must also be listed in `SITE_FILES` there.
+The stylesheet is plain CSS in `assets/styles/`. `site/` is the site's sheet (`site.css` imports the rest, in order); `src/styles/mod.rs` inlines those imports at build time and bundles them with `document.css` and the syntax highlighter's generated theme into `/styles.css`, behind the fonts' generated `@font-face` rules. A new file in `site/` must also be listed in `SITE_FILES` there.
 
 ### Page Grid
 
@@ -104,7 +104,7 @@ jc3vrs = "jc3vr"
 
 The old `/tags/jc3vrs/` page redirects to `/tags/jc3vr/`. Aliases do not appear in tag indexes. Document tags resolve to their canonical names before rendering and indexing, including older frontmatter that still uses an alias. Duplicate names collapse to one tag per document. Alias chains resolve directly to the final target. Cycles, missing targets, and names that have both an alias and a description fail validation. Tag names use lowercase ASCII letters, digits, and hyphens; `index` is reserved for the tag index page.
 
-Document headings and listing summaries use `src/views/components/document_meta.rs` for slash-separated metadata. Their shared styles are in `src/styles/site/metadata.css`. Full headings include the document type and word count; summaries include a note's parent folders. Optional author credits appear as a separate segment. Draft labels and tags follow the other metadata.
+Document headings and listing summaries use `src/views/components/document_meta.rs` for slash-separated metadata. Their shared styles are in `assets/styles/site/metadata.css`. Full headings include the document type and word count; summaries include a note's parent folders. Optional author credits appear as a separate segment. Draft labels and tags follow the other metadata.
 
 **Notes** derive their title and dates from the filename and Git:
 - `title` = filename (without `.md` extension)
@@ -268,7 +268,7 @@ Component implementations live in `src/views/components/`. `MarkdownConverter::c
 - The footer shows the post's ISO 8601 UTC datetime, linked to the original post, followed by engagement counts and `archived <datetime>` from the cache's `fetched_at`. Displayed datetimes use seconds without fractional digits; cached timestamps remain unchanged.
 - Existing text-only caches receive a one-time media upgrade without replacing their archived text, counts or author information. Cache updates use a temporary file and atomic replacement. Subsequent builds use the cache without refreshing the post. Each source directory retains its own archive and local image filenames, including when the same post appears in several directories; avatars are shared.
 - Image downloads have time and size limits. Media created during the content phase is included in the same build's output.
-- Fetching and caching live in `paxsite-content/src/bluesky.rs`; rendering in `src/views/components/bluesky_post.rs`; player setup in `src/js/bluesky.js`. The pinned player version and licence are in `static/vendor/`. Run the player event tests with `node src/js/bluesky.test.cjs`; these use a simulated document and do not start a browser.
+- Fetching and caching live in `paxsite-content/src/bluesky.rs`; rendering in `src/views/components/bluesky_post.rs`; player setup in `assets/scripts/bluesky.js`. The pinned player version and licence are in `static/vendor/`. Run the player event tests with `node assets/scripts/bluesky.test.cjs`; these use a simulated document and do not start a browser.
 - All Bluesky URL construction is centralised in the bluesky module (`profile_url()`, `hashtag_url()`).
 
 ### Workspace Crates

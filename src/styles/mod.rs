@@ -25,27 +25,75 @@ pub fn tokens_css() -> &'static str {
 
 // --- Private implementation details ---
 
-const DOCUMENT: &str = include_str!("document.css");
-const SITE_ENTRY: &str = include_str!("site/site.css");
+const DOCUMENT: &str = include_str!("../../assets/styles/document.css");
+const SITE_ENTRY: &str = include_str!("../../assets/styles/site/site.css");
 
 /// Files `site/site.css` may import, by import name.
 const SITE_FILES: &[(&str, &str)] = &[
-    ("tokens.css", include_str!("site/tokens.css")),
-    ("sections.css", include_str!("site/sections.css")),
-    ("elements.css", include_str!("site/elements.css")),
-    ("patterns.css", include_str!("site/patterns.css")),
-    ("metadata.css", include_str!("site/metadata.css")),
-    ("layout.css", include_str!("site/layout.css")),
-    ("listings.css", include_str!("site/listings.css")),
-    ("home.css", include_str!("site/home.css")),
-    ("documents.css", include_str!("site/documents.css")),
-    ("notes.css", include_str!("site/notes.css")),
-    ("prose.css", include_str!("site/prose.css")),
-    ("code.css", include_str!("site/code.css")),
-    ("footnotes.css", include_str!("site/footnotes.css")),
-    ("components.css", include_str!("site/components.css")),
-    ("music.css", include_str!("site/music.css")),
-    ("margins.css", include_str!("site/margins.css")),
+    (
+        "tokens.css",
+        include_str!("../../assets/styles/site/tokens.css"),
+    ),
+    (
+        "sections.css",
+        include_str!("../../assets/styles/site/sections.css"),
+    ),
+    (
+        "elements.css",
+        include_str!("../../assets/styles/site/elements.css"),
+    ),
+    (
+        "patterns.css",
+        include_str!("../../assets/styles/site/patterns.css"),
+    ),
+    (
+        "metadata.css",
+        include_str!("../../assets/styles/site/metadata.css"),
+    ),
+    (
+        "layout.css",
+        include_str!("../../assets/styles/site/layout.css"),
+    ),
+    (
+        "listings.css",
+        include_str!("../../assets/styles/site/listings.css"),
+    ),
+    (
+        "home.css",
+        include_str!("../../assets/styles/site/home.css"),
+    ),
+    (
+        "documents.css",
+        include_str!("../../assets/styles/site/documents.css"),
+    ),
+    (
+        "notes.css",
+        include_str!("../../assets/styles/site/notes.css"),
+    ),
+    (
+        "prose.css",
+        include_str!("../../assets/styles/site/prose.css"),
+    ),
+    (
+        "code.css",
+        include_str!("../../assets/styles/site/code.css"),
+    ),
+    (
+        "footnotes.css",
+        include_str!("../../assets/styles/site/footnotes.css"),
+    ),
+    (
+        "components.css",
+        include_str!("../../assets/styles/site/components.css"),
+    ),
+    (
+        "music.css",
+        include_str!("../../assets/styles/site/music.css"),
+    ),
+    (
+        "margins.css",
+        include_str!("../../assets/styles/site/margins.css"),
+    ),
 ];
 
 /// Replaces each `@import './name.css';` line with that file's contents.

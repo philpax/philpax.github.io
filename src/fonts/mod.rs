@@ -216,7 +216,7 @@ fn font_face_rule(face: &Face, file: &str) -> String {
 mod tests {
     use super::*;
 
-    const TOKENS: &str = include_str!("../styles/site/tokens.css");
+    const TOKENS: &str = include_str!("../../assets/styles/site/tokens.css");
 
     #[test]
     fn every_family_is_one_the_sheet_names() {
