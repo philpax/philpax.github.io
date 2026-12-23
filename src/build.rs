@@ -223,11 +223,14 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         })
     })?;
 
+    let style_sources = styles::read(Path::new("."))?;
+
     // Spawn background image generation tasks (non-blocking)
     let og_image_handle = og_image::spawn_generation(
         Arc::clone(&content),
         output_dir,
         view_context.website_author,
+        styles::tokens_css(&style_sources)?,
     );
     let preview_handle =
         Arc::clone(&image_store).spawn_preview_generation(Arc::clone(&content), output_dir);
@@ -358,19 +361,21 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         std::process::exit(1);
     }
 
-    let script = js::generate(matches!(mode, Mode::Serve { .. }));
+    let script = js::generate(Path::new("."), matches!(mode, Mode::Serve { .. }))?;
 
     // Fonts are subset from the built pages, so this must come after them.
     timer.step("Wrote bundled styles and fonts", |substeps| {
-        let output = substeps.step("Generated styles", || styles::generate(view_context))?;
+        let sheet = substeps.step("Generated styles", || {
+            styles::bundle(&style_sources, &syntax)
+        })?;
         let fonts = substeps.step("Subset fonts", || {
-            fonts::generate(output_dir, &output.css, &script)
+            fonts::generate(output_dir, &sheet, &script)
         })?;
         for face in fonts.faces.iter().filter(|f| verbose || !f.cached) {
             println!("   font {face}");
         }
         substeps.step("Wrote CSS", || {
-            RoutePath::from(Route::Styles).write(output_dir, [fonts.css, output.css].join("\n"))
+            RoutePath::from(Route::Styles).write(output_dir, [fonts.css, sheet].join("\n"))
         })?;
         anyhow::Ok(())
     })?;

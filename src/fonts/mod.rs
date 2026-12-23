@@ -216,13 +216,18 @@ fn font_face_rule(face: &Face, file: &str) -> String {
 mod tests {
     use super::*;
 
-    const TOKENS: &str = include_str!("../../assets/styles/site/tokens.css");
+    fn tokens() -> String {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        std::fs::read_to_string(root.join(crate::styles::DIRECTORY).join("site/tokens.css"))
+            .unwrap()
+    }
 
     #[test]
     fn every_family_is_one_the_sheet_names() {
+        let tokens = tokens();
         for face in FACES {
             assert!(
-                TOKENS.contains(&format!("'{}'", face.family)),
+                tokens.contains(&format!("'{}'", face.family)),
                 "{} is not in tokens.css",
                 face.family
             );
@@ -231,7 +236,7 @@ mod tests {
 
     #[test]
     fn every_weight_token_is_covered() {
-        let weights: Vec<f32> = TOKENS
+        let weights: Vec<f32> = tokens()
             .lines()
             .filter_map(|l| l.trim().strip_prefix("--font-weight-"))
             .filter_map(|l| l.split_once(':'))

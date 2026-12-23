@@ -41,12 +41,14 @@ pub fn spawn_generation(
     content: Arc<Content>,
     output_dir: &Path,
     author: &str,
+    tokens: &str,
 ) -> JoinHandle<Result<()>> {
     let output_dir = output_dir.to_path_buf();
     let author = author.to_string();
+    let tokens = tokens.to_string();
 
     std::thread::spawn(move || {
-        let generator = Generator::new(author)?;
+        let generator = Generator::new(author, &tokens)?;
         previews(&content)
             .par_iter()
             .try_for_each(|(path, preview)| {
@@ -264,10 +266,9 @@ struct Generator {
 }
 
 impl Generator {
-    fn new(author: String) -> Result<Self> {
+    fn new(author: String, tokens: &str) -> Result<Self> {
         let mut fontdb = fontdb::Database::new();
         let fonts = Fonts::load(&mut fontdb)?;
-        let tokens = crate::styles::tokens_css();
         let icon =
             std::fs::read("assets/baked/static/icon.png").context("failed to read the icon")?;
         Ok(Self {

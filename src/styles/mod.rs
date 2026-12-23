@@ -1,116 +1,68 @@
-use crate::views::ViewContextBase;
+use std::{collections::BTreeMap, path::Path};
 
-pub struct GenerateOutput {
-    pub css: String,
+use anyhow::Context as _;
+
+use crate::syntax::SyntaxHighlighter;
+
+/// Where the sheet's source files are, from the site root.
+pub const DIRECTORY: &str = "assets/styles";
+
+/// The sheet's source files, by path from [`DIRECTORY`].
+pub type Sources = BTreeMap<String, String>;
+
+/// Reads the sheet's source files. `root` is the site's.
+pub fn read(root: &Path) -> anyhow::Result<Sources> {
+    let directory = root.join(DIRECTORY);
+    let mut sources = Sources::new();
+    for folder in ["", "site/"] {
+        let path = directory.join(folder);
+        for entry in std::fs::read_dir(&path).with_context(|| format!("failed to read {path:?}"))? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|extension| extension == "css")
+                && let Some(name) = path.file_name().and_then(|name| name.to_str())
+            {
+                let source = std::fs::read_to_string(&path)
+                    .with_context(|| format!("failed to read {path:?}"))?;
+                sources.insert(format!("{folder}{name}"), source);
+            }
+        }
+    }
+    Ok(sources)
 }
 
 /// Bundles the document styles, `site/` (with `@import`s inlined) and the
 /// highlighter's token colours into one sheet. The `@font-face` rules come
 /// from `crate::fonts` and are prepended by the caller.
-pub fn generate(context: ViewContextBase<'_>) -> anyhow::Result<GenerateOutput> {
-    let site = inline_imports(SITE_ENTRY, SITE_FILES)?;
-    let syntax = syntax_css(context);
-    let css = [DOCUMENT, &site, &syntax].join("\n");
-    Ok(GenerateOutput { css })
+pub fn bundle(sources: &Sources, syntax: &SyntaxHighlighter) -> anyhow::Result<String> {
+    let site = inline_imports(source(sources, "site/site.css")?, sources)?;
+    let css = [source(sources, "document.css")?, &site, &syntax_css(syntax)].join("\n");
+    Ok(css)
 }
 
-/// The sheet's design tokens, for the preview images.
-pub fn tokens_css() -> &'static str {
-    SITE_FILES
-        .iter()
-        .find(|(name, _)| *name == "tokens.css")
-        .map(|(_, css)| *css)
-        .expect("tokens.css is bundled")
+/// The sheet's design tokens, which the preview images are drawn with too.
+pub fn tokens_css(sources: &Sources) -> anyhow::Result<&str> {
+    source(sources, "site/tokens.css")
 }
 
 // --- Private implementation details ---
 
-const DOCUMENT: &str = include_str!("../../assets/styles/document.css");
-const SITE_ENTRY: &str = include_str!("../../assets/styles/site/site.css");
-
-/// Files `site/site.css` may import, by import name.
-const SITE_FILES: &[(&str, &str)] = &[
-    (
-        "tokens.css",
-        include_str!("../../assets/styles/site/tokens.css"),
-    ),
-    (
-        "sections.css",
-        include_str!("../../assets/styles/site/sections.css"),
-    ),
-    (
-        "elements.css",
-        include_str!("../../assets/styles/site/elements.css"),
-    ),
-    (
-        "patterns.css",
-        include_str!("../../assets/styles/site/patterns.css"),
-    ),
-    (
-        "metadata.css",
-        include_str!("../../assets/styles/site/metadata.css"),
-    ),
-    (
-        "layout.css",
-        include_str!("../../assets/styles/site/layout.css"),
-    ),
-    (
-        "listings.css",
-        include_str!("../../assets/styles/site/listings.css"),
-    ),
-    (
-        "home.css",
-        include_str!("../../assets/styles/site/home.css"),
-    ),
-    (
-        "documents.css",
-        include_str!("../../assets/styles/site/documents.css"),
-    ),
-    (
-        "notes.css",
-        include_str!("../../assets/styles/site/notes.css"),
-    ),
-    (
-        "prose.css",
-        include_str!("../../assets/styles/site/prose.css"),
-    ),
-    (
-        "code.css",
-        include_str!("../../assets/styles/site/code.css"),
-    ),
-    (
-        "footnotes.css",
-        include_str!("../../assets/styles/site/footnotes.css"),
-    ),
-    (
-        "components.css",
-        include_str!("../../assets/styles/site/components.css"),
-    ),
-    (
-        "music.css",
-        include_str!("../../assets/styles/site/music.css"),
-    ),
-    (
-        "margins.css",
-        include_str!("../../assets/styles/site/margins.css"),
-    ),
-];
+fn source<'a>(sources: &'a Sources, name: &str) -> anyhow::Result<&'a str> {
+    sources
+        .get(name)
+        .map(String::as_str)
+        .with_context(|| format!("no {name} in {DIRECTORY}"))
+}
 
 /// Replaces each `@import './name.css';` line with that file's contents.
-fn inline_imports(entry: &str, files: &[(&str, &str)]) -> anyhow::Result<String> {
-    let mut out =
-        String::with_capacity(entry.len() + files.iter().map(|(_, f)| f.len()).sum::<usize>());
+fn inline_imports(entry: &str, sources: &Sources) -> anyhow::Result<String> {
+    let mut out = String::new();
     for line in entry.lines() {
         let Some(name) = import_name(line) else {
             out.push_str(line);
             out.push('\n');
             continue;
         };
-        let (_, contents) = files
-            .iter()
-            .find(|(file, _)| *file == name)
-            .ok_or_else(|| anyhow::anyhow!("site.css imports {name}, which is not bundled"))?;
-        out.push_str(contents);
+        out.push_str(source(sources, &format!("site/{name}"))?);
         out.push('\n');
     }
     Ok(out)
@@ -132,19 +84,11 @@ fn import_name(line: &str) -> Option<&str> {
 /// The theme's background and foreground become `--code-background` and
 /// `--code-color`. Its other custom properties (e.g. `--accent`) would repaint
 /// the site, so they are dropped.
-fn syntax_css(context: ViewContextBase<'_>) -> String {
+fn syntax_css(syntax: &SyntaxHighlighter) -> String {
     const SCOPE: &str = ".site";
-    let light = theme_rules(&context.syntax.light_theme_css(SCOPE));
-    let dark_system = theme_rules(
-        &context
-            .syntax
-            .dark_theme_css(&format!(":root:not(.light) {SCOPE}")),
-    );
-    let dark_pinned = theme_rules(
-        &context
-            .syntax
-            .dark_theme_css(&format!(":root.dark {SCOPE}")),
-    );
+    let light = theme_rules(&syntax.light_theme_css(SCOPE));
+    let dark_system = theme_rules(&syntax.dark_theme_css(&format!(":root:not(.light) {SCOPE}")));
+    let dark_pinned = theme_rules(&syntax.dark_theme_css(&format!(":root.dark {SCOPE}")));
     // Light rules apply in both themes, so tokens only the light theme colours
     // need resetting in dark.
     let dark_system = reset_missing_tokens(&dark_system, &light);
@@ -210,7 +154,8 @@ mod tests {
 
     #[test]
     fn every_import_is_bundled() {
-        let css = inline_imports(SITE_ENTRY, SITE_FILES).unwrap();
+        let sources = read(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let css = bundle(&sources, &SyntaxHighlighter::default()).unwrap();
         assert!(!css.contains("@import"));
         assert!(css.contains("--canvas-dark"));
     }
