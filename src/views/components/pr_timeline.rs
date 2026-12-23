@@ -191,6 +191,10 @@ fn parse_pr_entry(
         _ => return None,
     };
 
+    // Reported where the range itself is rendered (see `pr_meta`).
+    if end < start {
+        return None;
+    }
     pr_anchor_suffix(&link.url)?;
 
     let title_node = Node::Link(link.clone());

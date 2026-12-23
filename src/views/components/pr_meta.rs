@@ -23,6 +23,11 @@ pub fn pr_meta<'bump>(
     };
     let when = match (&props.start, &props.end, &props.date) {
         (Some(start), Some(end), _) => {
+            if parse_date(end)? < parse_date(start)? {
+                return Err(format!(
+                    "<PrMeta> ends on {end}, before it starts on {start}"
+                ));
+            }
             let (start, end) = (date(start)?, date(end)?);
             html! { in bump;
                 <>

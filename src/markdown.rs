@@ -1156,8 +1156,10 @@ mod tests {
         let diagnostics = Diagnostics::default();
         let context =
             view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
+        let root = parse_markdown(markdown);
         let result = MarkdownConverter::new(context, "content/test.md")
-            .convert_blocks(&parse_markdown(markdown));
+            .with_pr_entries(components::collect_pr_entries(&bump, &root))
+            .convert_blocks(&root);
         let html = paxhtml::Document::new(&bump, [result])
             .write_to_string()
             .unwrap();
@@ -1215,6 +1217,10 @@ mod tests {
             (
                 "[PR](https://github.com/a/b/pull/1) <PrMeta start=\"2025-01-01\" />",
                 "<PrMeta> requires either 'date' or 'start' and 'end' attributes",
+            ),
+            (
+                "[PR](https://github.com/a/b/pull/1) <PrMeta start=\"2025-11-12\" end=\"2025-11-11\" />\n\n<PrTimeline />",
+                "<PrMeta> ends on 2025-11-11, before it starts on 2025-11-12",
             ),
             (
                 "<CityPoster>\n\nText.\n\n</CityPoster>",
