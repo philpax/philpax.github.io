@@ -8,6 +8,7 @@ use paxhtml::{builder::Builder, html};
 
 use crate::{
     content::{Content, Document},
+    diagnostics::Diagnostic,
     syntax::CodeKind,
     views::{
         ViewContext,
@@ -946,17 +947,14 @@ fn walk_links(node: &Node, f: &mut impl FnMut(&str)) {
 
 /// Validate every link in a document: `.md` links must resolve to a real output
 /// route, and `#fragment`s must point at a known anchor on the target page.
-/// Returns one message per broken link. This is the single source of link
+/// Returns one error per broken link. This is the single source of link
 /// validation — run as a content-phase pre-pass, so the converter can assume
 /// links are valid by the time it renders them.
-pub fn validate_document_links(content: &Content, doc: &Document) -> Vec<String> {
+pub fn validate_document_links(content: &Content, doc: &Document) -> Vec<Diagnostic> {
     let mut errors = Vec::new();
     let source_path = doc.source_path.as_path();
     // The doc's own route URL keys both same-page anchors and the registry.
-    let document_base_url = content.route_url_for(source_path).map(str::to_string);
-    let here = document_base_url
-        .clone()
-        .unwrap_or_else(|| source_path.display().to_string());
+    let document_base_url = content.route_url_for(source_path);
 
     let mut check = |raw_url: &str| {
         // `.md` links must resolve to a real route.
@@ -967,20 +965,21 @@ pub fn validate_document_links(content: &Content, doc: &Document) -> Vec<String>
                 .resolve_markdown_link(source_path, raw_url)
                 .is_none()
         {
-            errors.push(format!("{here}: broken .md link '{raw_url}'"));
+            errors.push(Diagnostic::error(
+                source_path,
+                format!("broken .md link '{raw_url}'"),
+            ));
             return;
         }
         // Fragments must hit a known anchor on the target page.
-        if let Some((route_url, fragment)) = resolve_anchor_target(
-            content,
-            Some(source_path),
-            document_base_url.as_deref(),
-            raw_url,
-        ) && let Some(anchors) = content.anchors.get(&route_url)
+        if let Some((route_url, fragment)) =
+            resolve_anchor_target(content, Some(source_path), document_base_url, raw_url)
+            && let Some(anchors) = content.anchors.get(&route_url)
             && !anchors.contains(&fragment)
         {
-            errors.push(format!(
-                "{here}: broken anchor '{raw_url}' → '{route_url}#{fragment}'"
+            errors.push(Diagnostic::error(
+                source_path,
+                format!("broken anchor '{raw_url}' → '{route_url}#{fragment}'"),
             ));
         }
     };

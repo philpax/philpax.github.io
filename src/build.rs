@@ -136,16 +136,9 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         diagnostics: Mutex::default(),
     };
 
-    // Broken markdown links/anchors are validated up-front in the content phase.
-    // Surface any and bail before rendering — for both normal builds and --check.
-    if !content.link_errors.is_empty() {
-        eprintln!("{} broken link(s):", content.link_errors.len());
-        for e in &content.link_errors {
-            eprintln!("  - {e}");
-        }
-        std::process::exit(1);
-    }
+    pages.report(content.link_errors.clone());
     if check {
+        pages.finish();
         eprintln!("check: all links valid");
         return Ok(());
     }
@@ -355,13 +348,7 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         anyhow::Ok(())
     })?;
 
-    let found = pages.into_diagnostics();
-    for diagnostic in &found {
-        eprintln!("{diagnostic}");
-    }
-    if found.iter().any(Diagnostic::is_error) {
-        std::process::exit(1);
-    }
+    pages.finish();
 
     let scripts = js::read(Path::new("."), matches!(mode, Mode::Serve { .. }))?;
     let script = js::bundle(&scripts).map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -442,9 +429,16 @@ impl PageWriter<'_> {
         self.diagnostics.lock().unwrap().extend(diagnostics);
     }
 
-    /// Everything found, errors first, each once however many pages it is on.
-    fn into_diagnostics(self) -> BTreeSet<Diagnostic> {
-        self.diagnostics.into_inner().unwrap().into_iter().collect()
+    /// Prints everything found, errors first, each once however many pages it is on. Ends
+    /// the process if there were errors.
+    fn finish(self) {
+        let found: BTreeSet<_> = self.diagnostics.into_inner().unwrap().into_iter().collect();
+        for diagnostic in &found {
+            eprintln!("{diagnostic}");
+        }
+        if found.iter().any(Diagnostic::is_error) {
+            std::process::exit(1);
+        }
     }
 }
 

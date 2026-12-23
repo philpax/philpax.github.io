@@ -5,7 +5,7 @@ use std::{
 
 use paxsite_content::md::Node;
 
-use crate::{Route, RoutePath};
+use crate::{Route, RoutePath, diagnostics::Diagnostic};
 
 pub use paxsite_content::{
     DocumentId, DocumentLeafNode, DocumentNode, DocumentType, HasDocumentId, RedirectNode, Tag,
@@ -146,9 +146,8 @@ pub struct Content {
     /// `[c](../c.md#d)` links during the content-phase pre-pass.
     pub anchors: HashMap<String, HashSet<String>>,
     /// Broken markdown links/anchors found by the content-phase pre-pass (see
-    /// [`crate::markdown::validate_document_links`]). Empty when content is sound;
-    /// the build/`--check` reports these and bails before rendering.
-    pub link_errors: Vec<String>,
+    /// [`crate::markdown::validate_document_links`]). Empty when content is sound.
+    pub link_errors: Vec<Diagnostic>,
 }
 impl Content {
     #[cfg(test)]
@@ -286,9 +285,9 @@ impl Content {
         report("Built anchor registry", now.elapsed());
 
         // Pre-pass: validate every markdown link/anchor now that the registry is
-        // built, so the build (or `--check`) can bail before any rendering.
+        // built. The converter leaves the links it can't resolve to these errors.
         let now = std::time::Instant::now();
-        let link_errors: Vec<String> = content
+        let link_errors: Vec<Diagnostic> = content
             .all_documents()
             .flat_map(|doc| super::markdown::validate_document_links(&content, doc))
             .collect();
