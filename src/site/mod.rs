@@ -20,6 +20,7 @@ mod outputs;
 mod pages;
 #[cfg(test)]
 mod random;
+mod served;
 mod summaries;
 #[cfg(test)]
 mod testing;
@@ -56,6 +57,9 @@ pub use inputs::{
 pub use io::{Disk, Io, SiteIo};
 pub use outputs::{FileHashes, Output, Outputs};
 pub use pages::{Page, Pages};
+pub use served::Served;
+#[cfg(test)]
+pub use testing::FIXTURE_SHARES;
 
 /// The graph of a site, with the site's files as they were when it was last told to look.
 pub struct Site {

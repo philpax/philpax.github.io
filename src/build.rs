@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt::Debug,
     path::Path,
     sync::Arc,
     time::{Duration, Instant},
@@ -12,13 +13,11 @@ use futures_util::future::try_join_all;
 use paxsite_engine::{Engine, Limits};
 
 use crate::{
-    Route, cache,
+    cache,
     diagnostics::Diagnostic,
-    js,
     output::{self, Contents},
-    serve,
     site::{
-        Disk, FileHashes, FontCut, HashIndex, Head, Output, Outputs, Script, Site, SiteReport,
+        Disk, FileHashes, FontCut, HashIndex, Head, Io, Output, Outputs, Script, Site, SiteReport,
         SiteSettings, Stylesheet, WantedFonts,
     },
     util::pluralize,
@@ -29,7 +28,7 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
     let output = output::claim_directory(Path::new("."), out)?;
     tokio::runtime::Runtime::new()?.block_on(async {
         let mut steps = Steps::new(verbose);
-        let site = scan(drafts);
+        let site = scan_here(drafts);
         let engine = site.engine();
         let mut found = site.fetch_posts().await?;
         steps.done("Read the documents and fetched Bluesky posts");
@@ -74,7 +73,7 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
 pub fn check(drafts: bool, verbose: bool) -> anyhow::Result<()> {
     tokio::runtime::Runtime::new()?.block_on(async {
         let mut steps = Steps::new(verbose);
-        let site = scan(drafts);
+        let site = scan_here(drafts);
         report(&site.engine().get(SiteReport).await?)?;
         steps.done("Checked the site");
         println!("The site has no errors");
@@ -82,13 +81,27 @@ pub fn check(drafts: bool, verbose: bool) -> anyhow::Result<()> {
     })
 }
 
-/// Builds the site, then serves the output directory.
-pub fn serve(drafts: bool, verbose: bool, port: u16, public: bool) -> anyhow::Result<()> {
-    build(Path::new(output::DEFAULT), drafts, verbose)?;
-    let script = Path::new(output::DEFAULT).join(Route::Scripts.url_path().trim_start_matches('/'));
-    let bundle = std::fs::read_to_string(&script)?;
-    std::fs::write(&script, [js::RELOAD, &bundle].join("\n"))?;
-    serve::serve(Path::new(output::DEFAULT), port, public)
+/// The site in `root`, with what was remembered of its files. `build` and `serve` both start
+/// with this.
+pub fn scan(
+    root: &Path,
+    io: Arc<dyn Io>,
+    drafts: bool,
+    limits: Limits,
+    on_query: impl Fn(&dyn Debug) + Send + Sync + 'static,
+) -> Site {
+    let settings = SiteSettings {
+        drafts,
+        started: chrono::Utc::now(),
+    };
+    let site = Site::scan(io, root, settings, limits, on_query);
+    if let Some(hashes) = cache::load(root, cache::HASHES) {
+        site.engine().edit(|edit| edit.set(HashIndex, hashes));
+    }
+    if site.engine().input(&Head).is_none() {
+        eprintln!("warning: failed to read the date of HEAD from Git, using the current time");
+    }
+    site
 }
 
 // --- Private implementation details ---
@@ -122,20 +135,11 @@ impl Steps {
     }
 }
 
-fn scan(drafts: bool) -> Site {
-    let settings = SiteSettings {
-        drafts,
-        started: chrono::Utc::now(),
-    };
-    let io = Arc::new(Disk { root: ".".into() });
-    let site = Site::scan(io, Path::new("."), settings, Limits::all_cores(), |_| {});
-    if let Some(hashes) = cache::load(Path::new("."), cache::HASHES) {
-        site.engine().edit(|edit| edit.set(HashIndex, hashes));
-    }
-    if site.engine().input(&Head).is_none() {
-        eprintln!("warning: failed to read the date of HEAD from Git, using the current time");
-    }
-    site
+/// The site in the current directory, for a process that has nothing else to do.
+fn scan_here(drafts: bool) -> Site {
+    let root = Path::new(".");
+    let io = Arc::new(Disk { root: root.into() });
+    scan(root, io, drafts, Limits::all_cores(), |_| {})
 }
 
 /// Prints what was found, errors first, each once however many pages it is on.

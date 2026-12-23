@@ -18,9 +18,6 @@ pub const DIRECTORY: &str = "assets/scripts";
 /// The scripts on every page, in the order they run.
 pub const FILES: [&str; 3] = ["website.js", "bluesky.js", "shader.js"];
 
-/// Reloads a page when the development server restarts.
-pub const RELOAD: &str = include_str!("reload.js");
-
 /// Joins `scripts`, given by name and source, and minifies the result.
 pub fn bundle(scripts: &[(String, String)]) -> Result<String, Diagnostic> {
     // Each is parsed on its own first, so that an error is placed in its file.

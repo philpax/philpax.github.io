@@ -1,0 +1,149 @@
+//! Answers requests from the graph. What is there is looked up in [`Outputs`], and never on
+//! the file system.
+
+use std::{
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+};
+
+use axum::{
+    Router,
+    body::Body,
+    extract::{Request, State},
+    http::{HeaderValue, StatusCode, Uri, header},
+    response::{IntoResponse, Redirect, Response},
+};
+use tower::ServiceExt as _;
+use tower_http::services::ServeFile;
+
+use super::Server;
+use crate::site::{Output, Outputs, Script, Served, Stylesheet};
+
+pub fn router(server: Arc<Server>) -> Router {
+    Router::new().fallback(respond).with_state(server)
+}
+
+// --- Private implementation details ---
+
+async fn respond(State(server): State<Arc<Server>>, request: Request) -> Response {
+    server.respond(request).await.unwrap_or_else(|error| {
+        let error = format!("{error:#}");
+        eprintln!("error: {error}");
+        (StatusCode::INTERNAL_SERVER_ERROR, NO_STORE, error).into_response()
+    })
+}
+
+/// For what is made anew by each edit.
+const NO_STORE: [(header::HeaderName, &str); 1] = [(header::CACHE_CONTROL, "no-store")];
+
+impl Server {
+    async fn respond(&self, request: Request) -> anyhow::Result<Response> {
+        let Some(path) = output_path(request.uri()) else {
+            return Ok(StatusCode::BAD_REQUEST.into_response());
+        };
+        let engine = self.site.engine();
+        let outputs = engine.get(Outputs).await?;
+        let text = match outputs.get(&path) {
+            None if outputs.contains_key(&path.join(INDEX)) => {
+                return Ok(to_directory(request.uri()));
+            }
+            Some(Output::Page(_)) | None => return self.page(path).await,
+
+            Some(Output::Artifact(artifact)) => {
+                let made = artifact.clone().make(engine).await?;
+                return Ok(file(&path, &made.path, request).await);
+            }
+            Some(Output::File(source)) => {
+                return Ok(file(&path, &self.root.join(source), request).await);
+            }
+
+            Some(Output::Stylesheet) => engine.get(Stylesheet).await?.as_ref().clone(),
+            Some(Output::Script) => engine.get(Script).await?.as_ref().clone(),
+            #[cfg(feature = "dump_tree")]
+            Some(Output::Tree(page)) => Ok(engine
+                .get(page.clone())
+                .await?
+                .tree
+                .clone()
+                .unwrap_or_default()),
+            Some(Output::Feed(feed)) => {
+                let feed = engine.get(feed.clone()).await?;
+                Ok(feed.text.clone().unwrap_or_default())
+            }
+            Some(Output::Text(text)) => Ok(text.clone()),
+        };
+        let text = text.map_err(|error| anyhow::anyhow!("{error}"))?;
+        let content_type = [(header::CONTENT_TYPE, content_type(&path))];
+        Ok((NO_STORE, content_type, text).into_response())
+    }
+
+    /// The page at `path`, or the one that says there is none.
+    async fn page(&self, path: PathBuf) -> anyhow::Result<Response> {
+        let page = self.site.engine().get(Served(path)).await?;
+        let status = match page.is_there {
+            true => StatusCode::OK,
+            false => StatusCode::NOT_FOUND,
+        };
+        let html = page.rendered.text.clone();
+        let html = html.ok_or_else(|| {
+            let errors = page.rendered.diagnostics.iter().map(ToString::to_string);
+            anyhow::anyhow!("{}", errors.collect::<Vec<_>>().join("\n"))
+        })?;
+        Ok((status, NO_STORE, axum::response::Html(html)).into_response())
+    }
+}
+
+/// What a directory's URL shows.
+const INDEX: &str = "index.html";
+
+/// The path in the output that a URL names, or `None` if it leads out of there.
+fn output_path(uri: &Uri) -> Option<PathBuf> {
+    let path = percent_encoding::percent_decode_str(uri.path());
+    let path = path.decode_utf8().ok()?;
+    let path = path.strip_prefix('/')?;
+    let is_directory = path.is_empty() || path.ends_with('/');
+    let mut path = PathBuf::from(path);
+    if is_directory {
+        path.push(INDEX);
+    }
+    let mut parts = path.components();
+    parts
+        .all(|part| matches!(part, Component::Normal(_)))
+        .then_some(path)
+}
+
+/// Leads from `/foo` to `/foo/`. Not for good, since either can become something else.
+fn to_directory(uri: &Uri) -> Response {
+    let query = uri.query().map(|query| format!("?{query}"));
+    let to = format!("{}/{}", uri.path(), query.unwrap_or_default());
+    (NO_STORE, Redirect::temporary(&to)).into_response()
+}
+
+/// The file at `source`, served as `path`. Browsers have to ask each time whether theirs is
+/// still right, since an image can be replaced.
+async fn file(path: &Path, source: &Path, request: Request) -> Response {
+    let served = ServeFile::new(source).oneshot(request).await;
+    let mut response = served.unwrap_or_else(|never| match never {}).map(Body::new);
+    if response.status() != StatusCode::NOT_FOUND {
+        // By its own name: what slow work makes has another in the cache.
+        let content_type = content_type(path).parse();
+        let content_type = content_type.expect("a media type is a header's value");
+        response
+            .headers_mut()
+            .insert(header::CONTENT_TYPE, content_type);
+    }
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    response
+}
+
+fn content_type(path: &Path) -> String {
+    let guess = match path.extension().and_then(|extension| extension.to_str()) {
+        Some("rss") => "application/rss+xml".parse().expect("this is a media type"),
+        _ => mime_guess::from_path(path).first_or_octet_stream(),
+    };
+    match guess.type_() {
+        mime_guess::mime::TEXT => format!("{guess}; charset=utf-8"),
+        _ => guess.to_string(),
+    }
+}

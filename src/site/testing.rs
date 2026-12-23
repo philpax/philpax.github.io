@@ -91,6 +91,15 @@ pub fn settings(drafts: bool) -> SiteSettings {
     }
 }
 
+/// What the fixture takes from the site itself, since it is large or has to be the same.
+pub const FIXTURE_SHARES: [&str; 5] = [
+    "assets/source/fonts",
+    "assets/source/icon.png",
+    "assets/source/eglantine/figures/abeille.png",
+    "assets/source/eglantine/src",
+    "assets/styles/site/tokens.css",
+];
+
 /// Files, and what a repository would say about them.
 #[derive(Default)]
 pub struct Memory(Mutex<State>);
@@ -122,13 +131,7 @@ impl Memory {
         let memory = Self::default();
         let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
         load(&repository.join("tests/fixture"), Path::new(""), &memory);
-        for shared in [
-            "assets/source/fonts",
-            "assets/source/icon.png",
-            "assets/source/eglantine/figures/abeille.png",
-            "assets/source/eglantine/src",
-            "assets/styles/site/tokens.css",
-        ] {
+        for shared in FIXTURE_SHARES {
             load(&repository.join(shared), Path::new(shared), &memory);
         }
         memory.commit(0);

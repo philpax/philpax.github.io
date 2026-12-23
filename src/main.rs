@@ -142,7 +142,7 @@ enum Command {
         #[arg(long)]
         drafts: bool,
     },
-    /// Build the site, then serve it.
+    /// Serve the site as it is at each moment.
     Serve {
         #[arg(long, default_value_t = 8192)]
         port: u16,
@@ -167,6 +167,10 @@ fn main() -> anyhow::Result<()> {
             port,
             public,
             no_drafts,
-        } => build::serve(!no_drafts, cli.verbose, port, public),
+        } => serve::serve(serve::Options {
+            port,
+            public,
+            drafts: !no_drafts,
+        }),
     }
 }
