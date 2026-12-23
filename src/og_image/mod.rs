@@ -119,8 +119,12 @@ pub struct Card {
 }
 
 impl Card {
-    /// The preview of a post, an update or a note.
-    pub fn document(summary: &Summary, hero: Option<Source>) -> Self {
+    /// The preview of a post, an update or a note, and when that was last changed.
+    pub fn document(
+        summary: &Summary,
+        last_modified: Option<DateTime<Utc>>,
+        hero: Option<Source>,
+    ) -> Self {
         let (look, section) = match summary.document_type() {
             DocumentType::Blog | DocumentType::Page => (Look::Post, CurrentPage::Blog),
             DocumentType::Update => (Look::Update, CurrentPage::Updates),
@@ -128,7 +132,7 @@ impl Card {
         };
         Self {
             label: Some(section.name()),
-            subtitle: dates(summary.datetime, summary.last_modified),
+            subtitle: dates(summary.datetime, last_modified),
             hero,
             ..Self::titled(look, &summary.title)
         }

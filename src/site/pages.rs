@@ -24,7 +24,7 @@ use super::{
         TagIndex, TagMembers, listed, redirects,
     },
     music::MostListened,
-    summaries::{DocumentSummary, TagDescription, Tags},
+    summaries::{CanonicalTag, DocumentSummary, TagDescription, TagsFile},
 };
 use crate::{
     Route, RoutePath,
@@ -69,7 +69,7 @@ impl Query for Pages {
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let paths = cx.get(DocumentPaths).await;
         let tags = cx.get(TagIndex).await;
-        let aliases = &cx.get(Tags).await.config.aliases;
+        let aliases = &cx.get(TagsFile).await.config.aliases;
         let note_redirects = redirects(&*cx.get(NotePaths).await);
         let summaries = cx
             .all(paths.iter().cloned().map(DocumentSummary).collect())
@@ -175,17 +175,16 @@ impl Query for Page {
                 })
             }
             Page::TagAlias(alias) => {
-                let tags = cx.get(Tags).await;
-                let tag = tags.config.aliases.get(&alias).unwrap_or(&alias);
+                let tag = cx.get(CanonicalTag(alias)).await;
                 render(&cx, &Resolved::default(), vec![], |context| {
-                    views::tags::tag_alias_redirect(context, tag)
+                    views::tags::tag_alias_redirect(context, &tag)
                 })
             }
             Page::Document(path) => document(&cx, path).await,
-            Page::Alternate(path) => {
-                let summary = cx.get(DocumentSummary(path)).await;
-                redirect(&cx, &summary.location)
-            }
+            Page::Alternate(path) => match Location::of(&path) {
+                Some(target) => redirect(&cx, &target),
+                None => failed(Diagnostic::error(path, "no document can be here")),
+            },
             Page::Redirect(path) => match &*cx.get(RedirectTarget(path.clone())).await {
                 Ok(target) => redirect(&cx, target),
                 Err(error) => failed(Diagnostic::error(path, error)),

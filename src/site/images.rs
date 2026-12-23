@@ -12,11 +12,11 @@ use paxsite_engine::{Cx, Query};
 use super::{
     Dir,
     documents::files_beside,
-    files::{Text, sources},
+    files::{Dates, Text, sources},
     level,
     links::NeedsPreview,
     listings::{DocumentPaths, TagIndex},
-    summaries::{DocumentSummary, Tags},
+    summaries::{DocumentSummary, TagsFile},
 };
 use crate::{
     og_image::{self, Card, Og, Style},
@@ -82,7 +82,11 @@ impl Query for OgImages {
                 true => sources(&cx, vec![directory.join(HERO_IMAGE)]).await.pop(),
                 false => None,
             };
-            let card = Card::document(summary, hero);
+            let last_modified = match summary.last_modified {
+                Some(last_modified) => last_modified,
+                None => cx.get(Dates(summary.source_path.clone())).await.last_commit,
+            };
+            let card = Card::document(summary, Some(last_modified), hero);
             cards.push((summary.location.og_image_path(), card));
         }
 
@@ -91,7 +95,7 @@ impl Query for OgImages {
             cards.push((og_image::page_image_path(name), card));
         }
 
-        let tags = cx.get(Tags).await;
+        let tags = cx.get(TagsFile).await;
         for tag in cx.get(TagIndex).await.keys() {
             let description = tags.config.descriptions.get(tag);
             let card = Card::tag(tag, description.map(String::as_str));

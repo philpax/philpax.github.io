@@ -21,6 +21,7 @@ pub struct Summary {
     /// The start of a note.
     pub excerpt: Option<String>,
     pub datetime: Option<DateTime<Utc>>,
+    /// Only of a note.
     pub last_modified: Option<DateTime<Utc>>,
     /// `None` if the document doesn't mention tags at all.
     pub tags: Option<Vec<Tag>>,

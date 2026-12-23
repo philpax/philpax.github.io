@@ -17,7 +17,7 @@ use super::{
     links::{LinkTarget, RedirectTarget, linked_file},
     listings::{DocumentPaths, NotePaths, TagIndex, post_folders, redirects},
     music::{Music, music_path},
-    summaries::Tags,
+    summaries::TagsFile,
 };
 use crate::{
     diagnostics::{Diagnostic, Severity},
@@ -183,7 +183,7 @@ fn shared_outputs(paths: &[PathBuf]) -> Vec<Diagnostic> {
 
 /// Tags that are used without being described, and the reverse.
 async fn tag_problems<Q: Query>(cx: &Cx<Q>) -> Vec<Diagnostic> {
-    let tags = cx.get(Tags).await;
+    let tags = cx.get(TagsFile).await;
     if let Some(error) = &tags.error {
         return vec![Diagnostic::error(tags_path(), error)];
     }

@@ -36,19 +36,20 @@ impl Query for DocumentSummary {
             Ok(Source::Document(document)) => document.metadata.clone(),
             _ => DocumentMetadata::titled(location.title()),
         };
-        metadata.last_modified = Some(dates.last_commit);
-        if raw.is_err() || location.document_type == DocumentType::Note {
+        let is_note = location.document_type == DocumentType::Note;
+        // No other page shows when anything else was changed. For a file that isn't committed
+        // yet, that is new with every edit.
+        metadata.last_modified = is_note.then_some(dates.last_commit);
+        if raw.is_err() || is_note {
             metadata.datetime = Some(dates.first_commit);
         }
         // The library is most of the note that shows it.
-        if location.document_type == DocumentType::Note
-            && *cx.get(UsesMusicLibrary(path.clone())).await
-        {
+        if is_note && *cx.get(UsesMusicLibrary(path.clone())).await {
             let library = cx.get(Dates(music_path())).await;
             metadata.last_modified = metadata.last_modified.max(Some(library.last_commit));
         }
         if metadata.taxonomies.is_some() {
-            let tags = cx.get(Tags).await;
+            let tags = cx.get(TagsFile).await;
             tags.config.canonicalize_metadata(&mut metadata);
         }
         let body = cx.get(DocumentBody(path.clone())).await;
@@ -58,16 +59,16 @@ impl Query for DocumentSummary {
 
 /// The tags' descriptions and old names. Without either if the file can't be read.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Tags;
+pub struct TagsFile;
 
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct TagsFile {
+pub struct KnownTags {
     pub config: TagConfig,
     pub error: Option<String>,
 }
 
-impl Query for Tags {
-    type Output = TagsFile;
+impl Query for TagsFile {
+    type Output = KnownTags;
     const LEVEL: u32 = level::RAW;
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
@@ -76,15 +77,29 @@ impl Query for Tags {
             .map_err(Clone::clone)
             .and_then(|text| TagConfig::parse(text).map_err(|e| format!("{e:#}")));
         match config {
-            Ok(config) => TagsFile {
+            Ok(config) => KnownTags {
                 config,
                 error: None,
             },
-            Err(error) => TagsFile {
+            Err(error) => KnownTags {
                 config: TagConfig::default(),
                 error: Some(error),
             },
         }
+    }
+}
+
+/// The tag that a name stands for: itself, or the tag it is an old name of.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CanonicalTag(pub Tag);
+
+impl Query for CanonicalTag {
+    type Output = Tag;
+    const LEVEL: u32 = level::RAW + 1;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let tags = cx.get(TagsFile).await;
+        tags.config.aliases.get(&self.0).cloned().unwrap_or(self.0)
     }
 }
 
@@ -96,7 +111,7 @@ impl Query for TagDescription {
     const LEVEL: u32 = level::RAW + 1;
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let tags = cx.get(Tags).await;
+        let tags = cx.get(TagsFile).await;
         let description = tags.config.descriptions.get(&self.0)?;
         Some(parse_markdown(description))
     }

@@ -9,11 +9,11 @@ use std::{
     time::{Instant, SystemTime},
 };
 
-use paxsite_content::{FileDates, about_path, credits_path};
+use paxsite_content::{DocumentType, FileDates, about_path, credits_path};
 use paxsite_engine::Limits;
 
 use super::{
-    Disk, EntryKind, HeadCommit, Io, Page, Pages, Settings, Site, SiteReport,
+    Disk, EntryKind, Feed, HeadCommit, Io, Page, Pages, Settings, Site, SiteReport,
     io::Readable,
     listings::DocumentPaths,
     testing::{TestSite, settings},
@@ -30,23 +30,25 @@ impl TestSite {
         self.save(path, text.replacen(from, to, 1));
     }
 
-    /// Brings every page up to date, and gives those that were rendered, sorted.
+    /// Brings every page and feed up to date, and gives those that were rendered, sorted.
+    /// Documents go by their path in `content/`, and tags as `#tag`.
     async fn rendered(&self) -> Vec<String> {
+        let mut names = HashMap::new();
         for page in self.get(Pages).await.into_values() {
+            let name = match &page {
+                Page::Document(path) => path.strip_prefix("content").unwrap().display().to_string(),
+                Page::Tag(tag) => format!("#{tag}"),
+                page => format!("{page:?}"),
+            };
+            names.insert(format!("{page:?}"), name);
             self.get(page).await;
         }
+        for feed in [DocumentType::Blog, DocumentType::Update].map(Feed) {
+            names.insert(format!("{feed:?}"), format!("{feed:?}"));
+            self.get(feed).await;
+        }
         let ran = self.ran().into_iter();
-        ran.filter_map(|query| {
-            if query == "Front" {
-                return Some(query);
-            }
-            if let Some(tag) = query.strip_prefix("Tag(\"") {
-                return Some(format!("#{}", tag.strip_suffix("\")")?));
-            }
-            let page = query.strip_prefix("Document(\"content/")?;
-            Some(page.strip_suffix("\")")?.to_string())
-        })
-        .collect()
+        ran.filter_map(|query| names.get(&query).cloned()).collect()
     }
 
     async fn errors(&self) -> Vec<String> {
@@ -65,6 +67,26 @@ async fn body_edit_renders_only_that_page() {
     assert_eq!(site.rendered().await, ["notes/Projects/Engine.md"]);
     site.replace(FIRST_POST, "Third, loose", "Third, looser");
     assert_eq!(site.rendered().await, ["blog/first-post/index.md"]);
+}
+
+/// Each edit gives it a new date, which nothing but its own preview image shows.
+#[tokio::test(flavor = "multi_thread")]
+async fn edit_of_an_uncommitted_post_renders_only_that_page() {
+    let site = TestSite::fixture();
+    let post = "content/blog/new/index.md";
+    let text = site.io().text(FIRST_POST);
+    site.save(post, text.replace("The first post", "Another post"));
+    assert!(site.rendered().await.contains(&"Feed(Blog)".to_string()));
+    site.replace(post, "Third, loose", "Third, looser");
+    assert_eq!(site.rendered().await, ["blog/new/index.md"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tag_description_edit_renders_only_that_tag() {
+    let site = TestSite::fixture();
+    site.rendered().await;
+    site.replace("content/tags.toml", "Short reports", "Brief reports");
+    assert_eq!(site.rendered().await, ["#news"]);
 }
 
 /// Its rail has titles and dates, but no excerpts.
@@ -113,12 +135,21 @@ async fn note_rename_reaches_rail_tags_and_parent() {
     site.io().write(renamed, text);
     site.rescan([ENGINE.into(), renamed.into()]);
     let rendered = site.rendered().await;
-    // The parent is one of them. A post links to the old name.
+    // The parent is one of them. A post links to the old name, and a note redirects to it.
     let (notes_rendered, others): (Vec<_>, Vec<_>) = rendered
         .into_iter()
         .partition(|page| page.starts_with("notes/"));
     assert_eq!(notes_rendered.len(), notes);
-    assert_eq!(others, ["blog/first-post/index.md", "Front", "#building"]);
+    assert_eq!(
+        others,
+        [
+            "blog/first-post/index.md",
+            "Front",
+            "Redirect(\"content/notes/Projects/Motor.md\")",
+            "#building",
+            "Tags"
+        ]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -128,7 +159,14 @@ async fn post_title_edit_skips_notes() {
     site.replace(FIRST_POST, "The first post", "The very first post");
     assert_eq!(
         site.rendered().await,
-        ["blog/first-post/index.md", "Front", "#building", "#news"]
+        [
+            "Blog",
+            "blog/first-post/index.md",
+            "Feed(Blog)",
+            "Front",
+            "#building",
+            "#news"
+        ]
     );
 }
 
