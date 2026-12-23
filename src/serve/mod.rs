@@ -30,8 +30,10 @@ use watcher::Changes;
 
 use crate::{
     build::scan,
+    cache,
     diagnostics::Diagnostic,
-    site::{Disk, HashIndex, Io, KnownFiles, Site},
+    fonts::Font,
+    site::{Disk, FontCut, HashIndex, Io, KnownFiles, Site},
 };
 
 pub struct Options {
@@ -73,10 +75,16 @@ struct Server {
     queries: Arc<AtomicUsize>,
     /// What was last printed of what is wrong.
     printed: Mutex<Arc<Vec<Diagnostic>>>,
-    /// What was last saved of the files' hashes.
-    saved: Mutex<Option<Arc<KnownFiles>>>,
+    saved: Mutex<Saved>,
     /// The newest revision with nothing left to do.
     settled: watch::Sender<Option<Revision>>,
+}
+
+/// What the cache has for the next start.
+#[derive(Default, PartialEq)]
+struct Saved {
+    hashes: Option<Arc<KnownFiles>>,
+    fonts: Option<Arc<Vec<Font>>>,
 }
 
 /// A server that has started. Dropping this stops it.
@@ -105,6 +113,10 @@ async fn start(root: &Path, io: Arc<dyn Io>, options: Options) -> anyhow::Result
     let count = move |_: &dyn Debug| _ = count.fetch_add(1, Ordering::Relaxed);
     let started = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
     let (site, scanner) = scan(root, io, options.drafts, Limits::half_for_makes(), count);
+    // Close enough to show pages with, until they have been looked at.
+    if let Some(fonts) = cache::load(root, cache::FONTS) {
+        site.engine().edit(|edit| edit.set(FontCut, fonts));
+    }
     let server = Arc::new(Server {
         root: root.to_path_buf(),
         site,
@@ -116,7 +128,10 @@ async fn start(root: &Path, io: Arc<dyn Io>, options: Options) -> anyhow::Result
         saved: Mutex::default(),
         settled: watch::Sender::new(None),
     });
-    *server.saved.lock() = server.site.engine().input(&HashIndex);
+    *server.saved.lock() = Saved {
+        hashes: server.site.engine().input(&HashIndex),
+        fonts: server.site.engine().input(&FontCut),
+    };
     let mut tasks = JoinSet::new();
     let address = listener.local_addr()?;
     let router = http::router(Arc::clone(&server));

@@ -1,7 +1,10 @@
 //! Build-time font subsetting: each face is cut to the characters the pages set in it,
 //! instanced to the axes the sheet uses, and served as WOFF2.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 use anyhow::Context as _;
 use paxsite_engine::{Make, artifact_hash};
@@ -80,6 +83,34 @@ pub fn covering(characters: &Characters, sources: Vec<Source>) -> Vec<Font> {
             characters: characters.get(face.role).iter().collect(),
         })
         .collect()
+}
+
+/// The fonts to serve in place of `current` for pages that ask for `wanted`, or `None` if
+/// `current` will do. What counts is the characters that were asked for: a font leaves out those
+/// that its original doesn't have, and would never have them all.
+///
+/// While the site has errors, `wanted` can lack the characters of a page that can't be rendered,
+/// so the new ones keep all that `current` have.
+pub fn recut(current: &[Font], wanted: &[Font], has_errors: bool) -> Option<Vec<Font>> {
+    let of_face = |wanted: &Font| current.iter().find(|font| font.face == wanted.face);
+    let is_covered = |wanted: &Font| {
+        of_face(wanted).is_some_and(|font| {
+            let has: BTreeSet<char> = font.characters.chars().collect();
+            font.source == wanted.source && wanted.characters.chars().all(|c| has.contains(&c))
+        })
+    };
+    if wanted.iter().all(is_covered) {
+        return None;
+    }
+    let mut fonts = wanted.to_vec();
+    if has_errors {
+        for font in &mut fonts {
+            let before = of_face(font).map_or("", |font| &font.characters);
+            let all: BTreeSet<char> = before.chars().chain(font.characters.chars()).collect();
+            font.characters = all.into_iter().collect();
+        }
+    }
+    Some(fonts)
 }
 
 /// The `@font-face` rules for `fonts`.
@@ -237,6 +268,31 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         std::fs::read_to_string(root.join(crate::styles::DIRECTORY).join("site/tokens.css"))
             .unwrap()
+    }
+
+    #[test]
+    fn fonts_are_cut_again_for_what_was_not_asked_for() {
+        let font = |characters: &str, hash: &str| Font {
+            face: "figtree".into(),
+            source: Source {
+                path: "figtree.ttf".into(),
+                hash: hash.into(),
+            },
+            characters: characters.into(),
+        };
+        let current = [font("abc", "1")];
+        assert_eq!(recut(&current, &[font("ab", "1")], false), None);
+        let wanted = [font("ad", "1")];
+        assert_eq!(recut(&current, &wanted, false).unwrap(), wanted);
+        // Whatever sets the others can't be rendered at the moment.
+        let kept = [font("abcd", "1")];
+        assert_eq!(recut(&current, &wanted, true).unwrap(), kept);
+        assert_eq!(recut(&kept, &wanted, false), None);
+
+        let another = [font("a", "2")];
+        assert_eq!(recut(&current, &another, false).unwrap(), another);
+        assert_eq!(recut(&current, &another, true).unwrap(), [font("abc", "2")]);
+        assert_eq!(recut(&[], &wanted, true).unwrap(), wanted);
     }
 
     #[test]

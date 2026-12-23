@@ -10,6 +10,8 @@ use crate::site::CACHE_DIRECTORY;
 
 /// See [`crate::site::HashIndex`].
 pub const HASHES: &str = "hashes.json";
+/// See [`crate::site::FontCut`]. Only the server saves it: a build cuts fonts to what it finds.
+pub const FONTS: &str = "fonts.json";
 
 /// What was saved as `name`, if there is anything that can still be read.
 pub fn load<T: DeserializeOwned>(root: &Path, name: &str) -> Option<T> {

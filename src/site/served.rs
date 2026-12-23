@@ -15,7 +15,7 @@ use super::{
     outputs::Artifact,
     pages::Rendered,
 };
-use crate::{artifacts::sha256, diagnostics::Diagnostic};
+use crate::{artifacts::sha256, diagnostics::Diagnostic, fonts::Font};
 
 /// The page at a path in the output, or the one that says there is none. Its version comes with
 /// it, since asking for the two apart could give an old page the version of a new one, and the
@@ -74,6 +74,8 @@ pub struct WholeSite;
 pub struct SiteState {
     pub diagnostics: Arc<Vec<Diagnostic>>,
     pub outputs: Arc<BTreeMap<PathBuf, Output>>,
+    /// Those that the pages ask for now.
+    pub fonts: Arc<Vec<Font>>,
     pub hashes: Arc<KnownFiles>,
 }
 
@@ -83,7 +85,7 @@ impl Query for WholeSite {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         // All at once, and what everything else waits for first.
-        let (outputs, diagnostics, _, hashes) = futures_util::join!(
+        let (outputs, diagnostics, fonts, hashes) = futures_util::join!(
             cx.get(Outputs),
             cx.get(SiteReport),
             cx.get(WantedFonts),
@@ -92,6 +94,7 @@ impl Query for WholeSite {
         SiteState {
             diagnostics,
             outputs,
+            fonts,
             hashes,
         }
     }

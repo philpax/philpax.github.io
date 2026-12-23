@@ -16,6 +16,13 @@ use tokio_tungstenite::{
 use super::*;
 use crate::test_dir::TestDir;
 
+const OPTIONS: Options = Options {
+    port: 0,
+    public: false,
+    drafts: true,
+    verbose: false,
+};
+
 /// A server for a site of its own.
 struct TestServer {
     running: Running,
@@ -42,15 +49,9 @@ impl TestServer {
     async fn over(directory: TestDir) -> Self {
         let root = directory.path();
         let io = Arc::new(Disk { root: root.into() });
-        let options = Options {
-            port: 0,
-            public: false,
-            drafts: true,
-            verbose: false,
-        };
         let client = reqwest::Client::builder().redirect(Policy::none());
         let server = Self {
-            running: start(root, io, options).await.unwrap(),
+            running: start(root, io, OPTIONS).await.unwrap(),
             client: client.build().unwrap(),
             directory,
         };
@@ -670,13 +671,53 @@ async fn the_rest_of_the_site_is_checked_after_an_edit() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn hashes_are_saved_once_nothing_changes() {
+async fn the_next_start_has_the_hashes_and_the_fonts() {
     let server = TestServer::start().await;
-    let saved = || crate::cache::load::<KnownFiles>(server.directory.path(), crate::cache::HASHES);
-    let start = Instant::now();
-    while saved().is_none() {
-        assert!(start.elapsed() < Duration::from_secs(20));
+    let root = server.directory.path();
+    let fonts = || cache::load::<Vec<Font>>(root, cache::FONTS);
+    let waiting = Instant::now();
+    while fonts().is_none() {
+        assert!(waiting.elapsed() < Duration::from_secs(20));
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(saved().unwrap().len() > 10);
+    let hashes = cache::load::<KnownFiles>(root, cache::HASHES).unwrap();
+    assert!(hashes.len() > 10);
+
+    let io = Arc::new(Disk { root: root.into() });
+    let next = start(root, io, OPTIONS).await.unwrap();
+    // From the start, and not only once the site has been looked at.
+    let engine = next.server.site.engine();
+    let cut = engine.input(&FontCut).unwrap();
+    assert_eq!(Some(Vec::clone(&cut)), fonts());
+    assert_eq!(engine.input(&HashIndex).as_deref(), Some(&hashes));
+}
+
+/// Emoji, for one, come from the reader's own fonts.
+#[tokio::test(flavor = "multi_thread")]
+async fn character_no_font_has_cuts_once() {
+    let server = TestServer::start().await;
+    let cut = || server.running.server.site.engine().input(&FontCut).unwrap();
+    let before = cut();
+    let mut tab = server.open(ENGINE_URL).await;
+    server.replace(ENGINE, "There are some.", "There are some 🦀.");
+    tab.reloads().await;
+    server.settles().await;
+    let after = cut();
+    assert_ne!(before, after);
+    let mut tab = server.open(ENGINE_URL).await;
+    let sheet = server.text("/styles.css").await;
+    for font in after.iter() {
+        let path = format!("/{}", font.output().display());
+        assert!(sheet.contains(&path));
+        assert_eq!(server.get(&path).await.status(), StatusCode::OK);
+    }
+
+    server.replace(ENGINE, "There are some 🦀.", "There are some 🦀🦀.");
+    tab.reloads().await;
+    server.settles().await;
+    server.replace(ENGINE, "There are some 🦀🦀.", "There are some.");
+    tab.reloads().await;
+    server.settles().await;
+    tab.stays().await;
+    assert_eq!(cut(), after);
 }

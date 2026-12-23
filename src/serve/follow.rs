@@ -2,7 +2,6 @@
 
 use std::{
     collections::BTreeSet,
-    convert::Infallible,
     path::PathBuf,
     sync::{
         Arc,
@@ -16,14 +15,15 @@ use paxsite_engine::{Panicked, Revision};
 use tokio::time::sleep;
 
 use super::{
-    Server,
+    Saved, Server,
     watcher::{Change, Changes},
 };
 use crate::{
     build::UNUSED,
     cache,
     diagnostics::Diagnostic,
-    site::{Artifact, Output, Scanner, Served, SiteState, WholeSite},
+    fonts::{self, Font},
+    site::{Artifact, FontCut, Output, Scanner, Served, SiteState, WholeSite},
     util::pluralize,
 };
 
@@ -35,11 +35,12 @@ impl Server {
         loop {
             // The next change doesn't wait for the work that the last one made. It drops it, and
             // whatever that was still doing stops.
-            let change = tokio::select! {
-                change = changes.next() => change?,
-                never = self.catch_up(timing.take()) => match never {},
-            };
-            timing = self.apply(change, &mut scanner);
+            tokio::select! {
+                change = changes.next() => timing = self.apply(change?, &mut scanner),
+                fonts = self.catch_up(timing.take()) => {
+                    self.site.engine().edit(|edit| edit.set(FontCut, fonts));
+                }
+            }
         }
     }
 
@@ -59,11 +60,15 @@ impl Server {
         })
     }
 
-    /// Does everything that a change asks for, the most urgent first, and then waits.
-    async fn catch_up(&self, timing: Option<Timing>) -> Infallible {
+    /// Does everything that a change asks for, the most urgent first, and then waits. Gives the
+    /// fonts to serve from now on, if there have to be others.
+    async fn catch_up(&self, timing: Option<Timing>) -> Vec<Font> {
         self.update_browsers(timing).await;
         match self.check_site().await {
             Ok((revision, site)) => {
+                if let Some(fonts) = self.cut_fonts(&site).await {
+                    return fonts;
+                }
                 self.settled.send_replace(Some(revision));
                 // Once there has been nothing new for a while.
                 sleep(Duration::from_secs(1)).await;
@@ -119,6 +124,24 @@ impl Server {
         Ok((revision, site))
     }
 
+    /// Cuts the fonts again if the pages ask for characters that nobody had asked for. This takes
+    /// seconds, and a change in the meantime doesn't stop it: whoever needs the same fonts after
+    /// that finds them made, or waits for the rest of the same work.
+    async fn cut_fonts(&self, site: &SiteState) -> Option<Vec<Font>> {
+        let engine = self.site.engine();
+        let current = engine.input(&FontCut).unwrap_or_default();
+        let has_errors = site.diagnostics.iter().any(Diagnostic::is_error);
+        let fonts = fonts::recut(&current, &site.fonts, has_errors)?;
+        let made = fonts.iter().map(|font| engine.make(Arc::new(font.clone())));
+        for made in join_all(made).await {
+            if let Err(error) = made {
+                eprintln!("error: {error:#}");
+                return None;
+            }
+        }
+        Some(fonts)
+    }
+
     /// Prints what is wrong with the site, unless it was the last thing printed.
     fn print(&self, diagnostics: &Arc<Vec<Diagnostic>>) {
         let before = std::mem::replace(&mut *self.printed.lock(), Arc::clone(diagnostics));
@@ -136,15 +159,23 @@ impl Server {
 
     /// Saves what the next start can use, and deletes what nothing has used for long.
     async fn tidy(&self, site: &SiteState) {
-        let previous = self.saved.lock().replace(Arc::clone(&site.hashes));
-        if previous.as_ref() == Some(&site.hashes) {
-            return;
-        }
-        let (root, hashes) = (self.root.clone(), Arc::clone(&site.hashes));
         let engine = self.site.engine();
-        let pruning = engine.clone();
+        let now = Saved {
+            hashes: Some(Arc::clone(&site.hashes)),
+            fonts: engine.input(&FontCut),
+        };
+        let (hashes, fonts) = (now.hashes.clone(), now.fonts.clone());
+        {
+            let mut saved = self.saved.lock();
+            if *saved == now {
+                return;
+            }
+            *saved = now;
+        }
+        let (root, pruning) = (self.root.clone(), engine.clone());
         let tidied = engine.blocking(move || {
-            cache::save(&root, cache::HASHES, &*hashes)?;
+            cache::save(&root, cache::HASHES, &hashes.as_deref())?;
+            cache::save(&root, cache::FONTS, &fonts.as_deref())?;
             pruning.prune(UNUSED)
         });
         if let Err(error) = tidied.await {
