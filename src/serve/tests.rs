@@ -49,11 +49,23 @@ impl TestServer {
             verbose: false,
         };
         let client = reqwest::Client::builder().redirect(Policy::none());
-        Self {
+        let server = Self {
             running: start(root, io, options).await.unwrap(),
             client: client.build().unwrap(),
             directory,
-        }
+        };
+        server.settles().await;
+        server
+    }
+
+    /// Waits until there is nothing left to do for the changes that the server knows of.
+    async fn settles(&self) {
+        let server = &self.running.server;
+        let newest = || Some(server.site.engine().revision());
+        let mut settled = server.settled.subscribe();
+        let settled = settled.wait_for(|settled| *settled == newest());
+        let settled = timeout(Duration::from_secs(60), settled).await;
+        settled.expect("the server is still busy").unwrap();
     }
 
     async fn get(&self, path: &str) -> reqwest::Response {
@@ -292,6 +304,7 @@ async fn files_have_their_types_and_can_be_asked_for_in_part() {
 
 const ENGINE: &str = "content/notes/Projects/Engine.md";
 const ENGINE_URL: &str = "/notes/projects/engine/";
+const POST: &str = "content/blog/first-post/index.md";
 const POST_URL: &str = "/blog/first-post/";
 
 #[tokio::test(flavor = "multi_thread")]
@@ -626,4 +639,44 @@ async fn reload_latency_on_real_content() {
         let median = server.median_latency(path, url).await;
         println!("{median:?}: {path}");
     }
+}
+
+/// An edit forgets no more than it has to, and finds what is wrong elsewhere.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_rest_of_the_site_is_checked_after_an_edit() {
+    let server = TestServer::start().await;
+    let mut tab = server.open(ENGINE_URL).await;
+    let errors = || -> Vec<String> {
+        let printed = server.running.server.printed.lock();
+        let errors = printed.iter().filter(|found| found.is_error());
+        errors.map(ToString::to_string).collect()
+    };
+    assert_eq!(errors(), [""; 0]);
+
+    server.replace(ENGINE, "# How it works", "# How it runs");
+    tab.reloads().await;
+    server.settles().await;
+    let link = "../../notes/Projects/Engine.md#how-it-works";
+    let error =
+        format!("error: {POST}: broken anchor '{link}' → '/notes/projects/engine/#how-it-works'");
+    assert_eq!(errors(), [error]);
+
+    let ran = &server.running.server.queries;
+    server.replace(ENGINE, "There are some.", "There are three.");
+    tab.reloads().await;
+    server.settles().await;
+    let ran = ran.load(Ordering::Relaxed);
+    assert!(ran < 60, "{ran} queries ran");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hashes_are_saved_once_nothing_changes() {
+    let server = TestServer::start().await;
+    let saved = || crate::cache::load::<KnownFiles>(server.directory.path(), crate::cache::HASHES);
+    let start = Instant::now();
+    while saved().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(saved().unwrap().len() > 10);
 }

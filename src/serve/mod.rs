@@ -7,7 +7,7 @@ mod http;
 mod live;
 #[cfg(test)]
 mod tests;
-mod watch;
+mod watcher;
 
 use std::{
     fmt::Debug,
@@ -21,15 +21,17 @@ use std::{
 };
 
 use anyhow::Context as _;
-use paxsite_engine::Limits;
-use tokio::{net::TcpListener, task::JoinSet};
+use parking_lot::Mutex;
+use paxsite_engine::{Limits, Revision};
+use tokio::{net::TcpListener, sync::watch, task::JoinSet};
 
 use live::Browsers;
-use watch::Changes;
+use watcher::Changes;
 
 use crate::{
     build::scan,
-    site::{Disk, Io, Site},
+    diagnostics::Diagnostic,
+    site::{Disk, HashIndex, Io, KnownFiles, Site},
 };
 
 pub struct Options {
@@ -69,6 +71,12 @@ struct Server {
     verbose: bool,
     /// How many queries have run since the last change.
     queries: Arc<AtomicUsize>,
+    /// What was last printed of what is wrong.
+    printed: Mutex<Arc<Vec<Diagnostic>>>,
+    /// What was last saved of the files' hashes.
+    saved: Mutex<Option<Arc<KnownFiles>>>,
+    /// The newest revision with nothing left to do.
+    settled: watch::Sender<Option<Revision>>,
 }
 
 /// A server that has started. Dropping this stops it.
@@ -103,7 +111,11 @@ async fn start(root: &Path, io: Arc<dyn Io>, options: Options) -> anyhow::Result
         boot: format!("{:x}", started.unwrap_or_default().as_nanos()),
         verbose: options.verbose,
         queries,
+        printed: Mutex::default(),
+        saved: Mutex::default(),
+        settled: watch::Sender::new(None),
     });
+    *server.saved.lock() = server.site.engine().input(&HashIndex);
     let mut tasks = JoinSet::new();
     let address = listener.local_addr()?;
     let router = http::router(Arc::clone(&server));

@@ -1,7 +1,7 @@
 //! What the development server needs to know of a page and of the site.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -9,10 +9,13 @@ use std::{
 use paxsite_engine::{Cx, Query, artifact_hash};
 
 use super::{
-    Output, Outputs, Page, Pages, Script, Stylesheet, files::FileHash, level, outputs::Artifact,
+    FileHashes, Output, Outputs, Page, Pages, Script, SiteReport, Stylesheet, WantedFonts,
+    files::{FileHash, KnownFiles},
+    level,
+    outputs::Artifact,
     pages::Rendered,
 };
-use crate::artifacts::sha256;
+use crate::{artifacts::sha256, diagnostics::Diagnostic};
 
 /// The page at a path in the output, or the one that says there is none. Its version comes with
 /// it, since asking for the two apart could give an old page the version of a new one, and the
@@ -58,6 +61,38 @@ impl Query for Served {
             is_there,
             rendered,
             version: version.finish(),
+        }
+    }
+}
+
+/// Everything about the site. Whoever has asked for this has asked for the whole graph, apart
+/// from what is only there for pages that are open.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct WholeSite;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SiteState {
+    pub diagnostics: Arc<Vec<Diagnostic>>,
+    pub outputs: Arc<BTreeMap<PathBuf, Output>>,
+    pub hashes: Arc<KnownFiles>,
+}
+
+impl Query for WholeSite {
+    type Output = SiteState;
+    const LEVEL: u32 = level::REPORT + 1;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        // All at once, and what everything else waits for first.
+        let (outputs, diagnostics, _, hashes) = futures_util::join!(
+            cx.get(Outputs),
+            cx.get(SiteReport),
+            cx.get(WantedFonts),
+            cx.get(FileHashes)
+        );
+        SiteState {
+            diagnostics,
+            outputs,
+            hashes,
         }
     }
 }

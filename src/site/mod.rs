@@ -47,6 +47,7 @@ use crate::diagnostics::Diagnostic;
 pub use bundles::{Script, Sheet};
 pub use checks::SiteReport;
 pub use feeds::Feed;
+pub use files::KnownFiles;
 pub use fonts::{FontCut, Stylesheet, WantedFonts};
 pub use gardens::Gardens;
 pub use images::{Icons, OgImages, Previews};
@@ -55,9 +56,9 @@ pub use inputs::{
     Unreadable,
 };
 pub use io::{Disk, Io, SiteIo};
-pub use outputs::{FileHashes, Output, Outputs};
+pub use outputs::{Artifact, FileHashes, Output, Outputs};
 pub use pages::{Page, Pages};
-pub use served::Served;
+pub use served::{Served, SiteState, WholeSite};
 #[cfg(test)]
 pub use testing::FIXTURE_SHARES;
 

@@ -23,6 +23,9 @@ use crate::{
     util::pluralize,
 };
 
+/// How long slow results are kept that no build has used.
+pub const UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
 /// Builds the site into `out`. Writes nothing if there are errors.
 pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
     let output = output::claim_directory(Path::new("."), out)?;
@@ -105,9 +108,6 @@ pub fn scan(
 }
 
 // --- Private implementation details ---
-
-/// How long slow results are kept that no build has used.
-const UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// The time that each part of a build takes.
 struct Steps {
