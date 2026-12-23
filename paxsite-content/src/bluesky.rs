@@ -75,14 +75,6 @@ impl BlueskyPostData {
                     .map(|image| image.filename.as_str()),
             )
     }
-
-    /// Every asset the cache references, including the shared author avatar.
-    pub fn asset_filenames(&self) -> impl Iterator<Item = &str> {
-        self.author_avatar_filename
-            .as_deref()
-            .into_iter()
-            .chain(self.local_asset_filenames())
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1246,7 +1238,7 @@ mod tests {
     }
 
     #[test]
-    fn asset_filenames_include_shared_avatar_images_and_video_poster() {
+    fn local_assets_are_the_images_and_the_video_poster() {
         let mut cached = archive_cache();
         cached.images = cache_media_with(post_view(image_embed()).embed, |_, stem| {
             Ok(asset_url("3test", &format!("{stem}.png")))
@@ -1258,16 +1250,11 @@ mod tests {
         })
         .unwrap()
         .video;
+        // Not the shared avatar, which is copied once.
         assert_eq!(
-            cached.asset_filenames().collect::<Vec<_>>(),
-            [
-                SHARED_AVATAR,
-                "_bluesky/3test/image-0.png",
-                "_bluesky/3test/image-1.png",
-                "_bluesky/3test/poster.jpg"
-            ]
+            cached.author_avatar_filename.as_deref(),
+            Some(SHARED_AVATAR)
         );
-        // Per-document assets exclude the shared avatar, which is copied once.
         assert_eq!(
             cached.local_asset_filenames().collect::<Vec<_>>(),
             [
@@ -1276,10 +1263,9 @@ mod tests {
                 "_bluesky/3test/poster.jpg"
             ]
         );
-        cached.author_avatar_filename = None;
         cached.images.clear();
         cached.video.as_mut().unwrap().thumbnail = None;
-        assert_eq!(cached.asset_filenames().count(), 0);
+        assert_eq!(cached.local_asset_filenames().count(), 0);
     }
 
     #[test]

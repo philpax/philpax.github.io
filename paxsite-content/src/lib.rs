@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -242,12 +242,6 @@ impl std::fmt::Display for ProjectStatus {
     }
 }
 
-// ── Traits ──────────────────────────────────────────────────────────────────
-
-pub trait HasDocumentId {
-    fn document_id(&self) -> &DocumentId;
-}
-
 // ── Location ────────────────────────────────────────────────────────────────
 
 /// Where a document is on the site, which follows from the path of its file alone.
@@ -410,11 +404,6 @@ pub struct Document {
     pub description_raw: String,
     /// Raw markdown text after the more separator, if present.
     pub rest_of_content_raw: Option<String>,
-}
-impl HasDocumentId for Document {
-    fn document_id(&self) -> &DocumentId {
-        &self.id
-    }
 }
 impl std::fmt::Display for Document {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -637,23 +626,6 @@ impl<D> DocumentFolderNode<D> {
         }
     }
 }
-impl<D: HasDocumentId> DocumentFolderNode<D> {
-    pub fn document_by_id(&self, id: &DocumentId) -> Option<&D> {
-        if let Some(DocumentLeafNode::Document(doc)) = &self.index
-            && doc.document_id() == id
-        {
-            return Some(doc);
-        }
-        self.children.values().find_map(|child| match child {
-            DocumentNode::Folder(folder) => folder.document_by_id(id),
-            DocumentNode::Leaf(DocumentLeafNode::Document(doc)) if doc.document_id() == id => {
-                Some(doc.as_ref())
-            }
-            _ => None,
-        })
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocumentNode<D> {
     Folder(DocumentFolderNode<D>),
@@ -673,31 +645,11 @@ impl<D> DocumentNode<D> {
 #[derive(Debug)]
 pub struct DocumentCollection<D> {
     pub documents: Vec<D>,
-    pub document_key_to_id: HashMap<DocumentId, usize>,
 }
 impl<D> DocumentCollection<D> {
-    pub fn empty() -> Self {
-        Self {
-            documents: vec![],
-            document_key_to_id: HashMap::new(),
-        }
-    }
-
-    pub fn document_by_id(&self, id: &DocumentId) -> Option<&D> {
-        self.document_key_to_id
-            .get(id)
-            .and_then(|&i| self.documents.get(i))
-    }
-
-    pub fn map_documents<E: HasDocumentId>(
-        self,
-        mut f: impl FnMut(D) -> E,
-    ) -> DocumentCollection<E> {
-        let documents: Vec<E> = self.documents.into_iter().map(&mut f).collect();
-        let document_key_to_id = build_document_index(&documents);
+    pub fn map_documents<E>(self, f: impl FnMut(D) -> E) -> DocumentCollection<E> {
         DocumentCollection {
-            documents,
-            document_key_to_id,
+            documents: self.documents.into_iter().map(f).collect(),
         }
     }
 }
@@ -725,11 +677,7 @@ impl DocumentCollection<Document> {
         }
         sort_newest_first(&mut documents);
 
-        let document_key_to_id = build_document_index(&documents);
-        Ok(DocumentCollection {
-            documents,
-            document_key_to_id,
-        })
+        Ok(DocumentCollection { documents })
     }
 }
 
@@ -738,16 +686,6 @@ pub struct NotesCollection<D> {
     pub documents: DocumentFolderNode<D>,
 }
 impl<D> NotesCollection<D> {
-    pub fn empty() -> Self {
-        Self {
-            documents: DocumentFolderNode {
-                index: None,
-                folder_name: "".to_string(),
-                children: Default::default(),
-            },
-        }
-    }
-
     pub fn map_documents<E>(self, mut f: impl FnMut(D) -> E) -> NotesCollection<E> {
         NotesCollection {
             documents: self.documents.map_documents(&mut f),
@@ -770,30 +708,14 @@ pub struct ContentItem {
     pub source_path: PathBuf,
 }
 
-/// All site content read from disk using raw (unparsed) documents.
+/// The posts, updates and notes on disk, drafts included, for tools that work with them.
 pub struct Content {
     pub blog: DocumentCollection<Document>,
     pub updates: DocumentCollection<Document>,
     pub notes: NotesCollection<Document>,
-    pub about: Document,
-    pub credits: Document,
-    pub tags: HashMap<Tag, Vec<(DocumentType, DocumentId)>>,
     pub tag_config: tags::TagConfig,
 }
 impl Content {
-    pub fn empty() -> Self {
-        Self {
-            blog: DocumentCollection::empty(),
-            updates: DocumentCollection::empty(),
-            notes: NotesCollection::empty(),
-            about: Document::empty(),
-            credits: Document::empty(),
-            tags: HashMap::new(),
-            tag_config: tags::TagConfig::default(),
-        }
-    }
-
-    /// Reads everything, drafts included.
     pub fn read() -> anyhow::Result<Self> {
         let tag_config = tags::TagConfig::read(&tags_path())?;
         let canonicalize = |mut document: Document| {
@@ -808,34 +730,10 @@ impl Content {
         let notes =
             NotesCollection::read(&DocumentType::Note.content_dir())?.map_documents(canonicalize);
 
-        let about = canonicalize(Document::read(
-            &about_path(),
-            vec!["about".to_string()],
-            vec!["About".to_string()],
-            DocumentType::Page,
-        )?);
-
-        let credits = canonicalize(Document::read(
-            &credits_path(),
-            vec!["credits".to_string()],
-            vec!["Credits".to_string()],
-            DocumentType::Page,
-        )?);
-
-        let tags = build_tag_index(
-            blog.documents
-                .iter()
-                .chain(updates.documents.iter())
-                .chain(notes.documents.all_documents()),
-        );
-
         Ok(Content {
             blog,
             updates,
             notes,
-            about,
-            credits,
-            tags,
             tag_config,
         })
     }
@@ -858,14 +756,6 @@ impl Content {
             }
         }
         tags.into_iter().collect()
-    }
-
-    /// Returns all note folder paths relative to the notes content directory.
-    pub fn note_folders(&self) -> Vec<String> {
-        let mut folders = Vec::new();
-        collect_note_folders(&self.notes.documents, &mut vec![], &mut folders);
-        folders.sort();
-        folders
     }
 
     /// Returns all content items (for listing/selection).
@@ -891,22 +781,6 @@ impl Content {
         collect_note_content_items(&self.notes.documents, &mut items);
 
         items
-    }
-
-    /// Looks up a document by its type and ID.
-    pub fn document_by_id(
-        &self,
-        document_type: DocumentType,
-        id: &DocumentId,
-    ) -> Option<&Document> {
-        match document_type {
-            DocumentType::Blog => self.blog.document_by_id(id),
-            DocumentType::Update => self.updates.document_by_id(id),
-            DocumentType::Note => self.notes.documents.document_by_id(id),
-            DocumentType::Page => [&self.about, &self.credits]
-                .into_iter()
-                .find(|page| page.id == *id),
-        }
     }
 }
 
@@ -1130,22 +1004,6 @@ fn sort_newest_first(documents: &mut [Document]) {
     });
 }
 
-fn build_tag_index<'a>(
-    documents: impl Iterator<Item = &'a Document>,
-) -> HashMap<Tag, Vec<(DocumentType, DocumentId)>> {
-    let mut tags: HashMap<Tag, Vec<(DocumentType, DocumentId)>> = HashMap::new();
-    for document in documents {
-        if let Some(document_tags) = document.tags() {
-            for tag in document_tags.iter().collect::<BTreeSet<_>>() {
-                tags.entry(tag.clone())
-                    .or_default()
-                    .push((document.document_type, document.id.clone()));
-            }
-        }
-    }
-    tags
-}
-
 fn path_to_display_name(collection_path: &Path, path: &Path) -> Vec<String> {
     let mut output: Vec<String> = path
         .with_extension("")
@@ -1238,29 +1096,6 @@ fn read_notes_folder(
         folder_name,
         children,
     })
-}
-
-fn build_document_index<D: HasDocumentId>(documents: &[D]) -> HashMap<DocumentId, usize> {
-    let mut index = HashMap::new();
-    for (i, doc) in documents.iter().enumerate() {
-        index.insert(doc.document_id().clone(), i);
-    }
-    index
-}
-
-fn collect_note_folders(
-    folder: &DocumentFolderNode<Document>,
-    path_parts: &mut Vec<String>,
-    folders: &mut Vec<String>,
-) {
-    for (name, node) in &folder.children {
-        if let DocumentNode::Folder(f) = node {
-            path_parts.push(display_name_to_filename(name));
-            folders.push(path_parts.join("/"));
-            collect_note_folders(f, path_parts, folders);
-            path_parts.pop();
-        }
-    }
 }
 
 fn collect_note_content_items(folder: &DocumentFolderNode<Document>, items: &mut Vec<ContentItem>) {
@@ -1616,128 +1451,57 @@ mod tests {
     }
 
     #[test]
-    fn tag_index_distinguishes_document_types_and_includes_note_only_tags() {
-        let mut documents = Vec::new();
-        for kind in [DocumentType::Blog, DocumentType::Update, DocumentType::Note] {
-            let mut document = Document::empty();
-            document.document_type = kind;
-            document.id = vec!["shared".into()];
-            document.metadata.taxonomies = Some(DocumentTaxonomies {
-                tags: vec!["shared".into(), "shared".into()],
-            });
-            documents.push(document);
-        }
-        documents[2]
-            .metadata
-            .taxonomies
-            .as_mut()
-            .unwrap()
-            .tags
-            .push("note-only".into());
-        let tags = build_tag_index(documents.iter());
-        assert_eq!(tags["shared"].len(), 3);
-        assert_eq!(
-            tags["shared"][0],
-            (DocumentType::Blog, vec!["shared".into()])
-        );
-        assert_eq!(
-            tags["shared"][1],
-            (DocumentType::Update, vec!["shared".into()])
-        );
-        assert_eq!(
-            tags["shared"][2],
-            (DocumentType::Note, vec!["shared".into()])
-        );
-        assert_eq!(
-            tags["note-only"],
-            [(DocumentType::Note, vec!["shared".into()])]
-        );
-
-        let mut content = Content::empty();
-        content.notes.documents.index = Some(DocumentLeafNode::Document(Box::new(
-            documents.pop().unwrap(),
-        )));
+    fn all_tags_includes_those_only_a_note_has() {
+        let documents = one_of_each(&["shared"]);
+        let mut content = content_of(documents);
+        let Some(DocumentLeafNode::Document(note)) = &mut content.notes.documents.index else {
+            unreachable!();
+        };
+        let taxonomies = note.metadata.taxonomies.as_mut().unwrap();
+        taxonomies.tags.push("note-only".into());
         assert_eq!(content.all_tags(), ["note-only", "shared"]);
     }
 
     #[test]
-    fn alias_tags_merge_in_indexes_and_cli_suggestions() {
+    fn aliases_are_not_suggested() {
         let config =
             tags::TagConfig::parse("jc3vr = \"VR mod\"\n[aliases]\njc3vrs = \"jc3vr\"\n").unwrap();
-        let mut documents = Vec::new();
-        for kind in [DocumentType::Blog, DocumentType::Update, DocumentType::Note] {
-            let mut document = Document::empty();
-            document.document_type = kind;
-            document.id = vec!["shared".into()];
-            document.metadata.taxonomies = Some(DocumentTaxonomies {
-                tags: vec!["jc3vrs".into(), "jc3vr".into()],
-            });
-            config.canonicalize_document(&mut document);
-            documents.push(document);
+        let mut documents = one_of_each(&["jc3vrs", "jc3vr"]);
+        for document in &mut documents {
+            config.canonicalize_document(document);
         }
-        let index = build_tag_index(documents.iter());
-        assert_eq!(index.len(), 1);
-        assert_eq!(index["jc3vr"].len(), 3);
-        let mut content = Content::empty();
-        content.blog.documents.push(documents.remove(0));
-        content.updates.documents.push(documents.remove(0));
-        content.notes.documents.index =
-            Some(DocumentLeafNode::Document(Box::new(documents.remove(0))));
-        assert_eq!(content.all_tags(), ["jc3vr"]);
+        assert_eq!(content_of(documents).all_tags(), ["jc3vr"]);
     }
 
-    #[test]
-    fn note_lookup_finds_folder_indexes_and_leaves_but_not_redirects() {
-        let make_note = |id: &[&str]| {
-            let mut note = Document::empty();
-            note.document_type = DocumentType::Note;
-            note.id = id.iter().map(|part| (*part).to_string()).collect();
-            DocumentLeafNode::Document(Box::new(note))
-        };
-        let nested = DocumentFolderNode {
-            index: Some(make_note(&["projects"])),
-            folder_name: "Projects".into(),
-            children: BTreeMap::from([
-                (
-                    "blackbird".into(),
-                    DocumentNode::Leaf(make_note(&["projects", "blackbird"])),
-                ),
-                (
-                    "alias".into(),
-                    DocumentNode::Leaf(DocumentLeafNode::Redirect(RedirectNode {
-                        id: vec!["projects".into(), "alias".into()],
-                        source_path: PathBuf::new(),
-                    })),
-                ),
-            ]),
-        };
-        let mut content = Content::empty();
-        content.notes.documents.index = Some(make_note(&[]));
-        content
-            .notes
-            .documents
-            .children
-            .insert("Projects".into(), DocumentNode::Folder(nested));
-        for id in [
-            vec![],
-            vec!["projects".into()],
-            vec!["projects".into(), "blackbird".into()],
-        ] {
-            assert_eq!(
-                content.document_by_id(DocumentType::Note, &id).unwrap().id,
-                id
-            );
+    /// A post, an update and a note with these tags.
+    fn one_of_each(tags: &[&str]) -> [Document; 3] {
+        [DocumentType::Blog, DocumentType::Update, DocumentType::Note].map(|kind| {
+            let mut document = Document::empty();
+            document.document_type = kind;
+            document.metadata.taxonomies = Some(DocumentTaxonomies {
+                tags: tags.iter().map(ToString::to_string).collect(),
+            });
+            document
+        })
+    }
+
+    fn content_of([post, update, note]: [Document; 3]) -> Content {
+        Content {
+            blog: DocumentCollection {
+                documents: vec![post],
+            },
+            updates: DocumentCollection {
+                documents: vec![update],
+            },
+            notes: NotesCollection {
+                documents: DocumentFolderNode {
+                    index: Some(DocumentLeafNode::Document(Box::new(note))),
+                    folder_name: String::new(),
+                    children: BTreeMap::new(),
+                },
+            },
+            tag_config: tags::TagConfig::default(),
         }
-        assert!(
-            content
-                .document_by_id(DocumentType::Note, &vec!["projects".into(), "alias".into()])
-                .is_none()
-        );
-        assert!(
-            content
-                .document_by_id(DocumentType::Note, &vec!["missing".into()])
-                .is_none()
-        );
     }
 
     #[test]
