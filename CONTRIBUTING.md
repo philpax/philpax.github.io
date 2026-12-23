@@ -3,26 +3,29 @@
 ### Prerequisites
 
 - **Rust**: Install via [rustup](https://rustup.rs/)
-- **cargo-watch**: Install with `cargo install cargo-watch`
 - **Git**: Required for automatic date retrieval from commit history
-- **The submodule**: The margin gardens are grown by a library in `assets/source/eglantine/`. Clone with `--recurse-submodules`, or run `git submodule update --init` afterwards
+- **The submodule**: The margin gardens are grown by a library in `assets/source/eglantine/`. Clone with `--recurse-submodules`, or run `git submodule update --init` afterwards. The site can't be built without it
+- **cargo-watch**, if the server should restart when its own code changes: `cargo install cargo-watch`
 
 ### Running the Dev Server
 
-**For humans:** You should have a `cargo-watch` process running as described in the README:
-
 ```sh
-cargo watch -x clippy -x 'test --workspace' -x 'run -- serve' --poll
+cargo serve
 ```
 
-This automatically rebuilds and runs clippy/tests on file changes. The site is served at `http://localhost:8192`.
+This is short for `cargo run --profile serve -- serve`. It serves the site, drafts included, at `http://localhost:8192`, and follows every source: an open page reloads within milliseconds of a document, style, script, image, garden or tag being saved, and after a commit. If something is wrong, open pages stay as they were and list the errors over the page. Fonts are cut again and new Bluesky posts are fetched in the background.
 
-`serve` builds the site with drafts and serves it. Without a command, the binary builds the site and exits.
+The server doesn't notice changes to the Rust code. To have it built again and restarted after each, with open pages reloading once it is back:
 
-**For agents:** Assume the user has this `cargo-watch` process running. This means:
-- **Always run** `cargo clippy` and `cargo fmt` after making changes to verify correctness
-- **Do NOT run** `cargo build` or `cargo run` - the watch process handles rebuilds automatically
-- **NEVER use release mode** (`--release`) - it provides no benefit for this project and significantly slows down iteration
+```sh
+cargo watch -w src -w paxsite-engine/src -w paxsite-content/src -w paxsite-music/src -w Cargo.toml -x serve
+```
+
+**For agents:**
+- **Always run** `cargo clippy` and `cargo fmt` after making changes to verify correctness.
+- **The user may have a server running.** Give yours another `--port`, stop it when you are done, and build into a temporary directory with `--out` rather than into `public/`.
+- **Building and running are fine.** Check a change in the output with `cargo run -- build --out <dir>` or in the served page, and not only by reading the code.
+- **Use release mode only where it matters**: to measure something, or to build the whole site several times. Otherwise it takes longer to compile than it saves.
 
 ### System Dependencies
 
@@ -37,8 +40,8 @@ Font subsetting builds HarfBuzz from source, so a C++ compiler is needed too. `.
 
 - `paxsite build [--out DIR] [--drafts]`: Builds the site and exits. This is the default. It builds into `public/` unless `--out` names another directory. It writes only the files that changed, and none if the site has errors. It deletes everything else in that directory, so it refuses one that holds the site or its sources, and one that is not empty unless paxsite created it. A `.paxsite-output` file marks the directories it created.
 - `paxsite check [--drafts]`: Reports what is wrong with the site without building anything: links and `#anchor`s that lead nowhere, documents, styles and scripts that can't be parsed, tags without a description, files that are missing or can't be read. It prints a line for each and exits non-zero if any is an error. Renaming a heading changes its anchor, which can break links in other documents. `build` runs the same check first. It can still fail after that, if it can't fetch a Bluesky post or make a font, an image or a garden.
-- `paxsite serve [--port 8192] [--public] [--no-drafts]`: Serves the site, with drafts, rendering each page when it is asked for. It writes nothing to `public/`. `--public` accepts connections from other machines.
-- `-v` / `--verbose`: Shows detailed timing for each step. It works with every command.
+- `paxsite serve [--port 8192] [--public] [--no-drafts]`: Serves the site and reloads open pages when it changes (see above). It writes nothing to `public/`. `--public` accepts connections from other machines.
+- `-v` / `--verbose`: Shows the timing of each step, or while serving, what each change took.
 
 ```sh
 cargo run -- check --drafts
@@ -60,13 +63,15 @@ Once every page is rendered, the build looks at the HTML of each (those that loa
 
 Each variable font is then instanced with HarfBuzz to what the sheet uses: the weight axis narrowed to the weights it asks of that face, optical size narrowed to that face's sizes on the type scale, and Fraunces' `SOFT` and `WONK` pinned to their defaults. These are set per face in `FACES` in `src/fonts/mod.rs`, which also generates the `@font-face` rules (weight ranges matching the instances, `font-display: swap`). If the sheet starts using a new weight, size range or face, update `FACES`; its tests check the families against `tokens.css` and the `--font-weight-*` tokens against the ranges.
 
-Results are cached in `.cache/artifacts/font/` (gitignored), keyed by the original, the character set and the source of `src/fonts/`, and served as `/fonts/<face>.<key>.woff2`. A build whose text hasn't changed reuses them; a change costs a few seconds.
+Results are cached in `.cache/artifacts/font/` (gitignored), keyed by the original, the character set and the source of `src/fonts/`, and served as `/fonts/<face>.<key>.woff2`. A build whose text hasn't changed reuses them; a change costs a few seconds. The server only cuts them again when the pages ask for a character that the last cut wasn't asked for, and keeps that cut in `.cache/fonts.json`.
 
 ### Margin Gardens
 
 On windows wide enough to leave room beside the page's frame, each page has a plant either side of its frame, drawn by [Églantine](https://github.com/cadaeix/eglantine-marginalia). Each section has its own pair (`--garden-start` and `--garden-end`, set in `tokens.css` for the front page and in `sections.css` for the rest), and `margins.css` places them: like bookends, each hangs from the header's border with its stems against the frame and its leaves reaching into the margin, cropped at the window's edge when the margin is narrow. Every document shares one frame (see Page Grid), so their gardens stand in the same place. A post, update or note with nothing in its margin column (no sidenotes, city posters or music library) gets a wider end garden instead, its section's `--garden-end-reach` (sweet pea, jasmine and maidenhair fern, set in `sections.css`), grown in a wider column so it reaches across the empty column from the text's edge. A post or update without contents likewise gets a wider start garden, `--garden-start-reach` (vetch and cornflower), across its empty side column. The drawings are white ink on clear paper, drawn as backgrounds and inked in the section's accent by an SVG filter in the layout (`#garden-ink`), so they follow the section and the theme without a copy per colour, and paint nothing until they've loaded.
 
 `src/gardens.rs` grows them during the build and keeps them in `.cache/artifacts/garden/`. Églantine is TypeScript, and a submodule in `assets/source/eglantine/`: its types are stripped with oxc and it runs in QuickJS, so no Node is needed. `assets/source/gardens.toml` lists the gardens: each has the name of its plant in Églantine's calendar, the calendar figure visiting or resting beside it if there is one, and the moment it is drawn at. A new garden also has to be named in the sheet. A plant, a figure or a garden that doesn't exist is an error.
+
+To move to a newer Églantine, check it out in the submodule, look at the gardens with `cargo serve`, and commit the submodule. Every garden is grown again, and a plant can change its shape or its name. `cargo test --release -- --ignored grows_every_garden` checks that all of them still grow.
 
 ## Project Structure
 
@@ -150,7 +155,7 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 | `paxsite-content/src/lib.rs` | Document types, metadata, where a document's page is, and the loader that `paxsite-cli` lists and edits documents with |
 | `paxsite-content/src/bluesky.rs` | Bluesky API client, post caching, URL helpers |
 | `src/site/` | The site as a graph of queries, each run again only when something it read has changed: files, documents, listings, pages, feeds, and what is wrong with any of them. `inputs.rs` is what it reads from disk, `outputs.rs` the files it makes |
-| `src/serve/` | The development server: watches the sources, renders what is open and tells the browser to reload |
+| `src/serve/` | The development server: watches the sources, renders what is open first, and tells browsers to reload or what is wrong |
 | `src/markdown.rs` | Markdown AST to HTML conversion, custom component dispatch |
 | `src/views/document.rs` | The one document renderer for posts, updates and notes (heading, meta row, contents, body) |
 | `src/views/listings.rs` | Page heads, index rows, summaries and dated rows, shared by the indexes, tag pages and front page |
@@ -192,6 +197,24 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
   ```
 
 - Prefer the `html!` macro for all view/component code. The `Builder` API should only be used in `src/markdown.rs` where programmatic element construction is necessary; everywhere else, use `html!` for readability and consistency.
+
+### Build Graph
+
+`src/site/` describes the site as a graph of queries, which `paxsite-engine` runs. `build`, `check` and `serve` ask the same graph for different things, and after an edit only what it affects runs again. [The engine's README](paxsite-engine/README.md) says how it works and how to write a query, and [the plan it was built from](docs/incremental-build.md) why it is the way it is.
+
+- **Pages gather, then render.** The query for a page (`src/site/pages.rs`) first asks for all that the page shows: its document, the summaries that it lists, the images, links, embeds and code in it. Then it calls the view, which is an ordinary function of that. Views read nothing and wait for nothing. A page should ask for summaries rather than whole documents, or it runs again after every edit to any of them.
+- **No query reads the disk by itself**, nor the clock or the environment. `inputs.rs` is the only description of what is on disk: `Dir` has the names in a directory and `Stamp` the state of a file. `Text`, `FileHash` and `ImageSize` in `files.rs` read contents through `cx.io()`, and depend on the `Stamp`.
+- **No threads, tasks, locks or channels** in the site's own code. Ask for things together with `cx.all` or `join!`, and the engine runs them at once. Clippy enforces this outside `paxsite-engine`, `src/serve/` and tests (see `clippy.toml`).
+
+To add something:
+
+- **A query**: a struct that is the question, with an `impl Query`. Its `LEVEL` has to be above those of the queries it reads; the levels are in `src/site/mod.rs`. What it finds wrong goes into its output as a `Diagnostic`.
+- **A file in the output**: an entry in `Outputs` (`outputs.rs`), which `build` writes and `serve` answers from.
+- **An error**: if rendering finds it, report it through the `ViewContext`. Otherwise add it to `SiteDiagnostics` or `LinkErrors` in `checks.rs`. An error fails a build, and the server shows it on open pages.
+- **An input**: only for what comes from outside. It is set in `inputs.rs` while scanning, and the watcher has to see it change.
+- **Slow work**, from a tenth of a second on: an `impl Make`, like `src/icon.rs`. Its result is kept in `.cache/artifacts/` by the hash of its value and its `version()`, which should cover the code that makes it. The files it reads go into the value as `Source`s.
+
+Two kinds of test guard the output. `tests/golden.rs` builds the small site in `tests/fixture/` and compares it with `tests/golden/`; run it with `PAXSITE_BLESS=1` after a change that is meant to alter pages, and look at the difference. `src/site/random.rs` changes that site at random and checks that every output is what a new graph gives. If you add a kind of page or component, add it to the fixture, so that both cover it.
 
 ### `paxhtml` `html!` Macro Syntax
 
@@ -238,6 +261,7 @@ Within each module, organize code as follows:
 |-----------|---------|
 | `public/` | Build output (gitignored). A build writes the files that changed and deletes those that are not part of the site |
 | `static/` | Static files copied as-is to output (CNAME, etc.). Here as everywhere, names that editors give their temporary files are ignored: `4913`, `.#…`, `#…#`, and those ending in `~`, `.swp`, `.swo`, `.swx` or `.tmp` |
+| `assets/styles/`, `assets/scripts/` | The stylesheet and the script, each bundled and minified into one file |
 | `assets/source/` | What the build makes other files from: `icon.png`, `fonts/` (the faces' originals and licences), `gardens.toml` and `eglantine/` (the margin gardens) |
 | `.cache/` | What is kept between builds (gitignored, and safe to delete): slow results such as subset fonts in `artifacts/`, and the hashes of files in `hashes.json` |
 | `assets/baked/` | The music library and its cover art (generated by `music-export`) |
@@ -266,7 +290,7 @@ Component implementations live in `src/views/components/`. `MarkdownConverter::c
 
 `<BlueskyPost>` tags trigger automatic fetching and caching of post data from the Bluesky API:
 - Each post has an archive folder at `_bluesky/<rkey>/` beside the Markdown source. It contains `post.json`, `image-<index>.<ext>` attachments and an optional `poster.<ext>`. The cache records these asset paths relative to the source directory. Image assets retain this directory structure in the output; JSON stays source-only. Note discovery ignores `_bluesky` folders.
-- Author avatars live once per author under `content/_bluesky/avatars/<handle>-<content-hash>.<ext>` and are recorded as site-root-relative paths (`/_bluesky/avatars/...`). Identical bytes share one file, so an author's avatar is never duplicated across posts or content directories. The build copies each referenced avatar once to `public/_bluesky/avatars/`; avatars are not copied into individual post output directories. Old content-addressed avatars are retained because posts archived against them still reference them; an unreferenced file can be deleted by hand.
+- Author avatars live once per author under `content/_bluesky/avatars/<handle>-<content-hash>.<ext>` and are recorded as site-root-relative paths (`/_bluesky/avatars/...`). Identical bytes share one file, so an author's avatar is never duplicated across posts or content directories. The build publishes each referenced avatar once, in `_bluesky/avatars/`; avatars are not copied into individual post output directories. Old content-addressed avatars are retained because posts archived against them still reference them; an unreferenced file can be deleted by hand.
 - Flat `bluesky-<rkey>.json` files from the previous layout are ignored; a post without an archive folder is fetched fresh. Shared avatars are no longer migrated: the store is authoritative.
 - Image attachments retain their alt text and dimensions. Image and video attachments inside a quote-with-media wrapper use the same rendering; nested quoted posts are not expanded.
 - Video files are not backed up. The page streams Bluesky's remote HLS playlist when playback starts, using native HLS where supported and the vendored hls.js light player otherwise. The non-native player shows a centred play overlay on the poster, then standard video controls during playback. The linked post timestamp remains available when playback fails or JavaScript is disabled.
@@ -282,7 +306,7 @@ Component implementations live in `src/views/components/`. `MarkdownConverter::c
 |-------|---------|
 | `paxsite` (root) | Main SSG: markdown rendering, views, build orchestration |
 | `paxsite-content` | Content layer: document types, frontmatter and Markdown parsing, Bluesky API and archives, and a small loader for `paxsite-cli` |
-| `paxsite-engine` | The incremental query graph that the site is built on. It knows nothing about the site |
+| `paxsite-engine` | The incremental query graph that the site is built on (see its [README](paxsite-engine/README.md)). It knows nothing about the site |
 | `paxsite-cli` | CLI tool for creating content and publishing to standard.site (the `atproto` module: OAuth localhost public client + record writes) |
 | `paxsite-music` | Music library types shared by the SSG and `music-export`, plus the front page's `most_listened` |
 | `music-export` | Exports the music library to `assets/baked/music.json` (run manually; see below) |
@@ -379,5 +403,6 @@ twice: `git config --local --unset core.hooksPath`.
 ## CI Requirements
 
 - **Clippy warnings are errors**: CI runs `cargo clippy --all-targets --all-features --all -- -D warnings`
-- **All workspace tests must pass**: CI runs `cargo test --workspace`
+- **All workspace tests must pass**: CI runs `cargo test --workspace`, and the Bluesky player's with `node assets/scripts/bluesky.test.cjs`
+- **The site must build**: CI grows every garden and builds the site without drafts, in release mode
 - Always run `cargo clippy` and `cargo fmt` before committing

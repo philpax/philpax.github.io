@@ -2,11 +2,13 @@
 
 A custom SSG backed by `paxhtml`, a HTML templating library.
 
-Use
+    cargo serve
 
-    cargo watch -x clippy -x 'test --workspace' -x 'run -- serve' --poll
+serves the site at <http://localhost:8192> and reloads open pages as its content, styles or scripts change.
 
-to develop. (The `--poll` flag is needed as change detection sometimes detects changes to `contents` when they're read.)
+    cargo run --release
+
+builds it into `public/`, writing only what changed, and `cargo run -- check` looks for errors without building anything. See CONTRIBUTING.md for the other options, and for how it all works.
 
 The gardens in the margins come from a submodule, so clone with `--recurse-submodules`, or run `git submodule update --init`.
 
