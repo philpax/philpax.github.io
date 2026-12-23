@@ -1,7 +1,7 @@
 //! Builds the whole site into the output directory.
 
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     path::Path,
     sync::{Arc, Mutex},
 };
@@ -164,6 +164,8 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     all_docs.extend(&content.blog.documents);
     all_docs.extend(&content.updates.documents);
     collect_notes(&content.notes.documents, &mut all_docs, &mut all_redirects);
+
+    pages.report(colliding_documents(&all_docs));
 
     // Where two outputs share a path, the later step wins: baked assets and documents'
     // files, then static files, then redirects, then pages.
@@ -433,13 +435,40 @@ impl PageWriter<'_> {
     }
 
     fn keep(&self, diagnostics: Diagnostics) {
-        self.diagnostics.lock().unwrap().extend(diagnostics.take());
+        self.report(diagnostics.take());
+    }
+
+    fn report(&self, diagnostics: Vec<Diagnostic>) {
+        self.diagnostics.lock().unwrap().extend(diagnostics);
     }
 
     /// Everything found, errors first, each once however many pages it is on.
     fn into_diagnostics(self) -> BTreeSet<Diagnostic> {
         self.diagnostics.into_inner().unwrap().into_iter().collect()
     }
+}
+
+/// Documents whose page or preview would be written over an earlier document's. Their
+/// names differ, but not once they are made into URLs.
+fn colliding_documents(documents: &[&content::Document]) -> Vec<Diagnostic> {
+    let mut owners: HashMap<String, &content::Document> = HashMap::new();
+    let mut errors = Vec::new();
+    for document in documents {
+        for output in [document.route_path().url_path(), document.og_image_path()] {
+            if let Some(owner) = owners.get(&output) {
+                errors.push(Diagnostic::error(
+                    &document.source_path,
+                    format!(
+                        "{output} is already used by {}",
+                        owner.source_path.display()
+                    ),
+                ));
+            } else {
+                owners.insert(output, document);
+            }
+        }
+    }
+    errors
 }
 
 /// A redirect page to write.
@@ -525,6 +554,35 @@ mod tests {
             "fetched_at": "2026-01-02T00:00:00Z"
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn documents_that_share_an_output_are_errors() {
+        let note = |id: &[&str], source: &str| {
+            let mut note = content::Document::empty();
+            note.base.document_type = content::DocumentType::Note;
+            note.base.id = id.iter().map(|part| part.to_string()).collect();
+            note.base.source_path = source.into();
+            note
+        };
+        let notes = [
+            note(&["c"], "content/notes/C++.md"),
+            note(&["c"], "content/notes/C.md"),
+            note(&["a", "b"], "content/notes/A/B.md"),
+            note(&["a-b"], "content/notes/A-B.md"),
+        ];
+        let errors: Vec<_> = colliding_documents(&notes.iter().collect::<Vec<_>>())
+            .iter()
+            .map(Diagnostic::to_string)
+            .collect();
+        assert_eq!(
+            errors,
+            [
+                "error: content/notes/C.md: /notes/c/ is already used by content/notes/C++.md",
+                "error: content/notes/C.md: /og-images/notes/c.png is already used by content/notes/C++.md",
+                "error: content/notes/A-B.md: /og-images/notes/a-b.png is already used by content/notes/A/B.md",
+            ]
+        );
     }
 
     #[test]
