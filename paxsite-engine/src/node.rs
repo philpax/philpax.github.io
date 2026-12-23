@@ -15,7 +15,7 @@ use futures_util::FutureExt as _;
 use parking_lot::Mutex;
 use tokio::sync::watch;
 
-use crate::{Cx, Query, Revision, Shared, inputs::Snapshot};
+use crate::{Cx, Input, Query, Revision, Shared, inputs::Snapshot};
 
 /// Every node, by type of query and then by query.
 #[derive(Default)]
@@ -72,6 +72,10 @@ struct State<O> {
 struct Memo<O> {
     value: Arc<O>,
     verified_at: Revision,
+    /// The revision in which the value last became a different one.
+    changed_at: Revision,
+    /// What it was computed from. Each run makes a new one, so it also identifies the run.
+    reads: Arc<Reads>,
 }
 
 struct Running<O> {
@@ -85,6 +89,7 @@ type Receiver<O> = watch::Receiver<Option<Outcome<O>>>;
 pub(crate) enum Outcome<O> {
     Ready {
         value: Arc<O>,
+        changed_at: Revision,
     },
     /// There is a newer revision, and nothing more to learn in this one.
     Superseded,
@@ -93,8 +98,9 @@ pub(crate) enum Outcome<O> {
 impl<O> Clone for Outcome<O> {
     fn clone(&self) -> Self {
         match self {
-            Outcome::Ready { value } => Outcome::Ready {
+            Outcome::Ready { value, changed_at } => Outcome::Ready {
                 value: Arc::clone(value),
+                changed_at: *changed_at,
             },
             Outcome::Superseded => Outcome::Superseded,
         }
@@ -119,6 +125,89 @@ impl<O> Begun<O> {
     }
 }
 
+/// What a run has read, in order.
+#[derive(Default)]
+pub(crate) struct Reads {
+    pub list: Vec<Read>,
+}
+
+pub(crate) enum Read {
+    Input(Box<dyn AnyInput>),
+    /// Queries that were asked for together, and so can be checked together.
+    Queries(Vec<Arc<dyn AnyNode>>),
+}
+
+impl Read {
+    pub fn input(input: impl Input) -> Self {
+        Read::Input(Box::new(InputRead(input)))
+    }
+
+    pub fn queries<Q: Query>(nodes: &[Arc<Node<Q>>]) -> Self {
+        Read::Queries(
+            nodes
+                .iter()
+                .map(|node| Arc::clone(node) as Arc<dyn AnyNode>)
+                .collect(),
+        )
+    }
+}
+
+pub(crate) trait AnyInput: Send + Sync {
+    fn changed_at(&self, snapshot: &Snapshot) -> Revision;
+}
+
+struct InputRead<I>(I);
+
+impl<I: Input> AnyInput for InputRead<I> {
+    fn changed_at(&self, snapshot: &Snapshot) -> Revision {
+        snapshot.changed_at(&self.0)
+    }
+}
+
+/// A node whose type of query doesn't matter.
+pub(crate) trait AnyNode: Send + Sync {
+    /// See [`Node::check`].
+    fn check(&self, snapshot: &Snapshot) -> Check;
+
+    /// Starts this node, then waits for when its value last changed. No value is a change.
+    fn begin_check(
+        self: Arc<Self>,
+        shared: &Arc<Shared>,
+        snapshot: &Arc<Snapshot>,
+    ) -> futures_util::future::BoxFuture<'static, Check>;
+}
+
+impl<Q: Query> AnyNode for Node<Q> {
+    fn check(&self, snapshot: &Snapshot) -> Check {
+        Node::check(self, snapshot)
+    }
+
+    fn begin_check(
+        self: Arc<Self>,
+        shared: &Arc<Shared>,
+        snapshot: &Arc<Snapshot>,
+    ) -> futures_util::future::BoxFuture<'static, Check> {
+        let begun = self.begin(shared, snapshot);
+        Box::pin(async move {
+            match begun.outcome().await {
+                Outcome::Ready { changed_at, .. } => Check::Current { changed_at },
+                Outcome::Superseded => Check::Superseded,
+            }
+        })
+    }
+}
+
+/// Whether a node's value is current in some revision.
+pub(crate) enum Check {
+    Current {
+        changed_at: Revision,
+    },
+    /// It has no value, or something it read changed or might have.
+    Stale,
+    /// The node has moved on to a newer revision.
+    Superseded,
+}
+
 impl<Q: Query> Node<Q> {
     fn new(query: Q) -> Self {
         Self {
@@ -138,6 +227,9 @@ impl<Q: Query> Node<Q> {
         snapshot: &Arc<Snapshot>,
     ) -> Begun<Q::Output> {
         let revision = snapshot.revision;
+        // A current value ends up verified in this revision, which is looked for below.
+        self.check(snapshot);
+
         // One lock covers looking for a value, looking for a task and registering a new
         // one, so no request falls between them.
         let (task, receiver) = {
@@ -165,34 +257,160 @@ impl<Q: Query> Node<Q> {
         Begun::Later(receiver)
     }
 
+    /// Finds whether the value is current by looking at what it read, and at what that read
+    /// in turn, without starting anything. A node that is current is marked, so it is looked
+    /// into once in each revision however many read it.
+    fn check(&self, snapshot: &Snapshot) -> Check {
+        let revision = snapshot.revision;
+        loop {
+            let (reads, since) = {
+                let state = self.state.lock();
+                let Some(memo) = &state.memo else {
+                    return Check::Stale;
+                };
+                if memo.verified_at > revision {
+                    return Check::Superseded;
+                }
+                if memo.verified_at == revision {
+                    return Check::Current {
+                        changed_at: memo.changed_at,
+                    };
+                }
+                (Arc::clone(&memo.reads), memo.verified_at)
+            };
+            for read in &reads.list {
+                match read {
+                    Read::Input(input) => {
+                        if input.changed_at(snapshot) > since {
+                            return Check::Stale;
+                        }
+                    }
+                    Read::Queries(nodes) => {
+                        for node in nodes {
+                            match node.check(snapshot) {
+                                Check::Current { changed_at } if changed_at <= since => {}
+                                Check::Current { .. } | Check::Stale => return Check::Stale,
+                                Check::Superseded => return Check::Superseded,
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(check) = self.mark_verified(&reads, revision) {
+                return check;
+            }
+        }
+    }
+
+    /// Marks the result of the run that made `reads` as current in `revision`. `None` if
+    /// another run has replaced it.
+    fn mark_verified(&self, reads: &Arc<Reads>, revision: Revision) -> Option<Check> {
+        let mut state = self.state.lock();
+        let memo = state.memo.as_mut()?;
+        if !Arc::ptr_eq(&memo.reads, reads) {
+            return None;
+        }
+        if memo.verified_at > revision {
+            return Some(Check::Superseded);
+        }
+        memo.verified_at = revision;
+        Some(Check::Current {
+            changed_at: memo.changed_at,
+        })
+    }
+
+    /// Like [`Self::check`], but brings what the value read up to date first, by running it
+    /// if need be. What was asked for together runs together. Otherwise this goes in order,
+    /// and stops at the first change, since the query might not ask for the rest again.
+    async fn check_by_running(&self, shared: &Arc<Shared>, snapshot: &Arc<Snapshot>) -> Check {
+        let (reads, since) = {
+            let state = self.state.lock();
+            let Some(memo) = &state.memo else {
+                return Check::Stale;
+            };
+            (Arc::clone(&memo.reads), memo.verified_at)
+        };
+        for read in &reads.list {
+            match read {
+                Read::Input(input) => {
+                    if input.changed_at(snapshot) > since {
+                        return Check::Stale;
+                    }
+                }
+                Read::Queries(nodes) => {
+                    let begun: Vec<_> = nodes
+                        .iter()
+                        .map(|node| Arc::clone(node).begin_check(shared, snapshot))
+                        .collect();
+                    for begun in begun {
+                        match begun.await {
+                            Check::Current { changed_at } if changed_at <= since => {}
+                            Check::Current { .. } | Check::Stale => return Check::Stale,
+                            Check::Superseded => return Check::Superseded,
+                        }
+                    }
+                }
+            }
+        }
+        self.mark_verified(&reads, snapshot.revision)
+            .unwrap_or(Check::Stale)
+    }
+
     async fn compute(&self, shared: &Arc<Shared>, snapshot: &Arc<Snapshot>) -> Outcome<Q::Output> {
+        match self.check_by_running(shared, snapshot).await {
+            Check::Current { .. } => {
+                let state = self.state.lock();
+                return state
+                    .settled(snapshot.revision)
+                    .unwrap_or(Outcome::Superseded);
+            }
+            Check::Stale => {}
+            Check::Superseded => return Outcome::Superseded,
+        }
+
         if let Some(hook) = &shared.hook {
             hook(&self.query);
         }
-        let cx = Cx::new(Arc::clone(shared), Arc::clone(snapshot));
+        let reads = Arc::new(Mutex::new(Reads::default()));
+        let cx = Cx::new(Arc::clone(shared), Arc::clone(snapshot), Arc::clone(&reads));
         let query = self.query.clone();
         match AssertUnwindSafe(async move { query.run(cx).await })
             .catch_unwind()
             .await
         {
-            Ok(value) => self.store(shared, snapshot.revision, value),
+            Ok(value) => {
+                let reads = std::mem::take(&mut *reads.lock());
+                self.store(shared, snapshot.revision, value, reads)
+            }
             Err(payload) if payload.is::<Stop>() => Outcome::Superseded,
             Err(payload) => resume_unwind(payload),
         }
     }
 
     /// Keeps a result, if its revision is still the newest.
-    fn store(&self, shared: &Shared, revision: Revision, value: Q::Output) -> Outcome<Q::Output> {
+    fn store(
+        &self,
+        shared: &Shared,
+        revision: Revision,
+        value: Q::Output,
+        reads: Reads,
+    ) -> Outcome<Q::Output> {
         let mut state = self.state.lock();
         if shared.current.read().revision != revision {
             return Outcome::Superseded;
         }
-        let value = Arc::new(value);
+        // An equal value has not changed, so nothing that read it needs to run.
+        let (value, changed_at) = match &state.memo {
+            Some(memo) if *memo.value == value => (Arc::clone(&memo.value), memo.changed_at),
+            _ => (Arc::new(value), revision),
+        };
         let previous = state.memo.replace(Memo {
             value: Arc::clone(&value),
             verified_at: revision,
+            changed_at,
+            reads: Arc::new(reads),
         });
-        let outcome = Outcome::Ready { value };
+        let outcome = Outcome::Ready { value, changed_at };
         // The old value can be large, so it is dropped outside the lock.
         drop(state);
         drop(previous);
@@ -209,6 +427,7 @@ impl<O> State<O> {
         }
         (memo.verified_at == revision).then(|| Outcome::Ready {
             value: Arc::clone(&memo.value),
+            changed_at: memo.changed_at,
         })
     }
 }

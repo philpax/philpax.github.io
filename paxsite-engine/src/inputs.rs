@@ -59,6 +59,13 @@ impl Snapshot {
         self.inputs.entry(input)?.value.clone()
     }
 
+    /// The revision an input was last set, changed or removed in; the first if it never was.
+    pub fn changed_at<I: Input>(&self, input: &I) -> Revision {
+        self.inputs
+            .entry(input)
+            .map_or(Revision::default(), |entry| entry.changed_at)
+    }
+
     /// The next revision, or `None` if the edit changes nothing.
     pub fn edited(&self, edit: Edit) -> Option<Snapshot> {
         let revision = Revision(self.revision.0 + 1);
@@ -86,12 +93,14 @@ type Table<I> = HashMap<I, Entry<<I as Input>::Value>>;
 /// A removed input keeps its entry, so that queries that read it notice.
 struct Entry<V> {
     value: Option<Arc<V>>,
+    changed_at: Revision,
 }
 
 impl<V> Clone for Entry<V> {
     fn clone(&self) -> Self {
         Self {
             value: self.value.clone(),
+            changed_at: self.changed_at,
         }
     }
 }
@@ -105,7 +114,7 @@ impl Inputs {
         &mut self,
         input: I,
         f: impl FnOnce(Option<&I::Value>) -> Option<I::Value>,
-        _revision: Revision,
+        revision: Revision,
     ) -> bool {
         let current = self.entry(&input).and_then(|entry| entry.value.as_deref());
         let value = f(current);
@@ -126,6 +135,7 @@ impl Inputs {
                 input,
                 Entry {
                     value: value.map(Arc::new),
+                    changed_at: revision,
                 },
             );
         true

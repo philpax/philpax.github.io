@@ -2,6 +2,7 @@ use std::{
     fmt::Debug,
     sync::{
         Arc,
+        atomic::AtomicBool,
         atomic::{AtomicUsize, Ordering},
         mpsc,
     },
@@ -120,6 +121,27 @@ impl Hold {
     }
 }
 
+/// Holds only the first to arrive.
+struct HoldOnce {
+    hold: Hold,
+    held: AtomicBool,
+}
+
+impl HoldOnce {
+    fn new(hold: Hold) -> Self {
+        Self {
+            hold,
+            held: AtomicBool::new(false),
+        }
+    }
+
+    fn wait(&self) {
+        if !self.held.swap(true, Ordering::SeqCst) {
+            self.hold.wait();
+        }
+    }
+}
+
 impl Holder {
     /// Waits, off the async threads, until something is held.
     async fn reached(&self) {
@@ -165,6 +187,10 @@ fn simultaneous_edits_are_both_kept() {
     }
     assert_eq!(engine.input(&Number("all")).as_deref(), Some(&2000));
 }
+
+query!(Read(&'static str) -> u64, level 0, |Read(name), cx| {
+    cx.input(Number(name)).map_or(0, |n| *n)
+});
 
 /// Every worker holds one of these until all of them have one. Running them one at a time
 /// would never end, but for the time limit.
@@ -218,4 +244,151 @@ async fn edit_does_not_wait_for_a_blocked_query() {
     assert_eq!(engine.value(Held()).await, 2);
     holder.release();
     assert_eq!(asked.await.unwrap(), 2);
+}
+
+query!(Parity(&'static str) -> u64, level 1, |Parity(name), cx| {
+    *cx.get(Read(name)).await % 2
+});
+query!(Describe(&'static str) -> String, level 2, |Describe(name), cx| {
+    match *cx.get(Parity(name)).await {
+        0 => "even".to_string(),
+        _ => "odd".to_string(),
+    }
+});
+
+#[tokio::test(flavor = "multi_thread")]
+async fn equal_result_stops_the_spread() {
+    let engine = Logged::new(());
+    engine.edit(|edit| edit.set(Number("a"), 1));
+    assert_eq!(engine.value(Describe("a")).await, "odd");
+    assert_eq!(
+        engine.ran(),
+        ["Describe(\"a\")", "Parity(\"a\")", "Read(\"a\")"]
+    );
+
+    // Nothing it read changed.
+    engine.edit(|edit| edit.set(Number("b"), 1));
+    assert_eq!(engine.value(Describe("a")).await, "odd");
+    assert_eq!(engine.ran(), [""; 0]);
+
+    // The number changed, but not its parity.
+    engine.edit(|edit| edit.set(Number("a"), 3));
+    assert_eq!(engine.value(Describe("a")).await, "odd");
+    assert_eq!(engine.ran(), ["Parity(\"a\")", "Read(\"a\")"]);
+
+    engine.edit(|edit| edit.set(Number("a"), 4));
+    assert_eq!(engine.value(Describe("a")).await, "even");
+    assert_eq!(engine.ran().len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removed_input_is_noticed() {
+    query!(Known(&'static str) -> bool, level 0, |Known(name), cx| {
+        cx.input(Number(name)).is_some()
+    });
+    let engine = Logged::new(());
+    assert!(!engine.value(Known("a")).await);
+    engine.edit(|edit| edit.set(Number("a"), 1));
+    assert!(engine.value(Known("a")).await);
+    engine.edit(|edit| edit.remove(Number("a")));
+    assert!(!engine.value(Known("a")).await);
+    engine.edit(|edit| edit.set(Number("a"), 1));
+    assert!(engine.value(Known("a")).await);
+}
+
+query!(Either() -> u64, level 1, |Either(), cx| {
+    match *cx.get(Read("which")).await {
+        0 => *cx.get(Read("a")).await,
+        _ => *cx.get(Read("b")).await,
+    }
+});
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changed_reads_are_followed() {
+    let engine = Logged::new(());
+    engine.edit(|edit| {
+        edit.set(Number("a"), 10);
+        edit.set(Number("b"), 20);
+    });
+    assert_eq!(engine.value(Either()).await, 10);
+    engine.edit(|edit| edit.set(Number("which"), 1));
+    assert_eq!(engine.value(Either()).await, 20);
+    engine.ran();
+
+    // It reads `b` now, and no longer reads `a`.
+    engine.edit(|edit| edit.set(Number("a"), 11));
+    assert_eq!(engine.value(Either()).await, 20);
+    assert_eq!(engine.ran(), [""; 0]);
+    engine.edit(|edit| edit.set(Number("b"), 21));
+    assert_eq!(engine.value(Either()).await, 21);
+}
+
+/// An edit changes both which number is wanted and the number that no longer is. Checking
+/// in order finds the first, and never runs the second.
+#[tokio::test(flavor = "multi_thread")]
+async fn dropped_reads_are_not_requested() {
+    let engine = Logged::new(());
+    engine.edit(|edit| edit.set(Number("a"), 10));
+    assert_eq!(engine.value(Either()).await, 10);
+    engine.ran();
+    engine.edit(|edit| {
+        edit.set(Number("which"), 1);
+        edit.set(Number("a"), 11);
+    });
+    assert_eq!(engine.value(Either()).await, 0);
+    assert_eq!(engine.ran(), ["Either", "Read(\"b\")", "Read(\"which\")"]);
+}
+
+/// A run for an old revision ends after a newer one is answered. Kept, its result would
+/// replace the newer one, and an edit back to it would then look like no change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn late_result_does_not_replace_a_newer_one() {
+    query!(HeldOnce() -> u64, level 0, |HeldOnce(), cx| {
+        let n = *cx.input(Number("a")).unwrap();
+        cx.io::<HoldOnce>().wait();
+        n
+    });
+    query!(ReadsHeld() -> u64, level 1, |ReadsHeld(), cx| *cx.get(HeldOnce()).await + 100);
+    let (hold, holder) = hold();
+    let engine = Logged::new(HoldOnce::new(hold));
+    engine.edit(|edit| edit.set(Number("a"), 1));
+    let asked = engine.ask(HeldOnce());
+    holder.reached().await;
+    engine.edit(|edit| edit.set(Number("a"), 2));
+    assert_eq!(engine.value(ReadsHeld()).await, 102);
+    // Were it to ask again, that would repair the damage.
+    asked.abort();
+    holder.release();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    engine.edit(|edit| edit.set(Number("a"), 1));
+    assert_eq!(engine.value(ReadsHeld()).await, 101);
+}
+
+query!(HeldAfterReading() -> u64, level 1, |HeldAfterReading(), cx| {
+    let n = *cx.get(Read("a")).await;
+    if n == 1 {
+        cx.io::<Hold>().wait();
+    }
+    n + 100
+});
+
+/// The query is held with a value it read in a revision that an undo then replaces. Kept,
+/// its result would look current: the value it read is equal to one from before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn result_built_on_a_discarded_value_is_not_kept() {
+    let (hold, holder) = hold();
+    let engine = Logged::new(hold);
+    engine.edit(|edit| edit.set(Number("a"), 0));
+    assert_eq!(engine.value(HeldAfterReading()).await, 100);
+
+    engine.edit(|edit| edit.set(Number("a"), 1));
+    let asked = engine.ask(HeldAfterReading());
+    holder.reached().await;
+    engine.edit(|edit| edit.set(Number("a"), 0));
+    // Brings only what it reads up to date, before it finishes.
+    assert_eq!(engine.value(Read("a")).await, 0);
+    holder.release();
+    assert_eq!(asked.await.unwrap(), 100);
+    engine.edit(|edit| edit.set(Number("unrelated"), 1));
+    assert_eq!(engine.value(HeldAfterReading()).await, 100);
 }

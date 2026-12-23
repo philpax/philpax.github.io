@@ -2,10 +2,12 @@
 
 use std::{marker::PhantomData, sync::Arc};
 
+use parking_lot::Mutex;
+
 use crate::{
     Input, Query, Shared,
     inputs::Snapshot,
-    node::{Outcome, stop},
+    node::{Outcome, Read, Reads, stop},
 };
 
 /// The world as the query `C` sees it: the inputs and the other queries, all in one
@@ -13,6 +15,7 @@ use crate::{
 pub struct Cx<C: Query> {
     shared: Arc<Shared>,
     snapshot: Arc<Snapshot>,
+    reads: Arc<Mutex<Reads>>,
     query: PhantomData<fn() -> C>,
 }
 
@@ -55,7 +58,9 @@ impl<C: Query> Cx<C> {
 
     /// An input's value, or `None` if it was never set or has been removed.
     pub fn input<I: Input>(&self, input: I) -> Option<Arc<I::Value>> {
-        self.snapshot.value(&input)
+        let value = self.snapshot.value(&input);
+        self.reads.lock().list.push(Read::input(input));
+        value
     }
 
     /// What the engine was made with. Whatever is read through it must be covered by an
@@ -76,10 +81,15 @@ impl<C: Query> Cx<C> {
         crate::blocking(&self.shared.blocking, f).await
     }
 
-    pub(crate) fn new(shared: Arc<Shared>, snapshot: Arc<Snapshot>) -> Self {
+    pub(crate) fn new(
+        shared: Arc<Shared>,
+        snapshot: Arc<Snapshot>,
+        reads: Arc<Mutex<Reads>>,
+    ) -> Self {
         Self {
             shared,
             snapshot,
+            reads,
             query: PhantomData,
         }
     }
@@ -96,6 +106,8 @@ impl<C: Query> Cx<C> {
             .iter()
             .map(|query| self.shared.nodes.get(query))
             .collect();
+        // Recorded before they are awaited, in the order they were asked for.
+        self.reads.lock().list.push(Read::queries(&nodes));
         nodes
             .iter()
             .map(|node| node.begin(&self.shared, &self.snapshot))
