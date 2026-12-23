@@ -17,8 +17,8 @@ use crate::{
     diagnostics::Diagnostic,
     output::{self, Contents},
     site::{
-        Disk, FileHashes, FontCut, HashIndex, Head, Io, Output, Outputs, Scanner, Script, Site,
-        SiteReport, SiteSettings, Stylesheet, WantedFonts,
+        Disk, FileHash, FileHashes, FontCut, HashIndex, Head, Io, Output, Outputs, Scanner, Script,
+        Site, SiteReport, SiteSettings, Stylesheet, WantedFonts,
     },
     util::pluralize,
 };
@@ -188,9 +188,18 @@ async fn contents(engine: &Engine, output: Output) -> anyhow::Result<Contents> {
         Output::Script => engine.get(Script).await?.as_ref().clone().ok(),
         Output::Text(text) => Some(text),
         Output::Artifact(artifact) => {
-            return Ok(Contents::File(artifact.make(engine).await?.path));
+            return Ok(Contents::File {
+                path: artifact.make(engine).await?.path,
+                hash: None,
+            });
         }
-        Output::File(path) => return Ok(Contents::File(path)),
+        Output::File(path) => {
+            let hash = engine.get(FileHash(path.clone())).await?;
+            return Ok(Contents::File {
+                path,
+                hash: Option::clone(&*hash),
+            });
+        }
     };
     // The report has come first, with every error there can be.
     text.map(Contents::Text).context("it has errors")

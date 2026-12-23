@@ -51,7 +51,7 @@ use crate::{
 pub use bundles::{Script, Sheet};
 pub use checks::SiteReport;
 pub use feeds::Feed;
-pub use files::KnownFiles;
+pub use files::{FileHash, KnownFiles};
 pub use fonts::{FontCut, Stylesheet, WantedFonts};
 pub use gardens::Gardens;
 pub use images::{Icons, OgImages, Previews};
