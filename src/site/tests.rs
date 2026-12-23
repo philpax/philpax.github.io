@@ -1,10 +1,13 @@
 //! How far changes spread. Each test makes one edit to the fixture site, asks for every page,
 //! and looks at which were rendered again.
 
-use super::{Page, testing::TestSite};
+use super::{
+    Page,
+    listings::{DocumentPaths, TagIndex},
+    testing::TestSite,
+};
 
 const ENGINE: &str = "content/notes/Projects/Engine.md";
-const HAMMER: &str = "content/notes/Projects/Tools/Hammer.md";
 const FIRST_POST: &str = "content/blog/first-post/index.md";
 
 impl TestSite {
@@ -22,6 +25,9 @@ impl TestSite {
         }
         let ran = self.ran().into_iter();
         ran.filter_map(|query| {
+            if let Some(tag) = query.strip_prefix("Tag(\"") {
+                return Some(format!("#{}", tag.strip_suffix("\")")?));
+            }
             let page = query.strip_prefix("Document(\"content/")?;
             Some(page.strip_suffix("\")")?.to_string())
         })
@@ -29,8 +35,10 @@ impl TestSite {
     }
 
     async fn pages(&self) -> Vec<Page> {
-        let documents = self.get(super::listings::DocumentPaths).await;
-        documents.into_iter().map(Page::Document).collect()
+        let documents = self.get(DocumentPaths).await;
+        let tags = self.get(TagIndex).await;
+        let documents = documents.into_iter().map(Page::Document);
+        documents.chain(tags.into_keys().map(Page::Tag)).collect()
     }
 }
 
@@ -52,27 +60,35 @@ async fn excerpt_edit_skips_other_notes() {
     let site = TestSite::fixture();
     site.rendered().await;
     site.replace(ENGINE, "runs **queries**", "answers questions");
-    // The folder it is in lists it.
+    // The folder it is in lists it, and so does the tag it has.
     assert_eq!(
         site.rendered().await,
-        ["notes/Projects/Engine.md", "notes/Projects/index.md"]
+        [
+            "notes/Projects/Engine.md",
+            "notes/Projects/index.md",
+            "#building"
+        ]
     );
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn note_rename_reaches_the_rail() {
+async fn note_rename_reaches_rail_tags_and_parent() {
     let site = TestSite::fixture();
     let all = site.rendered().await;
     let notes = all.iter().filter(|page| page.starts_with("notes/")).count();
 
-    let text = site.io().text(HAMMER);
-    let renamed = "content/notes/Projects/Tools/Mallet.md";
-    site.io().remove(HAMMER);
+    let text = site.io().text(ENGINE);
+    let renamed = "content/notes/Projects/Machine.md";
+    site.io().remove(ENGINE);
     site.io().write(renamed, text);
-    site.rescan([HAMMER.into(), renamed.into()]);
+    site.rescan([ENGINE.into(), renamed.into()]);
     let rendered = site.rendered().await;
-    assert_eq!(rendered.len(), notes, "{rendered:?}");
-    assert!(rendered.iter().all(|page| page.starts_with("notes/")));
+    // The parent is one of them. A post links to the old name.
+    let (notes_rendered, others): (Vec<_>, Vec<_>) = rendered
+        .into_iter()
+        .partition(|page| page.starts_with("notes/"));
+    assert_eq!(notes_rendered.len(), notes);
+    assert_eq!(others, ["blog/first-post/index.md", "#building"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

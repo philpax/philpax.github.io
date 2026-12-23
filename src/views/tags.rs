@@ -86,11 +86,6 @@ pub fn tag_alias_redirect<'a>(
 pub fn tag<'a>(context: ViewContext<'a>, page: &TagPage) -> paxhtml::Document<'a> {
     let bump = context.bump;
     let tag_id = &page.tag;
-    if page.description.is_none() {
-        context
-            .diagnostics
-            .error(&tags_path(), format!("no description for \"{tag_id}\""));
-    }
 
     layout(
         context,
@@ -261,8 +256,9 @@ mod tests {
         }
     }
 
+    /// That is an error of the site rather than of the page.
     #[test]
-    fn a_tag_without_a_description_is_an_error() {
+    fn a_tag_can_have_no_description_and_no_documents() {
         let page = TagPage {
             tag: "new".into(),
             description: None,
@@ -270,10 +266,7 @@ mod tests {
         };
         let (html, errors) = render_document(|context| tag(context, &page));
         assert!(html.contains("nothing has this tag"));
-        assert_eq!(
-            errors,
-            ["error: content/tags.toml: no description for \"new\""]
-        );
+        assert_eq!(errors, [""; 0]);
     }
 
     #[test]

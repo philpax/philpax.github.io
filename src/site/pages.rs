@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use paxhtml::bumpalo::Bump;
-use paxsite_content::{DocumentType, HERO_IMAGE, HERO_TEXT, Location};
+use paxsite_content::{DocumentType, HERO_IMAGE, HERO_TEXT, Location, Tag};
 use paxsite_engine::{Cx, Query};
 
 use super::{
@@ -14,15 +14,15 @@ use super::{
     files::Text,
     level,
     links::{RedirectTarget, resolve},
-    listings::{Collection, NoteChildren, NoteFolders, RailTree, listed},
-    summaries::DocumentSummary,
+    listings::{Collection, NoteChildren, NoteFolders, RailTree, TagIndex, TagMembers, listed},
+    summaries::{DocumentSummary, TagDescription, Tags},
 };
 use crate::{
     diagnostics::{Diagnostic, Diagnostics},
     resolved::Resolved,
     views::{
         self, ViewContext, ViewContextBase,
-        data::{DocumentPage, needs_of_list},
+        data::{DocumentPage, TagPage, needs_of_list},
     },
 };
 
@@ -31,6 +31,10 @@ use crate::{
 pub enum Page {
     Blog,
     Updates,
+    Tags,
+    Tag(Tag),
+    /// Leads from an old name of a tag to the tag.
+    TagAlias(Tag),
     /// A post, an update or a note, by the path of its file.
     Document(PathBuf),
     /// Leads from the address that a document's title gives to its own.
@@ -57,6 +61,34 @@ impl Query for Page {
         match self {
             Page::Blog => index(&cx, DocumentType::Blog).await,
             Page::Updates => index(&cx, DocumentType::Update).await,
+            Page::Tags => {
+                let index = cx.get(TagIndex).await;
+                let tags: Vec<_> = (index.iter())
+                    .map(|(tag, documents)| (tag.clone(), documents.len()))
+                    .collect();
+                render(&cx, &Resolved::default(), vec![], |context| {
+                    views::tags::index(context, &tags)
+                })
+            }
+            Page::Tag(tag) => {
+                let documents = cx.get(TagMembers(tag.clone())).await;
+                let page = TagPage {
+                    description: Option::clone(&*cx.get(TagDescription(tag.clone())).await),
+                    documents: listed(&cx, &documents).await,
+                    tag,
+                };
+                let resolved = resolve(&cx, page.needs()).await;
+                render(&cx, &resolved, vec![], |context| {
+                    views::tags::tag(context, &page)
+                })
+            }
+            Page::TagAlias(alias) => {
+                let tags = cx.get(Tags).await;
+                let tag = tags.config.aliases.get(&alias).unwrap_or(&alias);
+                render(&cx, &Resolved::default(), vec![], |context| {
+                    views::tags::tag_alias_redirect(context, tag)
+                })
+            }
             Page::Document(path) => document(&cx, path).await,
             Page::Alternate(path) => {
                 let summary = cx.get(DocumentSummary(path)).await;

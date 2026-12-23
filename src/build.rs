@@ -249,36 +249,25 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
 
     timer.step("Wrote tags", |substeps| {
         substeps.step("Wrote tags index", || {
-            let tags: Vec<_> = (content.tags.iter())
-                .map(|(tag, documents)| (tag.clone(), documents.len()))
-                .collect();
-            pages.write(Route::Tags, Needs::default(), |context| {
-                views::tags::index(context, &tags)
-            })
+            pages.write_page(Route::Tags, Page::Tags)
         })?;
 
         substeps.step("Wrote individual tags", || {
             for tag_id in content.tags.keys() {
                 let route = Route::Tag {
-                    tag_id: tag_id.to_string(),
+                    tag_id: tag_id.clone(),
                 };
-                let page = content.tag_page(tag_id);
-                pages.write(route, page.needs(), |context| {
-                    views::tags::tag(context, &page)
-                })?;
+                pages.write_page(route, Page::Tag(tag_id.clone()))?;
             }
 
             for (alias, canonical_tag) in &content.tag_aliases {
                 if !content.tags.contains_key(canonical_tag) {
                     continue;
                 }
-
                 let route = Route::Tag {
-                    tag_id: alias.to_string(),
+                    tag_id: alias.clone(),
                 };
-                pages.write(route, Needs::default(), |context| {
-                    views::tags::tag_alias_redirect(context, canonical_tag)
-                })?;
+                pages.write_page(route, Page::TagAlias(alias.clone()))?;
             }
             anyhow::Ok(())
         })?;

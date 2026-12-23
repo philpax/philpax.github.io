@@ -13,7 +13,7 @@ use crate::{
     notes_tree::{NotesTree, child_notes, parent_folders},
     resolved::{Component, Embed, Needs, Resolved, component},
     syntax::highlighter,
-    views::data::{Body, DocumentPage, FrontPage, Listed, Listening, Summary, TagPage},
+    views::data::{Body, DocumentPage, FrontPage, Listed, Listening, Summary},
 };
 
 pub use paxsite_content::{
@@ -179,24 +179,6 @@ impl Content {
                     .collect(),
                 false => vec![],
             },
-        }
-    }
-
-    pub fn tag_page(&self, tag: &str) -> TagPage {
-        TagPage {
-            tag: tag.to_string(),
-            description: self
-                .tag_descriptions
-                .get(tag)
-                .map(|description| paxsite_content::parse_markdown(description)),
-            documents: self
-                .tags
-                .get(tag)
-                .into_iter()
-                .flatten()
-                .filter_map(|(kind, id)| self.document_by_id(*kind, id))
-                .map(|document| self.listed(document))
-                .collect(),
         }
     }
 
@@ -457,21 +439,6 @@ impl Content {
             .flat_map(|d| d.files.iter())
             .chain(self.updates.documents.iter().flat_map(|d| d.files.iter()))
             .chain(collect_note_files(&self.notes.documents))
-    }
-
-    pub fn document_by_id(
-        &self,
-        document_type: DocumentType,
-        id: &DocumentId,
-    ) -> Option<&Document> {
-        match document_type {
-            DocumentType::Blog => self.blog.document_by_id(id),
-            DocumentType::Update => self.updates.document_by_id(id),
-            DocumentType::Note => self.notes.documents.document_by_id(id),
-            DocumentType::Page => [&self.about, &self.credits]
-                .into_iter()
-                .find(|page| &page.id == id),
-        }
     }
 
     /// Build a map from each document's route URL to its set of heading-slug
