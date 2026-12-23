@@ -13,20 +13,31 @@ pub struct PrMetaProps {
 }
 
 /// Dates and diff stats following a pull request link; links to the PR's timeline row if it has one.
-pub fn pr_meta<'bump>(bump: &'bump Bump, props: PrMetaProps) -> paxhtml::Element<'bump> {
+pub fn pr_meta<'bump>(
+    bump: &'bump Bump,
+    props: PrMetaProps,
+) -> Result<paxhtml::Element<'bump>, String> {
     let date = |date: &str| {
-        html! { in bump; <time datetime={date}>{display_date(parse_date(date))}</time> }
+        let parsed = parse_date(date)?;
+        Ok::<_, String>(html! { in bump; <time datetime={date}>{display_date(parsed)}</time> })
     };
     let when = match (&props.start, &props.end, &props.date) {
-        (Some(start), Some(end), _) => html! { in bump;
-            <>
-                {date(start)}
-                <span ariaHidden="true">" \u{2013} "</span>
-                {date(end)}
-            </>
-        },
-        (_, _, Some(on)) => date(on),
-        _ => panic!("PrMeta requires either 'date' or 'start'+'end' attributes"),
+        (Some(start), Some(end), _) => {
+            let (start, end) = (date(start)?, date(end)?);
+            html! { in bump;
+                <>
+                    {start}
+                    <span ariaHidden="true">" \u{2013} "</span>
+                    {end}
+                </>
+            }
+        }
+        (_, _, Some(on)) => date(on)?,
+        _ => {
+            return Err(
+                "<PrMeta> requires either 'date' or 'start' and 'end' attributes".to_string(),
+            );
+        }
     };
 
     let inner = html! { in bump;
@@ -47,7 +58,7 @@ pub fn pr_meta<'bump>(bump: &'bump Bump, props: PrMetaProps) -> paxhtml::Element
         None => inner,
     };
 
-    html! { in bump;
+    Ok(html! { in bump;
         <span class="prmeta">"("{body}")"</span>
-    }
+    })
 }

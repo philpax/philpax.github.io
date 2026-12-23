@@ -33,12 +33,22 @@ impl std::fmt::Display for Diagnostic {
     }
 }
 
+impl Diagnostic {
+    pub fn is_error(&self) -> bool {
+        self.severity == Severity::Error
+    }
+}
+
 /// What one render has found so far. Views add to it through a shared reference, as they
 /// do with the render's bump allocator.
 #[derive(Debug, Default)]
 pub struct Diagnostics(RefCell<Vec<Diagnostic>>);
 
 impl Diagnostics {
+    pub fn error(&self, source: &Path, message: impl Into<String>) {
+        self.push(Severity::Error, source, message.into());
+    }
+
     pub fn warn(&self, source: &Path, message: impl Into<String>) {
         self.push(Severity::Warning, source, message.into());
     }

@@ -91,8 +91,19 @@ pub fn tag<'a>(context: ViewContext<'a>, tag_id: &str) -> paxhtml::Document<'a> 
     let bump = context.bump;
     let content = &context.content;
 
-    let tagged_documents: Vec<_> = content.tags[tag_id]
-        .iter()
+    let source_path = Path::new(TAG_DESCRIPTIONS_PATH);
+    let description = content.tag_descriptions.get(tag_id).map(String::as_str);
+    if description.is_none() {
+        context
+            .diagnostics
+            .error(source_path, format!("no description for \"{tag_id}\""));
+    }
+
+    let tagged_documents: Vec<_> = content
+        .tags
+        .get(tag_id)
+        .into_iter()
+        .flatten()
         .filter_map(|(kind, id)| content.document_by_id(*kind, id))
         .collect();
 
@@ -121,7 +132,7 @@ pub fn tag<'a>(context: ViewContext<'a>, tag_id: &str) -> paxhtml::Document<'a> 
                 {page_head(
                     bump,
                     html! { in bump; <TagLabel tag={tag_id.to_string()} /> },
-                    Some(inline_markdown(context, &content.tag_descriptions[tag_id], Path::new(TAG_DESCRIPTIONS_PATH))),
+                    description.map(|description| inline_markdown(context, description, source_path)),
                 )}
                 <p><A href={Route::Tags.url_path()}>"All tags →"</A></p>
                 {tagged_documents.is_empty().then(|| html! { in bump;
@@ -359,6 +370,38 @@ mod tests {
             assert!(group.find("<h3").unwrap() < group.find("<time").unwrap());
             assert!(!group.contains("class=\"dated-row\""));
         }
+    }
+
+    #[test]
+    fn a_tag_without_a_description_is_an_error() {
+        let content = Content::empty();
+        let syntax = SyntaxHighlighter::default();
+        let image_store = ImageStore::new(&content);
+        let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
+        let context = ViewContextBase {
+            website_author: "test",
+            website_name: "test",
+            website_description: "test",
+            website_base_url: "https://example.com",
+            syntax: &syntax,
+            content: &content,
+            image_store: &image_store,
+            generation_date: chrono::Utc::now(),
+        };
+        let html = tag(context.with_bump(&bump, &diagnostics), "new")
+            .write_to_string()
+            .unwrap();
+        assert!(html.contains("nothing has this tag"));
+        let errors: Vec<_> = diagnostics
+            .into_vec()
+            .iter()
+            .map(|d| d.to_string())
+            .collect();
+        assert_eq!(
+            errors,
+            ["error: content/tags.toml: no description for \"new\""]
+        );
     }
 
     #[test]

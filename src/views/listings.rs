@@ -48,11 +48,13 @@ pub fn index_row<'a>(
 /// are none.
 pub fn year_groups<'a>(context: ViewContext<'a>, documents: &[&Document]) -> Element<'a> {
     let bump = context.bump;
+    let year = |doc: &Document| doc.metadata.datetime.map(|datetime| datetime.year());
     let mut years: Vec<i32> = vec![];
     for doc in documents {
-        let year = datetime(doc).year();
-        if !years.contains(&year) {
-            years.push(year);
+        match year(doc) {
+            Some(year) if !years.contains(&year) => years.push(year),
+            Some(_) => {}
+            None => context.missing_datetime(doc),
         }
     }
     html! { in bump;
@@ -61,12 +63,12 @@ pub fn year_groups<'a>(context: ViewContext<'a>, documents: &[&Document]) -> Ele
             <p class="empty-message">"nothing here yet"</p>
         })}
         <div class="index-groups">
-            #{years.into_iter().map(|year| {
-                let group = documents.iter().filter(|d| datetime(d).year() == year);
+            #{years.into_iter().map(|group_year| {
+                let group = documents.iter().filter(|d| year(d) == Some(group_year));
                 index_row(
                     bump,
-                    &year.to_string(),
-                    html! { in bump; {year.to_string()} },
+                    &group_year.to_string(),
+                    html! { in bump; {group_year.to_string()} },
                     None,
                     summary_list(context, group.copied(), "8"),
                 )
@@ -115,7 +117,7 @@ pub fn summary<'a>(context: ViewContext<'a>, doc: &Document) -> Element<'a> {
                     <span>{inline_markdown(context, &doc.metadata.title, &doc.source_path)}</span>
                 </A>
             </Heading>
-            {document_meta(bump, doc, MetadataLayout::Summary, folders)}
+            {document_meta(context, doc, MetadataLayout::Summary, folders)}
             {short.map(|short| html! { in bump; <p>{short}</p> })}
         </article>
     }
@@ -131,7 +133,7 @@ pub fn dated_list<'a>(context: ViewContext<'a>, documents: &[&Document]) -> Elem
                 let folders = folders(doc, &note_ids);
                 html! { in bump;
                     <li class="dated-row">
-                        {document_time(bump, doc)}
+                        {document_time(context, doc)}
                         <span class="dated-entry">
                             <A href={doc.route_path().url_path()}>{doc.metadata.title.clone()}</A>
                             {doc.metadata.draft.then(|| html! { in bump; <em>{document::DRAFT}</em> })}
@@ -167,12 +169,6 @@ pub fn inline_markdown<'a>(
 }
 
 // --- Private implementation details ---
-
-fn datetime(doc: &Document) -> chrono::DateTime<chrono::Utc> {
-    doc.metadata
-        .datetime
-        .unwrap_or_else(|| panic!("No datetime for {doc}"))
-}
 
 /// Every note's id.
 fn note_ids<'a>(context: ViewContext<'a>) -> HashSet<&'a DocumentId> {
@@ -302,6 +298,43 @@ mod tests {
                 assert!(!html.contains("Another sentence"));
             }
         }
+    }
+
+    #[test]
+    fn a_post_with_no_date_is_an_error_in_its_index() {
+        let content = Content::empty();
+        let syntax = SyntaxHighlighter::default();
+        let image_store = ImageStore::new(&content);
+        let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
+        let context = ViewContextBase {
+            website_author: "test",
+            website_name: "test",
+            website_description: "test",
+            website_base_url: "https://example.com",
+            syntax: &syntax,
+            content: &content,
+            image_store: &image_store,
+            generation_date: chrono::Utc::now(),
+        };
+        let context = context.with_bump(&bump, &diagnostics);
+        let mut undated = Document::empty();
+        undated.base.source_path = "content/blog/a/index.md".into();
+        undated.base.id = vec!["a".into()];
+        let mut dated = Document::empty();
+        dated.base.id = vec!["b".into()];
+        dated.base.metadata.datetime = Some(chrono::DateTime::UNIX_EPOCH);
+        let html = paxhtml::Document::new(&bump, [year_groups(context, &[&dated, &undated])])
+            .write_to_string()
+            .unwrap();
+        assert!(html.contains("1970") && html.contains("href=\"/blog/b/\""));
+        let errors = diagnostics.into_vec();
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].is_error());
+        assert_eq!(
+            errors[0].source.as_deref(),
+            Some(Path::new("content/blog/a/index.md"))
+        );
     }
 
     #[test]

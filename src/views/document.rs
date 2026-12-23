@@ -122,7 +122,7 @@ pub fn head<'a>(context: ViewContext<'a>, document: &Document) -> Element<'a> {
                 <Heading level={1} id={"page-title".to_string()}>{inline_markdown(context, title, &document.source_path)}</Heading>
                 {short}
             </hgroup>
-            {document_meta(bump, document, MetadataLayout::Document, vec![])}
+            {document_meta(context, document, MetadataLayout::Document, vec![])}
             {hero}
         </header>
     }

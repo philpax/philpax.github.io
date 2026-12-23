@@ -4,7 +4,7 @@ use paxsite_content::ProjectStatus;
 use super::{A, AProps, TagList, TagListProps, display_date};
 use crate::{
     content::{Document, DocumentType},
-    views::document::DRAFT,
+    views::{ViewContext, document::DRAFT},
 };
 
 /// Facts shown in a full document heading or a listing summary.
@@ -16,11 +16,12 @@ pub enum MetadataLayout {
 
 /// A document's facts and tags, with slashes between nonempty segments.
 pub fn document_meta<'a>(
-    bump: &'a Bump,
+    context: ViewContext<'a>,
     document: &Document,
     layout: MetadataLayout,
     folders: Vec<(String, Option<String>)>,
 ) -> Element<'a> {
+    let bump = context.bump;
     let full = matches!(layout, MetadataLayout::Document);
     let kind = full
         .then_some(match document.document_type {
@@ -32,7 +33,7 @@ pub fn document_meta<'a>(
     let tags = document.tags().cloned().unwrap_or_default();
     let segments = [
         kind.map(|kind| ("metadata-kind", html! { in bump; <span>{kind}</span> })),
-        Some(("metadata-date", document_time(bump, document))),
+        Some(("metadata-date", document_time(context, document))),
         document.metadata.status.as_ref()
             .map(|status| ("metadata-status", project_status(bump, status, StatusYear::Trailing))),
         full.then(|| ("metadata-words", html! { in bump;
@@ -100,15 +101,19 @@ pub fn project_status<'a>(bump: &'a Bump, status: &ProjectStatus, year: StatusYe
 }
 
 /// Publish date of a post or update, or a note's last modification date.
-pub fn document_time<'a>(bump: &'a Bump, document: &Document) -> Element<'a> {
+pub fn document_time<'a>(context: ViewContext<'a>, document: &Document) -> Element<'a> {
+    let bump = context.bump;
     let when = match document.document_type {
         DocumentType::Note => document
             .metadata
             .last_modified
             .or(document.metadata.datetime),
         _ => document.metadata.datetime,
-    }
-    .unwrap_or_else(|| panic!("No datetime for {document}"));
+    };
+    let Some(when) = when else {
+        context.missing_datetime(document);
+        return Element::Empty;
+    };
     html! { in bump;
         <time datetime={when.to_rfc3339()}>{display_date(when.date_naive())}</time>
     }
@@ -138,6 +143,13 @@ fn separator(bump: &Bump) -> Element<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        content::Content,
+        diagnostics::{Diagnostic, Diagnostics},
+        image_store::ImageStore,
+        syntax::SyntaxHighlighter,
+        views::ViewContextBase,
+    };
     use chrono::TimeZone;
 
     fn render(
@@ -145,12 +157,55 @@ mod tests {
         layout: MetadataLayout,
         folders: Vec<(String, Option<String>)>,
     ) -> String {
+        let (html, diagnostics) = render_with_diagnostics(document, layout, folders);
+        assert_eq!(diagnostics, []);
+        html
+    }
+
+    fn render_with_diagnostics(
+        document: &Document,
+        layout: MetadataLayout,
+        folders: Vec<(String, Option<String>)>,
+    ) -> (String, Vec<Diagnostic>) {
+        let syntax = SyntaxHighlighter::default();
+        let content = Content::empty();
+        let image_store = ImageStore::new(&content);
+        let base = ViewContextBase {
+            website_author: "test",
+            website_name: "test",
+            website_description: "test",
+            website_base_url: "https://example.com",
+            syntax: &syntax,
+            content: &content,
+            image_store: &image_store,
+            generation_date: chrono::DateTime::UNIX_EPOCH,
+        };
         let bump = Bump::new();
-        paxhtml::Document::new(&bump, [document_meta(&bump, document, layout, folders)])
-            .write_to_string()
-            .unwrap()
-            .split_whitespace()
-            .collect()
+        let diagnostics = Diagnostics::default();
+        let context = base.with_bump(&bump, &diagnostics);
+        let html =
+            paxhtml::Document::new(&bump, [document_meta(context, document, layout, folders)])
+                .write_to_string()
+                .unwrap()
+                .split_whitespace()
+                .collect();
+        (html, diagnostics.into_vec())
+    }
+
+    #[test]
+    fn a_missing_date_is_an_error() {
+        let mut post = document(DocumentType::Blog);
+        post.base.source_path = "content/blog/a/index.md".into();
+        post.base.metadata.datetime = None;
+        let (html, diagnostics) = render_with_diagnostics(&post, MetadataLayout::Document, vec![]);
+        assert_eq!(
+            diagnostics
+                .iter()
+                .map(Diagnostic::to_string)
+                .collect::<Vec<_>>(),
+            ["error: content/blog/a/index.md: no datetime in the frontmatter"]
+        );
+        assert!(!html.contains("<time") && html.contains("1,234words"));
     }
 
     fn document(kind: DocumentType) -> Document {

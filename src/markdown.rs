@@ -391,7 +391,18 @@ impl<'a> MarkdownConverter<'a> {
         self.context.diagnostics.warn(&self.source_path, message);
     }
 
-    /// Highlights code; panics if the highlighter fails.
+    /// Reports an error, and leaves nothing in place of what caused it.
+    fn error(&self, message: impl Into<String>) -> paxhtml::Element<'a> {
+        self.context.diagnostics.error(&self.source_path, message);
+        paxhtml::Element::Empty
+    }
+
+    /// `element`, or nothing if it could not be made.
+    fn or_error(&self, element: Result<paxhtml::Element<'a>, String>) -> paxhtml::Element<'a> {
+        element.unwrap_or_else(|message| self.error(message))
+    }
+
+    /// Highlights code.
     fn highlight(
         &self,
         language: Option<&str>,
@@ -402,16 +413,15 @@ impl<'a> MarkdownConverter<'a> {
             CodeKind::Block => "code block",
             CodeKind::Inline => "inline code",
         };
-        let highlighted = self
-            .context
-            .syntax
-            .highlight_code(self.context.bump, language, code)
-            .unwrap_or_else(|e| {
-                panic!(
-                    "failed to highlight {what} ({}): {e:?}",
-                    self.source_path.display()
-                )
-            });
+        let highlighted =
+            match self
+                .context
+                .syntax
+                .highlight_code(self.context.bump, language, code)
+            {
+                Ok(highlighted) => highlighted,
+                Err(e) => return self.error(format!("failed to highlight {what}: {e}")),
+            };
         if let Some(language) = highlighted.unsupported
             && kind == CodeKind::Block
         {
@@ -461,48 +471,39 @@ impl<'a> MarkdownConverter<'a> {
             return paxhtml::Element::Empty;
         }
 
-        let element = paxhtml::parse_html(bump, value).expect("failed to parse HTML"); // todo: make this a fallible result
+        let element = match paxhtml::parse_html(bump, value) {
+            Ok(element) => element,
+            Err(e) => return self.error(format!("failed to parse HTML {:?}: {e}", value.trim())),
+        };
         let attr = |name: &str| {
             element
                 .attr(name)
                 .and_then(|a| a.value_as_str())
                 .map(str::to_string)
+                .ok_or_else(|| {
+                    let tag = element.tag().unwrap_or_default();
+                    format!("<{tag}> requires a '{name}' attribute")
+                })
         };
+        let no_year = element.attr("noyear").is_some();
         match element.tag() {
             Some("MusicLibrary") => components::music_library(self.context),
-            Some("MonthDayDate") => components::month_day_date(
-                bump,
-                &attr("date").expect("MonthDayDate requires 'date' attribute"),
-                element.attr("noyear").is_some(),
+            Some("MonthDayDate") => self.or_error(
+                attr("date").and_then(|date| components::month_day_date(bump, &date, no_year)),
             ),
-            Some("MonthDayDateRange") => components::month_day_date_range(
-                bump,
-                &attr("start").expect("MonthDayDateRange requires 'start' attribute"),
-                &attr("end").expect("MonthDayDateRange requires 'end' attribute"),
-                element.attr("noyear").is_some(),
-            ),
-            Some("BlueskyPost") => {
-                let url = attr("post").unwrap_or_else(|| {
-                    panic!(
-                        "BlueskyPost requires 'post' attribute in {}",
-                        self.source_path.display()
-                    )
-                });
+            Some("MonthDayDateRange") => self.or_error(attr("start").and_then(|start| {
+                components::month_day_date_range(bump, &start, &attr("end")?, no_year)
+            })),
+            Some("BlueskyPost") => self.or_error(attr("post").and_then(|url| {
                 let directory = self.source_path.parent().unwrap_or(Path::new(""));
-                let post_data = self
-                    .context
+                self.context
                     .content
                     .bluesky_posts
                     .get(&(url.clone(), directory.to_path_buf()))
-                    .unwrap_or_else(|| {
-                        panic!(
-                            "BlueskyPost data not found for {url} in {}",
-                            self.source_path.display()
-                        )
-                    });
-                components::bluesky_post(bump, post_data)
-            }
-            Some("PrMeta") => render_pr_meta(bump, &element, None),
+                    .map(|post| components::bluesky_post(bump, post))
+                    .ok_or_else(|| format!("no archive of the Bluesky post {url}"))
+            })),
+            Some("PrMeta") => self.or_error(render_pr_meta(bump, &element, None)),
             Some("PrTimeline") => components::pr_timeline(bump, &self.pr_entries),
             _ => element,
         }
@@ -511,7 +512,9 @@ impl<'a> MarkdownConverter<'a> {
     /// Renders the note itself beside its marker. It opens via `:target` without script,
     /// and floats into the margin where there's room.
     fn convert_footnote_reference(&mut self, identifier: &str) -> paxhtml::Element<'a> {
-        let definition = self.footnote_definition(identifier).clone();
+        let Some(definition) = self.footnotes.get(identifier).cloned() else {
+            return self.broken_footnote(identifier);
+        };
 
         // Numbered in order of first reference.
         let number = *self
@@ -601,7 +604,7 @@ impl<'a> MarkdownConverter<'a> {
                 && let Ok(element) = paxhtml::parse_html(bump, &h.value)
                 && element.tag() == Some("PrMeta")
             {
-                children.push(render_pr_meta(bump, &element, tl_id.clone()));
+                children.push(self.or_error(render_pr_meta(bump, &element, tl_id.clone())));
             } else {
                 children.push(self.convert(node, parent_node));
             }
@@ -639,7 +642,8 @@ impl<'a> MarkdownConverter<'a> {
 
         // Build the complete element with children
         let element = paxhtml::parse_element_with_children(bump, trimmed, [body])
-            .expect("failed to parse paired element opening tag");
+            .map_err(|e| format!("failed to parse HTML {trimmed:?}: {e}"));
+        let element = self.or_error(element);
 
         Some((element, end_idx))
     }
@@ -661,16 +665,13 @@ impl<'a> MarkdownConverter<'a> {
 
         match name.as_str() {
             "CityPoster" => {
-                let image_attr = attributes
+                let Some(image_attr) = attributes
                     .iter()
                     .find(|a| a.key.as_str() == "image")
                     .and_then(|a| a.value_as_str())
-                    .unwrap_or_else(|| {
-                        panic!(
-                            "CityPoster missing 'image' attribute in {}",
-                            self.source_path.display()
-                        )
-                    });
+                else {
+                    return self.error("<CityPoster> requires an 'image' attribute");
+                };
                 let small_url = self
                     .context
                     .image_store
@@ -703,13 +704,15 @@ impl<'a> MarkdownConverter<'a> {
         }
     }
 
-    /// Panic on `[^ident]` patterns that aren't backed by a `[^ident]:` definition.
+    /// Report `[^ident]` patterns that aren't backed by a `[^ident]:` definition.
     /// The markdown parser silently keeps such references as plain text rather than
     /// emitting a `Node::FootnoteReference`, so we have to scan `Text` nodes ourselves.
     fn validate_footnote_references(&self, node: &Node) {
         if let Node::Text(t) = node {
             for ident in scan_footnote_refs(&t.value) {
-                self.footnote_definition(ident);
+                if !self.footnotes.contains_key(ident) {
+                    self.broken_footnote(ident);
+                }
             }
         }
         for child in node.children() {
@@ -717,17 +720,12 @@ impl<'a> MarkdownConverter<'a> {
         }
     }
 
-    /// Look up a footnote definition by identifier, or panic with a uniform
-    /// "broken footnote reference" message. Shared by `validate_footnote_references`
-    /// (the pre-pass over raw `[^ident]` text) and the `Node::FootnoteReference`
-    /// rendering arm so both paths emit the same error.
-    fn footnote_definition(&self, identifier: &str) -> &Vec<Node> {
-        self.footnotes.get(identifier).unwrap_or_else(|| {
-            panic!(
-                "Broken footnote reference in {}: '[^{identifier}]' — definition not found",
-                self.source_path.display()
-            )
-        })
+    /// Shared by `validate_footnote_references` (the pre-pass over raw `[^ident]` text) and
+    /// the rendering of `Node::FootnoteReference`, so both report the same error.
+    fn broken_footnote(&self, identifier: &str) -> paxhtml::Element<'a> {
+        self.error(format!(
+            "broken footnote reference '[^{identifier}]': definition not found"
+        ))
     }
 }
 
@@ -830,7 +828,7 @@ fn render_pr_meta<'bump>(
     bump: &'bump paxhtml::bumpalo::Bump,
     element: &paxhtml::Element<'bump>,
     tl_id: Option<String>,
-) -> paxhtml::Element<'bump> {
+) -> Result<paxhtml::Element<'bump>, String> {
     let attr_str = |key: &str| {
         element
             .attr(key)
@@ -1117,6 +1115,91 @@ mod tests {
         assert!(html.contains("src=\"second.webp\""));
         assert!(!html.contains("First archive"));
         assert!(!html.contains("first.jpg"));
+    }
+
+    /// The errors from converting `markdown`, and the HTML it still gives.
+    fn convert_with_errors(markdown: &str) -> (Vec<String>, String) {
+        let syntax = SyntaxHighlighter::default();
+        let content = Content::empty();
+        let image_store = crate::image_store::ImageStore::new(&content);
+        let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
+        let context =
+            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
+        let result = MarkdownConverter::new(context, "content/test.md")
+            .convert_blocks(&parse_markdown(markdown));
+        let html = paxhtml::Document::new(&bump, [result])
+            .write_to_string()
+            .unwrap();
+        let errors = diagnostics
+            .into_vec()
+            .into_iter()
+            .filter(|diagnostic| diagnostic.is_error())
+            .map(|diagnostic| {
+                assert_eq!(
+                    diagnostic.source.as_deref(),
+                    Some(Path::new("content/test.md"))
+                );
+                diagnostic.message
+            })
+            .collect();
+        (errors, html)
+    }
+
+    #[test]
+    fn content_errors_are_reported_and_the_rest_still_renders() {
+        for (markdown, expected) in [
+            ("Broken[^x].", "broken footnote reference '[^x]'"),
+            (
+                "See <MonthDayDate noyear /> here.",
+                "<MonthDayDate> requires a 'date' attribute",
+            ),
+            (
+                "See <MonthDayDate date=\"2025-13-01\" /> here.",
+                "invalid date '2025-13-01'",
+            ),
+            (
+                "See <MonthDayDateRange end=\"2025-01-01\" /> here.",
+                "<MonthDayDateRange> requires a 'start' attribute",
+            ),
+            (
+                "See <MonthDayDateRange start=\"2025-01-01\" /> here.",
+                "<MonthDayDateRange> requires a 'end' attribute",
+            ),
+            (
+                "<BlueskyPost />",
+                "<BlueskyPost> requires a 'post' attribute",
+            ),
+            (
+                "<BlueskyPost post=\"https://bsky.app/profile/a.test/post/1\" />",
+                "no archive of the Bluesky post https://bsky.app/profile/a.test/post/1",
+            ),
+            (
+                "See <PrMeta add=1 /> here.",
+                "<PrMeta> requires either 'date' or 'start' and 'end' attributes",
+            ),
+            (
+                "See <PrMeta date=\"today\" add=1 /> here.",
+                "invalid date 'today'",
+            ),
+            (
+                "[PR](https://github.com/a/b/pull/1) <PrMeta start=\"2025-01-01\" />",
+                "<PrMeta> requires either 'date' or 'start' and 'end' attributes",
+            ),
+            (
+                "<CityPoster>\n\nText.\n\n</CityPoster>",
+                "<CityPoster> requires an 'image' attribute",
+            ),
+            ("<div class=", "failed to parse HTML"),
+        ] {
+            let (errors, html) = convert_with_errors(&format!("Before.\n\n{markdown}\n\nAfter."));
+            assert_eq!(errors.len(), 1, "{markdown}: {errors:?}");
+            assert!(errors[0].contains(expected), "{markdown}: {errors:?}");
+            assert!(
+                html.contains("Before.") && html.contains("After."),
+                "{html}"
+            );
+        }
     }
 
     #[test]

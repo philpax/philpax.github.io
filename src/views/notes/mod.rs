@@ -18,14 +18,16 @@ pub fn note<'a>(context: ViewContext<'a>, note: &Document) -> paxhtml::Document<
     let bump = context.bump;
     let title = note.metadata.title.clone();
 
-    let description = if note.rest_of_content.is_none() {
-        panic!(
-            "Can't extract description; no rest of content for {:?}",
-            note.id
-        )
-    } else {
-        crate::markdown::plain_text(&note.description)
-    };
+    if note.rest_of_content.is_none() {
+        context.diagnostics.error(
+            &note.source_path,
+            format!(
+                "no {} to end the note's description",
+                paxsite_content::MORE_SEPARATOR
+            ),
+        );
+    }
+    let description = crate::markdown::plain_text(&note.description);
 
     let og_image_url = format!("{}{}", context.website_base_url, note.og_image_path());
 
@@ -238,5 +240,48 @@ fn row_inner<'a>(bump: &'a Bump, branch: &Branch) -> Element<'a> {
             <span class="rail-row-label">{branch.label.clone()}</span>
             {age}
         </>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{diagnostics::Diagnostics, image_store::ImageStore, syntax::SyntaxHighlighter};
+
+    #[test]
+    fn a_note_without_a_more_separator_is_an_error() {
+        let content = Content::empty();
+        let syntax = SyntaxHighlighter::default();
+        let image_store = ImageStore::new(&content);
+        let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
+        let context = ViewContextBase {
+            website_author: "test",
+            website_name: "test",
+            website_description: "test",
+            website_base_url: "https://example.com",
+            syntax: &syntax,
+            content: &content,
+            image_store: &image_store,
+            generation_date: chrono::DateTime::UNIX_EPOCH,
+        };
+        let mut document = Document::empty();
+        document.base.document_type = crate::content::DocumentType::Note;
+        document.base.source_path = "content/notes/A.md".into();
+        document.base.metadata.datetime = Some(chrono::DateTime::UNIX_EPOCH);
+        document.description = crate::content::parse_markdown("All of it.");
+        let html = note(context.with_bump(&bump, &diagnostics), &document)
+            .write_to_string()
+            .unwrap();
+        assert!(html.contains("All of it."));
+        let errors: Vec<_> = diagnostics
+            .into_vec()
+            .iter()
+            .map(|d| d.to_string())
+            .collect();
+        assert_eq!(
+            errors,
+            ["error: content/notes/A.md: no <!-- more --> to end the note's description"]
+        );
     }
 }

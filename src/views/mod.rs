@@ -68,6 +68,14 @@ impl<'a> std::ops::Deref for ViewContext<'a> {
     }
 }
 
+impl ViewContext<'_> {
+    /// Reports a document with no date to show or sort it by.
+    pub fn missing_datetime(&self, document: &Document) {
+        self.diagnostics
+            .error(&document.source_path, "no datetime in the frontmatter");
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CurrentPage {
     Home,

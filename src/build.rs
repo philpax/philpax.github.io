@@ -350,8 +350,12 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         anyhow::Ok(())
     })?;
 
-    for diagnostic in pages.into_diagnostics() {
+    let found = pages.into_diagnostics();
+    for diagnostic in &found {
         eprintln!("{diagnostic}");
+    }
+    if found.iter().any(Diagnostic::is_error) {
+        std::process::exit(1);
     }
 
     let script = js::generate(matches!(mode, Mode::Serve { .. }));

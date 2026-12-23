@@ -6,14 +6,14 @@ pub fn month_day_date<'bump>(
     bump: &'bump Bump,
     date: &str,
     noyear: bool,
-) -> paxhtml::Element<'bump> {
+) -> Result<paxhtml::Element<'bump>, String> {
     let b = Builder::new(bump);
-    let parsed = parse_date(date);
-    b.time([b.attr(("datetime", date))])(b.text(&if noyear {
+    let parsed = parse_date(date)?;
+    Ok(b.time([b.attr(("datetime", date))])(b.text(&if noyear {
         month_day(parsed)
     } else {
         display_date(parsed)
-    }))
+    })))
 }
 
 /// `<MonthDayDateRange start="…" end="…" />`: two dates joined by a dash.
@@ -22,13 +22,13 @@ pub fn month_day_date_range<'bump>(
     start: &str,
     end: &str,
     noyear: bool,
-) -> paxhtml::Element<'bump> {
+) -> Result<paxhtml::Element<'bump>, String> {
     let b = Builder::new(bump);
-    b.fragment([
-        month_day_date(bump, start, noyear),
+    Ok(b.fragment([
+        month_day_date(bump, start, noyear)?,
         b.span([b.attr(("aria-hidden", "true"))])(b.text(" \u{2013} ")),
-        month_day_date(bump, end, noyear),
-    ])
+        month_day_date(bump, end, noyear)?,
+    ]))
 }
 
 /// An ISO 8601 date: `2025-09-06`.
@@ -47,9 +47,8 @@ pub fn display_timestamp(datetime: chrono::DateTime<chrono::Utc>) -> String {
 }
 
 /// Parses a `YYYY-MM-DD` date.
-pub fn parse_date(date: &str) -> NaiveDate {
-    NaiveDate::parse_from_str(date, "%Y-%m-%d")
-        .unwrap_or_else(|e| panic!("invalid date '{date}': {e}"))
+pub fn parse_date(date: &str) -> Result<NaiveDate, String> {
+    NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(|e| format!("invalid date '{date}': {e}"))
 }
 
 #[cfg(test)]
