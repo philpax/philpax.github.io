@@ -31,6 +31,7 @@ pub struct ViewContextBase<'a> {
     pub syntax: &'a SyntaxHighlighter,
     pub content: &'a Content,
     pub image_store: &'a ImageStore,
+    /// When the site's sources were last committed.
     pub generation_date: chrono::DateTime<chrono::Utc>,
 }
 impl<'a> ViewContextBase<'a> {

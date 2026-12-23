@@ -6,8 +6,8 @@ use anyhow::Context;
 use paxhtml::{RoutePath, bumpalo::Bump};
 
 use crate::{
-    Route, content, fonts, image_store, js, og_image, output, rss, serve, styles, syntax, timer,
-    util, views,
+    Route, content, fonts, git, image_store, js, og_image, output, rss, serve, styles, syntax,
+    timer, util, views,
 };
 
 /// Builds the site and waits for every image.
@@ -113,6 +113,11 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         anyhow::Ok(Arc::new(image_store::ImageStore::new(&content)))
     })?;
 
+    let generation_date = git::head_date(Path::new(".")).unwrap_or_else(|| {
+        eprintln!("warning: failed to read the date of HEAD from Git, using the current time");
+        chrono::Utc::now()
+    });
+
     // ViewContextBase can be shared across threads (no bump reference). Site
     // identity is sourced from the shared config so the SSG and CLI agree.
     let view_context = views::ViewContextBase {
@@ -123,7 +128,7 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         content: &content,
         image_store: &image_store,
         syntax: &syntax,
-        generation_date: chrono::Utc::now(),
+        generation_date,
     };
 
     // Broken markdown links/anchors are validated up-front in the content phase.

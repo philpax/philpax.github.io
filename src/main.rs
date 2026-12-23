@@ -9,6 +9,7 @@ mod build;
 mod content;
 mod elements;
 mod fonts;
+mod git;
 mod image_store;
 mod js;
 mod markdown;

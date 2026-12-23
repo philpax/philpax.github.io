@@ -36,7 +36,7 @@ pub fn generate(
         .atom_ext(atom_ext)
         .description(description)
         .language("en-AU".to_string())
-        .last_build_date(chrono::Utc::now().to_rfc2822())
+        .last_build_date(context.generation_date.to_rfc2822())
         .generator("paxsite".to_string())
         .items(items)
         .build();
