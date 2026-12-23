@@ -16,6 +16,7 @@ mod io;
 mod links;
 mod listings;
 mod music;
+mod outputs;
 mod pages;
 mod summaries;
 #[cfg(test)]
@@ -44,6 +45,7 @@ pub use inputs::{
     Unreadable,
 };
 pub use io::{Disk, Io, SiteIo};
+pub use outputs::{Artifact, Output, Outputs};
 pub use pages::{Page, Pages, Rendered};
 
 /// The graph of a site, with the site's files as they were when it was last told to look.

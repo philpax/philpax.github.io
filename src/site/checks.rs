@@ -11,7 +11,7 @@ use paxsite_content::{
 use paxsite_engine::{Cx, Query};
 
 use super::{
-    Dir, Gardens, Script, Settings, Sheet, Stamp, Unreadable,
+    Dir, Feed, Gardens, Pages, Script, Settings, Sheet, Stamp, Unreadable,
     documents::{Anchors, Links},
     level,
     links::{LinkTarget, RedirectTarget, linked_file},
@@ -26,7 +26,7 @@ use crate::{
     resolved::Reference,
 };
 
-/// Everything wrong with the site that isn't found by rendering a page.
+/// Everything wrong with the site.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SiteReport;
 
@@ -35,9 +35,24 @@ impl Query for SiteReport {
     const LEVEL: u32 = level::REPORT;
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let mut found = Vec::clone(&*cx.get(SiteDiagnostics).await);
+
+        let pages = cx.get(Pages).await;
+        let feeds = [DocumentType::Blog, DocumentType::Update].map(Feed);
+        let pages = cx.try_all(pages.values().cloned().collect()).await;
+        for page in pages.into_iter().chain(cx.try_all(feeds.into()).await) {
+            match page {
+                Ok(page) => found.extend(page.diagnostics.iter().cloned()),
+                Err(panicked) => found.push(Diagnostic {
+                    severity: Severity::Error,
+                    source: None,
+                    message: panicked.to_string(),
+                }),
+            }
+        }
+
         let paths = cx.get(DocumentPaths).await;
         let links = cx.all(paths.iter().cloned().map(LinkErrors).collect());
-        let mut found = Vec::clone(&*cx.get(SiteDiagnostics).await);
         found.extend(links.await.iter().flat_map(|errors| errors.iter().cloned()));
         found
     }
@@ -250,9 +265,28 @@ mod tests {
     use super::*;
     use crate::site::{Page, testing::TestSite};
 
+    /// Everything but what is found by rendering pages.
     async fn report(site: &TestSite) -> Vec<String> {
-        let found = site.get(SiteReport).await;
+        let mut found = site.get(SiteDiagnostics).await;
+        for path in site.get(DocumentPaths).await {
+            found.extend(site.get(LinkErrors(path)).await);
+        }
         found.iter().map(Diagnostic::to_string).collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_document_that_cannot_be_read_is_reported() {
+        let site = TestSite::fixture();
+        let errors = async || {
+            let mut found = site.get(SiteReport).await;
+            found.retain(Diagnostic::is_error);
+            found
+        };
+        assert_eq!(errors().await, []);
+        let path = "content/updates/small-news/index.md";
+        site.save(path, "No frontmatter.");
+        let error = "invalid markdown file: missing front matter";
+        assert_eq!(errors().await, [Diagnostic::error(path, error)]);
     }
 
     /// Makes one change to the fixture, which has no errors, and gives those it then has.

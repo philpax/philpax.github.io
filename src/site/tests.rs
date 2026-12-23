@@ -53,7 +53,8 @@ impl TestSite {
 
     async fn errors(&self) -> Vec<String> {
         let found = self.get(SiteReport).await;
-        found.iter().map(ToString::to_string).collect()
+        let errors = found.iter().filter(|found| found.is_error());
+        errors.map(ToString::to_string).collect()
     }
 }
 
@@ -192,13 +193,16 @@ async fn date_change_does_not_reparse() {
 #[tokio::test(flavor = "multi_thread")]
 async fn heading_rename_rechecks_inbound_links() {
     let site = TestSite::fixture();
-    site.save("content/notes/A.md", "[to its heading](B.md#one)");
-    site.save("content/notes/B.md", "# One");
-    site.save("content/notes/C.md", "[to the page](B.md)");
+    site.save(
+        "content/notes/A.md",
+        "[to its heading](B.md#one)\n\n<!-- more -->",
+    );
+    site.save("content/notes/B.md", "# One\n\n<!-- more -->");
+    site.save("content/notes/C.md", "[to the page](B.md)\n\n<!-- more -->");
     assert_eq!(site.errors().await, [""; 0]);
     site.ran();
 
-    site.save("content/notes/B.md", "# Two");
+    site.save("content/notes/B.md", "# Two\n\n<!-- more -->");
     assert_eq!(
         site.errors().await,
         ["error: content/notes/A.md: broken anchor 'B.md#one' → '/notes/b/#one'"]
@@ -211,7 +215,7 @@ async fn heading_rename_rechecks_inbound_links() {
 #[tokio::test(flavor = "multi_thread")]
 async fn link_to_draft_follows_drafts_setting() {
     let site = TestSite::fixture();
-    let link = "[soon](../blog/unfinished/index.md)";
+    let link = "[soon](../blog/unfinished/index.md)\n\n<!-- more -->";
     site.save("content/notes/A.md", link);
     assert_eq!(site.errors().await, [""; 0]);
     site.engine()
@@ -225,8 +229,8 @@ async fn link_to_draft_follows_drafts_setting() {
 #[tokio::test(flavor = "multi_thread")]
 async fn link_to_new_redirect_is_an_error() {
     let site = TestSite::fixture();
-    site.save("content/notes/A.md", "[old](B.md)");
-    site.save("content/notes/B.md", "Text.");
+    site.save("content/notes/A.md", "[old](B.md)\n\n<!-- more -->");
+    site.save("content/notes/B.md", "Text.\n\n<!-- more -->");
     assert_eq!(site.errors().await, [""; 0]);
     site.save("content/notes/B.md", "#REDIRECT=Projects/Engine.md");
     for drafts in [true, false] {

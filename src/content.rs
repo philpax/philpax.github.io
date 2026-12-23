@@ -7,7 +7,6 @@ use std::{
 use paxsite_content::md::Node;
 
 use crate::{
-    RoutePath,
     resolved::{Component, component},
     views::data::Body,
 };
@@ -43,23 +42,12 @@ impl HasDocumentId for Document {
     }
 }
 impl Document {
-    #[cfg(test)]
-    pub fn empty() -> Self {
-        Self::from_base(paxsite_content::Document::empty())
-    }
-
     pub fn from_base(base: paxsite_content::Document) -> Self {
         let body = Body::parse(&base.description_raw, base.rest_of_content_raw.as_deref());
         Self {
             base,
             body: Arc::new(body),
         }
-    }
-
-    pub fn route_path(&self) -> RoutePath {
-        // Canonical route derivation lives in paxsite-content so the SSG and the
-        // CLI's standard.site `path` can never drift apart.
-        self.base.route_path()
     }
 }
 
@@ -74,53 +62,13 @@ pub struct Content {
     pub bluesky_posts: HashMap<(String, PathBuf), paxsite_content::bluesky::BlueskyPostData>,
 }
 impl Content {
-    #[cfg(test)]
-    pub fn empty() -> Self {
-        Self {
-            blog: DocumentCollection::empty(),
-            updates: DocumentCollection::empty(),
-            notes: NotesCollection::empty(),
-            about: Document::empty(),
-            credits: Document::empty(),
-            bluesky_posts: HashMap::new(),
-        }
-    }
-
-    pub fn document_asset_paths(&self, document: &Document) -> Vec<PathBuf> {
-        let mut paths = document.files.clone();
-        let directory = document.source_path.parent().unwrap();
-        let mut posts = Vec::new();
-        extract_bluesky_urls(&document.body.root, directory, &mut posts);
-        for key in posts {
-            if let Some(post) = self.bluesky_posts.get(&key) {
-                paths.extend(
-                    post.local_asset_filenames()
-                        .map(|name| directory.join(name)),
-                );
-            }
-        }
-        paths.sort();
-        paths.dedup();
-        paths
-    }
-
-    pub fn read(
-        include_drafts: bool,
-        report: &mut impl FnMut(&'static str, std::time::Duration),
-    ) -> anyhow::Result<Self> {
-        let now = std::time::Instant::now();
+    pub fn read(include_drafts: bool) -> anyhow::Result<Self> {
         let raw = paxsite_content::Content::read(false, include_drafts)?;
-        report("Read raw content", now.elapsed());
 
-        let now = std::time::Instant::now();
         let blog = raw.blog.map_documents(Document::from_base);
-        report("Parse blog markdown", now.elapsed());
 
-        let now = std::time::Instant::now();
         let updates = raw.updates.map_documents(Document::from_base);
-        report("Parse updates markdown", now.elapsed());
 
-        let now = std::time::Instant::now();
         let notes = raw.notes.map_documents(|mut doc| {
             // HACK: Use the music library's modification datetime if it's in use
             // and it's newer than the actual file
@@ -140,12 +88,9 @@ impl Content {
             }
             Document::from_base(doc)
         });
-        report("Parse notes markdown", now.elapsed());
 
-        let now = std::time::Instant::now();
         let about = Document::from_base(raw.about);
         let credits = Document::from_base(raw.credits);
-        report("Parse about/credits markdown", now.elapsed());
 
         let mut content = Content {
             blog,
@@ -156,9 +101,7 @@ impl Content {
             bluesky_posts: HashMap::new(),
         };
 
-        let now = std::time::Instant::now();
         content.bluesky_posts = content.load_bluesky_posts()?;
-        report("Fetched Bluesky posts", now.elapsed());
 
         Ok(content)
     }
@@ -197,73 +140,5 @@ fn extract_bluesky_urls(node: &Node, content_dir: &Path, out: &mut Vec<(String, 
     }
     for child in node.children() {
         extract_bluesky_urls(child, content_dir, out);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use paxsite_content::DocumentType;
-
-    use super::*;
-
-    /// A note in `directory` with `embeds` copies of an embedded post.
-    fn note(directory: &str, embed: &str, embeds: usize) -> Document {
-        let mut base = paxsite_content::Document::empty();
-        base.source_path = Path::new(directory).join("example.md");
-        base.document_type = DocumentType::Note;
-        base.rest_of_content_raw = Some(vec![embed; embeds].join("\n\n"));
-        Document::from_base(base)
-    }
-
-    #[test]
-    fn document_assets_include_fetched_media_before_a_second_file_scan() {
-        let mut content = Content::empty();
-        let url = "https://bsky.app/profile/example.test/post/123";
-        let embed = format!("<BlueskyPost post=\"{url}\" />");
-        let doc = note("content/notes/Projects", &embed, 2);
-        content.bluesky_posts.insert(
-            (url.into(), "content/notes/Projects".into()),
-            serde_json::from_value(serde_json::json!({
-                "url": url,
-                "author_display_name": "Example",
-                "author_handle": "example.test",
-                "author_avatar_filename": "/_bluesky/avatars/example.test-0123456789abcdef.webp",
-                "text": "Archived text",
-                "facets": [],
-                "created_at": "2026-01-01T00:00:00Z",
-                "like_count": 0, "reply_count": 0, "repost_count": 0, "quote_count": 0,
-                "fetched_at": "2026-01-02T00:00:00Z",
-                "images": [{"filename": "_bluesky/123/image-0.webp", "alt": "", "width": null, "height": null}],
-                "video": {
-                    "playlist": "https://video.bsky.app/playlist.m3u8", "alt": "",
-                    "width": null, "height": null,
-                    "thumbnail": {"filename": "_bluesky/123/poster.jpg", "alt": "", "width": null, "height": null}
-                }
-            }))
-            .unwrap(),
-        );
-        // Shared avatars are copied once, not into each document's output directory.
-        assert_eq!(
-            content.document_asset_paths(&doc),
-            vec![
-                PathBuf::from("content/notes/Projects/_bluesky/123/image-0.webp"),
-                PathBuf::from("content/notes/Projects/_bluesky/123/poster.jpg"),
-            ]
-        );
-        let other = note("content/notes/Other", &embed, 1);
-        let mut other_post = content.bluesky_posts.values().next().unwrap().clone();
-        other_post.author_avatar_filename =
-            Some("/_bluesky/avatars/other.test-fedcba9876543210.webp".into());
-        other_post.images[0].filename = "different-image.png".into();
-        other_post.video = None;
-        content
-            .bluesky_posts
-            .insert((url.into(), "content/notes/Other".into()), other_post);
-        assert_eq!(
-            content.document_asset_paths(&other),
-            vec![PathBuf::from("content/notes/Other/different-image.png")]
-        );
-        let without = note("content/notes/Projects", &embed, 0);
-        assert_eq!(content.document_asset_paths(&without), without.files);
     }
 }

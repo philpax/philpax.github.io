@@ -13,7 +13,7 @@ use paxsite_engine::{Cx, Query};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use super::{FileStamp, HashIndex, Head, SiteIo, Stamp, level};
+use super::{Dir, EntryKind, FileStamp, HashIndex, Head, SiteIo, Stamp, level};
 use crate::artifacts::{Source, hex};
 
 /// The text of a file, or why there is none.
@@ -61,6 +61,20 @@ impl Query for FileHash {
         })
         .await
     }
+}
+
+/// Every file under a directory.
+pub fn files_in<Q: Query>(cx: &Cx<Q>, directory: &Path) -> Vec<PathBuf> {
+    let entries = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
+    let mut files = Vec::new();
+    for (name, kind) in entries.iter() {
+        let path = directory.join(name);
+        match kind {
+            EntryKind::Directory => files.extend(files_in(cx, &path)),
+            EntryKind::File => files.push(path),
+        }
+    }
+    files
 }
 
 /// Files for slow work to read. One that isn't there is only an error once it is read.

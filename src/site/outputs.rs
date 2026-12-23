@@ -1,0 +1,275 @@
+//! Every file that is published, and where it comes from.
+
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use paxsite_content::{
+    CONFIG, CONTENT_DIR, DocumentType, Location,
+    bluesky::{BlueskyPostData, shared_asset_path},
+};
+use paxsite_engine::{Cx, Engine, Made, Query, artifact_hash};
+
+use super::{
+    Feed, FontCut, Gardens, Icons, OgImages, Page, Pages, Previews, Stamp,
+    documents::{Embeds, files_beside},
+    files::files_in,
+    level,
+    links::BlueskyPost,
+    listings::DocumentPaths,
+};
+use crate::{
+    Route,
+    fonts::Font,
+    gardens::Garden,
+    icon::Icon,
+    og_image::Og,
+    previews::Preview,
+    resolved::{Embed, Reference},
+};
+
+/// Every file of the site, by its path from the root of the output. Nothing else says what
+/// exists: a build deletes whatever this leaves out.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Outputs;
+
+/// What a file is made from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Output {
+    Page(Page),
+    /// A page's elements as JSON, beside the page.
+    #[cfg(feature = "dump_tree")]
+    Tree(Page),
+    Feed(Feed),
+    Stylesheet,
+    Script,
+    Text(String),
+    Artifact(Artifact),
+    /// A copy of a file, given from the site root.
+    File(PathBuf),
+}
+
+/// Slow work, of any kind.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Artifact {
+    Font(Font),
+    Preview(Preview),
+    Og(Og),
+    Icon(Icon),
+    Garden(Garden),
+}
+
+impl Artifact {
+    pub async fn make(self, engine: &Engine) -> anyhow::Result<Made> {
+        match self {
+            Artifact::Font(make) => engine.make(Arc::new(make)).await,
+            Artifact::Preview(make) => engine.make(Arc::new(make)).await,
+            Artifact::Og(make) => engine.make(Arc::new(make)).await,
+            Artifact::Icon(make) => engine.make(Arc::new(make)).await,
+            Artifact::Garden(make) => engine.make(Arc::new(make)).await,
+        }
+    }
+
+    /// Identifies the result, without making it.
+    pub fn hash(&self) -> anyhow::Result<String> {
+        match self {
+            Artifact::Font(make) => artifact_hash(make),
+            Artifact::Preview(make) => artifact_hash(make),
+            Artifact::Og(make) => artifact_hash(make),
+            Artifact::Icon(make) => artifact_hash(make),
+            Artifact::Garden(make) => artifact_hash(make),
+        }
+    }
+}
+
+impl Query for Outputs {
+    type Output = BTreeMap<PathBuf, Output>;
+    const LEVEL: u32 = level::PAGE;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        // Where two share a path, the first is kept.
+        let mut outputs = BTreeMap::new();
+        let mut add = |path: PathBuf, output| {
+            outputs.entry(path).or_insert(output);
+        };
+
+        for (path, page) in cx.get(Pages).await.iter() {
+            #[cfg(feature = "dump_tree")]
+            add(path.with_extension("json"), Output::Tree(page.clone()));
+            add(path.clone(), Output::Page(page.clone()));
+        }
+        for (route, output) in [
+            (Route::BlogRss, Output::Feed(Feed(DocumentType::Blog))),
+            (Route::UpdatesRss, Output::Feed(Feed(DocumentType::Update))),
+            (Route::Styles, Output::Stylesheet),
+            (Route::Scripts, Output::Script),
+        ] {
+            add(route.route_path().file_path(Path::new("")), output);
+        }
+        // Points at the publication's standard.site record.
+        if let Some(uri) = CONFIG.publication_uri() {
+            let path = ".well-known/site.standard.publication".into();
+            add(path, Output::Text(uri));
+        }
+
+        for font in cx.input(FontCut).unwrap_or_default().iter() {
+            let artifact = Artifact::Font(font.clone());
+            add(font.output(), Output::Artifact(artifact));
+        }
+        for (path, icon) in cx.get(Icons).await.iter() {
+            let artifact = Artifact::Icon(icon.clone());
+            add(path.clone(), Output::Artifact(artifact));
+        }
+        for (path, garden) in cx.get(Gardens).await.gardens.iter() {
+            let artifact = Artifact::Garden(garden.clone());
+            add(path.clone(), Output::Artifact(artifact));
+        }
+        for (path, preview) in cx.get(Previews).await.iter() {
+            let artifact = Artifact::Preview(preview.clone());
+            add(path.clone(), Output::Artifact(artifact));
+        }
+        for (path, og) in cx.get(OgImages).await.iter() {
+            let artifact = Artifact::Og(og.clone());
+            add(path.clone(), Output::Artifact(artifact));
+        }
+
+        let static_files = Path::new("static");
+        let baked = Path::new("assets/baked/static");
+        for file in files_in(&cx, static_files) {
+            let path = file.strip_prefix(static_files).unwrap_or(&file);
+            add(path.to_path_buf(), Output::File(file.clone()));
+        }
+        for (path, file) in document_files(&cx).await {
+            add(path, Output::File(file));
+        }
+        for file in files_in(&cx, baked) {
+            let path = file.strip_prefix(baked).unwrap_or(&file);
+            add(path.to_path_buf(), Output::File(file.clone()));
+        }
+        outputs
+    }
+}
+
+// --- Private implementation details ---
+
+/// The files beside documents, and the media of the posts embedded in them: the path of each in
+/// the output, and the file.
+async fn document_files<Q: Query>(cx: &Cx<Q>) -> Vec<(PathBuf, PathBuf)> {
+    let paths = cx.get(DocumentPaths).await;
+    let embeds = cx.all(paths.iter().cloned().map(Embeds).collect()).await;
+
+    let mut files = Vec::new();
+    for (path, embeds) in paths.iter().zip(embeds) {
+        let directory = path.parent().unwrap_or(Path::new(""));
+        let posts = embeds.iter().map(|url| {
+            BlueskyPost(Reference {
+                directory: directory.to_path_buf(),
+                url: url.clone(),
+            })
+        });
+        let posts = cx.all(posts.collect()).await;
+        let posts = posts.iter().filter_map(|post| match &**post {
+            Embed::Archived(post) => Some(&**post),
+            _ => None,
+        });
+        files.extend(posts.clone().filter_map(avatar_file));
+
+        // The pages about the site and its credits are not where their files are.
+        let location = Location::of(path);
+        let Some(location) = location.filter(|at| at.document_type != DocumentType::Page) else {
+            continue;
+        };
+        let output = location.route_path().dir_path(Path::new(""));
+        for file in files_beside(cx, path) {
+            files.push((output.join(file.file_name().unwrap_or_default()), file));
+        }
+        let media = posts.flat_map(|post| post.local_asset_filenames());
+        files.extend(
+            media
+                .filter(|name| is_inside(Path::new(name)))
+                .map(|name| (output.join(name), directory.join(name))),
+        );
+    }
+    // Media that isn't there is an error where it is fetched.
+    files.retain(|(_, file)| cx.input(Stamp(file.clone())).is_some());
+    files
+}
+
+/// The picture of a post's author, which every post by them shares, at the root of the site.
+fn avatar_file(post: &BlueskyPostData) -> Option<(PathBuf, PathBuf)> {
+    let name = post.author_avatar_filename.as_deref()?;
+    let output = shared_asset_path(Path::new(""), name).ok()?;
+    let file = Path::new(CONTENT_DIR).join(&output);
+    Some((output, file))
+}
+
+/// Whether a relative path stays in the directory it starts from.
+fn is_inside(path: &Path) -> bool {
+    let mut components = path.components();
+    components.all(|component| matches!(component, std::path::Component::Normal(_)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::site::testing::TestSite;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn unparsable_document_stays_in_outputs() {
+        let site = TestSite::fixture();
+        let before = site.get(Outputs).await;
+        site.save("content/blog/second-post/index.md", "+++\nnonsense\n+++\n");
+        let after = site.get(Outputs).await;
+        let gone: Vec<_> = before
+            .keys()
+            .filter(|path| !after.contains_key(*path))
+            .collect();
+        // Its title and tags aren't known, so neither is where they led.
+        assert!(
+            gone.iter()
+                .all(|path| !path.starts_with("blog/second-post")),
+            "{gone:?}"
+        );
+        assert!(after.contains_key(Path::new("blog/second-post/index.html")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_page_comes_before_a_file_at_its_path() {
+        let site = TestSite::fixture();
+        site.save("static/blog/index.html", "Not this.");
+        site.save("static/other/index.html", "But this.");
+        let outputs = site.get(Outputs).await;
+        assert_eq!(
+            outputs[Path::new("blog/index.html")],
+            Output::Page(Page::Blog)
+        );
+        assert_eq!(
+            outputs[Path::new("other/index.html")],
+            Output::File("static/other/index.html".into())
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn media_of_embeds_stays_in_its_place() {
+        let site = TestSite::fixture();
+        let archive = "content/notes/Projects/_bluesky/3abcxyz/post.json";
+        let post = site.io().text(archive);
+        site.save(
+            archive,
+            post.replace("_bluesky/3abcxyz/image-0.png", "../../../tags.toml"),
+        );
+        let outputs = site.get(Outputs).await;
+        assert!(
+            outputs
+                .values()
+                .all(|output| *output != Output::File("content/tags.toml".into()))
+        );
+        let poster = "_bluesky/3abcxyz/poster.png";
+        assert_eq!(
+            outputs[&Path::new("notes/projects").join(poster)],
+            Output::File(Path::new("content/notes/Projects").join(poster))
+        );
+    }
+}

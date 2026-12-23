@@ -9,8 +9,7 @@ use std::{
 use paxsite_engine::{Cx, Query};
 
 use super::{
-    Dir, EntryKind,
-    files::{Text, sources},
+    files::{Text, files_in, sources},
     level,
 };
 use crate::{
@@ -111,8 +110,11 @@ impl Query for Eglantine {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let root = Path::new(gardens::LIBRARY);
-        let mut paths = Vec::new();
-        modules(&cx, &root.join("src"), &mut paths);
+        let mut paths = files_in(&cx, &root.join("src"));
+        paths.retain(|path| {
+            let name = path.to_string_lossy();
+            name.ends_with(".ts") && !name.ends_with(".d.ts")
+        });
         if paths.is_empty() {
             let error = "the submodule isn't there. Run `git submodule update --init` to get it";
             return Err(Diagnostic::error(root, error));
@@ -127,21 +129,6 @@ impl Query for Eglantine {
         }
         cx.blocking(move || Library::new(&library).map(Arc::new))
             .await
-    }
-}
-
-/// The TypeScript files in `directory` that are more than declarations.
-fn modules<Q: Query>(cx: &Cx<Q>, directory: &Path, found: &mut Vec<PathBuf>) {
-    let entries = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
-    for (name, kind) in entries.iter() {
-        let path = directory.join(name);
-        match kind {
-            EntryKind::Directory => modules(cx, &path, found),
-            EntryKind::File if name.ends_with(".ts") && !name.ends_with(".d.ts") => {
-                found.push(path);
-            }
-            EntryKind::File => {}
-        }
     }
 }
 

@@ -33,7 +33,6 @@ mod styles;
 mod syntax;
 #[cfg(test)]
 mod test_dir;
-mod timer;
 mod util;
 mod views;
 
