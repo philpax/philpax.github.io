@@ -433,10 +433,7 @@ impl PageWriter<'_> {
     }
 
     fn keep(&self, diagnostics: Diagnostics) {
-        self.diagnostics
-            .lock()
-            .unwrap()
-            .extend(diagnostics.into_vec());
+        self.diagnostics.lock().unwrap().extend(diagnostics.take());
     }
 
     /// Everything found, errors first, each once however many pages it is on.

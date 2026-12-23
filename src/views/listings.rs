@@ -328,7 +328,7 @@ mod tests {
             .write_to_string()
             .unwrap();
         assert!(html.contains("1970") && html.contains("href=\"/blog/b/\""));
-        let errors = diagnostics.into_vec();
+        let errors = diagnostics.take();
         assert_eq!(errors.len(), 1);
         assert!(errors[0].is_error());
         assert_eq!(

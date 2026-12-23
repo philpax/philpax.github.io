@@ -189,7 +189,7 @@ mod tests {
                 .unwrap()
                 .split_whitespace()
                 .collect();
-        (html, diagnostics.into_vec())
+        (html, diagnostics.take())
     }
 
     #[test]

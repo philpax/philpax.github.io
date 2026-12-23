@@ -61,8 +61,9 @@ impl Diagnostics {
         self.push(Severity::Warning, source, message.into());
     }
 
-    pub fn into_vec(self) -> Vec<Diagnostic> {
-        self.0.into_inner()
+    /// Everything found so far, leaving none.
+    pub fn take(&self) -> Vec<Diagnostic> {
+        self.0.take()
     }
 
     /// A problem met twice, as when a title is drawn in two places, is kept once.
@@ -91,7 +92,7 @@ mod tests {
         }
         diagnostics.warn(Path::new("content/b.md"), "odd");
         let lines: Vec<_> = diagnostics
-            .into_vec()
+            .take()
             .iter()
             .map(Diagnostic::to_string)
             .collect();

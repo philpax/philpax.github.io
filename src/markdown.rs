@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 use paxhtml::{builder::Builder, html};
@@ -22,7 +23,10 @@ pub use paxsite_content::md::Node;
 
 pub struct MarkdownConverter<'a> {
     pub context: ViewContext<'a>,
-    pub footnotes: HashMap<String, Vec<Node>>,
+    /// Shared with the converters of the notes themselves.
+    pub footnotes: Rc<HashMap<String, Vec<Node>>>,
+    /// The notes being rendered, outermost first, to find one that contains itself.
+    pub open_footnotes: Vec<String>,
     pub without_blocking_elements: bool,
     pub strip_links: bool,
     pub footnote_counter: HashMap<String, usize>,
@@ -38,7 +42,8 @@ impl<'a> MarkdownConverter<'a> {
     pub fn new(context: ViewContext<'a>, source_path: impl Into<PathBuf>) -> Self {
         Self {
             context,
-            footnotes: HashMap::new(),
+            footnotes: Rc::default(),
+            open_footnotes: Vec::new(),
             without_blocking_elements: false,
             strip_links: false,
             footnote_counter: HashMap::new(),
@@ -98,8 +103,7 @@ impl<'a> MarkdownConverter<'a> {
         let b = Builder::new(self.context.bump);
 
         // Footnotes are collected once, over the whole document.
-        self.gather_footnote_definitions(root);
-        self.validate_footnote_references(root);
+        self.gather_footnotes(root);
 
         b.fragment(self.sections(root.children(), root, false))
     }
@@ -108,10 +112,9 @@ impl<'a> MarkdownConverter<'a> {
         let bump = self.context.bump;
         let b = Builder::new(bump);
 
-        // Only gather footnotes at the root level (when there's no parent)
-        if parent_node.is_none() {
-            self.gather_footnote_definitions(node);
-            self.validate_footnote_references(node);
+        // Only gather footnotes at the root level: there's no parent, and this isn't a note.
+        if parent_node.is_none() && self.open_footnotes.is_empty() {
+            self.gather_footnotes(node);
         }
 
         match node {
@@ -518,9 +521,17 @@ impl<'a> MarkdownConverter<'a> {
     /// Renders the note itself beside its marker. It opens via `:target` without script,
     /// and floats into the margin where there's room.
     fn convert_footnote_reference(&mut self, identifier: &str) -> paxhtml::Element<'a> {
-        let Some(definition) = self.footnotes.get(identifier).cloned() else {
-            return self.broken_footnote(identifier);
+        // A contents entry shows only the heading's own text.
+        if self.strip_links {
+            return paxhtml::Element::Empty;
+        }
+        let footnotes = Rc::clone(&self.footnotes);
+        let Some(definition) = footnotes.get(identifier) else {
+            return self.broken_footnote(identifier, "definition not found");
         };
+        if self.open_footnotes.iter().any(|open| open == identifier) {
+            return self.broken_footnote(identifier, "the note refers to itself");
+        }
 
         // Numbered in order of first reference.
         let number = *self
@@ -534,7 +545,13 @@ impl<'a> MarkdownConverter<'a> {
 
         let mut converter = MarkdownConverter {
             context: self.context,
-            footnotes: self.footnotes.clone(),
+            footnotes: Rc::clone(&footnotes),
+            open_footnotes: self
+                .open_footnotes
+                .iter()
+                .cloned()
+                .chain([identifier.to_string()])
+                .collect(),
             without_blocking_elements: true,
             strip_links: self.strip_links,
             footnote_counter: HashMap::new(),
@@ -544,7 +561,7 @@ impl<'a> MarkdownConverter<'a> {
             website_base_url: self.website_base_url.clone(),
             pr_entries: vec![],
         };
-        let note = converter.convert_many(&definition, None);
+        let note = converter.convert_many(definition, None);
 
         html! { in self.context.bump;
             <Footnote identifier={identifier} number={number}>{note}</Footnote>
@@ -697,28 +714,37 @@ impl<'a> MarkdownConverter<'a> {
         }
     }
 
-    /// We use a pre-pass to gather footnote definitions, so that we can render them in the correct
-    /// context.
-    fn gather_footnote_definitions(&mut self, node: &Node) {
-        if let Node::FootnoteDefinition(f) = node {
-            self.footnotes
-                .insert(f.identifier.clone(), f.children.clone());
+    /// Gathers the definitions under `root` before it is rendered, since a note is rendered
+    /// where it's referred to, and checks the references.
+    fn gather_footnotes(&mut self, root: &Node) {
+        fn walk(node: &Node, footnotes: &mut HashMap<String, Vec<Node>>) {
+            if let Node::FootnoteDefinition(f) = node {
+                footnotes.insert(f.identifier.clone(), f.children.clone());
+            }
+            for child in node.children() {
+                walk(child, footnotes);
+            }
         }
-
-        for child in node.children() {
-            self.gather_footnote_definitions(child);
-        }
+        let mut footnotes = HashMap::new();
+        walk(root, &mut footnotes);
+        self.footnotes = Rc::new(footnotes);
+        self.validate_footnote_references(root);
     }
 
-    /// Report `[^ident]` patterns that aren't backed by a `[^ident]:` definition.
-    /// The markdown parser silently keeps such references as plain text rather than
-    /// emitting a `Node::FootnoteReference`, so we have to scan `Text` nodes ourselves.
+    /// Report `[^ident]` patterns left in the text. The Markdown parser keeps a reference as
+    /// plain text, rather than a `Node::FootnoteReference`, if it finds no definition. A
+    /// document is parsed in two parts, so a definition in the other part isn't found either.
     fn validate_footnote_references(&self, node: &Node) {
         if let Node::Text(t) = node {
             for ident in scan_footnote_refs(&t.value) {
-                if !self.footnotes.contains_key(ident) {
-                    self.broken_footnote(ident);
-                }
+                let defined = self.footnotes.contains_key(&ident.to_lowercase());
+                self.broken_footnote(
+                    ident,
+                    match defined {
+                        true => "the definition is on the other side of <!-- more -->",
+                        false => "definition not found",
+                    },
+                );
             }
         }
         for child in node.children() {
@@ -726,11 +752,9 @@ impl<'a> MarkdownConverter<'a> {
         }
     }
 
-    /// Shared by `validate_footnote_references` (the pre-pass over raw `[^ident]` text) and
-    /// the rendering of `Node::FootnoteReference`, so both report the same error.
-    fn broken_footnote(&self, identifier: &str) -> paxhtml::Element<'a> {
+    fn broken_footnote(&self, identifier: &str, why: &str) -> paxhtml::Element<'a> {
         self.error(format!(
-            "broken footnote reference '[^{identifier}]': definition not found"
+            "broken footnote reference '[^{identifier}]': {why}"
         ))
     }
 }
@@ -1138,7 +1162,7 @@ mod tests {
             .write_to_string()
             .unwrap();
         let errors = diagnostics
-            .into_vec()
+            .take()
             .into_iter()
             .filter(|diagnostic| diagnostic.is_error())
             .map(|diagnostic| {
@@ -1206,6 +1230,62 @@ mod tests {
                 "{html}"
             );
         }
+    }
+
+    #[test]
+    fn footnotes_that_contain_themselves_are_errors() {
+        for markdown in [
+            "One[^a].\n\n[^a]: See[^a].",
+            "One[^a].\n\n[^a]: See[^b].\n\n[^b]: See[^a].",
+        ] {
+            let (errors, html) = convert_with_errors(markdown);
+            assert_eq!(
+                errors,
+                ["broken footnote reference '[^a]': the note refers to itself"]
+            );
+            assert!(html.contains("See"), "{html}");
+        }
+        // The same note twice, side by side or one inside another, is fine.
+        let (errors, _) =
+            convert_with_errors("One[^a][^b][^a].\n\n[^a]: Note.\n\n[^b]: See[^a] and[^a].");
+        assert_eq!(errors, [""; 0]);
+    }
+
+    #[test]
+    fn a_footnote_split_by_the_separator_is_an_error() {
+        let mut document = Document::empty();
+        document.description = parse_markdown("Intro[^N].");
+        document.rest_of_content = Some(parse_markdown("Body.\n\n[^n]: The note."));
+        let syntax = SyntaxHighlighter::default();
+        let content = Content::empty();
+        let image_store = crate::image_store::ImageStore::new(&content);
+        let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
+        let context =
+            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
+        MarkdownConverter::new(context, "test").convert_blocks(&document_root(&document));
+        let errors = diagnostics.take();
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].message.contains("other side of <!-- more -->"));
+    }
+
+    #[test]
+    fn a_heading_with_a_footnote_has_a_contents_entry_without_it() {
+        let ast = parse_markdown("# One[^a]\n\nText.\n\n[^a]: Note.");
+        let syntax = SyntaxHighlighter::default();
+        let content = Content::empty();
+        let image_store = crate::image_store::ImageStore::new(&content);
+        let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
+        let context =
+            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
+        let headings = HeadingHierarchy::from_node(context, &ast, Path::new("test"));
+        assert_eq!(headings[0].heading_text, "One");
+        let html = paxhtml::Document::new(&bump, [headings[0].heading.clone()])
+            .write_to_string()
+            .unwrap();
+        assert_eq!(html.trim(), "One");
+        assert_eq!(diagnostics.take(), []);
     }
 
     #[test]

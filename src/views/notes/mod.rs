@@ -274,11 +274,7 @@ mod tests {
             .write_to_string()
             .unwrap();
         assert!(html.contains("All of it."));
-        let errors: Vec<_> = diagnostics
-            .into_vec()
-            .iter()
-            .map(|d| d.to_string())
-            .collect();
+        let errors: Vec<_> = diagnostics.take().iter().map(|d| d.to_string()).collect();
         assert_eq!(
             errors,
             ["error: content/notes/A.md: no <!-- more --> to end the note's description"]
