@@ -9,11 +9,15 @@ use std::{
 use paxsite_engine::{Cx, Query, artifact_hash};
 
 use super::{
-    FileHashes, Output, Outputs, Page, Pages, Script, SiteReport, Stylesheet, WantedFonts,
+    FileHashes, Gardens, Output, Outputs, Page, Pages, Script, SiteReport, Stylesheet, Unreadable,
+    WantedFonts,
+    documents::Raw,
     files::{FileHash, KnownFiles},
     level,
+    listings::DocumentPaths,
     outputs::Artifact,
     pages::Rendered,
+    summaries::TagsFile,
 };
 use crate::{artifacts::sha256, diagnostics::Diagnostic, fonts::Font};
 
@@ -28,9 +32,29 @@ pub struct ServedPage {
     /// Whether there is a page at the path.
     pub is_there: bool,
     pub rendered: Arc<Rendered>,
+    /// The document it shows, if it shows one.
+    pub source: Option<PathBuf>,
     /// Changes whenever the page looks or behaves differently: with its HTML, the stylesheet,
     /// the script, and the local files that any of them uses.
     pub version: String,
+}
+
+impl ServedPage {
+    /// A page of which there is nothing but an error.
+    pub fn failed(error: Diagnostic) -> Self {
+        let mut version = Version::default();
+        version.add(&error.to_string());
+        let rendered = Rendered {
+            diagnostics: vec![error],
+            ..Rendered::default()
+        };
+        Self {
+            is_there: true,
+            rendered: Arc::new(rendered),
+            source: None,
+            version: version.finish(),
+        }
+    }
 }
 
 impl Query for Served {
@@ -40,6 +64,10 @@ impl Query for Served {
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let page = cx.get(Pages).await.get(&self.0).cloned();
         let is_there = page.is_some();
+        let source = match &page {
+            Some(Page::Document(path)) => Some(path.clone()),
+            _ => None,
+        };
         // The bundles need every output there is, which can be looked up while the page renders.
         let (rendered, bundles) = futures_util::join!(
             cx.get(page.unwrap_or(Page::NotFound)),
@@ -60,6 +88,7 @@ impl Query for Served {
         ServedPage {
             is_there,
             rendered,
+            source,
             version: version.finish(),
         }
     }
@@ -73,6 +102,8 @@ pub struct WholeSite;
 #[derive(Debug, Clone, PartialEq)]
 pub struct SiteState {
     pub diagnostics: Arc<Vec<Diagnostic>>,
+    /// See [`IsIncomplete`].
+    pub is_complete: bool,
     pub outputs: Arc<BTreeMap<PathBuf, Output>>,
     /// Those that the pages ask for now.
     pub fonts: Arc<Vec<Font>>,
@@ -85,18 +116,39 @@ impl Query for WholeSite {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         // All at once, and what everything else waits for first.
-        let (outputs, diagnostics, fonts, hashes) = futures_util::join!(
+        let (outputs, diagnostics, is_incomplete, fonts, hashes) = futures_util::join!(
             cx.get(Outputs),
             cx.get(SiteReport),
+            cx.get(IsIncomplete),
             cx.get(WantedFonts),
             cx.get(FileHashes)
         );
         SiteState {
             diagnostics,
+            is_complete: !*is_incomplete,
             outputs,
             fonts,
             hashes,
         }
+    }
+}
+
+/// Whether there can be outputs missing, because something that decides which there are can't be
+/// read: a directory, a document, whose tags and embeds are then not known, the tags or a garden.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct IsIncomplete;
+
+impl Query for IsIncomplete {
+    type Output = bool;
+    const LEVEL: u32 = level::LIST + 1;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let paths = cx.get(DocumentPaths).await;
+        let documents = cx.all(paths.iter().cloned().map(Raw).collect()).await;
+        cx.input(Unreadable).is_some()
+            || documents.iter().any(|document| document.is_err())
+            || cx.get(TagsFile).await.error.is_some()
+            || !cx.get(Gardens).await.errors.is_empty()
     }
 }
 

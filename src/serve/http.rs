@@ -20,7 +20,7 @@ use tower_http::services::ServeFile;
 use super::{Server, live};
 use crate::{
     diagnostics::Diagnostic,
-    site::{Output, Outputs, Script, Served, Stylesheet},
+    site::{Output, Outputs, Script, Stylesheet},
 };
 
 pub fn router(server: Arc<Server>) -> Router {
@@ -71,23 +71,34 @@ impl Server {
             return Ok(StatusCode::BAD_REQUEST.into_response());
         };
         let engine = self.site.engine();
-        let outputs = engine.get(Outputs).await?;
-        let text = match outputs.get(&path) {
+        // If this panics, the page says so.
+        let outputs = engine.get(Outputs).await.unwrap_or_default();
+        let output = match outputs.get(&path) {
             None if outputs.contains_key(&path.join(INDEX)) => {
                 return Ok(to_directory(request.uri()));
             }
-            Some(Output::Page(_)) | None => return self.page(path).await,
+            None => self.missed_output(&path).await,
+            output => output.cloned(),
+        };
+        let text = match output {
+            Some(Output::Page(_)) | None => return Ok(self.page(path).await),
 
             Some(Output::Artifact(artifact)) => {
-                let made = artifact.clone().make(engine).await?;
+                let made = self.make(&path, &artifact).await?;
                 return Ok(file(&path, &made.path, request).await);
             }
             Some(Output::File(source)) => {
                 return Ok(file(&path, &self.root.join(source), request).await);
             }
 
-            Some(Output::Stylesheet) => engine.get(Stylesheet).await?.as_ref().clone(),
-            Some(Output::Script) => engine.get(Script).await?.as_ref().clone(),
+            Some(Output::Stylesheet) => {
+                let sheet = engine.get(Stylesheet).await?;
+                sheet.as_ref().clone().map_err(|error| error.to_string())
+            }
+            Some(Output::Script) => {
+                let script = engine.get(Script).await?;
+                script.as_ref().clone().map_err(|error| error.to_string())
+            }
             #[cfg(feature = "dump_tree")]
             Some(Output::Tree(page)) => Ok(engine
                 .get(page.clone())
@@ -97,33 +108,47 @@ impl Server {
                 .unwrap_or_default()),
             Some(Output::Feed(feed)) => {
                 let feed = engine.get(feed.clone()).await?;
-                Ok(feed.text.clone().unwrap_or_default())
+                (feed.text.clone()).ok_or_else(|| "this feed has errors".to_string())
             }
             Some(Output::Text(text)) => Ok(text.clone()),
         };
-        let text = text.map_err(|error| anyhow::anyhow!("{error}"))?;
+        let text = self.or_last_good(&path, text);
+        let text = text.map_err(anyhow::Error::msg)?;
         let content_type = [(header::CONTENT_TYPE, content_type(&path))];
         Ok((NO_STORE, content_type, text).into_response())
     }
 
-    /// The page at `path`, or the one that says there is none. One with errors says what they
-    /// are, and is reloaded like any other once they are gone.
-    async fn page(&self, path: PathBuf) -> anyhow::Result<Response> {
-        let page = self.site.engine().get(Served(path)).await?;
-        let (status, html) = match &page.rendered.text {
-            Some(html) if page.is_there => (StatusCode::OK, html.clone()),
-            Some(html) => (StatusCode::NOT_FOUND, html.clone()),
-            None => {
-                let errors = error_page(&page.rendered.diagnostics);
-                (StatusCode::INTERNAL_SERVER_ERROR, errors)
+    /// The page at `path`, or the one that says there is none. In place of one with errors, or
+    /// one that is missing because of them, it is the last one without. That has the version of
+    /// the page as it is now, or the browser would reload it forever.
+    async fn page(&self, path: PathBuf) -> Response {
+        let page = self.served(&path).await;
+        let rendered = &page.rendered;
+        let (status, html) = match &rendered.text {
+            Some(html) if page.is_there => {
+                self.remember_page(&path, rendered);
+                (StatusCode::OK, html.clone())
+            }
+            now => {
+                let last = self.last_good_page(&path, &page).await;
+                let last = last.and_then(|last| last.text.clone());
+                match (now, last) {
+                    (None, Some(last)) => (StatusCode::INTERNAL_SERVER_ERROR, last),
+                    (Some(_), Some(last)) => (StatusCode::OK, last),
+                    (Some(not_found), None) => (StatusCode::NOT_FOUND, not_found.clone()),
+                    (None, None) => {
+                        let errors = error_page(&rendered.diagnostics);
+                        (StatusCode::INTERNAL_SERVER_ERROR, errors)
+                    }
+                }
             }
         };
         let html = html + &live::script_tag(&page.version);
-        Ok((status, NO_STORE, Html(html)).into_response())
+        (status, NO_STORE, Html(html)).into_response()
     }
 }
 
-/// Stands in for a page that can't be rendered.
+/// Stands in for a page that hasn't been without errors since the server started.
 fn error_page(errors: &[Diagnostic]) -> String {
     let errors: Vec<_> = errors
         .iter()

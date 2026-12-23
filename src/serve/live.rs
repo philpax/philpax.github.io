@@ -22,7 +22,6 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use super::{Server, http::output_path};
-use crate::site::Served;
 
 /// Runs in every page.
 pub const SCRIPT: &str = include_str!("live.js");
@@ -42,6 +41,14 @@ pub enum News {
         id: String,
     },
     Reload,
+    /// What is wrong, unless it is nothing and always was. The page can stay as it is while this
+    /// changes.
+    Errors {
+        /// With the page, or with the whole site.
+        here: Vec<String>,
+        /// How many there are in other documents.
+        elsewhere: usize,
+    },
 }
 
 /// Every page that is open in a browser.
@@ -56,6 +63,8 @@ struct OpenPage {
     path: PathBuf,
     /// What the browser has.
     version: String,
+    /// What it was last told of the errors.
+    errors: News,
     news: mpsc::UnboundedSender<News>,
 }
 
@@ -81,6 +90,17 @@ impl Browsers {
             let _ = page.news.send(News::Reload);
         }
         outdated.len()
+    }
+
+    /// Tells each browser with the page at `path` of errors, or that there are none any more,
+    /// unless it knows.
+    pub fn tell(&self, path: &Path, errors: &News) {
+        for page in self.open.lock().values_mut() {
+            if page.path == path && page.errors != *errors {
+                page.errors = errors.clone();
+                let _ = page.news.send(errors.clone());
+            }
+        }
     }
 }
 
@@ -138,13 +158,17 @@ impl Server {
         let _open = self.open(OpenPage {
             path: path.clone(),
             version: hello.version,
+            errors: News::Errors {
+                here: vec![],
+                elsewhere: 0,
+            },
             news: sender,
         });
         // The page can have changed on its way to the browser. Only now is it certain that the
         // next change is not missed.
-        if let Ok(page) = self.site.engine().get(Served(path.clone())).await {
-            self.browsers.reload_others(&path, &page.version);
-        }
+        let page = self.served(&path).await;
+        self.browsers.reload_others(&path, &page.version);
+        self.tell(&path, &page);
         loop {
             tokio::select! {
                 news = news.recv() => match news {

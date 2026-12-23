@@ -58,8 +58,8 @@ pub use inputs::{
 };
 pub use io::{Disk, Io, SiteIo};
 pub use outputs::{Artifact, FileHashes, Output, Outputs};
-pub use pages::{Page, Pages};
-pub use served::{Served, SiteState, WholeSite};
+pub use pages::{Page, Pages, Rendered};
+pub use served::{IsIncomplete, Served, ServedPage, SiteState, WholeSite};
 #[cfg(test)]
 pub use testing::FIXTURE_SHARES;
 

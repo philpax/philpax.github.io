@@ -1,7 +1,6 @@
 //! Follows the files, and tells browsers what has changed.
 
 use std::{
-    collections::BTreeSet,
     path::PathBuf,
     sync::{
         Arc,
@@ -11,11 +10,11 @@ use std::{
 };
 
 use futures_util::future::join_all;
-use paxsite_engine::{Panicked, Revision};
+use paxsite_engine::Revision;
 use tokio::time::sleep;
 
 use super::{
-    Saved, Server,
+    Saved, Server, errors,
     watcher::{Change, Changes},
 };
 use crate::{
@@ -23,7 +22,7 @@ use crate::{
     cache,
     diagnostics::Diagnostic,
     fonts::{self, Font},
-    site::{Artifact, FontCut, Output, Scanner, Served, SiteState, WholeSite},
+    site::{Artifact, FontCut, Output, Scanner, SiteState, WholeSite},
     util::pluralize,
 };
 
@@ -64,17 +63,14 @@ impl Server {
     /// fonts to serve from now on, if there have to be others.
     async fn catch_up(&self, timing: Option<Timing>) -> Vec<Font> {
         self.update_browsers(timing).await;
-        match self.check_site().await {
-            Ok((revision, site)) => {
-                if let Some(fonts) = self.cut_fonts(&site).await {
-                    return fonts;
-                }
-                self.settled.send_replace(Some(revision));
-                // Once there has been nothing new for a while.
-                sleep(Duration::from_secs(1)).await;
-                self.tidy(&site).await;
+        if let Some((revision, site)) = self.check_site().await {
+            if let Some(fonts) = self.cut_fonts(&site).await {
+                return fonts;
             }
-            Err(panicked) => eprintln!("error: {panicked}"),
+            self.settled.send_replace(Some(revision));
+            // Once there has been nothing new for a while.
+            sleep(Duration::from_secs(1)).await;
+            self.tidy(&site).await;
         }
         std::future::pending().await
     }
@@ -84,13 +80,9 @@ impl Server {
         let reloaded = AtomicUsize::new(0);
         join_all(self.browsers.paths().into_iter().map(async |path| {
             // Each is told as soon as its own page is there.
-            match self.site.engine().get(Served(path.clone())).await {
-                Ok(page) => {
-                    let count = self.browsers.reload_others(&path, &page.version);
-                    reloaded.fetch_add(count, Ordering::Relaxed);
-                }
-                Err(panicked) => eprintln!("error: {panicked}"),
-            }
+            let page = self.served(&path).await;
+            let count = self.browsers.reload_others(&path, &page.version);
+            reloaded.fetch_add(count, Ordering::Relaxed);
         }))
         .await;
         if let Some(timing) = timing.filter(|_| self.verbose) {
@@ -99,29 +91,46 @@ impl Server {
         }
     }
 
-    /// Brings the rest of the site up to date, and prints what is wrong with it.
-    async fn check_site(&self) -> Result<(Revision, Arc<SiteState>), Panicked> {
+    /// Brings the rest of the site up to date, and says what is wrong with it. `None` if that is
+    /// something nobody thought of.
+    async fn check_site(&self) -> Option<(Revision, Arc<SiteState>)> {
         let engine = self.site.engine();
         let (revision, site) = engine.get_with_revision(WholeSite).await;
-        let site = site?;
+        let site = match site {
+            Ok(site) => site,
+            Err(panicked) => {
+                self.errors.lock().site = Arc::new(vec![errors::general(panicked)]);
+                self.tell_everyone().await;
+                return None;
+            }
+        };
         // Everything that is still of use has now been asked for: by this, or for the pages
         // that are open.
         engine.collect(revision);
-        self.print(&site.diagnostics);
-
-        // Every page shows these, and a garden takes a while to grow.
-        let artifacts = site.outputs.values().filter_map(|output| match output {
-            Output::Artifact(artifact @ (Artifact::Icon(_) | Artifact::Garden(_))) => {
-                Some(artifact.clone().make(engine))
-            }
-            _ => None,
-        });
-        for made in join_all(artifacts).await {
-            if let Err(error) = made {
-                eprintln!("error: {error:#}");
-            }
+        {
+            let mut errors = self.errors.lock();
+            errors.site = Arc::clone(&site.diagnostics);
+            let is_wanted = |path: &PathBuf, artifact: &Artifact| match site.outputs.get(path) {
+                Some(Output::Artifact(wanted)) => wanted == artifact,
+                _ => false,
+            };
+            (errors.failed).retain(|path, (artifact, _)| is_wanted(path, artifact));
         }
-        Ok((revision, site))
+        self.tell_everyone().await;
+        self.remember_site(&site).await;
+
+        // Every page shows these, and a garden takes a while to grow. What fails is told there.
+        let artifacts = site
+            .outputs
+            .iter()
+            .filter_map(|(path, output)| match output {
+                Output::Artifact(artifact @ (Artifact::Icon(_) | Artifact::Garden(_))) => {
+                    Some(self.make(path, artifact))
+                }
+                _ => None,
+            });
+        join_all(artifacts).await;
+        Some((revision, site))
     }
 
     /// Cuts the fonts again if the pages ask for characters that nobody had asked for. This takes
@@ -131,30 +140,15 @@ impl Server {
         let engine = self.site.engine();
         let current = engine.input(&FontCut).unwrap_or_default();
         let has_errors = site.diagnostics.iter().any(Diagnostic::is_error);
-        let fonts = fonts::recut(&current, &site.fonts, has_errors)?;
-        let made = fonts.iter().map(|font| engine.make(Arc::new(font.clone())));
-        for made in join_all(made).await {
-            if let Err(error) = made {
-                eprintln!("error: {error:#}");
-                return None;
-            }
-        }
-        Some(fonts)
-    }
-
-    /// Prints what is wrong with the site, unless it was the last thing printed.
-    fn print(&self, diagnostics: &Arc<Vec<Diagnostic>>) {
-        let before = std::mem::replace(&mut *self.printed.lock(), Arc::clone(diagnostics));
-        if before == *diagnostics {
-            return;
-        }
-        for diagnostic in diagnostics.iter().collect::<BTreeSet<_>>() {
-            eprintln!("{diagnostic}");
-        }
-        let has_errors = |all: &[Diagnostic]| all.iter().any(Diagnostic::is_error);
-        if has_errors(&before) && !has_errors(diagnostics) {
-            eprintln!("The site has no errors");
-        }
+        let fonts = fonts::recut(&current, &site.fonts, has_errors);
+        let wanted = fonts.iter().flatten();
+        let made = wanted.map(|font| engine.make(Arc::new(font.clone())));
+        let made: Result<Vec<_>, _> = join_all(made).await.into_iter().collect();
+        let error = made.err().map(|error| format!("{error:#}"));
+        let has_failed = error.is_some();
+        self.errors.lock().fonts = error;
+        self.tell_everyone().await;
+        fonts.filter(|_| !has_failed)
     }
 
     /// Saves what the next start can use, and deletes what nothing has used for long.

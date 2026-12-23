@@ -2,6 +2,7 @@
 //!
 //! Apart from the engine, this is the only place with threads, tasks, locks and channels.
 
+mod errors;
 mod follow;
 mod http;
 mod live;
@@ -25,13 +26,13 @@ use parking_lot::Mutex;
 use paxsite_engine::{Limits, Revision};
 use tokio::{net::TcpListener, sync::watch, task::JoinSet};
 
+use errors::{Errors, LastGood};
 use live::Browsers;
 use watcher::Changes;
 
 use crate::{
     build::scan,
     cache,
-    diagnostics::Diagnostic,
     fonts::Font,
     site::{Disk, FontCut, HashIndex, Io, KnownFiles, Site},
 };
@@ -73,8 +74,8 @@ struct Server {
     verbose: bool,
     /// How many queries have run since the last change.
     queries: Arc<AtomicUsize>,
-    /// What was last printed of what is wrong.
-    printed: Mutex<Arc<Vec<Diagnostic>>>,
+    errors: Mutex<Errors>,
+    good: Mutex<LastGood>,
     saved: Mutex<Saved>,
     /// The newest revision with nothing left to do.
     settled: watch::Sender<Option<Revision>>,
@@ -110,7 +111,11 @@ async fn start(root: &Path, io: Arc<dyn Io>, options: Options) -> anyhow::Result
     let changes = Changes::watch(root)?;
     let queries = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&queries);
-    let count = move |_: &dyn Debug| _ = count.fetch_add(1, Ordering::Relaxed);
+    let count = move |_query: &dyn Debug| {
+        count.fetch_add(1, Ordering::Relaxed);
+        #[cfg(test)]
+        tests::on_query(_query);
+    };
     let started = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
     let (site, scanner) = scan(root, io, options.drafts, Limits::half_for_makes(), count);
     // Close enough to show pages with, until they have been looked at.
@@ -124,7 +129,8 @@ async fn start(root: &Path, io: Arc<dyn Io>, options: Options) -> anyhow::Result
         boot: format!("{:x}", started.unwrap_or_default().as_nanos()),
         verbose: options.verbose,
         queries,
-        printed: Mutex::default(),
+        errors: Mutex::default(),
+        good: Mutex::default(),
         saved: Mutex::default(),
         settled: watch::Sender::new(None),
     });
