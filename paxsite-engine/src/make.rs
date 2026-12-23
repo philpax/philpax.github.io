@@ -103,11 +103,11 @@ impl Makes {
                 continue;
             }
             for file in entries(&kind.path())? {
-                let metadata = file.metadata()?;
-                if metadata.is_file() && metadata.modified()? < oldest {
-                    std::fs::remove_file(file.path())
-                        .with_context(|| format!("failed to remove {:?}", file.path()))?;
-                    pruned += 1;
+                // Held until the file is gone, so that a request can't find it in between. One
+                // that is under way marks the file as used before it leaves the list.
+                let running = self.running.lock();
+                if !running.contains_key(&file.path()) {
+                    pruned += usize::from(remove_if_older(&file, oldest)?);
                 }
             }
         }
@@ -198,7 +198,24 @@ fn refresh(path: &Path) -> bool {
     true
 }
 
-/// Writes a file so that nobody sees part of it.
+/// Removes a file last used before `oldest`. Another process can be making and pruning files
+/// here too, so one that is already gone is no error.
+fn remove_if_older(file: &std::fs::DirEntry, oldest: SystemTime) -> anyhow::Result<bool> {
+    let removed = file.metadata().and_then(|metadata| {
+        let old = metadata.is_file() && metadata.modified()? < oldest;
+        if old {
+            std::fs::remove_file(file.path())?;
+        }
+        Ok(old)
+    });
+    match removed {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        removed => removed.with_context(|| format!("failed to prune {:?}", file.path())),
+    }
+}
+
+/// Writes a file so that nobody sees part of it, even after a power failure: whatever is
+/// under the final name is trusted from then on.
 fn write_whole(path: &Path, contents: &[u8]) -> anyhow::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let directory = path.parent().context("the file has no directory")?;
@@ -210,7 +227,10 @@ fn write_whole(path: &Path, contents: &[u8]) -> anyhow::Result<()> {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     let written = std::fs::File::create(&temporary)
-        .and_then(|mut file| file.write_all(contents))
+        .and_then(|mut file| {
+            file.write_all(contents)?;
+            file.sync_all()
+        })
         .and_then(|()| std::fs::rename(&temporary, path));
     if written.is_err() {
         let _ = std::fs::remove_file(&temporary);

@@ -41,6 +41,15 @@ impl Drop for TestDir {
     }
 }
 
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Makes a file look as if it was last used 40 days ago, if it is there.
+fn age(path: &Path) {
+    if let Ok(file) = std::fs::File::open(path) {
+        file.set_modified(SystemTime::now() - 40 * DAY).unwrap();
+    }
+}
+
 /// Makes its text in capitals, and counts how often.
 #[derive(Serialize)]
 struct Shout {
@@ -204,19 +213,37 @@ async fn slow_work_survives_an_edit() {
     assert_eq!(runs.load(Ordering::SeqCst), 1);
 }
 
+/// An old file is asked for while pruning is under way. Either it is pruned first and made
+/// again, or it is kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn prune_leaves_what_is_being_asked_for() {
+    let dir = TestDir::new();
+    let engine = dir.engine();
+    let runs = Arc::default();
+    let made = engine.make(shout("old", &runs)).await.unwrap();
+    let done = Arc::new(AtomicUsize::new(0));
+    let pruning = {
+        let (engine, done) = (engine.clone(), Arc::clone(&done));
+        std::thread::spawn(move || {
+            while done.load(Ordering::SeqCst) == 0 {
+                engine.prune(30 * DAY).unwrap();
+            }
+        })
+    };
+    for _ in 0..300 {
+        age(&made.path);
+        engine.make(shout("old", &runs)).await.unwrap();
+        assert!(made.path.exists());
+    }
+    done.store(1, Ordering::SeqCst);
+    pruning.join().unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn prune_stays_in_its_directory() {
     let dir = TestDir::new();
     let engine = dir.engine();
     let runs = Arc::default();
-    let day = Duration::from_secs(24 * 60 * 60);
-    let long_ago = SystemTime::now() - 40 * day;
-    let age = |path: &Path| {
-        std::fs::File::open(path)
-            .unwrap()
-            .set_modified(long_ago)
-            .unwrap()
-    };
 
     let old = engine.make(shout("old", &runs)).await.unwrap();
     let used = engine.make(shout("used", &runs)).await.unwrap();
@@ -249,7 +276,7 @@ async fn prune_stays_in_its_directory() {
         std::os::unix::fs::symlink(&others[4], cache.join("artifacts/shout/link")).unwrap();
     }
 
-    assert_eq!(engine.prune(30 * day).unwrap(), 1);
+    assert_eq!(engine.prune(30 * DAY).unwrap(), 1);
     assert!(!old.path.exists());
     assert!(used.path.exists() && new.path.exists());
     for path in &others {
