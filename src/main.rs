@@ -11,6 +11,7 @@ mod content;
 mod diagnostics;
 mod elements;
 mod fonts;
+mod gardens;
 mod git;
 mod icon;
 mod js;

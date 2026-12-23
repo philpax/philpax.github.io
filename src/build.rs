@@ -17,8 +17,8 @@ use crate::{
     diagnostics::Diagnostic,
     js, output, serve,
     site::{
-        Disk, Feed, FontCut, Head, Icons, OgImages, Pages, Previews, Rendered, Script, Site,
-        SiteReport, SiteSettings, Stylesheet, WantedFonts,
+        Disk, Feed, FontCut, Gardens, Head, Icons, OgImages, Pages, Previews, Rendered, Script,
+        Site, SiteReport, SiteSettings, Stylesheet, WantedFonts,
     },
     timer, util,
 };
@@ -246,6 +246,13 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
             .iter()
             .map(|(path, icon)| (path.clone(), icon.clone()));
         runtime.block_on(make_all(site.engine(), output_dir, icons, verbose))
+    })?;
+
+    timer.step("Grew the gardens", |_| {
+        let plot = runtime.block_on(site.engine().get(Gardens))?;
+        let gardens = plot.gardens.iter();
+        let gardens = gardens.map(|(path, garden)| (path.clone(), garden.clone()));
+        runtime.block_on(make_all(site.engine(), output_dir, gardens, verbose))
     })?;
 
     timer.step("Made image previews", |_| {

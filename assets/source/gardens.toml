@@ -1,0 +1,131 @@
+# The gardens in the margins of wide pages: two plants to a section, grown and drawn by
+# Églantine (see src/gardens.rs). Each is served as /margins/<name>.svg, which the sheet names.
+#
+# - plant: its name in the library's calendar, which carries the form and the variant that tune
+#   it to that plant.
+# - width: of its column in centimetres, 6 for a garden in the margin.
+# - guest: a calendar figure visiting the garden, or a tool resting at its foot. Each section
+#   keeps one.
+# - t: the time of day, 0 at its start and 1 at its end.
+# - fullness: how full the day is, 0 empty and 1 full.
+#
+# The wide gardens that stand in for a regular one keep its section's moment, and the figure
+# where they replace one that has it.
+
+# The front page.
+[ancolie]
+plant = "de l'ancolie"
+width = 6
+t = 0.55
+fullness = 0.65
+
+[lilas]
+plant = "du lilas"
+width = 6
+guest = "abeille"
+t = 0.55
+fullness = 0.65
+
+# Posts: later, as the leaves thin.
+[vesce]
+plant = "de la vesce"
+width = 6
+t = 0.65
+fullness = 0.55
+
+[pensee]
+plant = "de la pensée"
+width = 6
+guest = "rossignol"
+t = 0.65
+fullness = 0.55
+
+# Updates: earlier and full of leaves.
+[barbeau]
+plant = "du barbeau"
+width = 6
+guest = "grillon"
+t = 0.45
+fullness = 0.8
+
+[jasmin]
+plant = "du jasmin"
+width = 6
+t = 0.45
+fullness = 0.8
+
+# Notes: late, going to seed.
+[fougere]
+plant = "de la fougère"
+width = 6
+guest = "pigeon"
+t = 0.75
+fullness = 0.7
+
+[pervenche]
+plant = "de la pervenche"
+width = 6
+t = 0.75
+fullness = 0.7
+
+# Tags: full.
+[rose]
+plant = "de la rose"
+width = 6
+t = 0.6
+fullness = 0.9
+
+[pavot]
+plant = "du pavot"
+width = 6
+guest = "caille"
+t = 0.6
+fullness = 0.9
+
+# Credits: sparse and early.
+[lierre]
+plant = "du lierre"
+width = 6
+guest = "greffoir"
+t = 0.35
+fullness = 0.35
+
+[trefle]
+plant = "du trèfle"
+width = 6
+t = 0.35
+fullness = 0.35
+
+# For a post, an update or a note with nothing in its side or margin column: each reaches
+# across it as well, so it is grown wider, 14 centimetres.
+[vesce-wide]
+plant = "de la vesce"
+width = 14
+t = 0.65
+fullness = 0.55
+
+[barbeau-wide]
+plant = "du barbeau"
+width = 14
+guest = "grillon"
+t = 0.45
+fullness = 0.8
+
+[gesse]
+plant = "de la gesse"
+width = 14
+guest = "rossignol"
+t = 0.65
+fullness = 0.55
+
+[jasmin-wide]
+plant = "du jasmin"
+width = 14
+t = 0.45
+fullness = 0.8
+
+[capillaire]
+plant = "du capillaire"
+width = 14
+t = 0.75
+fullness = 0.7

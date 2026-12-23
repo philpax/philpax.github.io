@@ -4304,6 +4304,7 @@ dependencies = [
  "paxsite-music",
  "rayon",
  "resvg",
+ "rquickjs",
  "rss",
  "scraper",
  "serde",

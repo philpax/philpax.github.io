@@ -63,7 +63,7 @@
   height: calc(100svh - var(--header-height) + var(--garden-sink));
   margin-top: calc(-1 * var(--garden-sink));
   /* The drawing fits the garden's width and trails as far down as it was
-     grown (see bake_assets/src/margins.rs); where the window ends first, it
+     grown (see src/gardens.rs); where the window ends first, it
      fades out over the last stretch rather than stopping at the edge (at the
      top, since the garden is flipped). The drawing is a background, inked
      by the filter, rather than a mask over a coloured box: a browser can

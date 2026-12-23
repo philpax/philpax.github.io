@@ -11,7 +11,7 @@ use paxsite_content::{
 use paxsite_engine::{Cx, Query};
 
 use super::{
-    Dir, Script, Settings, Sheet, Stamp, Unreadable,
+    Dir, Gardens, Script, Settings, Sheet, Stamp, Unreadable,
     documents::{Anchors, Links},
     level,
     links::{LinkTarget, RedirectTarget, linked_file},
@@ -21,6 +21,7 @@ use super::{
 };
 use crate::{
     diagnostics::{Diagnostic, Severity},
+    gardens,
     markdown::is_document_link,
     resolved::Reference,
 };
@@ -112,8 +113,19 @@ impl Query for SiteDiagnostics {
         if let Err(error) = &*cx.get(Music).await {
             found.push(Diagnostic::error(music_path(), error));
         }
-        found.extend(cx.get(Sheet).await.as_ref().as_ref().err().cloned());
+        let sheet = cx.get(Sheet).await;
+        found.extend(sheet.as_ref().as_ref().err().cloned());
         found.extend(cx.get(Script).await.as_ref().as_ref().err().cloned());
+
+        let plot = cx.get(Gardens).await;
+        found.extend(plot.errors.iter().cloned());
+        if let (Ok(sheet), Some(names)) = (&*sheet, &plot.names) {
+            let missing = gardens::named_in(sheet).into_iter();
+            found.extend(missing.filter(|name| !names.contains(*name)).map(|name| {
+                let error = format!("the stylesheet names the garden {name:?}, which isn't here");
+                Diagnostic::error(gardens::TABLE, error)
+            }));
+        }
         found
     }
 }
@@ -302,14 +314,7 @@ mod tests {
         );
         // Git doesn't keep an empty directory.
         let errors = after(|site| {
-            let updates = site.engine().input(&Dir("content/updates".into())).unwrap();
-            for update in updates.keys() {
-                let directory = PathBuf::from("content/updates").join(update);
-                let files = site.engine().input(&Dir(directory.clone())).unwrap();
-                for file in files.keys() {
-                    site.io().remove(directory.join(file));
-                }
-            }
+            site.io().remove_all("content/updates");
             site.rescan(["content/updates".into()]);
         })
         .await;
@@ -413,6 +418,23 @@ mod tests {
         let errors = after(|site| site.save("content/tags.toml", "[")).await;
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].starts_with("error: content/tags.toml: "));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sheet_names_only_known_gardens() {
+        let errors = after(|site| {
+            let table = site.io().text(gardens::TABLE);
+            site.save(gardens::TABLE, table.replace("[lilas]", "[lilac]"));
+        })
+        .await;
+        assert_eq!(
+            errors,
+            ["error: assets/source/gardens.toml: \
+                 the stylesheet names the garden \"lilas\", which isn't here"]
+        );
+        // Then it isn't known which there should be.
+        let errors = after(|site| site.save(gardens::TABLE, "[")).await;
+        assert_eq!(errors.len(), 1, "{errors:?}");
     }
 
     #[tokio::test(flavor = "multi_thread")]

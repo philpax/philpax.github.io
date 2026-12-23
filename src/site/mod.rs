@@ -9,6 +9,7 @@ mod documents;
 mod feeds;
 mod files;
 mod fonts;
+mod gardens;
 mod images;
 mod inputs;
 mod io;
@@ -36,6 +37,7 @@ pub use checks::SiteReport;
 pub use feeds::Feed;
 pub use files::Text;
 pub use fonts::{FontCut, Stylesheet, WantedFonts};
+pub use gardens::Gardens;
 pub use images::{Icons, OgImages, Previews};
 pub use inputs::{
     Dir, EntryKind, FileStamp, HashIndex, Head, HeadCommit, Settings, SiteSettings, Stamp,

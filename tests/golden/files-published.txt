@@ -27,6 +27,7 @@ fonts/source-serif-4.<hash>.woff2
 icon.png
 index.html
 margins/ancolie.svg
+margins/lilas.svg
 music-covers/first.jpg
 notes/index.html
 notes/loose/untitled-thing/index.html

@@ -91,6 +91,8 @@ futures-util = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 lightningcss = { workspace = true }
 oxc = { workspace = true }
+# Runs the library that grows the gardens in the margins.
+rquickjs = { version = "0.14", features = ["loader"] }
 # Fonts: HarfBuzz subsetter/instancer (the `sys` module exposes the axis calls
 # the safe API lacks), WOFF2 encoder, HTML parser.
 mkwebfont_hb-subset = "0.5"
@@ -140,3 +142,15 @@ string_cache.opt-level = 3
 scraper.opt-level = 3
 selectors.opt-level = 3
 ego-tree.opt-level = 3
+# Growing the gardens (see src/gardens.rs).
+rquickjs-core.opt-level = 3
+rquickjs-sys.opt-level = 3
+oxc_allocator.opt-level = 3
+oxc_ast.opt-level = 3
+oxc_ast_visit.opt-level = 3
+oxc_codegen.opt-level = 3
+oxc_minifier.opt-level = 3
+oxc_parser.opt-level = 3
+oxc_semantic.opt-level = 3
+oxc_transformer.opt-level = 3
+oxc_traverse.opt-level = 3

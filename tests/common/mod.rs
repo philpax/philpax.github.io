@@ -14,7 +14,8 @@ const SHARED: &[&str] = &[
     "assets/styles/site/tokens.css",
     "assets/baked/static/icon.png",
     "assets/baked/static/favicon.ico",
-    "assets/baked/static/margins/ancolie.svg",
+    "assets/source/eglantine/figures/abeille.png",
+    "assets/source/eglantine/src",
 ];
 
 /// A copy of the fixture, removed when dropped. Its files were committed on 2025-01-10, and

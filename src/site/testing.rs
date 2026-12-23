@@ -44,9 +44,9 @@ impl TestSite {
     }
 
     /// Writes one file and tells the site.
-    pub fn save(&self, path: &str, contents: impl AsRef<[u8]>) {
-        self.io.write(path, contents);
-        self.rescan([path.into()]);
+    pub fn save(&self, path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
+        self.io.write(&path, contents);
+        self.rescan([path.as_ref().to_path_buf()]);
     }
 
     pub fn with(io: Arc<Memory>, settings: SiteSettings) -> Self {
@@ -118,7 +118,12 @@ impl Memory {
         let memory = Self::default();
         let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
         load(&repository.join("tests/fixture"), Path::new(""), &memory);
-        for shared in ["assets/source/fonts", "assets/styles/site/tokens.css"] {
+        for shared in [
+            "assets/source/fonts",
+            "assets/source/eglantine/figures/abeille.png",
+            "assets/source/eglantine/src",
+            "assets/styles/site/tokens.css",
+        ] {
             load(&repository.join(shared), Path::new(shared), &memory);
         }
         memory.commit(0);
@@ -152,6 +157,12 @@ impl Memory {
 
     pub fn remove(&self, path: impl AsRef<Path>) {
         self.0.lock().unwrap().files.remove(path.as_ref());
+    }
+
+    /// Removes a directory and everything in it.
+    pub fn remove_all(&self, directory: impl AsRef<Path>) {
+        let mut state = self.0.lock().unwrap();
+        (state.files).retain(|path, _| !path.starts_with(directory.as_ref()));
     }
 
     /// Commits every file, `days` after the start of 2025.
