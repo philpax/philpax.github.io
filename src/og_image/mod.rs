@@ -697,3 +697,47 @@ fn escape_xml(s: &str) -> String {
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{icon, styles};
+
+    #[test]
+    fn a_card_is_drawn_in_its_sections_colours() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let source = |path: PathBuf| Source {
+            hash: artifacts::sha256(&std::fs::read(root.join(&path)).unwrap()),
+            path,
+        };
+        let tokens = std::fs::read_to_string(root.join(styles::tokens_path())).unwrap();
+        let style = Arc::new(Style {
+            author: "Someone".into(),
+            tokens: tokens.clone(),
+            icon: source(icon::SOURCE.into()),
+            fonts: font_paths().into_iter().map(source).collect(),
+        });
+        // How many of an image's pixels are nearly of a colour.
+        let count = |image: &image::RgbaImage, colour: [f64; 3]| {
+            let near = |a: u8, b: f64| (f64::from(a) - b * 255.0).abs() < 4.0;
+            let is_near = |p: &&image::Rgba<u8>| (0..3).all(|i| near(p[i], colour[i]));
+            image.pixels().filter(is_near).count()
+        };
+        let [post, tag] = [Look::Post, Look::Tag].map(|look| {
+            let section = Section::from_tokens(&tokens, look.token()).unwrap();
+            let og = Og::new("/a.png", Card::titled(look, "A title"), Arc::clone(&style));
+            let image = image::load_from_memory(&og.make(root).unwrap()).unwrap();
+            (image.to_rgba8(), section)
+        });
+        assert_eq!(post.0.dimensions(), (IMAGE_WIDTH, IMAGE_HEIGHT));
+        for ((image, own), (_, other)) in [(&post, &tag), (&tag, &post)] {
+            // The box behind the wordmark, and the field, which is half canvas.
+            assert!(count(image, own.solid) > 1000);
+            assert_eq!(count(image, other.solid), 0);
+            let canvas = Palette::from_tokens(&tokens).unwrap().canvas;
+            assert!(count(image, canvas) > 100_000);
+            let line = std::array::from_fn(|i| canvas[i] + (own.accent[i] - canvas[i]) * 0.5);
+            assert!(count(image, line) > 500, "{}", count(image, line));
+        }
+    }
+}

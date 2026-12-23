@@ -107,7 +107,7 @@ fn colour(css: &str, name: &str) -> anyhow::Result<Rgb> {
         .with_context(|| format!("{name}'s oklch() is not closed"))?;
     let parts: Vec<f64> = inner[..end]
         .split_whitespace()
-        .map(|part| number(css, part))
+        .map(|part| number(css, part, MAX_DEPTH))
         .collect::<anyhow::Result<_>>()
         .with_context(|| format!("failed to read {name}"))?;
     let [l, c, h] = parts[..] else {
@@ -116,10 +116,16 @@ fn colour(css: &str, name: &str) -> anyhow::Result<Rgb> {
     Ok(oklch_to_srgb(l, c, h))
 }
 
+/// How many `var()`s can lead from one to the next. A token could name itself.
+const MAX_DEPTH: usize = 8;
+
 /// A number, a percentage (as a fraction), or a `var()` naming one.
-fn number(css: &str, part: &str) -> anyhow::Result<f64> {
+fn number(css: &str, part: &str, depth: usize) -> anyhow::Result<f64> {
     if let Some(name) = part.strip_prefix("var(").and_then(|p| p.strip_suffix(')')) {
-        return number(css, value(css, name)?);
+        let depth = depth
+            .checked_sub(1)
+            .with_context(|| format!("{name} has no end"))?;
+        return number(css, value(css, name)?, depth);
     }
     match part.strip_suffix('%') {
         Some(percent) => Ok(percent.parse::<f64>()? / 100.0),
@@ -196,6 +202,12 @@ mod tests {
             hex(colour(CSS, "--c-post-solid").unwrap()),
             hex(oklch_to_srgb(0.42, 0.185, 297.0))
         );
+    }
+
+    #[test]
+    fn a_token_that_names_itself_is_an_error() {
+        let css = "--a: oklch(42% 0.185 var(--b));\n--b: var(--b);";
+        assert!(colour(css, "--a").is_err());
     }
 
     #[test]

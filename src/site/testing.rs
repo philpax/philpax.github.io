@@ -124,6 +124,7 @@ impl Memory {
         load(&repository.join("tests/fixture"), Path::new(""), &memory);
         for shared in [
             "assets/source/fonts",
+            "assets/source/icon.png",
             "assets/source/eglantine/figures/abeille.png",
             "assets/source/eglantine/src",
             "assets/styles/site/tokens.css",

@@ -21,7 +21,7 @@ use super::{
 };
 use crate::{
     diagnostics::{Diagnostic, Severity},
-    gardens,
+    fonts, gardens, icon,
     markdown::is_document_link,
     resolved::Reference,
 };
@@ -110,7 +110,8 @@ impl Query for SiteDiagnostics {
                 found.push(Diagnostic::error(folder, error));
             }
         }
-        for page in [about_path(), credits_path()] {
+        let sources = fonts::source_paths().chain([icon::SOURCE.into()]);
+        for page in [about_path(), credits_path()].into_iter().chain(sources) {
             if cx.input(Stamp(page.clone())).is_none() {
                 found.push(Diagnostic::error(page, "there is no such file"));
             }
@@ -356,8 +357,14 @@ mod tests {
             errors.contains(&"error: content/updates: there is no such directory".to_string()),
             "{errors:?}"
         );
-        let errors = after(|site| remove(site, "content/credits.md")).await;
-        assert_eq!(errors, ["error: content/credits.md: there is no such file"]);
+        for path in [
+            "content/credits.md",
+            "assets/source/icon.png",
+            "assets/source/fonts/figtree/Figtree[wght].ttf",
+        ] {
+            let errors = after(|site| remove(site, path)).await;
+            assert_eq!(errors, [format!("error: {path}: there is no such file")]);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

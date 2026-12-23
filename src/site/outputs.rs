@@ -78,7 +78,8 @@ impl Query for Outputs {
     const LEVEL: u32 = level::PAGE;
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        // Where two share a path, the first is kept.
+        // Where two share a path, the first is kept: what is made for certain pages or named by
+        // a hash, then what was put in its place by hand, and then the rest.
         let mut outputs = BTreeMap::new();
         let mut add = |path: PathBuf, output| {
             outputs.entry(path).or_insert(output);
@@ -107,14 +108,6 @@ impl Query for Outputs {
             let artifact = Artifact::Font(font.clone());
             add(font.output(), Output::Artifact(artifact));
         }
-        for (path, icon) in cx.get(Icons).await.iter() {
-            let artifact = Artifact::Icon(icon.clone());
-            add(path.clone(), Output::Artifact(artifact));
-        }
-        for (path, garden) in cx.get(Gardens).await.gardens.iter() {
-            let artifact = Artifact::Garden(garden.clone());
-            add(path.clone(), Output::Artifact(artifact));
-        }
         for (path, preview) in cx.get(Previews).await.iter() {
             let artifact = Artifact::Preview(preview.clone());
             add(path.clone(), Output::Artifact(artifact));
@@ -136,6 +129,14 @@ impl Query for Outputs {
         for file in files_in(&cx, baked) {
             let path = file.strip_prefix(baked).unwrap_or(&file);
             add(path.to_path_buf(), Output::File(file.clone()));
+        }
+        for (path, icon) in cx.get(Icons).await.iter() {
+            let artifact = Artifact::Icon(icon.clone());
+            add(path.clone(), Output::Artifact(artifact));
+        }
+        for (path, garden) in cx.get(Gardens).await.gardens.iter() {
+            let artifact = Artifact::Garden(garden.clone());
+            add(path.clone(), Output::Artifact(artifact));
         }
         outputs
     }
@@ -287,6 +288,7 @@ mod tests {
         let site = TestSite::fixture();
         site.save("static/blog/index.html", "Not this.");
         site.save("static/other/index.html", "But this.");
+        site.save("static/icon.png", "And this.");
         let outputs = site.get(Outputs).await;
         assert_eq!(
             outputs[Path::new("blog/index.html")],
@@ -295,6 +297,10 @@ mod tests {
         assert_eq!(
             outputs[Path::new("other/index.html")],
             Output::File("static/other/index.html".into())
+        );
+        assert_eq!(
+            outputs[Path::new("icon.png")],
+            Output::File("static/icon.png".into())
         );
     }
 
