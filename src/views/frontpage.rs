@@ -49,7 +49,7 @@ pub fn index<'a>(context: ViewContext<'a>) -> paxhtml::Document<'a> {
                 <section class="page-column" ariaLabel="Introduction">
                     <Heading level={1} id={"page-title".to_string()}>"I've seen things you people wouldn't believe..."</Heading>
                     <div class="prose">
-                        {MarkdownConverter::new(context, Route::Index.url_path()).with_source_path(content.about.source_path.clone()).convert_blocks(&crate::markdown::document_root(&content.about))}
+                        {MarkdownConverter::new(context, &content.about.source_path).convert_blocks(&crate::markdown::document_root(&content.about))}
                     </div>
                 </section>
 

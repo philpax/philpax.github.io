@@ -3,6 +3,7 @@ use paxhtml::bumpalo::Bump;
 use crate::{
     Route,
     content::{Document, DocumentCollection},
+    diagnostics::Diagnostics,
     markdown::MarkdownConverter,
     views::ViewContextBase,
 };
@@ -13,12 +14,13 @@ pub fn generate(
     title_suffix: &str,
     description: &str,
     route: Route,
+    diagnostics: &Diagnostics,
 ) -> anyhow::Result<String> {
     let items = collection
         .documents
         .iter()
         .filter(|d| !d.metadata.draft)
-        .map(|doc| build_item(context, doc))
+        .map(|doc| build_item(context, doc, diagnostics))
         .collect::<Vec<_>>();
 
     let atom_ext = rss::extension::atom::AtomExtensionBuilder::default()
@@ -48,7 +50,11 @@ pub fn generate(
     )?)?)
 }
 
-fn build_item(context: ViewContextBase<'_>, doc: &Document) -> rss::Item {
+fn build_item(
+    context: ViewContextBase<'_>,
+    doc: &Document,
+    diagnostics: &Diagnostics,
+) -> rss::Item {
     let bump = Bump::new();
     let url = format!(
         "{}{}",
@@ -61,12 +67,10 @@ fn build_item(context: ViewContextBase<'_>, doc: &Document) -> rss::Item {
         .permalink(false)
         .build();
 
-    let error_context = format!("rss: {}", doc.route_path().url_path());
     let description = paxhtml::Document::new(
         &bump,
         [
-            MarkdownConverter::new(context.with_bump(&bump), &error_context)
-                .with_source_path(doc.source_path.clone())
+            MarkdownConverter::new(context.with_bump(&bump, diagnostics), &doc.source_path)
                 .with_document_base_url(url.clone())
                 .with_website_base_url(context.website_base_url)
                 .convert(&doc.description, None),

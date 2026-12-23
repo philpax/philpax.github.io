@@ -11,6 +11,13 @@ pub enum CodeKind {
     Inline,
 }
 
+/// Highlighted code.
+pub struct Highlighted<'bump> {
+    pub element: paxhtml::Element<'bump>,
+    /// The language, if there's no grammar for it and the code is left plain.
+    pub unsupported: Option<String>,
+}
+
 pub struct SyntaxHighlighter {
     store: Arc<GrammarStore>,
     config: Config,
@@ -86,21 +93,19 @@ impl SyntaxHighlighter {
         bump: &'bump Bump,
         language: Option<&str>,
         code: &str,
-        kind: CodeKind,
-    ) -> Result<paxhtml::Element<'bump>, arborium::Error> {
+    ) -> Result<Highlighted<'bump>, arborium::Error> {
         let language = Self::highlight_language(Self::normalize_language(language));
         let mut highlighter =
             Highlighter::with_store_and_config(self.store.clone(), self.config.clone());
         match highlighter.highlight(language, code) {
-            Ok(html) => Ok(paxhtml::Element::raw(bump, &html)),
-            Err(arborium::Error::UnsupportedLanguage { language }) => {
-                if kind == CodeKind::Block && language != "text" {
-                    eprintln!(
-                        "warning: unsupported language '{language}', rendering as plain text"
-                    );
-                }
-                Ok(paxhtml::Element::text(bump, code))
-            }
+            Ok(html) => Ok(Highlighted {
+                element: paxhtml::Element::raw(bump, &html),
+                unsupported: None,
+            }),
+            Err(arborium::Error::UnsupportedLanguage { language }) => Ok(Highlighted {
+                element: paxhtml::Element::text(bump, code),
+                unsupported: (language != "text").then_some(language),
+            }),
             Err(e) => Err(e),
         }
     }

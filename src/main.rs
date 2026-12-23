@@ -7,6 +7,7 @@ use crate::content::DocumentId;
 
 mod build;
 mod content;
+mod diagnostics;
 mod elements;
 mod fonts;
 mod git;

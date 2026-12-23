@@ -3,6 +3,7 @@ use paxhtml::bumpalo::Bump;
 use crate::{
     Route,
     content::{Content, Document, DocumentMetadataExt},
+    diagnostics::Diagnostics,
     elements::*,
     image_store::ImageStore,
     syntax::SyntaxHighlighter,
@@ -35,20 +36,29 @@ pub struct ViewContextBase<'a> {
     pub generation_date: chrono::DateTime<chrono::Utc>,
 }
 impl<'a> ViewContextBase<'a> {
-    /// Create a ViewContext with a bump allocator.
-    /// The bump lifetime must be shorter than the base context lifetime.
-    pub fn with_bump<'bump>(&self, bump: &'bump Bump) -> ViewContext<'bump>
+    /// Create a ViewContext for one render, with its bump allocator and the sink for what
+    /// is found wrong with it. Their lifetime must be shorter than the base context's.
+    pub fn with_bump<'bump>(
+        &self,
+        bump: &'bump Bump,
+        diagnostics: &'bump Diagnostics,
+    ) -> ViewContext<'bump>
     where
         'a: 'bump,
     {
-        ViewContext { bump, base: *self }
+        ViewContext {
+            bump,
+            diagnostics,
+            base: *self,
+        }
     }
 }
 
-/// Full view context with bump allocator
+/// Full view context for one render
 #[derive(Copy, Clone)]
 pub struct ViewContext<'a> {
     pub bump: &'a Bump,
+    pub diagnostics: &'a Diagnostics,
     base: ViewContextBase<'a>,
 }
 impl<'a> std::ops::Deref for ViewContext<'a> {
@@ -362,6 +372,7 @@ mod tests {
         let content = Content::empty();
         let image_store = ImageStore::new(&content);
         let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
         let context = ViewContextBase {
             website_author: "Author",
             website_name: "Site",
@@ -379,7 +390,7 @@ mod tests {
         }
         .with_preview("https://example.com", "/og.png");
         let names: Vec<_> = meta
-            .into_social_meta(&context.with_bump(&bump))
+            .into_social_meta(&context.with_bump(&bump, &diagnostics))
             .into_iter()
             .map(|(name, _)| name)
             .collect();

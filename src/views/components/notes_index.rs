@@ -62,7 +62,7 @@ pub fn notes_index<'a>(context: ViewContext<'a>, entries: &[&Document]) -> Eleme
                     html! { in bump;
                         <li class="notes-index-entry">
                             <Heading level={3} id={crate::util::slugify(&document.metadata.title)} contains_link={true}>
-                                <A href={url.clone()}>{inline_markdown(context, &document.metadata.title, &url)}</A>
+                                <A href={url.clone()}>{inline_markdown(context, &document.metadata.title, &document.source_path)}</A>
                                 {document.metadata.status.as_ref().map(|status| html! { in bump;
                                     <span class="notes-index-status">{project_status(bump, status, StatusYear::Leading)}</span>
                                 })}
@@ -79,6 +79,7 @@ pub fn notes_index<'a>(context: ViewContext<'a>, entries: &[&Document]) -> Eleme
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diagnostics::Diagnostics;
     use crate::{
         content::{DocumentFolderNode, DocumentId, RedirectNode},
         image_store::ImageStore,
@@ -119,6 +120,7 @@ mod tests {
         let syntax = SyntaxHighlighter::default();
         let image_store = ImageStore::new(content);
         let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
         let context = ViewContextBase {
             website_author: "test",
             website_name: "test",
@@ -129,7 +131,7 @@ mod tests {
             image_store: &image_store,
             generation_date: chrono::Utc::now(),
         }
-        .with_bump(&bump);
+        .with_bump(&bump, &diagnostics);
         let note = content.notes.documents.document_by_id(&id).unwrap();
         let entries = note_index_entries(content, note);
         paxhtml::Document::new(&bump, [notes_index(context, &entries)])

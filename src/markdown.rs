@@ -27,14 +27,15 @@ pub struct MarkdownConverter<'a> {
     pub strip_links: bool,
     pub footnote_counter: HashMap<String, usize>,
     pub next_footnote_number: usize,
-    pub error_context: String,
-    pub source_path: Option<PathBuf>,
+    /// The file the Markdown is from. Its relative links resolve against it, and problems
+    /// are reported against it.
+    pub source_path: PathBuf,
     pub document_base_url: Option<String>,
     pub website_base_url: Option<String>,
     pub pr_entries: Vec<PrEntry>,
 }
 impl<'a> MarkdownConverter<'a> {
-    pub fn new(context: ViewContext<'a>, error_context: impl Into<String>) -> Self {
+    pub fn new(context: ViewContext<'a>, source_path: impl Into<PathBuf>) -> Self {
         Self {
             context,
             footnotes: HashMap::new(),
@@ -42,8 +43,7 @@ impl<'a> MarkdownConverter<'a> {
             strip_links: false,
             footnote_counter: HashMap::new(),
             next_footnote_number: 1,
-            error_context: error_context.into(),
-            source_path: None,
+            source_path: source_path.into(),
             document_base_url: None,
             website_base_url: None,
             pr_entries: Vec::new(),
@@ -53,13 +53,6 @@ impl<'a> MarkdownConverter<'a> {
     /// Provide a pre-collected list of PR entries (used to render `<PrTimeline />`).
     pub fn with_pr_entries(mut self, entries: Vec<PrEntry>) -> Self {
         self.pr_entries = entries;
-        self
-    }
-
-    /// Set the source path of the document being converted, enabling resolution of
-    /// relative `.md` links to their output URLs.
-    pub fn with_source_path(mut self, path: PathBuf) -> Self {
-        self.source_path = Some(path);
         self
     }
 
@@ -213,10 +206,7 @@ impl<'a> MarkdownConverter<'a> {
             }
             Node::Image(i) => {
                 if i.url.is_empty() {
-                    eprintln!(
-                        "warning: empty image source in {}: ![{}]()",
-                        self.error_context, i.alt
-                    );
+                    self.warn(format!("empty image source: ![{}]()", i.alt));
                 }
                 // Image syntax is also used for video clips, which an <img> can't show.
                 let lowercase = i.url.to_lowercase();
@@ -260,11 +250,10 @@ impl<'a> MarkdownConverter<'a> {
             // Internal links get their target section's class; same-page links get `link-here`.
             Node::Link(l) => {
                 if l.url.is_empty() {
-                    eprintln!(
-                        "warning: empty link target in {}: [{}]()",
-                        self.error_context,
+                    self.warn(format!(
+                        "empty link target: [{}]()",
                         inner_text(node, None).trim()
-                    );
+                    ));
                 }
                 let url = self.resolve_relative_url(&self.resolve_link_url(&l.url));
                 let children = self.convert_many(&l.children, Some(node));
@@ -392,13 +381,14 @@ impl<'a> MarkdownConverter<'a> {
         if !is_md_link || is_absolute_url {
             return url.to_string();
         }
-        let Some(source_path) = &self.source_path else {
-            return url.to_string();
-        };
         self.context
             .content
-            .resolve_markdown_link(source_path, url)
+            .resolve_markdown_link(&self.source_path, url)
             .unwrap_or_else(|| url.to_string())
+    }
+
+    fn warn(&self, message: impl Into<String>) {
+        self.context.diagnostics.warn(&self.source_path, message);
     }
 
     /// Highlights code; panics if the highlighter fails.
@@ -412,12 +402,24 @@ impl<'a> MarkdownConverter<'a> {
             CodeKind::Block => "code block",
             CodeKind::Inline => "inline code",
         };
-        self.context
+        let highlighted = self
+            .context
             .syntax
-            .highlight_code(self.context.bump, language, code, kind)
+            .highlight_code(self.context.bump, language, code)
             .unwrap_or_else(|e| {
-                panic!("failed to highlight {what} ({}): {e:?}", self.error_context)
-            })
+                panic!(
+                    "failed to highlight {what} ({}): {e:?}",
+                    self.source_path.display()
+                )
+            });
+        if let Some(language) = highlighted.unsupported
+            && kind == CodeKind::Block
+        {
+            self.warn(format!(
+                "unsupported language '{language}', rendering as plain text"
+            ));
+        }
+        highlighted.element
     }
 
     /// A row's cells as `cell` elements, padded with empty ones to `columns`.
@@ -483,19 +485,10 @@ impl<'a> MarkdownConverter<'a> {
                 let url = attr("post").unwrap_or_else(|| {
                     panic!(
                         "BlueskyPost requires 'post' attribute in {}",
-                        self.error_context
+                        self.source_path.display()
                     )
                 });
-                let directory = self
-                    .source_path
-                    .as_deref()
-                    .and_then(Path::parent)
-                    .unwrap_or_else(|| {
-                        panic!(
-                            "BlueskyPost requires a source path in {}",
-                            self.error_context
-                        )
-                    });
+                let directory = self.source_path.parent().unwrap_or(Path::new(""));
                 let post_data = self
                     .context
                     .content
@@ -504,7 +497,7 @@ impl<'a> MarkdownConverter<'a> {
                     .unwrap_or_else(|| {
                         panic!(
                             "BlueskyPost data not found for {url} in {}",
-                            self.error_context
+                            self.source_path.display()
                         )
                     });
                 components::bluesky_post(bump, post_data)
@@ -537,7 +530,6 @@ impl<'a> MarkdownConverter<'a> {
             strip_links: self.strip_links,
             footnote_counter: HashMap::new(),
             next_footnote_number: 1,
-            error_context: self.error_context.clone(),
             source_path: self.source_path.clone(),
             document_base_url: self.document_base_url.clone(),
             website_base_url: self.website_base_url.clone(),
@@ -637,10 +629,7 @@ impl<'a> MarkdownConverter<'a> {
 
         let (trimmed, tag_name, end_idx) = paired_element_bounds(nodes, i)?;
         let Some(end_idx) = end_idx else {
-            eprintln!(
-                "warning: unclosed <{tag_name}> tag in {}",
-                self.error_context
-            );
+            self.warn(format!("unclosed <{tag_name}> tag"));
             return None;
         };
 
@@ -679,7 +668,7 @@ impl<'a> MarkdownConverter<'a> {
                     .unwrap_or_else(|| {
                         panic!(
                             "CityPoster missing 'image' attribute in {}",
-                            self.error_context
+                            self.source_path.display()
                         )
                     });
                 let small_url = self
@@ -695,10 +684,7 @@ impl<'a> MarkdownConverter<'a> {
                 )
             }
             _ => {
-                eprintln!(
-                    "warning: unknown custom element <{name}> in {}",
-                    self.error_context
-                );
+                self.warn(format!("unknown custom element <{name}>"));
                 paxhtml::Element::Empty
             }
         }
@@ -739,7 +725,7 @@ impl<'a> MarkdownConverter<'a> {
         self.footnotes.get(identifier).unwrap_or_else(|| {
             panic!(
                 "Broken footnote reference in {}: '[^{identifier}]' — definition not found",
-                self.error_context
+                self.source_path.display()
             )
         })
     }
@@ -1010,10 +996,10 @@ impl<'a> HeadingHierarchy<'a> {
     pub fn from_node(
         context: ViewContext<'a>,
         node: &Node,
-        error_context: &str,
+        source_path: &Path,
     ) -> Vec<HeadingHierarchy<'a>> {
         let mut headings = Vec::new();
-        collect_headings(context, node, &mut headings, error_context);
+        collect_headings(context, node, &mut headings, source_path);
 
         let mut result = Vec::new();
         let mut stack: Vec<(u8, HeadingHierarchy<'a>)> = Vec::new();
@@ -1048,20 +1034,20 @@ impl<'a> HeadingHierarchy<'a> {
             context: ViewContext<'a>,
             node: &Node,
             headings: &mut Vec<(u8, paxhtml::Element<'a>, String)>,
-            error_context: &str,
+            source_path: &Path,
         ) {
             for child in node.children() {
                 if let Node::Heading(heading) = child {
                     headings.push((
                         heading.depth,
-                        MarkdownConverter::new(context, error_context)
+                        MarkdownConverter::new(context, source_path)
                             .without_blocking_elements()
                             .strip_links()
                             .convert(child, Some(child)),
                         inner_text(child, None).trim().to_string(),
                     ));
                 }
-                collect_headings(context, child, headings, error_context); // Recurse into all children
+                collect_headings(context, child, headings, source_path); // Recurse into all children
             }
         }
 
@@ -1072,6 +1058,7 @@ impl<'a> HeadingHierarchy<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diagnostics::Diagnostics;
     use crate::{
         content::{Content, parse_markdown},
         syntax::SyntaxHighlighter,
@@ -1118,11 +1105,11 @@ mod tests {
         let ast = parse_markdown(&format!("<BlueskyPost post=\"{url}\" />"));
         let syntax = SyntaxHighlighter::default();
         let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
         let image_store = crate::image_store::ImageStore::new(&content);
-        let context = view_context_base(&syntax, &content, &image_store).with_bump(&bump);
-        let result = MarkdownConverter::new(context, "test")
-            .with_source_path(PathBuf::from("content/two/index.md"))
-            .convert_blocks(&ast);
+        let context =
+            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
+        let result = MarkdownConverter::new(context, "content/two/index.md").convert_blocks(&ast);
         let html = paxhtml::Document::new(&bump, [result])
             .write_to_string()
             .unwrap();
@@ -1138,8 +1125,10 @@ mod tests {
         let syntax = SyntaxHighlighter::default();
         let content = Content::empty();
         let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
         let image_store = crate::image_store::ImageStore::new(&content);
-        let context = view_context_base(&syntax, &content, &image_store).with_bump(&bump);
+        let context =
+            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
         let result = MarkdownConverter::new(context, "test").convert_blocks(&ast);
         let html = paxhtml::Document::new(&bump, [result])
             .write_to_string()
@@ -1160,8 +1149,10 @@ mod tests {
         let syntax = SyntaxHighlighter::default();
         let content = Content::empty();
         let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
         let image_store = crate::image_store::ImageStore::new(&content);
-        let context = view_context_base(&syntax, &content, &image_store).with_bump(&bump);
+        let context =
+            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
         let result = MarkdownConverter::new(context, "test").convert_blocks(&ast);
         let html = paxhtml::Document::new(&bump, [result])
             .write_to_string()
@@ -1190,8 +1181,10 @@ mod tests {
         let syntax = SyntaxHighlighter::default();
         let content = Content::empty();
         let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
         let image_store = crate::image_store::ImageStore::new(&content);
-        let context = view_context_base(&syntax, &content, &image_store).with_bump(&bump);
+        let context =
+            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
 
         fn hh<'bump>(
             bump: &'bump Bump,
@@ -1205,7 +1198,7 @@ mod tests {
             )
         }
 
-        let result = HH::from_node(context, &ast, "test");
+        let result = HH::from_node(context, &ast, Path::new("test"));
         let expected = vec![
             hh(
                 &bump,
@@ -1233,8 +1226,10 @@ Here is some text with a footnote[^note1] and another[^note2].
         let syntax = SyntaxHighlighter::default();
         let content = Content::empty();
         let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
         let image_store = crate::image_store::ImageStore::new(&content);
-        let context = view_context_base(&syntax, &content, &image_store).with_bump(&bump);
+        let context =
+            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
         let mut converter = MarkdownConverter::new(context, "test");
 
         let result = converter.convert(&ast, None);
@@ -1271,8 +1266,10 @@ fn main() {}
         let syntax = SyntaxHighlighter::default();
         let content = Content::empty();
         let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
         let image_store = crate::image_store::ImageStore::new(&content);
-        let context = view_context_base(&syntax, &content, &image_store).with_bump(&bump);
+        let context =
+            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
         let result = MarkdownConverter::new(context, "test").convert_blocks(&ast);
         let html = paxhtml::Document::new(&bump, [result])
             .write_to_string()
@@ -1328,8 +1325,10 @@ fn main() {}
         );
         let syntax = SyntaxHighlighter::default();
         let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
         let image_store = crate::image_store::ImageStore::new(&content);
-        let context = view_context_base(&syntax, &content, &image_store).with_bump(&bump);
+        let context =
+            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
         let index = content
             .document_by_id(DocumentType::Note, &vec!["projects".into()])
             .unwrap();
@@ -1390,8 +1389,10 @@ Under B1.
         let syntax = SyntaxHighlighter::default();
         let content = Content::empty();
         let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
         let image_store = crate::image_store::ImageStore::new(&content);
-        let context = view_context_base(&syntax, &content, &image_store).with_bump(&bump);
+        let context =
+            view_context_base(&syntax, &content, &image_store).with_bump(&bump, &diagnostics);
         let result = MarkdownConverter::new(context, "test").convert_blocks(&ast);
         let html = paxhtml::Document::new(&bump, [result])
             .write_to_string()

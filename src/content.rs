@@ -18,7 +18,7 @@ pub type DocumentCollection = paxsite_content::DocumentCollection<Document>;
 pub type NotesCollection = paxsite_content::NotesCollection<Document>;
 
 const MUSIC_LIBRARY_PATH: &str = "assets/baked/music.json";
-const TAG_DESCRIPTIONS_PATH: &str = "content/tags.toml";
+pub const TAG_DESCRIPTIONS_PATH: &str = "content/tags.toml";
 
 // ── DocumentMetadataExt ─────────────────────────────────────────────────────
 

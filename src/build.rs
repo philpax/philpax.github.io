@@ -1,13 +1,18 @@
 //! Builds the whole site into the output directory.
 
-use std::{collections::HashSet, path::Path, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashSet},
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
 use anyhow::Context;
 use paxhtml::{RoutePath, bumpalo::Bump};
 
 use crate::{
-    Route, content, fonts, git, image_store, js, og_image, output, rss, serve, styles, syntax,
-    timer, util, views,
+    Route, content,
+    diagnostics::{Diagnostic, Diagnostics},
+    fonts, git, image_store, js, og_image, output, rss, serve, styles, syntax, timer, util, views,
 };
 
 /// Builds the site and waits for every image.
@@ -86,8 +91,6 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     }
 
     let (syntax, content) = timer.step("Loaded syntax and read content", |substeps| {
-        use std::sync::Mutex;
-
         let content_reports: Mutex<Vec<(&'static str, std::time::Duration)>> =
             Mutex::new(Vec::new());
 
@@ -125,6 +128,12 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         image_store: &image_store,
         syntax: &syntax,
         generation_date,
+    };
+
+    let pages = PageWriter {
+        output_dir,
+        view_context,
+        diagnostics: Mutex::default(),
     };
 
     // Broken markdown links/anchors are validated up-front in the content phase.
@@ -202,19 +211,15 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         use rayon::prelude::*;
 
         all_docs.par_iter().try_for_each(|doc| {
-            let bump = Bump::new();
-            let ctx = view_context.with_bump(&bump);
-            let view = match doc.document_type {
-                content::DocumentType::Blog => views::blog::post(ctx, doc),
-                content::DocumentType::Update => views::updates::post(ctx, doc),
-                content::DocumentType::Note => views::notes::note(ctx, doc),
+            pages.write(doc.route_path(), |context| match doc.document_type {
+                content::DocumentType::Blog => views::blog::post(context, doc),
+                content::DocumentType::Update => views::updates::post(context, doc),
+                content::DocumentType::Note => views::notes::note(context, doc),
                 // Pages aren't in this list: each one is written by its own view.
                 content::DocumentType::Page => {
-                    anyhow::bail!("page {:?} is not written by the document loop", doc.id)
+                    unreachable!("page {:?} is not written by the document loop", doc.id)
                 }
-            };
-            view.write_to_route(output_dir, doc.route_path())?;
-            anyhow::Ok(())
+            })
         })
     })?;
 
@@ -228,35 +233,24 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         Arc::clone(&image_store).spawn_preview_generation(Arc::clone(&content), output_dir);
 
     timer.step("Wrote blog index", |_| {
-        let bump = Bump::new();
-
-        views::blog::index(view_context.with_bump(&bump)).write_to_route(output_dir, Route::Blog)
+        pages.write(Route::Blog, views::blog::index)
     })?;
 
     timer.step("Wrote updates index", |_| {
-        let bump = Bump::new();
-
-        views::updates::index(view_context.with_bump(&bump))
-            .write_to_route(output_dir, Route::Updates)
+        pages.write(Route::Updates, views::updates::index)
     })?;
 
     timer.step("Wrote tags", |substeps| {
         substeps.step("Wrote tags index", || {
-            let bump = Bump::new();
-
-            views::tags::index(view_context.with_bump(&bump))
-                .write_to_route(output_dir, Route::Tags)
+            pages.write(Route::Tags, views::tags::index)
         })?;
 
         substeps.step("Wrote individual tags", || {
             for tag_id in content.tags.keys() {
-                let bump = Bump::new();
-                views::tags::tag(view_context.with_bump(&bump), tag_id).write_to_route(
-                    output_dir,
-                    Route::Tag {
-                        tag_id: tag_id.to_string(),
-                    },
-                )?;
+                let route = Route::Tag {
+                    tag_id: tag_id.to_string(),
+                };
+                pages.write(route, |context| views::tags::tag(context, tag_id))?;
             }
 
             for (alias, canonical_tag) in &content.tag_aliases {
@@ -264,14 +258,12 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
                     continue;
                 }
 
-                let bump = Bump::new();
-                views::tags::tag_alias_redirect(view_context.with_bump(&bump), canonical_tag)
-                    .write_to_route(
-                        output_dir,
-                        Route::Tag {
-                            tag_id: alias.to_string(),
-                        },
-                    )?;
+                let route = Route::Tag {
+                    tag_id: alias.to_string(),
+                };
+                pages.write(route, |context| {
+                    views::tags::tag_alias_redirect(context, canonical_tag)
+                })?;
             }
             anyhow::Ok(())
         })?;
@@ -280,25 +272,16 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     })?;
 
     timer.step("Wrote credits", |_| {
-        let bump = Bump::new();
-
-        views::credits::index(view_context.with_bump(&bump))
-            .write_to_route(output_dir, Route::Credits)
+        pages.write(Route::Credits, views::credits::index)
     })?;
 
     timer.step("Wrote not found page", |_| {
-        let bump = Bump::new();
-
-        views::not_found::index(view_context.with_bump(&bump))
-            .write_to_route(output_dir, Route::NotFound)
+        pages.write(Route::NotFound, views::not_found::index)
     })?;
 
     timer.step("Wrote frontpage", |substeps| {
         substeps.step("Wrote index", || {
-            let bump = Bump::new();
-
-            views::frontpage::index(view_context.with_bump(&bump))
-                .write_to_route(output_dir, Route::Index)
+            pages.write(Route::Index, views::frontpage::index)
         })?;
         substeps.step("Wrote deprecated about redirect", || {
             let bump = Bump::new();
@@ -349,13 +332,16 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
             substeps.step(
                 &format!("Wrote {title_suffix} RSS"),
                 || -> anyhow::Result<()> {
+                    let diagnostics = Diagnostics::default();
                     let output = rss::generate(
                         view_context,
                         collection,
                         title_suffix,
                         description,
                         route.clone(),
+                        &diagnostics,
                     )?;
+                    pages.keep(diagnostics);
                     RoutePath::from(route).write(output_dir, output)?;
                     Ok(())
                 },
@@ -363,6 +349,10 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         }
         anyhow::Ok(())
     })?;
+
+    for diagnostic in pages.into_diagnostics() {
+        eprintln!("{diagnostic}");
+    }
 
     let script = js::generate(matches!(mode, Mode::Serve { .. }));
 
@@ -409,6 +399,40 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     }
     timer.finish();
     Ok(())
+}
+
+/// Renders pages and writes them, keeping what was found wrong with them.
+struct PageWriter<'a> {
+    output_dir: &'a Path,
+    view_context: views::ViewContextBase<'a>,
+    diagnostics: Mutex<Vec<Diagnostic>>,
+}
+
+impl PageWriter<'_> {
+    fn write(
+        &self,
+        route: impl Into<RoutePath>,
+        view: impl for<'a> FnOnce(views::ViewContext<'a>) -> paxhtml::Document<'a>,
+    ) -> anyhow::Result<()> {
+        let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
+        view(self.view_context.with_bump(&bump, &diagnostics))
+            .write_to_route(self.output_dir, route)?;
+        self.keep(diagnostics);
+        Ok(())
+    }
+
+    fn keep(&self, diagnostics: Diagnostics) {
+        self.diagnostics
+            .lock()
+            .unwrap()
+            .extend(diagnostics.into_vec());
+    }
+
+    /// Everything found, errors first, each once however many pages it is on.
+    fn into_diagnostics(self) -> BTreeSet<Diagnostic> {
+        self.diagnostics.into_inner().unwrap().into_iter().collect()
+    }
 }
 
 /// A redirect page to write.

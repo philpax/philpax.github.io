@@ -76,8 +76,7 @@ impl<'a> Body<'a> {
     pub fn new(context: ViewContext<'a>, document: &Document) -> Self {
         let root = document_root(document);
         let url = document.route_path().url_path();
-        let mut converter =
-            MarkdownConverter::new(context, &url).with_source_path(document.source_path.clone());
+        let mut converter = MarkdownConverter::new(context, &document.source_path);
         if document.document_type != DocumentType::Note {
             converter = converter
                 .with_document_base_url(url.clone())
@@ -92,7 +91,7 @@ impl<'a> Body<'a> {
                     {notes_index(context, &entries)}
                 </>
             },
-            toc: toc(context, document, &root, &url),
+            toc: toc(context, document, &root),
         }
     }
 
@@ -106,14 +105,11 @@ impl<'a> Body<'a> {
 /// and a post's hero image.
 pub fn head<'a>(context: ViewContext<'a>, document: &Document) -> Element<'a> {
     let bump = context.bump;
-    let url = document.route_path().url_path();
     let is_note = document.document_type == DocumentType::Note;
     let title = &document.metadata.title;
-    let short = document
-        .metadata
-        .short
-        .as_deref()
-        .map(|short| html! { in bump; <p>{inline_markdown(context, short, &url)}</p> });
+    let short = document.metadata.short.as_deref().map(
+        |short| html! { in bump; <p>{inline_markdown(context, short, &document.source_path)}</p> },
+    );
     let hero = document.hero_filename_and_alt.as_ref().map(|(filename, alt)| {
         html! { in bump;
             <img src={document.route_path().with_filename(filename).url_path()} alt={alt.as_str()} />
@@ -123,7 +119,7 @@ pub fn head<'a>(context: ViewContext<'a>, document: &Document) -> Element<'a> {
         <header class="document-header">
             {(is_note && !document.id.is_empty()).then(|| breadcrumb(context, document))}
             <hgroup>
-                <Heading level={1} id={"page-title".to_string()}>{inline_markdown(context, title, &url)}</Heading>
+                <Heading level={1} id={"page-title".to_string()}>{inline_markdown(context, title, &document.source_path)}</Heading>
                 {short}
             </hgroup>
             {document_meta(bump, document, MetadataLayout::Document, vec![])}
@@ -140,10 +136,9 @@ fn toc<'a>(
     context: ViewContext<'a>,
     document: &Document,
     root: &crate::markdown::Node,
-    url: &str,
 ) -> Option<Element<'a>> {
     let bump = context.bump;
-    let headings = HeadingHierarchy::from_node(context, root, url);
+    let headings = HeadingHierarchy::from_node(context, root, &document.source_path);
     let minimum = match document.document_type {
         DocumentType::Note => 1,
         _ => 2,

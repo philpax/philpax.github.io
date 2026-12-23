@@ -1,7 +1,7 @@
 //! Pieces shared by the indexes, tag pages and front page: page heads, index rows,
 //! summaries and dated one-line rows.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, path::Path};
 
 use chrono::Datelike;
 use paxhtml::bumpalo::Bump;
@@ -106,13 +106,13 @@ pub fn summary<'a>(context: ViewContext<'a>, doc: &Document) -> Element<'a> {
             .metadata
             .short
             .as_deref()
-            .map(|short| inline_markdown(context, short, &url)),
+            .map(|short| inline_markdown(context, short, &doc.source_path)),
     };
     html! { in bump;
         <article class="summary">
             <Heading level={3} id={crate::util::slugify(&doc.metadata.title)} contains_link={true}>
                 <A href={url.clone()}>
-                    <span>{inline_markdown(context, &doc.metadata.title, &url)}</span>
+                    <span>{inline_markdown(context, &doc.metadata.title, &doc.source_path)}</span>
                 </A>
             </Heading>
             {document_meta(bump, doc, MetadataLayout::Summary, folders)}
@@ -154,13 +154,14 @@ pub fn gap(step: &str) -> String {
     format!("--stack: var(--s-{step})")
 }
 
-/// A line of Markdown rendered inline, without a paragraph: titles, summaries, tag descriptions.
+/// A line of Markdown from `source_path`, rendered inline without a paragraph: titles,
+/// summaries, tag descriptions.
 pub fn inline_markdown<'a>(
     context: ViewContext<'a>,
     markdown: &str,
-    error_context: &str,
+    source_path: &Path,
 ) -> Element<'a> {
-    MarkdownConverter::new(context, error_context)
+    MarkdownConverter::new(context, source_path)
         .without_blocking_elements()
         .convert(&crate::content::parse_markdown(markdown), None)
 }
@@ -205,6 +206,7 @@ fn folders(doc: &Document, note_ids: &HashSet<&DocumentId>) -> Vec<(String, Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diagnostics::Diagnostics;
     use crate::{
         content::{Content, DocumentLeafNode, DocumentNode},
         image_store::ImageStore,
@@ -258,6 +260,7 @@ mod tests {
         let syntax = SyntaxHighlighter::default();
         let image_store = ImageStore::new(&content);
         let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
         let context = ViewContextBase {
             website_author: "test",
             website_name: "test",
@@ -268,7 +271,7 @@ mod tests {
             image_store: &image_store,
             generation_date: chrono::Utc::now(),
         };
-        let context = context.with_bump(&bump);
+        let context = context.with_bump(&bump, &diagnostics);
         let folders = note_folders(context, note);
         assert_eq!(
             folders,

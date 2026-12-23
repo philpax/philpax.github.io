@@ -1,6 +1,8 @@
+use std::path::Path;
+
 use super::*;
 use crate::{
-    content::DocumentType,
+    content::{DocumentType, TAG_DESCRIPTIONS_PATH},
     views::{
         components::{A, AProps, TagLabel, TagLabelProps, TagLink, TagLinkProps},
         listings::{index_row, inline_markdown, page_head, summary_list},
@@ -89,11 +91,6 @@ pub fn tag<'a>(context: ViewContext<'a>, tag_id: &str) -> paxhtml::Document<'a> 
     let bump = context.bump;
     let content = &context.content;
 
-    let url = Route::Tag {
-        tag_id: tag_id.to_string(),
-    }
-    .url_path();
-
     let tagged_documents: Vec<_> = content.tags[tag_id]
         .iter()
         .filter_map(|(kind, id)| content.document_by_id(*kind, id))
@@ -124,7 +121,7 @@ pub fn tag<'a>(context: ViewContext<'a>, tag_id: &str) -> paxhtml::Document<'a> 
                 {page_head(
                     bump,
                     html! { in bump; <TagLabel tag={tag_id.to_string()} /> },
-                    Some(inline_markdown(context, &content.tag_descriptions[tag_id], &url)),
+                    Some(inline_markdown(context, &content.tag_descriptions[tag_id], Path::new(TAG_DESCRIPTIONS_PATH))),
                 )}
                 <p><A href={Route::Tags.url_path()}>"All tags →"</A></p>
                 {tagged_documents.is_empty().then(|| html! { in bump;
@@ -170,6 +167,7 @@ fn tag_groups<'a>(context: ViewContext<'a>, documents: &[&Document]) -> Element<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diagnostics::Diagnostics;
     use crate::{
         content::{Content, DocumentCollection, DocumentLeafNode},
         image_store::ImageStore,
@@ -204,6 +202,7 @@ mod tests {
         let syntax = SyntaxHighlighter::default();
         let image_store = ImageStore::new(content);
         let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
         let context = ViewContextBase {
             website_author: "test",
             website_name: "test",
@@ -214,7 +213,7 @@ mod tests {
             image_store: &image_store,
             generation_date: chrono::Utc::now(),
         };
-        tag(context.with_bump(&bump), "shared")
+        tag(context.with_bump(&bump, &diagnostics), "shared")
             .write_to_string()
             .unwrap()
     }
@@ -223,6 +222,7 @@ mod tests {
         let syntax = SyntaxHighlighter::default();
         let image_store = ImageStore::new(content);
         let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
         let context = ViewContextBase {
             website_author: "test",
             website_name: "test",
@@ -233,7 +233,7 @@ mod tests {
             image_store: &image_store,
             generation_date: chrono::Utc::now(),
         };
-        tag_alias_redirect(context.with_bump(&bump), canonical_tag)
+        tag_alias_redirect(context.with_bump(&bump, &diagnostics), canonical_tag)
             .write_to_string()
             .unwrap()
     }
@@ -242,6 +242,7 @@ mod tests {
         let syntax = SyntaxHighlighter::default();
         let image_store = ImageStore::new(content);
         let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
         let context = ViewContextBase {
             website_author: "test",
             website_name: "test",
@@ -252,7 +253,9 @@ mod tests {
             image_store: &image_store,
             generation_date: chrono::Utc::now(),
         };
-        index(context.with_bump(&bump)).write_to_string().unwrap()
+        index(context.with_bump(&bump, &diagnostics))
+            .write_to_string()
+            .unwrap()
     }
 
     #[test]
@@ -393,6 +396,7 @@ mod tests {
         let syntax = SyntaxHighlighter::default();
         let image_store = ImageStore::new(&content);
         let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
         let context = ViewContextBase {
             website_author: "test",
             website_name: "test",
@@ -404,7 +408,7 @@ mod tests {
             generation_date: chrono::Utc::now(),
         };
         let groups = tag_groups(
-            context.with_bump(&bump),
+            context.with_bump(&bump, &diagnostics),
             &[&post_old, &note_old, &note_new, &post_new],
         );
         let html = paxhtml::Document::new(&bump, [groups])
@@ -421,6 +425,7 @@ mod tests {
         let syntax = SyntaxHighlighter::default();
         let image_store = ImageStore::new(&content);
         let bump = Bump::new();
+        let diagnostics = Diagnostics::default();
         let context = ViewContextBase {
             website_author: "test",
             website_name: "test",
@@ -431,7 +436,7 @@ mod tests {
             image_store: &image_store,
             generation_date: chrono::Utc::now(),
         };
-        let head = document::head(context.with_bump(&bump), &note);
+        let head = document::head(context.with_bump(&bump, &diagnostics), &note);
         let html = paxhtml::Document::new(&bump, [head])
             .write_to_string()
             .unwrap();
