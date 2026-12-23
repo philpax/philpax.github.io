@@ -81,10 +81,16 @@ impl<Q: Query> AnyNodes for NodesOf<Q> {
     }
 
     fn collect(&self, revision: Revision) {
+        // Dropped at the end, since freeing large results would keep the map locked.
+        let mut forgotten = Vec::new();
         self.retain(|_, node| {
             let state = node.state.lock();
-            !state.running.is_empty()
-                || (state.memo.as_ref()).is_some_and(|memo| memo.verified_at >= revision)
+            let keep = !state.running.is_empty()
+                || (state.memo.as_ref()).is_some_and(|memo| memo.verified_at >= revision);
+            if !keep {
+                forgotten.push(Arc::clone(node));
+            }
+            keep
         });
     }
 }

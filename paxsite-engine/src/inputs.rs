@@ -37,7 +37,7 @@ impl Edit {
     }
 
     /// Sets an input to what `f` makes of its current value, or removes it. `f` runs while
-    /// no other edit can, so it must be quick.
+    /// the inputs are locked, so it must be quick and must not use the engine.
     pub fn update<I: Input>(
         &mut self,
         input: I,
