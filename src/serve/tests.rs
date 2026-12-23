@@ -1,11 +1,14 @@
 //! The real server, over a copy of the fixture site on disk.
 
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
 
 use futures_util::{SinkExt as _, StreamExt as _};
+use paxsite_content::{FileDates, bluesky::archive_path};
 use reqwest::{StatusCode, header, redirect::Policy};
 use tokio::{net::TcpStream, time::timeout};
 use tokio_tungstenite::{
@@ -14,7 +17,11 @@ use tokio_tungstenite::{
 };
 
 use super::*;
-use crate::test_dir::TestDir;
+use crate::{
+    resolved::Reference,
+    site::{EntryKind, FileState, HeadCommit, Readable},
+    test_dir::TestDir,
+};
 
 const OPTIONS: Options = Options {
     port: 0,
@@ -32,6 +39,11 @@ struct TestServer {
 
 impl TestServer {
     async fn start() -> Self {
+        Self::over(Self::directory()).await
+    }
+
+    /// The fixture, in a repository.
+    fn directory() -> TestDir {
         let directory = TestDir::new("serve");
         let root = directory.path();
         copy_fixture(root);
@@ -42,13 +54,17 @@ impl TestServer {
         ] {
             git(root, arguments);
         }
-        Self::over(directory).await
+        directory
     }
 
     /// A server for the site in a directory.
     async fn over(directory: TestDir) -> Self {
+        let root = directory.path().to_path_buf();
+        Self::with(directory, Arc::new(Disk { root })).await
+    }
+
+    async fn with(directory: TestDir, io: Arc<dyn Io>) -> Self {
         let root = directory.path();
-        let io = Arc::new(Disk { root: root.into() });
         let client = reqwest::Client::builder().redirect(Policy::none());
         let server = Self {
             running: start(root, io, OPTIONS).await.unwrap(),
@@ -996,4 +1012,137 @@ async fn character_no_font_has_cuts_once() {
     server.settles().await;
     tab.stays().await;
     assert_eq!(cut(), after);
+}
+
+/// The site on disk, with posts that can be fetched without a network.
+struct Fetcher {
+    disk: Disk,
+    /// Their archives, by their URL.
+    posts: Mutex<BTreeMap<String, String>>,
+    /// Whether posts stay on their way.
+    is_slow: AtomicBool,
+    asked: AtomicUsize,
+}
+
+impl Fetcher {
+    async fn serve() -> (TestServer, Arc<Self>) {
+        let directory = TestServer::directory();
+        let fetcher = Arc::new(Self {
+            disk: Disk {
+                root: directory.path().to_path_buf(),
+            },
+            posts: Mutex::default(),
+            is_slow: AtomicBool::new(false),
+            asked: AtomicUsize::new(0),
+        });
+        let io = Arc::clone(&fetcher) as Arc<dyn Io>;
+        (TestServer::with(directory, io).await, fetcher)
+    }
+
+    /// Lets [`NEW_POST`] be fetched.
+    fn publish(&self, server: &TestServer) {
+        let post = server.read("content/notes/Projects/_bluesky/3abcxyz/post.json");
+        let post = post
+            .replace("An archived post", "A new post")
+            .replace("3abcxyz", "3new");
+        self.posts.lock().insert(NEW_POST.to_string(), post);
+    }
+}
+
+const NEW_POST: &str = "https://bsky.app/profile/example.test/post/3new";
+
+impl Io for Fetcher {
+    fn list(&self, directory: &Path) -> std::io::Result<Vec<(String, EntryKind)>> {
+        self.disk.list(directory)
+    }
+    fn stamp(&self, file: &Path) -> std::io::Result<FileState> {
+        self.disk.stamp(file)
+    }
+    fn open(&self, file: &Path) -> std::io::Result<Box<dyn Readable>> {
+        self.disk.open(file)
+    }
+    fn head(&self) -> Option<HeadCommit> {
+        self.disk.head()
+    }
+    fn commit_dates(&self, file: &Path) -> Option<FileDates> {
+        self.disk.commit_dates(file)
+    }
+    fn archive_post(&self, post: &Reference) -> anyhow::Result<()> {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        while self.is_slow.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let posts = self.posts.lock().clone();
+        let archive = posts.get(&post.url).context("nobody posted that")?;
+        let file = archive_path(&post.directory, &post.url)?;
+        let file = self.disk.root.join(file);
+        std::fs::create_dir_all(file.parent().unwrap())?;
+        for media in ["image-0.png", "poster.png"] {
+            std::fs::write(file.with_file_name(media), "media")?;
+        }
+        Ok(std::fs::write(file, archive)?)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_embed_appears_once_fetched() {
+    let (server, fetcher) = Fetcher::serve().await;
+    fetcher.publish(&server);
+    let mut tab = server.open(ENGINE_URL).await;
+    fetcher.is_slow.store(true, Ordering::Relaxed);
+    let text = server.read(ENGINE);
+    server.write(
+        ENGINE,
+        format!("{text}\n\n<BlueskyPost post=\"{NEW_POST}\" />\n"),
+    );
+    tab.reloads().await;
+    assert!(tab.html.contains("has not been fetched yet"));
+    // Nothing waits for it.
+    server.replace(ENGINE, "There are some.", "There are three.");
+    tab.reloads().await;
+    assert!(tab.html.contains("There are three."));
+
+    fetcher.is_slow.store(false, Ordering::Relaxed);
+    while !tab.html.contains("A new post") {
+        tab.reloads().await;
+    }
+    server.settles().await;
+    tab.shows(&[], 0).await;
+    tab.stays().await;
+    assert!(
+        server
+            .file("content/notes/Projects/_bluesky/3new/post.json")
+            .exists()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_fetch_is_reported_and_retried() {
+    let (server, fetcher) = Fetcher::serve().await;
+    let asked = || fetcher.asked.load(Ordering::Relaxed);
+    let mut tab = server.open(ENGINE_URL).await;
+    let text = server.read(ENGINE);
+    let text = format!("{text}\n\n<BlueskyPost post=\"{NEW_POST}\" />\n");
+    server.write(ENGINE, &text);
+    tab.shows(&["nobody posted that"], 0).await;
+    assert!(tab.here[0].contains(ENGINE), "{:?}", tab.here);
+    assert!(tab.html.contains("has not been fetched yet"));
+    assert_eq!(asked(), 1);
+
+    // It isn't asked for again because of something else.
+    let mut other = server.open(POST_URL).await;
+    server.write(POST, server.read(POST) + "\n\nMore.\n");
+    other.reloads().await;
+    server.settles().await;
+    tab.stays().await;
+    assert_eq!(asked(), 1);
+
+    fetcher.publish(&server);
+    server.write(ENGINE, text + "\n");
+    tab.shows(&[], 0).await;
+    while !tab.html.contains("A new post") {
+        tab.reloads().await;
+    }
+    server.settles().await;
+    assert_eq!(asked(), 2);
 }

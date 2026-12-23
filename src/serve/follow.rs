@@ -1,6 +1,7 @@
 //! Follows the files, and tells browsers what has changed.
 
 use std::{
+    collections::HashSet,
     path::PathBuf,
     sync::{
         Arc,
@@ -11,7 +12,7 @@ use std::{
 
 use futures_util::future::join_all;
 use paxsite_engine::Revision;
-use tokio::time::sleep;
+use tokio::{task::JoinHandle, time::sleep};
 
 use super::{
     Saved, Server, errors,
@@ -22,6 +23,7 @@ use crate::{
     cache,
     diagnostics::Diagnostic,
     fonts::{self, Font},
+    resolved::Reference,
     site::{Artifact, FontCut, Output, Scanner, SiteState, WholeSite},
     util::pluralize,
 };
@@ -31,13 +33,39 @@ impl Server {
     /// else edits the graph.
     pub async fn follow(&self, mut changes: Changes, mut scanner: Scanner) -> anyhow::Result<()> {
         let mut timing = None;
+        let mut fetch: Option<Fetch> = None;
+        // The posts that have been fetched or couldn't be, since a document beside them was saved.
+        let mut asked = HashSet::new();
         loop {
+            let may_fetch = fetch.is_none();
             // The next change doesn't wait for the work that the last one made. It drops it, and
             // whatever that was still doing stops.
             tokio::select! {
-                change = changes.next() => timing = self.apply(change?, &mut scanner),
-                fonts = self.catch_up(timing.take()) => {
-                    self.site.engine().edit(|edit| edit.set(FontCut, fonts));
+                change = changes.next() => {
+                    let change = change?;
+                    asked.retain(|post: &Reference| {
+                        let mut directories = change.paths.iter().map(|path| path.parent());
+                        !directories.any(|directory| directory == Some(&*post.directory))
+                    });
+                    timing = self.apply(change, &mut scanner);
+                }
+                error = finish(&mut fetch) => if let Some(Fetch { post, document, .. }) = fetch.take() {
+                    let mut errors = self.errors.lock();
+                    match error {
+                        Some(error) => errors.posts.insert(post, Diagnostic::error(document, error)),
+                        None => errors.posts.remove(&post),
+                    };
+                },
+                need = self.catch_up(timing.take(), may_fetch, &asked) => match need {
+                    Need::Fonts(fonts) => {
+                        self.site.engine().edit(|edit| edit.set(FontCut, fonts));
+                    }
+                    Need::Post(post, document) => {
+                        asked.insert(post.clone());
+                        // On its own, so that no change stops it. The watcher sees the files.
+                        let task = tokio::spawn(self.site.fetch_post(post.clone()));
+                        fetch = Some(Fetch { post, document, task });
+                    }
                 }
             }
         }
@@ -59,13 +87,24 @@ impl Server {
         })
     }
 
-    /// Does everything that a change asks for, the most urgent first, and then waits. Gives the
-    /// fonts to serve from now on, if there have to be others.
-    async fn catch_up(&self, timing: Option<Timing>) -> Vec<Font> {
+    /// Does everything that a change asks for, the most urgent first, and then waits. Gives what
+    /// has to be done outside of this, if anything: `asked` are the posts not to fetch again.
+    async fn catch_up(
+        &self,
+        timing: Option<Timing>,
+        may_fetch: bool,
+        asked: &HashSet<Reference>,
+    ) -> Need {
         self.update_browsers(timing).await;
         if let Some((revision, site)) = self.check_site().await {
+            let mut missing = site.missing_posts.iter();
+            if may_fetch
+                && let Some((post, document)) = missing.find(|(post, _)| !asked.contains(post))
+            {
+                return Need::Post(post.clone(), document.clone());
+            }
             if let Some(fonts) = self.cut_fonts(&site).await {
-                return fonts;
+                return Need::Fonts(fonts);
             }
             self.settled.send_replace(Some(revision));
             // Once there has been nothing new for a while.
@@ -115,6 +154,7 @@ impl Server {
                 _ => false,
             };
             (errors.failed).retain(|path, (artifact, _)| is_wanted(path, artifact));
+            (errors.posts).retain(|post, _| site.missing_posts.contains_key(post));
         }
         self.tell_everyone().await;
         self.remember_site(&site).await;
@@ -179,6 +219,31 @@ impl Server {
 }
 
 // --- Private implementation details ---
+
+/// What only the loop can do for the site.
+enum Need {
+    /// To serve these fonts from now on.
+    Fonts(Vec<Font>),
+    /// To fetch a post, which this document embeds.
+    Post(Reference, PathBuf),
+}
+
+/// A Bluesky post on its way. Only one is at a time, since posts by one author share a picture.
+struct Fetch {
+    post: Reference,
+    document: PathBuf,
+    task: JoinHandle<anyhow::Result<()>>,
+}
+
+/// Waits until a post has been fetched, for ever if there is none. Gives what went wrong.
+async fn finish(fetch: &mut Option<Fetch>) -> Option<String> {
+    let Some(fetch) = fetch else {
+        return std::future::pending().await;
+    };
+    let fetched = (&mut fetch.task).await;
+    let fetched = fetched.unwrap_or_else(|panicked| Err(panicked.into()));
+    fetched.err().map(|error| format!("{error:#}"))
+}
 
 /// What a change was, and how long it took.
 struct Timing {

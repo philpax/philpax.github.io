@@ -14,6 +14,7 @@ use paxsite_engine::Made;
 use super::{Server, live::News};
 use crate::{
     diagnostics::{Diagnostic, Severity},
+    resolved::Reference,
     site::{Artifact, IsIncomplete, Output, Rendered, Served, ServedPage, SiteState},
 };
 
@@ -26,6 +27,8 @@ pub struct Errors {
     pub failed: BTreeMap<PathBuf, (Artifact, String)>,
     /// Why there are no new fonts.
     pub fonts: Option<String>,
+    /// The Bluesky posts that couldn't be fetched.
+    pub posts: BTreeMap<Reference, Diagnostic>,
     printed: BTreeSet<Diagnostic>,
 }
 
@@ -165,6 +168,7 @@ impl Errors {
             )));
         }
         all.extend(self.fonts.as_ref().map(general));
+        all.extend(self.posts.values().cloned());
         all
     }
 

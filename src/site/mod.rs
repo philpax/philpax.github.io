@@ -43,7 +43,10 @@ use paxsite_engine::{Engine, Limits, Panicked, Revision};
 use links::{BlueskyPost, MissingMedia};
 use listings::AllEmbeds;
 
-use crate::{diagnostics::Diagnostic, resolved::Embed};
+use crate::{
+    diagnostics::Diagnostic,
+    resolved::{Embed, Reference},
+};
 
 pub use bundles::{Script, Sheet};
 pub use checks::SiteReport;
@@ -56,6 +59,8 @@ pub use inputs::{
     Dir, EntryKind, FileStamp, FileState, HashIndex, Head, HeadCommit, ROOTS, Settings,
     SiteSettings, Stamp, Unreadable,
 };
+#[cfg(test)]
+pub use io::Readable;
 pub use io::{Disk, Io, SiteIo};
 pub use outputs::{Artifact, FileHashes, Output, Outputs};
 pub use pages::{Page, Pages, Rendered};
@@ -145,6 +150,12 @@ impl Site {
         }
         scanner.rescan(changed);
         Ok(errors)
+    }
+
+    /// Fetches one Bluesky post into the archive. The graph has to be told of the new files.
+    pub fn fetch_post(&self, post: Reference) -> impl Future<Output = anyhow::Result<()>> + use<> {
+        let (engine, io) = (self.engine.clone(), Arc::clone(&self.io));
+        async move { engine.blocking(move || io.archive_post(&post)).await }
     }
 }
 

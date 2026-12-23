@@ -14,12 +14,18 @@ use super::{
     documents::Raw,
     files::{FileHash, KnownFiles},
     level,
-    listings::DocumentPaths,
+    links::BlueskyPost,
+    listings::{AllEmbeds, DocumentPaths},
     outputs::Artifact,
     pages::Rendered,
     summaries::TagsFile,
 };
-use crate::{artifacts::sha256, diagnostics::Diagnostic, fonts::Font};
+use crate::{
+    artifacts::sha256,
+    diagnostics::Diagnostic,
+    fonts::Font,
+    resolved::{Embed, Reference},
+};
 
 /// The page at a path in the output, or the one that says there is none. Its version comes with
 /// it, since asking for the two apart could give an old page the version of a new one, and the
@@ -108,6 +114,8 @@ pub struct SiteState {
     /// Those that the pages ask for now.
     pub fonts: Arc<Vec<Font>>,
     pub hashes: Arc<KnownFiles>,
+    /// The embedded posts without an archive, each with a document that embeds it.
+    pub missing_posts: BTreeMap<Reference, PathBuf>,
 }
 
 impl Query for WholeSite {
@@ -115,13 +123,23 @@ impl Query for WholeSite {
     const LEVEL: u32 = level::REPORT + 1;
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let missing_posts = async {
+            let embeds = cx.get(AllEmbeds).await;
+            let posts = cx.all(embeds.keys().cloned().map(BlueskyPost).collect());
+            let posts = embeds.iter().zip(posts.await);
+            let missing = posts.filter(|(_, post)| **post == Embed::Missing);
+            missing
+                .map(|((post, document), _)| (post.clone(), document.clone()))
+                .collect()
+        };
         // All at once, and what everything else waits for first.
-        let (outputs, diagnostics, is_incomplete, fonts, hashes) = futures_util::join!(
+        let (outputs, diagnostics, is_incomplete, fonts, hashes, missing_posts) = futures_util::join!(
             cx.get(Outputs),
             cx.get(SiteReport),
             cx.get(IsIncomplete),
             cx.get(WantedFonts),
-            cx.get(FileHashes)
+            cx.get(FileHashes),
+            missing_posts
         );
         SiteState {
             diagnostics,
@@ -129,6 +147,7 @@ impl Query for WholeSite {
             outputs,
             fonts,
             hashes,
+            missing_posts,
         }
     }
 }
