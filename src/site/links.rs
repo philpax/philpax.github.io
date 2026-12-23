@@ -1,6 +1,6 @@
 //! What documents refer to: each other, images, Bluesky posts and highlighted code.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use paxsite_content::{
     CONTENT_DIR, Location,
@@ -127,7 +127,7 @@ impl Query for BlueskyPost {
             .map_err(Clone::clone)
             .and_then(|text| serde_json::from_str(text).map_err(|e| e.to_string()));
         match post {
-            Ok(post) if !names_are_safe(&post) => {
+            Ok(post) if !names_are_safe(&post, directory, url) => {
                 Embed::Invalid("its archive names a file somewhere else".to_string())
             }
             Ok(post) => Embed::Archived(Box::new(post)),
@@ -245,13 +245,14 @@ pub fn linked_file(reference: &Reference) -> PathBuf {
 // --- Private implementation details ---
 
 /// Whether every file of a post is where an archive keeps its files.
-fn names_are_safe(post: &BlueskyPostData) -> bool {
-    let is_inside = |name: &str| {
-        let mut parts = Path::new(name).components();
-        parts.all(|part| matches!(part, Component::Normal(_)))
-    };
-    let mut media = post.local_asset_filenames();
-    media.all(is_inside) && (post.author_avatar_filename.is_none() || avatar_path(post).is_some())
+fn names_are_safe(post: &BlueskyPostData, directory: &Path, url: &str) -> bool {
+    let archive = bluesky::archive_path(directory, url).ok();
+    let archive = archive.as_deref().and_then(Path::parent);
+    let mut media = post
+        .local_asset_filenames()
+        .map(|name| directory.join(name));
+    media.all(|file| file.parent() == archive && file.file_name().is_some())
+        && (post.author_avatar_filename.is_none() || avatar_path(post).is_some())
 }
 
 #[cfg(test)]

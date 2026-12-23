@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use paxsite_content::{CONFIG, CONTENT_DIR, DocumentType, Location};
+use paxsite_content::{CONFIG, CONTENT_DIR, DocumentType, Location, about_path};
 use paxsite_engine::{Cx, Engine, Made, Query};
 
 use super::{
@@ -209,14 +209,19 @@ async fn document_files<Q: Query>(cx: &Cx<Q>) -> Vec<(PathBuf, PathBuf)> {
             Some((avatar.clone(), Path::new(CONTENT_DIR).join(avatar)))
         }));
 
-        // The pages about the site and its credits are not where their files are.
-        let location = Location::of(path);
-        let Some(location) = location.filter(|at| at.document_type != DocumentType::Page) else {
+        let Some(location) = Location::of(path) else {
             continue;
         };
-        let output = location.route_path().dir_path(Path::new(""));
-        for file in files_beside(cx, path) {
-            files.push((output.join(file.file_name().unwrap_or_default()), file));
+        let output = match *path == about_path() {
+            // It is a part of the front page.
+            true => PathBuf::new(),
+            false => location.route_path().dir_path(Path::new("")),
+        };
+        // Beside the pages about the site and its credits is everything else.
+        if location.document_type != DocumentType::Page {
+            for file in files_beside(cx, path) {
+                files.push((output.join(file.file_name().unwrap_or_default()), file));
+            }
         }
         let media = posts.flat_map(|post| post.local_asset_filenames());
         files.extend(media.map(|name| (output.join(name), directory.join(name))));
@@ -306,6 +311,40 @@ mod tests {
         );
     }
 
+    /// Neither of these pages is at the path of its document.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn media_of_embeds_is_where_every_page_looks_for_it() {
+        let site = TestSite::fixture();
+        for file in ["post.json", "image-0.png", "poster.png"] {
+            let archive = Path::new("_bluesky/3abcxyz").join(file);
+            let bytes = site
+                .io()
+                .read(&Path::new("content/notes/Projects").join(&archive));
+            site.save(Path::new("content").join(archive), bytes.unwrap());
+        }
+        for (document, page, directory) in [
+            ("content/about.md", Page::Front, ""),
+            ("content/credits.md", Page::Credits, "credits"),
+        ] {
+            let text = site.io().text(document);
+            let post = "https://bsky.app/profile/example.test/post/3abcxyz";
+            site.save(
+                document,
+                format!("{text}\n\n<BlueskyPost post=\"{post}\" />\n"),
+            );
+            let page = site.get(page).await;
+            assert_eq!(page.diagnostics, []);
+            assert!(
+                page.text
+                    .unwrap()
+                    .contains("\"_bluesky/3abcxyz/image-0.png")
+            );
+            let image = Path::new(directory).join("_bluesky/3abcxyz/image-0.png");
+            let file = Output::File("content/_bluesky/3abcxyz/image-0.png".into());
+            assert_eq!(site.get(Outputs).await.get(&image), Some(&file));
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn media_of_embeds_stays_in_its_place() {
         let site = TestSite::fixture();
@@ -317,11 +356,19 @@ mod tests {
         let archive = "content/notes/Projects/_bluesky/3abcxyz/post.json";
         let post = site.io().text(archive);
         let image = "_bluesky/3abcxyz/image-0.png";
-        site.save(archive, post.replace(image, "../../../tags.toml"));
-        let outputs = site.get(Outputs).await;
-        let tags = Output::File("content/tags.toml".into());
-        assert!(outputs.values().all(|output| *output != tags));
-        let page = Page::Document("content/notes/Projects/index.md".into());
-        assert_eq!(site.get(page).await.text, None);
+        // Out of the content, only out of the archive, and into another post's.
+        for elsewhere in [
+            "../../../tags.toml",
+            "Engine.md",
+            "_bluesky/3other/image-0.png",
+        ] {
+            site.save(archive, post.replace(image, elsewhere));
+            let outputs = site.get(Outputs).await;
+            assert!(!outputs.contains_key(Path::new("notes/projects").join(image).as_path()));
+            let tags = Output::File("content/tags.toml".into());
+            assert!(outputs.values().all(|output| *output != tags));
+            let page = Page::Document("content/notes/Projects/index.md".into());
+            assert_eq!(site.get(page).await.text, None, "{elsewhere}");
+        }
     }
 }
