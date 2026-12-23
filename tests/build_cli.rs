@@ -2,7 +2,11 @@
 
 mod common;
 
-use std::{collections::BTreeMap, path::Path, time::SystemTime};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    time::{Duration, SystemTime},
+};
 
 use common::{FixtureSite, files};
 
@@ -76,4 +80,50 @@ fn errors_exit_1_and_leave_output_untouched() {
         }
     }
     assert!(before == read(&out));
+}
+
+#[test]
+fn a_post_that_cannot_be_fetched_fails_the_build() {
+    let site = FixtureSite::new();
+    let out = site.build("out", &[]);
+    let before = read(&out);
+    let post = "https://bsky.app/profile/example.test/post/3unreachable";
+    let note = format!("Text.\n\n<!-- more -->\n\n<BlueskyPost post=\"{post}\" />\n");
+    std::fs::write(site.root().join("content/notes/New.md"), note).unwrap();
+    let output = site.run(&["build", "--out", out.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert!(errors.contains("error: content/notes/New.md: "), "{errors}");
+    assert!(errors.contains(post), "{errors}");
+    assert!(before == read(&out));
+}
+
+#[test]
+fn a_build_remembers_hashes_and_deletes_old_artifacts() {
+    let site = FixtureSite::new();
+    let out = site.build("out", &[]);
+    let icons = site.root().join(".cache/artifacts/icon");
+    let write = |name: &str, days: u64| {
+        let path = icons.join(name);
+        let written = SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_modified(written).unwrap();
+        path
+    };
+    let (unused, recent) = (write("unused.png", 90), write("recent.png", 1));
+    site.build("out", &[]);
+    assert!(!unused.exists() && recent.exists());
+
+    // What is remembered of a file is believed, until the file is used.
+    let hashes = site.root().join(".cache/hashes.json");
+    let read = std::fs::read(&hashes).unwrap();
+    let mut known: serde_json::Value = serde_json::from_slice(&read).unwrap();
+    let hash = &mut known["assets/source/icon.png"]["hash"];
+    assert_eq!(hash.as_str().unwrap().len(), 64);
+    *hash = "0".repeat(64).into();
+    std::fs::write(&hashes, known.to_string()).unwrap();
+    let output = site.run(&["build", "--out", out.to_str().unwrap()]);
+    let errors = String::from_utf8(output.stderr).unwrap();
+    let error = "\"assets/source/icon.png\" changed while it was in use";
+    assert!(errors.contains(error), "{errors}");
 }

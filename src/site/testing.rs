@@ -1,8 +1,8 @@
 //! A site in memory, so that many can be tested side by side.
 
 use std::{
-    collections::{BTreeMap, HashMap},
-    io::{Cursor, Error, ErrorKind, Result},
+    collections::{BTreeMap, BTreeSet, HashMap},
+    io::{Cursor, ErrorKind, Result},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, SystemTime},
@@ -129,12 +129,28 @@ pub struct Memory(Mutex<State>);
 #[derive(Default, Clone)]
 struct State {
     files: BTreeMap<PathBuf, (Arc<[u8]>, FileState)>,
+    /// The directories that can't be read, nor anything in them.
+    locked: BTreeSet<PathBuf>,
     /// Raised by each write, for its time.
     clock: u64,
     dates: HashMap<PathBuf, FileDates>,
     head: Option<HeadCommit>,
     /// The posts there are to fetch, as their archives, by URL.
     posts: HashMap<String, String>,
+}
+
+impl State {
+    fn file(&self, path: &Path) -> Result<&(Arc<[u8]>, FileState)> {
+        let file = self.files.get(path).ok_or(ErrorKind::NotFound)?;
+        match self.is_locked(path) {
+            true => Err(ErrorKind::PermissionDenied.into()),
+            false => Ok(file),
+        }
+    }
+
+    fn is_locked(&self, path: &Path) -> bool {
+        path.ancestors().any(|above| self.locked.contains(above))
+    }
 }
 
 impl Memory {
@@ -207,6 +223,20 @@ impl Memory {
         (state.files).retain(|path, _| !path.starts_with(directory.as_ref()));
     }
 
+    /// Makes a directory impossible to read, or possible again.
+    pub fn lock(&self, directory: impl AsRef<Path>, locked: bool) {
+        let directory = directory.as_ref().to_path_buf();
+        let all = &mut self.0.lock().unwrap().locked;
+        match locked {
+            true => all.insert(directory),
+            false => all.remove(&directory),
+        };
+    }
+
+    pub fn locked(&self) -> BTreeSet<PathBuf> {
+        self.0.lock().unwrap().locked.clone()
+    }
+
     /// Lets the post at `url` be fetched, as the archive `post`.
     pub fn publish_post(&self, url: &str, post: &str) {
         let mut state = self.0.lock().unwrap();
@@ -252,19 +282,19 @@ impl Io for Memory {
         }
         match entries.is_empty() {
             true => Err(ErrorKind::NotFound.into()),
+            false if state.is_locked(directory) => Err(ErrorKind::PermissionDenied.into()),
             false => Ok(entries.into_iter().collect()),
         }
     }
 
     fn stamp(&self, file: &Path) -> Result<FileState> {
         let state = self.0.lock().unwrap();
-        let (_, file) = state.files.get(file).ok_or(ErrorKind::NotFound)?;
-        Ok(*file)
+        Ok(state.file(file)?.1)
     }
 
     fn open(&self, file: &Path) -> Result<Box<dyn Readable>> {
         let state = self.0.lock().unwrap();
-        let (contents, _) = (state.files.get(file)).ok_or(Error::from(ErrorKind::NotFound))?;
+        let (contents, _) = state.file(file)?;
         Ok(Box::new(Cursor::new(Arc::clone(contents))))
     }
 

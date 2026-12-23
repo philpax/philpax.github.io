@@ -51,10 +51,13 @@ impl FixtureSite {
         self.directory.join("site")
     }
 
-    /// Runs the binary in the site's root.
+    /// Runs the binary in the site's root, without a network.
     pub fn run(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_paxsite"))
             .args(args)
+            .env("ALL_PROXY", "http://127.0.0.1:1")
+            .env("HTTPS_PROXY", "http://127.0.0.1:1")
+            .env_remove("NO_PROXY")
             .current_dir(self.root())
             .output()
             .unwrap()

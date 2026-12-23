@@ -5,17 +5,18 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 use paxsite_engine::artifact_hash;
 
 use super::{
-    FontCut, Output, Outputs, Script, SiteReport, Stylesheet, WantedFonts,
-    files::FileHash,
+    FileHashes, FontCut, HashIndex, Output, Outputs, Script, Settings, SiteReport, Stylesheet,
+    WantedFonts,
+    files::{FileHash, KnownFiles},
     outputs::Artifact,
     testing::{TestSite, settings},
 };
 
-/// Makes 60 random changes for each of several seeds, 240 in all, and compares every output with
+/// Makes 60 random changes for each of several seeds, 960 in all, and compares every output with
 /// a new engine's after each. To try others, set `PAXSITE_SITE_SEEDS` to how many.
 #[test]
 fn incremental_matches_clean() {
-    let seeds = std::env::var("PAXSITE_SITE_SEEDS").map_or(4, |seeds| seeds.parse().unwrap());
+    let seeds = std::env::var("PAXSITE_SITE_SEEDS").map_or(16, |seeds| seeds.parse().unwrap());
     let threads = std::thread::available_parallelism().map_or(4, usize::from) as u64;
     for first in (1..=seeds).step_by(threads as usize) {
         std::thread::scope(|scope| {
@@ -36,6 +37,8 @@ async fn change_at_random(seed: u64, changes: usize) {
     let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let site = TestSite::fixture();
     let original = site.io().files();
+    let mut drafts = true;
+    let mut remembered = KnownFiles::default();
     let mut log = Vec::new();
     for change in 0..changes {
         // Several at once now and then, and sometimes with work from the last one under way.
@@ -51,6 +54,12 @@ async fn change_at_random(seed: u64, changes: usize) {
             site.io().commit(change as i64);
             site.rescan_head();
         }
+        if random.below(16) == 0 {
+            drafts = !drafts;
+            log.push(format!("drafts: {drafts}"));
+            site.engine()
+                .edit(|edit| edit.set(Settings, settings(drafts)));
+        }
         if random.below(4) == 0 {
             log.push("(not looked at)".to_string());
             let looking = everything(&site);
@@ -58,7 +67,12 @@ async fn change_at_random(seed: u64, changes: usize) {
             continue;
         }
 
-        let clean = TestSite::with(Arc::clone(site.io()), settings(true));
+        let clean = TestSite::with(Arc::clone(site.io()), settings(drafts));
+        // What an earlier run remembered of the files, which have changed since.
+        (clean.engine()).edit(|edit| edit.set(HashIndex, remembered.clone()));
+        if random.below(4) == 0 {
+            remembered = site.get(FileHashes).await;
+        }
         let (now, clean) = (everything(&site).await, everything(&clean).await);
         let differ = |path: &&String| now.get(*path) != clean.get(*path);
         let mut paths: Vec<_> = now.keys().chain(clean.keys()).filter(differ).collect();
@@ -109,11 +123,12 @@ type Files = BTreeMap<PathBuf, Arc<[u8]>>;
 /// Changes the files. Gives what it did, and the paths to report.
 fn random_change(site: &TestSite, original: &Files, random: &mut Random) -> (String, Vec<PathBuf>) {
     let io = site.io();
-    // These are large, and only copied or hashed.
+    // These are large, and only copied or hashed. They have a kind of change to themselves.
     let is_dull = |path: &PathBuf| {
         path.starts_with("assets/source/fonts") || path.starts_with("assets/source/eglantine")
     };
     let mut files = io.files();
+    let dull: Vec<_> = files.keys().filter(|path| is_dull(path)).cloned().collect();
     files.retain(|path, _| !is_dull(path));
     let missing: Vec<_> = (original.iter())
         .filter(|(path, contents)| !is_dull(path) && files.get(*path) != Some(*contents))
@@ -125,7 +140,7 @@ fn random_change(site: &TestSite, original: &Files, random: &mut Random) -> (Str
     let path = paths[random.below(paths.len())].clone();
     let contents = &files[&path];
 
-    match random.below(12) {
+    match random.below(16) {
         // Back to how it was, so that the site doesn't only fall apart.
         0..=2 if !missing.is_empty() => {
             let (path, contents) = missing[random.below(missing.len())];
@@ -167,6 +182,32 @@ fn random_change(site: &TestSite, original: &Files, random: &mut Random) -> (Str
             io.write(&path, half);
             (format!("cut {path:?} in half"), vec![path])
         }
+        8 => {
+            let locked = io.locked();
+            let (directory, lock) = match locked.first() {
+                Some(directory) if random.below(3) > 0 => (directory.clone(), false),
+                _ => (path.parent().unwrap().to_path_buf(), true),
+            };
+            io.lock(&directory, lock);
+            // Sometimes all that is heard of is a file in it.
+            let mut inside = paths.iter().filter(|path| path.starts_with(&directory));
+            let reported = match random.below(2) {
+                0 => inside.next().unwrap_or(&directory).clone(),
+                _ => directory.clone(),
+            };
+            let change = format!("lock {directory:?}: {lock}, seen at {reported:?}");
+            (change, vec![reported])
+        }
+        9 => (format!("report {path:?} for nothing"), vec![path]),
+        10 => {
+            let path = dull[random.below(dull.len())].clone();
+            let original = &original[&path];
+            match io.files()[&path] == *original {
+                true => io.write(&path, [original, &b"\n"[..]].concat()),
+                false => io.write(&path, original),
+            }
+            (format!("change or restore {path:?}"), vec![path])
+        }
         _ if !documents.is_empty() => {
             let path = documents[random.below(documents.len())].clone();
             let Ok(text) = String::from_utf8(files[&path].to_vec()) else {
@@ -199,6 +240,11 @@ const EDITS: &[(&str, &str)] = &[
     (
         "",
         "\n\n![An image](small.png)\n\n```rust\nlet a = 1;\n```\n",
+    ),
+    (
+        "",
+        "\n\n![Another's](../../blog/first-post/wide.png)\n\n\
+         [and a link to it](../../blog/first-post/wide.png)\n",
     ),
     (
         "",
