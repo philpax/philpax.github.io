@@ -53,6 +53,7 @@ toml-datetime-compat = { version = "0.3.0", features = ["chrono"] }
 sha2 = "0.10"
 # An alpha release, so it is pinned exactly.
 lightningcss = { version = "=1.0.0-alpha.72", default-features = false, features = ["bundler"] }
+oxc = { version = "0.156", features = ["codegen", "minifier", "semantic", "transformer"] }
 comrak = { version = "1.4", default-features = false }
 paxhtml = { git = "https://github.com/philpax/paxhtml.git" }
 # paxhtml = { path = "../paxhtml/paxhtml" }
@@ -86,6 +87,7 @@ ttf-parser = { workspace = true }
 rayon = { workspace = true }
 sha2 = { workspace = true }
 lightningcss = { workspace = true }
+oxc = { workspace = true }
 # Fonts: HarfBuzz subsetter/instancer (the `sys` module exposes the axis calls
 # the safe API lacks), WOFF2 encoder, HTML parser.
 mkwebfont_hb-subset = "0.5"

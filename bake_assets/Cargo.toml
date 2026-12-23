@@ -9,6 +9,6 @@ anyhow = { workspace = true }
 base64 = { workspace = true }
 flate2 = "1.1.10"
 image = { workspace = true }
-oxc = { version = "0.156", features = ["transformer", "codegen", "semantic"] }
+oxc = { workspace = true }
 rquickjs = { version = "0.14", features = ["loader"] }
 tar = "0.4.46"

@@ -361,7 +361,8 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         std::process::exit(1);
     }
 
-    let script = js::generate(Path::new("."), matches!(mode, Mode::Serve { .. }))?;
+    let scripts = js::read(Path::new("."), matches!(mode, Mode::Serve { .. }))?;
+    let script = js::bundle(&scripts).map_err(|error| anyhow::anyhow!("{error}"))?;
 
     // Fonts are subset from the built pages, so this must come after them.
     timer.step("Wrote bundled styles and fonts", |substeps| {

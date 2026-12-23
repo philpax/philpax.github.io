@@ -401,3 +401,5 @@ Measured results are recorded here as the work proceeds.
 - Parser swap: `markdown_to_plaintext` gives the same text under markdown-rs and comrak for all 160 documents. All 704 output files match the baseline.
 - Phase 1: 703 of 704 output files match the baseline. `updates/when-you-add-an-updates-section/index.html` differs by design: it linked to a preview that exists only for an image of the same name in another post, and now links to its own image.
 - Minified stylesheet: 83KB becomes 50KB, or 19.7KB and 11.1KB gzipped. Chromium accepts the same declarations in both sheets. Screenshots of nine pages at two widths in both themes match those of the old sheet. The `scroll-fade` animation in `components.css` had to be written as longhands, because Lightning CSS moves `animation-timeline` into the `animation` shorthand, which browsers reject.
+- Minified script: 22.7KB becomes 13.9KB, or 7.9KB and 5.1KB gzipped. Five pages have the same DOM after either script has run.
+- Phase 2: apart from the page noted under Phase 1, only `styles.css` and `scripts.js` differ from the baseline.
