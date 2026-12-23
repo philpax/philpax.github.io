@@ -114,6 +114,7 @@ pub fn rescan(engine: &Engine, io: &dyn Io, path: &Path, edit: &mut Edit) {
     if !is_source(path) {
         return;
     }
+    let path = outermost_change(engine, io, path);
     match list(io, path) {
         Some(entries) => rescan_directory(engine, io, path, entries, edit),
         None => {
@@ -132,6 +133,20 @@ pub fn rescan(engine: &Engine, io: &dyn Io, path: &Path, edit: &mut Edit) {
 // --- Private implementation details ---
 
 type Entries = BTreeMap<String, EntryKind>;
+
+/// The outermost directory around `path` that has come or gone, or `path` if none has. A file
+/// can be reported without the new directory it is in.
+fn outermost_change<'a>(engine: &Engine, io: &dyn Io, path: &'a Path) -> &'a Path {
+    let mut path = path;
+    while let Some(parent) = path.parent().filter(|parent| is_source(parent)) {
+        let known = engine.input(&Dir(parent.to_path_buf())).is_some();
+        if known && io.list(parent).is_ok() {
+            break;
+        }
+        path = parent;
+    }
+    path
+}
 
 /// The entries of a directory that are part of the site, or `None` if it isn't there.
 fn list(io: &dyn Io, directory: &Path) -> Option<Entries> {
@@ -258,6 +273,25 @@ mod tests {
         assert_eq!(names(&site, "content/notes/B"), None);
         assert_eq!(names(&site, "content/notes/B/C"), None);
         assert_eq!(stamp(&site, "content/notes/B/C/deep.md"), None);
+    }
+
+    #[test]
+    fn directories_come_and_go_when_only_a_file_is_reported() {
+        let site = TestSite::of(&[("content/notes/A.md", "a")]);
+        site.io().write("content/notes/B/C/one.md", "one");
+        site.io().write("content/notes/B/C/two.md", "two");
+        site.rescan(["content/notes/B/C/two.md".into()]);
+        assert_eq!(names(&site, "content/notes").unwrap(), ["A.md", "B"]);
+        assert_eq!(names(&site, "content/notes/B").unwrap(), ["C"]);
+        assert!(stamp(&site, "content/notes/B/C/one.md").is_some());
+
+        site.io().remove("content/notes/B/C/one.md");
+        site.io().remove("content/notes/B/C/two.md");
+        site.rescan(["content/notes/B/C/two.md".into()]);
+        assert_eq!(names(&site, "content/notes").unwrap(), ["A.md"]);
+        assert_eq!(names(&site, "content/notes/B"), None);
+        assert_eq!(names(&site, "content/notes/B/C"), None);
+        assert_eq!(stamp(&site, "content/notes/B/C/one.md"), None);
     }
 
     #[test]
