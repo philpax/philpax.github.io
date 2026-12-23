@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::{FileStamp, HashIndex, Head, SiteIo, Stamp, level};
+use crate::artifacts::hex;
 
 /// The text of a file, or why there is none.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -143,10 +144,6 @@ fn known<Q: Query>(cx: &Cx<Q>, path: &Path, stamp: FileStamp) -> Option<KnownFil
     let known = index.get(path)?;
     (stamp.reports == 0 && (known.size, known.modified) == (stamp.size, stamp.modified))
         .then(|| known.clone())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[cfg(test)]

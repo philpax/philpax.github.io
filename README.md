@@ -10,7 +10,7 @@ to develop. (The `--poll` flag is needed as change detection sometimes detects c
 
 ## Fonts
 
-The faces are cut at build time from the variable originals in `assets/source/fonts/`: each is subset to the characters the built pages set in it and instanced to the weights and optical sizes the stylesheet uses, then served as WOFF2. The results are cached in `.cache/fonts/`, so a build that doesn't change the text reuses them. Building HarfBuzz for this needs a C++ compiler. See CONTRIBUTING.md for details.
+The faces are cut at build time from the variable originals in `assets/source/fonts/`: each is subset to the characters the pages set in it and instanced to the weights and optical sizes the stylesheet uses, then served as WOFF2. The results are cached in `.cache/artifacts/font/`, so a build that doesn't change the text reuses them. Building HarfBuzz for this needs a C++ compiler. See CONTRIBUTING.md for details.
 
 ## Music library
 

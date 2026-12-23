@@ -87,6 +87,7 @@ fontdb = { workspace = true }
 ttf-parser = { workspace = true }
 rayon = { workspace = true }
 sha2 = { workspace = true }
+futures-util = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 lightningcss = { workspace = true }
 oxc = { workspace = true }

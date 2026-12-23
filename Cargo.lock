@@ -4293,6 +4293,7 @@ dependencies = [
  "chrono",
  "clap",
  "fontdb",
+ "futures-util",
  "image",
  "lightningcss",
  "mkwebfont_hb-subset",

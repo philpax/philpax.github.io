@@ -1,75 +1,96 @@
-//! Build-time font subsetting: each face is cut to the characters the built
-//! pages set in it, instanced to the axes the sheet uses, and served as WOFF2.
+//! Build-time font subsetting: each face is cut to the characters the pages set in it,
+//! instanced to the axes the sheet uses, and served as WOFF2.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
-use rayon::prelude::*;
+use paxsite_engine::{Make, artifact_hash};
+use serde::{Deserialize, Serialize};
+
+use crate::artifacts;
 
 mod subset;
 mod text;
+pub use text::Characters;
 #[cfg(test)]
 pub use text::css_content_strings;
 
-pub struct GenerateOutput {
-    /// The `@font-face` rules for every face.
-    pub css: String,
-    /// What became of each face.
-    pub faces: Vec<FaceReport>,
+/// One face, cut to the characters it sets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Font {
+    /// Its name in [`FACES`], which says how it is instanced.
+    face: String,
+    /// The SHA-256 of its original.
+    source_hash: String,
+    /// In order, each once.
+    characters: String,
 }
 
-pub struct FaceReport {
-    pub name: &'static str,
-    pub source_len: usize,
-    pub woff2_len: usize,
-    pub cached: bool,
-}
-impl std::fmt::Display for FaceReport {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}: {:.1} KiB source, {:.1} KiB served{}",
-            self.name,
-            self.source_len as f64 / 1024.0,
-            self.woff2_len as f64 / 1024.0,
-            if self.cached { " (cached)" } else { "" }
-        )
+impl Make for Font {
+    const KIND: &'static str = "font";
+    const EXTENSION: &'static str = "woff2";
+
+    fn version() -> String {
+        /// To raise when upgrading `mkwebfont_hb-subset` or `ttf2woff2`.
+        const DEPENDENCIES: u32 = 1;
+        let sources = [include_str!("mod.rs"), include_str!("subset.rs")];
+        artifacts::version(&sources, DEPENDENCIES)
+    }
+
+    fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>> {
+        let face = (FACES.iter())
+            .find(|face| face.name == self.face)
+            .with_context(|| format!("there is no face named {:?}", self.face))?;
+        let source = artifacts::read_source(&root.join(face.path()), &self.source_hash)?;
+        subset::cut(face, &source, &self.characters)
+            .with_context(|| format!("failed to cut {}", face.source))
     }
 }
 
-/// Subsets every face to the text of the pages under `output_dir` plus what
-/// `sheet` and `script` draw, writes the files to `/fonts/`, and returns the
-/// `@font-face` rules.
-pub fn generate(output_dir: &Path, sheet: &str, script: &str) -> anyhow::Result<GenerateOutput> {
-    let source_dir = Path::new(SOURCE_DIR);
-    let cache_dir = Path::new(CACHE_DIR);
-    let characters = text::collect(output_dir, sheet, script)?;
-    let subsets = FACES
-        .par_iter()
-        .map(|face| subset::subset(face, source_dir, characters.get(face.role), cache_dir))
-        .collect::<anyhow::Result<Vec<_>>>()?;
-
-    let fonts_dir = output_dir.join("fonts");
-    std::fs::create_dir_all(&fonts_dir)?;
-    let mut css = Vec::new();
-    let mut faces = Vec::new();
-    for (face, subset) in FACES.iter().zip(subsets) {
-        let file = format!("{}.{}.woff2", face.name, subset.key);
-        let path = fonts_dir.join(&file);
-        std::fs::write(&path, &subset.woff2)
-            .with_context(|| format!("failed to write {path:?}"))?;
-        css.push(font_face_rule(face, &file));
-        faces.push(FaceReport {
-            name: face.name,
-            source_len: subset.source_len,
-            woff2_len: subset.woff2.len(),
-            cached: subset.cached,
-        });
+impl Font {
+    pub fn face(&self) -> &str {
+        &self.face
     }
-    Ok(GenerateOutput {
-        css: css.join("\n"),
-        faces,
-    })
+
+    /// Its file, from the root of the output. The name changes with the contents, so a browser
+    /// can keep it.
+    pub fn output(&self) -> PathBuf {
+        let hash = artifact_hash(self).expect("strings can be serialised");
+        format!("fonts/{}.{hash}.{}", self.face, Self::EXTENSION).into()
+    }
+}
+
+/// The original of each face, from the site root.
+pub fn sources() -> impl Iterator<Item = PathBuf> {
+    FACES.iter().map(Face::path)
+}
+
+/// Every face, cut to its share of `characters`. `source_hashes` are those of [`sources`].
+pub fn covering(
+    characters: &Characters,
+    source_hashes: impl IntoIterator<Item = String>,
+) -> Vec<Font> {
+    FACES
+        .iter()
+        .zip(source_hashes)
+        .map(|(face, source_hash)| Font {
+            face: face.name.to_string(),
+            source_hash,
+            characters: characters.get(face.role).iter().collect(),
+        })
+        .collect()
+}
+
+/// The `@font-face` rules for `fonts`.
+pub fn rules(fonts: &[Font]) -> String {
+    let rules: Vec<_> = fonts
+        .iter()
+        .filter_map(|font| {
+            let face = FACES.iter().find(|face| face.name == font.face)?;
+            Some(rule(face, &font.output()))
+        })
+        .collect();
+    rules.join("\n")
 }
 
 /// A face from `SOURCE_DIR` pinned on every axis, all glyphs kept, as TTF; for
@@ -85,8 +106,6 @@ pub fn static_instance(source: &str, axes: &[(&[u8; 4], Option<f32>)]) -> anyhow
 
 /// Original fonts and their licences.
 const SOURCE_DIR: &str = "assets/source/fonts";
-/// Cache of cut faces, keyed per face.
-const CACHE_DIR: &str = ".cache/fonts";
 
 /// A face as the sheet uses it.
 struct Face {
@@ -102,6 +121,12 @@ struct Face {
     /// How each axis is instanced; an axis not listed keeps its full range.
     /// The rule's `font-weight` follows `wght`, or is 400 without it.
     axes: &'static [Axis],
+}
+
+impl Face {
+    fn path(&self) -> PathBuf {
+        Path::new(SOURCE_DIR).join(self.source)
+    }
 }
 
 /// Which of the sheet's faces a font is.
@@ -197,7 +222,7 @@ const FACES: &[Face] = &[
     },
 ];
 
-fn font_face_rule(face: &Face, file: &str) -> String {
+fn rule(face: &Face, output: &Path) -> String {
     let weight = face
         .axes
         .iter()
@@ -208,9 +233,10 @@ fn font_face_rule(face: &Face, file: &str) -> String {
         })
         .unwrap_or_else(|| "400".to_string());
     format!(
-        "@font-face {{\n  font-family: '{family}';\n  font-style: {style};\n  font-weight: {weight};\n  font-display: swap;\n  src: url(/fonts/{file}) format('woff2');\n}}\n",
+        "@font-face {{\n  font-family: '{family}';\n  font-style: {style};\n  font-weight: {weight};\n  font-display: swap;\n  src: url(/{output}) format('woff2');\n}}\n",
         family = face.family,
         style = if face.italic { "italic" } else { "normal" },
+        output = output.display(),
     )
 }
 
@@ -260,10 +286,36 @@ mod tests {
 
     #[test]
     fn rules_follow_the_weight_axis() {
-        let rule = font_face_rule(&FACES[0], "x.woff2");
-        assert!(rule.contains("font-weight: 400 700;"));
-        assert!(rule.contains("font-display: swap;"));
+        let serif = rule(&FACES[0], Path::new("x.woff2"));
+        assert!(serif.contains("font-weight: 400 700;"));
+        assert!(serif.contains("font-display: swap;"));
         let mono = FACES.iter().find(|f| f.role == Role::Mono).unwrap();
-        assert!(font_face_rule(mono, "x.woff2").contains("font-weight: 400;"));
+        assert!(rule(mono, Path::new("x.woff2")).contains("font-weight: 400;"));
+    }
+
+    #[test]
+    fn a_cut_has_the_characters_asked_for() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let face = FACES.iter().find(|face| face.name == "figtree").unwrap();
+        let source = std::fs::read(root.join(face.path())).unwrap();
+        let font = Font {
+            face: face.name.into(),
+            source_hash: artifacts::sha256(&source),
+            characters: "ab".into(),
+        };
+        let whole = font.make(root).unwrap();
+        assert_eq!(whole, font.make(root).unwrap());
+        assert!(whole.starts_with(b"wOF2"));
+
+        let cut = subset::instance_and_subset(face, &source, "ab").unwrap();
+        let cut = ttf_parser::Face::parse(&cut, 0).unwrap();
+        assert!(cut.glyph_index('a').is_some() && cut.glyph_index('b').is_some());
+        assert!(cut.glyph_index('c').is_none());
+
+        let other = Font {
+            source_hash: String::new(),
+            ..font
+        };
+        assert!(other.make(root).is_err());
     }
 }

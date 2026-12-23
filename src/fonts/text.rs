@@ -1,10 +1,8 @@
-//! Finds the characters each face must cover: the built pages' text (by the
-//! elements the sheet sets in each face) plus what the sheet and script draw.
+//! Finds the characters each face must cover: the pages' text (by the elements the sheet sets
+//! in each face) plus what the sheet and script draw.
 
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeSet, sync::LazyLock};
 
-use anyhow::Context as _;
-use rayon::prelude::*;
 use scraper::{ElementRef, Html, Node, Selector};
 
 use super::Role;
@@ -19,7 +17,42 @@ pub struct Characters {
     pub wordmark: BTreeSet<char>,
 }
 impl Characters {
-    pub fn get(&self, role: Role) -> &BTreeSet<char> {
+    /// Characters one page needs. Pages that don't load the sheet need none.
+    pub fn of_page(html: &str) -> Self {
+        static SELECTORS: LazyLock<RoleSelectors> = LazyLock::new(RoleSelectors::new);
+        page_characters(html, &SELECTORS)
+    }
+
+    pub fn merge(&mut self, other: &Characters) {
+        self.ui.extend(&other.ui);
+        self.display.extend(&other.display);
+        self.body.extend(&other.body);
+        self.mono.extend(&other.mono);
+        self.wordmark.extend(&other.wordmark);
+    }
+
+    /// Adds what the sheet and the script put on the page, printable ASCII, and then the other
+    /// case of every character. The wordmark only sets the site's name.
+    pub fn add_generated(&mut self, sheet: &str, script: &str) {
+        let generated: BTreeSet<char> = css_content_strings(sheet)
+            .chars()
+            .chain(script_characters(script))
+            .chain(BROWSER_GENERATED.chars())
+            .chain(' '..='~')
+            .filter(|c| !c.is_control())
+            .collect();
+        for set in [
+            &mut self.ui,
+            &mut self.display,
+            &mut self.body,
+            &mut self.mono,
+        ] {
+            set.extend(&generated);
+        }
+        self.close_over_case();
+    }
+
+    pub(super) fn get(&self, role: Role) -> &BTreeSet<char> {
         match role {
             Role::Ui => &self.ui,
             Role::Display => &self.display,
@@ -30,50 +63,7 @@ impl Characters {
     }
 }
 
-/// Collects characters from every page under `output_dir` that uses the sheet,
-/// plus what `sheet` and `script` generate, printable ASCII, and each
-/// character's other case.
-pub fn collect(output_dir: &Path, sheet: &str, script: &str) -> anyhow::Result<Characters> {
-    let pages = html_files(output_dir)?;
-    let selectors = RoleSelectors::new();
-    // Own pool: the global one is busy with image work.
-    let pool = rayon::ThreadPoolBuilder::new().build()?;
-    let mut characters = pool.install(|| {
-        pages
-            .par_iter()
-            .map(|path| {
-                let html = std::fs::read_to_string(path)
-                    .with_context(|| format!("failed to read {path:?}"))?;
-                anyhow::Ok(page_characters(&html, &selectors))
-            })
-            .try_reduce(Characters::default, |mut a, b| {
-                a.merge(b);
-                Ok(a)
-            })
-    })?;
-    characters.add_generated(sheet, script);
-    characters.close_over_case();
-    Ok(characters)
-}
-
 // --- Private implementation details ---
-
-/// Every `.html` file under `dir`.
-fn html_files(dir: &Path) -> anyhow::Result<Vec<std::path::PathBuf>> {
-    let mut files = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir).with_context(|| format!("failed to read {dir:?}"))? {
-            let path = entry?.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().is_some_and(|e| e == "html") {
-                files.push(path);
-            }
-        }
-    }
-    Ok(files)
-}
 
 /// The elements each face sets, per the sheet. The UI face is the default and
 /// takes everything; the others take everything inside their elements, even if
@@ -105,7 +95,6 @@ impl RoleSelectors {
     }
 }
 
-/// Characters one page needs per face. Pages that don't load the sheet need none.
 fn page_characters(html: &str, selectors: &RoleSelectors) -> Characters {
     if !html.contains("/styles.css") {
         return Characters::default();
@@ -169,34 +158,6 @@ fn element_characters(element: ElementRef<'_>, skip_embeds: bool, set: &mut BTre
 }
 
 impl Characters {
-    fn merge(&mut self, other: Characters) {
-        self.ui.extend(other.ui);
-        self.display.extend(other.display);
-        self.body.extend(other.body);
-        self.mono.extend(other.mono);
-        self.wordmark.extend(other.wordmark);
-    }
-
-    /// What the sheet and script put on the page, plus printable ASCII. The
-    /// wordmark only sets the site's name.
-    fn add_generated(&mut self, sheet: &str, script: &str) {
-        let generated: BTreeSet<char> = css_content_strings(sheet)
-            .chars()
-            .chain(script_characters(script))
-            .chain(BROWSER_GENERATED.chars())
-            .chain(' '..='~')
-            .filter(|c| !c.is_control())
-            .collect();
-        for set in [
-            &mut self.ui,
-            &mut self.display,
-            &mut self.body,
-            &mut self.mono,
-        ] {
-            set.extend(&generated);
-        }
-    }
-
     /// The sheet changes case on labels, so add each character's other case.
     fn close_over_case(&mut self) {
         for set in [
@@ -353,7 +314,6 @@ mod tests {
             "x::before { content: '\\2197'; }",
             "el.textContent = '\\u2192';",
         );
-        c.close_over_case();
         assert!(c.ui.contains(&'é') && c.ui.contains(&'↗') && c.ui.contains(&'→'));
         assert!(c.body.contains(&'~') && c.mono.contains(&'…'));
         assert_eq!(c.wordmark, BTreeSet::from(['p', 'P']));

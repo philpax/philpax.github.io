@@ -1,101 +1,29 @@
-//! Subsets and instances a face with HarfBuzz, packs it as WOFF2 and caches it.
+//! Subsets and instances a face with HarfBuzz, and packs it as WOFF2.
 
-use std::{
-    collections::BTreeSet,
-    path::{Path, PathBuf},
-};
-
-use anyhow::Context as _;
 use hb_subset::{Blob, FontFace, SubsetInput, Tag, sys};
-use sha2::{Digest as _, Sha256};
 
 use super::{Axis, Face};
 
-/// A subset, instanced face.
-pub struct Subset {
-    /// The WOFF2 file.
-    pub woff2: Vec<u8>,
-    /// Hex digest of all inputs.
-    pub key: String,
-    /// Source file size, for reporting.
-    pub source_len: usize,
-    /// Whether it came from the cache.
-    pub cached: bool,
+/// Cuts `face` to `characters`, from its original in `source`, as WOFF2.
+pub fn cut(face: &Face, source: &[u8], characters: &str) -> anyhow::Result<Vec<u8>> {
+    let ttf = instance_and_subset(face, source, characters)?;
+    Ok(ttf2woff2::encode(
+        &ttf,
+        ttf2woff2::BrotliQuality::from(WOFF2_QUALITY),
+    )?)
 }
 
-/// Subsets `face` to `characters`, using the cache in `cache_dir` if the same
-/// inputs were cut before. A new result replaces the face's previous entry.
-pub fn subset(
-    face: &Face,
-    source_dir: &Path,
-    characters: &BTreeSet<char>,
-    cache_dir: &Path,
-) -> anyhow::Result<Subset> {
-    let source_path = source_dir.join(face.source);
-    let source =
-        std::fs::read(&source_path).with_context(|| format!("failed to read {source_path:?}"))?;
-    let key = cache_key(face, &source, characters);
-    let entry = cache_dir.join(format!("{}.{key}.woff2", face.name));
-
-    if let Ok(woff2) = std::fs::read(&entry) {
-        return Ok(Subset {
-            woff2,
-            key,
-            source_len: source.len(),
-            cached: true,
-        });
-    }
-
-    let ttf = instance_and_subset(face, &source, characters)
-        .with_context(|| format!("failed to subset {source_path:?}"))?;
-    let woff2 = ttf2woff2::encode(&ttf, ttf2woff2::BrotliQuality::from(WOFF2_QUALITY))
-        .with_context(|| format!("failed to encode {source_path:?} as WOFF2"))?;
-
-    std::fs::create_dir_all(cache_dir)?;
-    for stale in entries_of(cache_dir, face.name)? {
-        std::fs::remove_file(&stale).with_context(|| format!("failed to remove {stale:?}"))?;
-    }
-    std::fs::write(&entry, &woff2).with_context(|| format!("failed to write {entry:?}"))?;
-
-    Ok(Subset {
-        woff2,
-        key,
-        source_len: source.len(),
-        cached: false,
-    })
-}
-
-// --- Private implementation details ---
-
-/// Bump to invalidate every cached face when the pipeline itself changes.
-const PIPELINE_VERSION: &str = "1";
-
-/// Brotli's best; the cache makes the time a one-off.
-const WOFF2_QUALITY: u8 = 11;
-
-/// Layout features kept beyond HarfBuzz's defaults: the sheet's `tabular-nums`.
-const EXTRA_FEATURES: &[&[u8; 4]] = &[b"tnum"];
-
-fn cache_key(face: &Face, source: &[u8], characters: &BTreeSet<char>) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(PIPELINE_VERSION);
-    hasher.update(Sha256::digest(source));
-    hasher.update(format!("{:?}|{EXTRA_FEATURES:?}|", face.axes));
-    hasher.update(characters.iter().collect::<String>());
-    let digest = hasher.finalize();
-    digest[..8].iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn instance_and_subset(
+/// Like [`cut`], as TTF.
+pub fn instance_and_subset(
     face: &Face,
     source: &[u8],
-    characters: &BTreeSet<char>,
+    characters: &str,
 ) -> anyhow::Result<Vec<u8>> {
     let font = FontFace::new(Blob::from_bytes(source)?)?;
     let mut input = SubsetInput::new()?;
     {
         let mut unicodes = input.unicode_set();
-        for &c in characters {
+        for c in characters.chars() {
             unicodes.insert(c);
         }
     }
@@ -167,20 +95,10 @@ pub fn static_instance(source: &[u8], axes: &[(&[u8; 4], Option<f32>)]) -> anyho
     Ok(instance.underlying_blob().to_vec())
 }
 
-/// Cache entries for the face `name`.
-fn entries_of(cache_dir: &Path, name: &str) -> anyhow::Result<Vec<PathBuf>> {
-    let mut entries = Vec::new();
-    for entry in std::fs::read_dir(cache_dir)? {
-        let path = entry?.path();
-        let is_face = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .and_then(|n| n.strip_suffix(".woff2"))
-            .and_then(|n| n.rsplit_once('.'))
-            .is_some_and(|(stem, _)| stem == name);
-        if is_face {
-            entries.push(path);
-        }
-    }
-    Ok(entries)
-}
+// --- Private implementation details ---
+
+/// Brotli's best; the cache makes the time a one-off.
+const WOFF2_QUALITY: u8 = 11;
+
+/// Layout features kept beyond HarfBuzz's defaults: the sheet's `tabular-nums`.
+const EXTRA_FEATURES: &[&[u8; 4]] = &[b"tnum"];

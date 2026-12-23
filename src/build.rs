@@ -7,6 +7,7 @@ use std::{
 };
 
 use anyhow::Context;
+use futures_util::future::try_join_all;
 use paxhtml::RoutePath;
 use paxsite_content::DocumentType;
 use paxsite_engine::{Limits, Query};
@@ -14,9 +15,10 @@ use paxsite_engine::{Limits, Query};
 use crate::{
     Route, content,
     diagnostics::Diagnostic,
-    fonts, image_store, js, og_image, output, serve,
+    image_store, js, og_image, output, serve,
     site::{
-        Disk, Feed, Head, Pages, Rendered, Script, Sheet, Site, SiteReport, SiteSettings, Text,
+        Disk, Feed, FontCut, Head, Pages, Rendered, Script, Site, SiteReport, SiteSettings,
+        Stylesheet, Text, WantedFonts,
     },
     styles, timer, util,
 };
@@ -226,35 +228,38 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         })
     })?;
 
-    let sheet = timer.step("Generated styles", |_| {
-        anyhow::Ok(runtime.block_on(site.engine().get(Sheet))?)
-    })?;
     let script = timer.step("Generated the script", |_| {
         anyhow::Ok(runtime.block_on(site.engine().get(Script))?)
     })?;
     pages.finish();
-    let (Ok(sheet), Ok(script)) = (&*sheet, &*script) else {
-        unreachable!("the report has their errors, which end the process");
-    };
+    let script = script.as_ref().as_ref().expect("the report has its errors");
     let script = match mode {
         Mode::Serve { .. } => &[js::RELOAD, script].join("\n"),
         _ => script,
     };
 
-    // Fonts are subset from the built pages, so this must come after them.
-    timer.step("Wrote bundled styles and fonts", |substeps| {
-        let fonts = substeps.step("Subset fonts", || {
-            fonts::generate(output_dir, sheet, script)
+    timer.step("Wrote styles and fonts", |substeps| {
+        let engine = site.engine();
+        let fonts = substeps.step("Found the characters of every page", || {
+            runtime.block_on(engine.get(WantedFonts))
         })?;
-        for face in fonts.faces.iter().filter(|f| verbose || !f.cached) {
-            println!("   font {face}");
-        }
-        substeps.step("Wrote CSS", || {
-            RoutePath::from(Route::Styles).write(
-                output_dir,
-                [&fonts.css, sheet].map(String::as_str).join("\n"),
-            )
+        substeps.step("Cut fonts", || {
+            runtime.block_on(try_join_all(fonts.iter().map(async |font| {
+                let made = engine.make(Arc::new(font.clone())).await?;
+                let output = output_dir.join(font.output());
+                std::fs::create_dir_all(output.parent().context("a font has a directory")?)?;
+                let size = std::fs::copy(&made.path, &output)
+                    .with_context(|| format!("failed to copy {:?} to {output:?}", made.path))?;
+                if verbose {
+                    println!("   font {}: {:.1} KiB", font.face(), size as f64 / 1024.0);
+                }
+                anyhow::Ok(())
+            })))
         })?;
+        engine.edit(|edit| edit.set(FontCut, Vec::clone(&fonts)));
+        let sheet = runtime.block_on(engine.get(Stylesheet))?;
+        let sheet = sheet.as_ref().as_ref().expect("the report has its errors");
+        RoutePath::from(Route::Styles).write(output_dir, sheet)?;
         anyhow::Ok(())
     })?;
 

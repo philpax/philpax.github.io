@@ -5,6 +5,7 @@ use paxhtml::RoutePath;
 
 use crate::content::DocumentId;
 
+mod artifacts;
 mod build;
 mod content;
 mod diagnostics;

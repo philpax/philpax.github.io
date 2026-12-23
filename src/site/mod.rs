@@ -8,6 +8,7 @@ mod checks;
 mod documents;
 mod feeds;
 mod files;
+mod fonts;
 mod inputs;
 mod io;
 mod links;
@@ -32,6 +33,7 @@ pub use bundles::{Script, Sheet};
 pub use checks::SiteReport;
 pub use feeds::Feed;
 pub use files::Text;
+pub use fonts::{FontCut, Stylesheet, WantedFonts};
 pub use inputs::{
     Dir, EntryKind, FileStamp, HashIndex, Head, HeadCommit, Settings, SiteSettings, Stamp,
 };
@@ -114,5 +116,5 @@ mod level {
     pub const COLLECTION: u32 = SUMMARY + 1;
     pub const LIST: u32 = COLLECTION + 1;
     pub const PAGE: u32 = LIST + 3;
-    pub const REPORT: u32 = PAGE + 1;
+    pub const REPORT: u32 = PAGE + 3;
 }
