@@ -1,3 +1,5 @@
+mod making;
+
 use std::{
     fmt::Debug,
     sync::{
@@ -63,7 +65,8 @@ impl Logged {
             let log = Arc::clone(&log);
             move |query: &dyn Debug| log.lock().push(format!("{query:?}"))
         };
-        let engine = Engine::new(io, limits).with_hook(hook);
+        // Nothing here is made, so these are never used.
+        let engine = Engine::new(io, "root".into(), "cache".into(), limits).with_hook(hook);
         Self { engine, log }
     }
 

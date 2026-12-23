@@ -1,0 +1,228 @@
+//! Slow work whose results are kept on disk.
+
+use std::{
+    collections::HashMap,
+    io::Write as _,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, SystemTime},
+};
+
+use anyhow::Context as _;
+use parking_lot::Mutex;
+use serde::Serialize;
+use sha2::{Digest as _, Sha256};
+use tokio::sync::{Semaphore, watch};
+
+/// Slow, pure work that produces a file. The result depends only on the value and
+/// [`Make::version`], so what is read from disk must be in the value too, as a hash that
+/// [`Make::make`] checks.
+///
+/// The value is identified by its JSON, so it must not hold a map without an order.
+pub trait Make: Serialize + Send + Sync + 'static {
+    /// Names the kind of work, and the directory its results are kept in.
+    const KIND: &'static str;
+    /// The extension of the files, which their names end in.
+    const EXTENSION: &'static str;
+
+    /// Changes whenever the same value would give a different result, such as with the code
+    /// that makes it.
+    fn version() -> String;
+
+    /// Gives the file's contents. `root` is where relative paths in the value start. It is
+    /// not part of what identifies the result.
+    fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>>;
+}
+
+/// A file from a [`Make`]. It must not be changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Made {
+    pub path: PathBuf,
+    /// See [`artifact_hash`].
+    pub hash: String,
+}
+
+/// Identifies what `make` produces, without making it.
+pub fn artifact_hash<M: Make>(make: &M) -> anyhow::Result<String> {
+    let value = serde_json::to_vec(make)
+        .with_context(|| format!("failed to serialise the {} to make", M::KIND))?;
+    let mut hasher = Sha256::new();
+    for part in [M::KIND.as_bytes(), M::version().as_bytes(), &value] {
+        hasher.update((part.len() as u64).to_le_bytes());
+        hasher.update(part);
+    }
+    Ok(hasher.finalize()[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+pub(crate) struct Makes {
+    root: PathBuf,
+    artifacts: PathBuf,
+    limit: Arc<Semaphore>,
+    running: Arc<Mutex<Running>>,
+}
+
+impl Makes {
+    pub fn new(root: PathBuf, cache: PathBuf, limit: usize) -> Self {
+        Self {
+            root,
+            artifacts: cache.join("artifacts"),
+            limit: Arc::new(Semaphore::new(limit)),
+            running: Arc::default(),
+        }
+    }
+
+    pub async fn make<M: Make>(&self, make: Arc<M>) -> anyhow::Result<Made> {
+        let hash = artifact_hash(&*make)?;
+        let file = format!("{hash}.{}", M::EXTENSION);
+        let path = self.artifacts.join(M::KIND).join(file);
+        let mut result = self.begin(make, &path);
+        let result = match result.wait_for(Option::is_some).await {
+            Ok(result) => result.clone().expect("it was waited for"),
+            Err(_) => Err("the work was stopped".into()),
+        };
+        match result {
+            Ok(()) => Ok(Made { path, hash }),
+            Err(message) => Err(anyhow::anyhow!("{message}")),
+        }
+    }
+
+    pub fn prune(&self, max_age: Duration) -> anyhow::Result<usize> {
+        let Some(oldest) = SystemTime::now().checked_sub(max_age) else {
+            return Ok(0);
+        };
+        let mut pruned = 0;
+        // Only files directly in a kind's directory, and never through a symlink.
+        for kind in entries(&self.artifacts)? {
+            if !kind.file_type()?.is_dir() {
+                continue;
+            }
+            for file in entries(&kind.path())? {
+                let metadata = file.metadata()?;
+                if metadata.is_file() && metadata.modified()? < oldest {
+                    std::fs::remove_file(file.path())
+                        .with_context(|| format!("failed to remove {:?}", file.path()))?;
+                    pruned += 1;
+                }
+            }
+        }
+        Ok(pruned)
+    }
+
+    /// Joins the run that is making `path`, or starts one.
+    fn begin<M: Make>(&self, make: Arc<M>, path: &Path) -> watch::Receiver<Finished> {
+        let (task, receiver) = {
+            let mut running = self.running.lock();
+            if let Some(receiver) = running.get(path) {
+                return receiver.clone();
+            }
+            let (sender, receiver) = watch::channel(None);
+            running.insert(path.to_path_buf(), receiver.clone());
+            let task = Task {
+                running: Arc::clone(&self.running),
+                path: path.to_path_buf(),
+                sender,
+                result: Err("the work was stopped".into()),
+            };
+            (task, receiver)
+        };
+        // A task of its own, so that it finishes whoever stops waiting.
+        tokio::spawn(task.run(make, self.root.clone(), Arc::clone(&self.limit)));
+        receiver
+    }
+}
+
+// --- Private implementation details ---
+
+/// What is being made, by the file it goes to.
+type Running = HashMap<PathBuf, watch::Receiver<Finished>>;
+
+/// The end of a run. The error is shared, so it is kept as text.
+type Finished = Option<Result<(), Arc<str>>>;
+
+/// However it ends, dropping this takes the work off the list and wakes everyone waiting.
+/// A failure is not remembered.
+struct Task {
+    running: Arc<Mutex<Running>>,
+    path: PathBuf,
+    sender: watch::Sender<Finished>,
+    result: Result<(), Arc<str>>,
+}
+
+impl Task {
+    async fn run<M: Make>(mut self, make: Arc<M>, root: PathBuf, limit: Arc<Semaphore>) {
+        self.result = make_file(make, self.path.clone(), root, limit)
+            .await
+            .map_err(|error| format!("{error:#}").into());
+    }
+}
+
+impl Drop for Task {
+    fn drop(&mut self) {
+        self.running.lock().remove(&self.path);
+        let result = std::mem::replace(&mut self.result, Ok(()));
+        self.sender.send_replace(Some(result));
+    }
+}
+
+async fn make_file<M: Make>(
+    make: Arc<M>,
+    path: PathBuf,
+    root: PathBuf,
+    limit: Arc<Semaphore>,
+) -> anyhow::Result<()> {
+    let existing = path.clone();
+    if tokio::task::spawn_blocking(move || refresh(&existing)).await? {
+        return Ok(());
+    }
+    let permit = limit.acquire_owned().await?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        write_whole(&path, &make.make(&root)?)
+    })
+    .await?
+}
+
+/// Whether the file is there. If so it now counts as used, for [`Makes::prune`].
+fn refresh(path: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    // Failing only means that it may be made again some day.
+    let _ = file.set_modified(SystemTime::now());
+    true
+}
+
+/// Writes a file so that nobody sees part of it.
+fn write_whole(path: &Path, contents: &[u8]) -> anyhow::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let directory = path.parent().context("the file has no directory")?;
+    std::fs::create_dir_all(directory)
+        .with_context(|| format!("failed to create {directory:?}"))?;
+    let temporary = path.with_extension(format!(
+        "{}-{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let written = std::fs::File::create(&temporary)
+        .and_then(|mut file| file.write_all(contents))
+        .and_then(|()| std::fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written.with_context(|| format!("failed to write {path:?}"))
+}
+
+/// A directory's entries, or none if it doesn't exist.
+fn entries(directory: &Path) -> anyhow::Result<Vec<std::fs::DirEntry>> {
+    match std::fs::read_dir(directory) {
+        Ok(entries) => Ok(entries.collect::<Result<_, _>>()?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error).with_context(|| format!("failed to read {directory:?}")),
+    }
+}

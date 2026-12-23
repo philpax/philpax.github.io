@@ -4350,9 +4350,13 @@ dependencies = [
 name = "paxsite-engine"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "dashmap 6.2.1",
  "futures-util",
  "parking_lot",
+ "serde",
+ "serde_json",
+ "sha2",
  "tokio",
  "tokio-util",
 ]

@@ -38,7 +38,8 @@ impl<C: Query> Cx<C> {
     ///         cx.get(Loop).await;
     ///     }
     /// }
-    /// let engine = paxsite_engine::Engine::new((), paxsite_engine::Limits::all_cores());
+    /// let limits = paxsite_engine::Limits::all_cores();
+    /// let engine = paxsite_engine::Engine::new((), ".".into(), ".cache".into(), limits);
     /// let runtime = tokio::runtime::Runtime::new().unwrap();
     /// runtime.block_on(engine.get(Loop));
     /// ```

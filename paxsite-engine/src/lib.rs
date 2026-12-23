@@ -5,13 +5,60 @@
 //! A [`Query`] computes a value from inputs and other queries, through its [`Cx`].
 //! [`Engine::edit`] changes inputs
 //! and [`Engine::get`] asks for a query's value.
+//! Slow work whose result is worth keeping on disk is a [`Make`].
+//!
+//! ```
+//! use paxsite_engine::{Cx, Engine, Input, Limits, Query};
+//!
+//! /// The text of a file.
+//! #[derive(Clone, PartialEq, Eq, Hash, Debug)]
+//! struct Text(&'static str);
+//! impl Input for Text {
+//!     type Value = String;
+//! }
+//!
+//! #[derive(Clone, PartialEq, Eq, Hash, Debug)]
+//! struct Words(&'static str);
+//! impl Query for Words {
+//!     type Output = usize;
+//!     const LEVEL: u32 = 0;
+//!     async fn run(self, cx: Cx<Self>) -> usize {
+//!         cx.input(Text(self.0)).map_or(0, |text| text.split_whitespace().count())
+//!     }
+//! }
+//!
+//! #[derive(Clone, PartialEq, Eq, Hash, Debug)]
+//! struct Total;
+//! impl Query for Total {
+//!     type Output = usize;
+//!     const LEVEL: u32 = 1;
+//!     async fn run(self, cx: Cx<Self>) -> usize {
+//!         // Both are counted at once.
+//!         cx.all(vec![Words("a"), Words("b")]).await.iter().map(|n| **n).sum()
+//!     }
+//! }
+//!
+//! # tokio::runtime::Runtime::new().unwrap().block_on(async {
+//! let engine = Engine::new((), ".".into(), ".cache".into(), Limits::all_cores());
+//! engine.edit(|edit| {
+//!     edit.set(Text("a"), "one two".to_string());
+//!     edit.set(Text("b"), "three".to_string());
+//! });
+//! assert_eq!(*engine.get(Total).await.unwrap(), 3);
+//! // `Words("b")` runs again. Its count is the same, so `Total` does not.
+//! engine.edit(|edit| edit.set(Text("b"), "four".to_string()));
+//! assert_eq!(*engine.get(Total).await.unwrap(), 3);
+//! # });
+//! ```
 
 mod cx;
 mod inputs;
+mod make;
 mod node;
 #[cfg(test)]
 mod tests;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::{any::Any, fmt::Debug, hash::Hash};
 
@@ -20,9 +67,11 @@ use tokio::sync::Semaphore;
 
 pub use cx::Cx;
 pub use inputs::{Edit, Input, Revision};
+pub use make::{Made, Make, artifact_hash};
 pub use node::Panicked;
 
 use inputs::Snapshot;
+use make::Makes;
 use node::{Nodes, Outcome};
 
 /// Something the engine can compute. The value of the type is the question, such as "the
@@ -45,13 +94,27 @@ pub trait Query: Clone + Eq + Hash + Debug + Send + Sync + 'static {
 pub struct Limits {
     /// For [`Engine::blocking`] and [`Cx::blocking`].
     pub blocking: usize,
+    /// For [`Engine::make`].
+    pub makes: usize,
 }
 
 impl Limits {
     /// One of each per core, for a program that has nothing else to do.
     pub fn all_cores() -> Self {
         let cores = cores();
-        Self { blocking: cores }
+        Self {
+            blocking: cores,
+            makes: cores,
+        }
+    }
+
+    /// Slow work on half of the cores, so that an edit finds a free one.
+    pub fn half_for_makes() -> Self {
+        let cores = cores();
+        Self {
+            blocking: cores,
+            makes: cores.div_ceil(2),
+        }
     }
 }
 
@@ -75,11 +138,18 @@ struct Shared {
     io: Box<dyn Any + Send + Sync>,
     hook: Option<Hook>,
     blocking: Arc<Semaphore>,
+    makes: Makes,
 }
 
 impl Engine {
     /// `io` is what queries reach the outside world through, with [`Cx::io`].
-    pub fn new(io: impl Send + Sync + 'static, limits: Limits) -> Self {
+    /// [`Make`]s find their sources under `root`, and their results are kept under `cache`.
+    pub fn new(
+        io: impl Send + Sync + 'static,
+        root: PathBuf,
+        cache: PathBuf,
+        limits: Limits,
+    ) -> Self {
         Self {
             shared: Arc::new(Shared {
                 current: RwLock::default(),
@@ -87,6 +157,7 @@ impl Engine {
                 io: Box::new(io),
                 hook: None,
                 blocking: Arc::new(Semaphore::new(limits.blocking.max(1))),
+                makes: Makes::new(root, cache, limits.makes.max(1)),
             }),
         }
     }
@@ -170,6 +241,18 @@ impl Engine {
     /// [`Limits::blocking`] run at once.
     pub async fn blocking<T: Send + 'static>(&self, f: impl FnOnce() -> T + Send + 'static) -> T {
         blocking(&self.shared.blocking, f).await
+    }
+
+    /// The file `make` produces, made now if it isn't in the cache. It belongs to no
+    /// revision: edits neither stop it nor wait for it, and it finishes even if this future
+    /// is dropped. Requests for the same thing at the same time share one run.
+    pub async fn make<M: Make>(&self, make: Arc<M>) -> anyhow::Result<Made> {
+        self.shared.makes.make(make).await
+    }
+
+    /// Deletes made files that no run has asked for in `max_age`. Returns how many.
+    pub fn prune(&self, max_age: std::time::Duration) -> anyhow::Result<usize> {
+        self.shared.makes.prune(max_age)
     }
 }
 

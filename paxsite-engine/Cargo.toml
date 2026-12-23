@@ -4,9 +4,13 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+anyhow = { workspace = true }
 dashmap = "6.2"
 futures-util = "0.3"
 parking_lot = "0.12"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
 tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
 # From 0.7.18, `run_until_cancelled` documents that it checks the token first.
 tokio-util = "0.7.18"
