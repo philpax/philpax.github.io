@@ -396,6 +396,17 @@ mod tests {
         );
     }
 
+    /// comrak gives each line and the breaks between them as separate text.
+    #[test]
+    fn adjacent_text_is_joined() {
+        assert_eq!(
+            parse_markdown("One\ntwo\nthree.").children()[0].children(),
+            [Node::Text(Text {
+                value: "One\ntwo\nthree.".into()
+            })]
+        );
+    }
+
     #[test]
     fn undefined_footnote_reference_stays_text() {
         let root = parse_markdown("Broken[^x] reference.");
