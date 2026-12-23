@@ -182,10 +182,6 @@ impl Content {
         }
     }
 
-    pub fn rail(&self) -> Vec<crate::views::data::Branch> {
-        crate::notes_tree::branches(&self.notes_tree, &[])
-    }
-
     pub fn tag_page(&self, tag: &str) -> TagPage {
         TagPage {
             tag: tag.to_string(),

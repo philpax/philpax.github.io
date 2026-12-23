@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use paxhtml::bumpalo::Bump;
-use paxsite_content::{DocumentType, HERO_IMAGE, HERO_TEXT};
+use paxsite_content::{DocumentType, HERO_IMAGE, HERO_TEXT, Location};
 use paxsite_engine::{Cx, Query};
 
 use super::{
@@ -13,8 +13,8 @@ use super::{
     documents::{DocumentBody, Raw},
     files::Text,
     level,
-    links::resolve,
-    listings::{Collection, NoteChildren, NoteFolders, listed},
+    links::{RedirectTarget, resolve},
+    listings::{Collection, NoteChildren, NoteFolders, RailTree, listed},
     summaries::DocumentSummary,
 };
 use crate::{
@@ -31,8 +31,12 @@ use crate::{
 pub enum Page {
     Blog,
     Updates,
-    /// A post or an update, by the path of its file.
+    /// A post, an update or a note, by the path of its file.
     Document(PathBuf),
+    /// Leads from the address that a document's title gives to its own.
+    Alternate(PathBuf),
+    /// A note that only redirects.
+    Redirect(PathBuf),
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -54,6 +58,14 @@ impl Query for Page {
             Page::Blog => index(&cx, DocumentType::Blog).await,
             Page::Updates => index(&cx, DocumentType::Update).await,
             Page::Document(path) => document(&cx, path).await,
+            Page::Alternate(path) => {
+                let summary = cx.get(DocumentSummary(path)).await;
+                redirect(&cx, &summary.location)
+            }
+            Page::Redirect(path) => match &*cx.get(RedirectTarget(path.clone())).await {
+                Ok(target) => redirect(&cx, target),
+                Err(error) => failed(Diagnostic::error(path, error)),
+            },
         }
     }
 }
@@ -83,10 +95,7 @@ async fn index<Q: Query>(cx: &Cx<Q>, document_type: DocumentType) -> Rendered {
 /// A document's own page. If it can't be read, that is all there is to say.
 async fn document<Q: Query>(cx: &Cx<Q>, path: PathBuf) -> Rendered {
     if let Err(error) = &*cx.get(Raw(path.clone())).await {
-        return Rendered {
-            diagnostics: vec![Diagnostic::error(path, error)],
-            ..Default::default()
-        };
+        return failed(Diagnostic::error(path, error));
     }
     let (hero_alt, errors) = match hero_alt(cx, &path).await {
         Ok(alt) => (alt, vec![]),
@@ -102,11 +111,35 @@ async fn document<Q: Query>(cx: &Cx<Q>, path: PathBuf) -> Rendered {
         children: cx.all(children).await,
     };
     let resolved = resolve(cx, page.needs()).await;
-    render(cx, &resolved, errors, |context| {
-        match page.summary.document_type() {
-            DocumentType::Update => views::updates::post(context, &page),
-            _ => views::blog::post(context, &page),
+    match page.summary.document_type() {
+        DocumentType::Note => {
+            let rail = cx.get(RailTree).await;
+            render(cx, &resolved, errors, |context| {
+                views::notes::note(context, &page, &rail)
+            })
         }
+        DocumentType::Update => render(cx, &resolved, errors, |context| {
+            views::updates::post(context, &page)
+        }),
+        _ => render(cx, &resolved, errors, |context| {
+            views::blog::post(context, &page)
+        }),
+    }
+}
+
+fn failed(error: Diagnostic) -> Rendered {
+    Rendered {
+        diagnostics: vec![error],
+        ..Default::default()
+    }
+}
+
+/// A page that leads to a document, and shows its preview image.
+fn redirect<Q: Query>(cx: &Cx<Q>, target: &Location) -> Rendered {
+    render(cx, &Resolved::default(), vec![], |context| {
+        let base_url = context.website_base_url;
+        let image = format!("{base_url}{}", target.og_image_path());
+        views::redirect(context.bump, base_url, &target.url_path(), Some(&image))
     })
 }
 

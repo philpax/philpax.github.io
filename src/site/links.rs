@@ -44,6 +44,34 @@ impl Query for LinkTarget {
     }
 }
 
+/// The document that a note redirects to, or why there is none.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RedirectTarget(pub PathBuf);
+
+impl Query for RedirectTarget {
+    type Output = Result<Location, String>;
+    const LEVEL: u32 = level::RAW + 2;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let Ok(Source::Redirect(target)) = &*cx.get(Raw(self.0.clone())).await else {
+            return Err("it does not redirect".to_string());
+        };
+        let path = linked_file(&Reference {
+            directory: self.0.parent().unwrap_or(Path::new("")).to_path_buf(),
+            url: target.clone(),
+        });
+        match (
+            &*cx.get(LinkTarget(path.clone())).await,
+            Location::of(&path),
+        ) {
+            (Some(_), Some(location)) => Ok(location),
+            _ => Err(format!(
+                "it redirects to {target:?}, where there is no page"
+            )),
+        }
+    }
+}
+
 /// Whether an image has smaller versions of itself: it is large, and beside a document.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NeedsPreview(pub PathBuf);

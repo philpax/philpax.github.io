@@ -14,6 +14,8 @@ mod pages;
 mod summaries;
 #[cfg(test)]
 mod testing;
+#[cfg(test)]
+mod tests;
 
 use std::{
     fmt::Debug,

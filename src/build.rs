@@ -196,37 +196,35 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     })?;
 
     timer.step("Wrote redirects", |_| {
-        let redirects = document_redirects(base_url, &all_docs, &all_redirects);
-        for redirect in redirects {
-            let bump = Bump::new();
-            views::redirect(
-                &bump,
-                base_url,
-                &redirect.to_url,
-                redirect.og_image_url.as_deref(),
-            )
-            .write_to_route(output_dir, redirect.route)?;
+        let redirects = (all_redirects.iter())
+            .map(|redirect| {
+                let route = Route::Note {
+                    note_id: redirect.id.clone(),
+                };
+                (
+                    route.route_path(),
+                    Page::Redirect(redirect.source_path.clone()),
+                )
+            })
+            .chain(all_docs.iter().filter_map(|document| {
+                let page = Page::Alternate(document.source_path.clone());
+                Some((document.alternate_route_path()?, page))
+            }));
+        let mut seen = HashSet::new();
+        for (route, page) in redirects {
+            // Where two share a route, the first is kept.
+            if seen.insert(route.url_path()) {
+                pages.write_page(route, page)?;
+            }
         }
         anyhow::Ok(())
     })?;
 
-    let rail = content.rail();
     timer.step("Wrote content", |_| {
-        use rayon::prelude::*;
-
-        for doc in all_docs.iter().filter(|doc| !doc.summary.is_note()) {
+        for doc in &all_docs {
             pages.write_page(doc.route_path(), Page::Document(doc.source_path.clone()))?;
         }
-        let notes: Vec<_> = all_docs
-            .iter()
-            .filter(|doc| doc.summary.is_note())
-            .collect();
-        notes.par_iter().try_for_each(|doc| {
-            let page = content.document_page(doc);
-            pages.write(doc.route_path(), page.needs(), |context| {
-                views::notes::note(context, &page, &rail)
-            })
-        })
+        anyhow::Ok(())
     })?;
 
     let style_sources = styles::read(Path::new("."))?;
@@ -517,45 +515,6 @@ fn colliding_documents(documents: &[&content::Document]) -> Vec<Diagnostic> {
     errors
 }
 
-/// A redirect page to write.
-struct Redirect {
-    route: RoutePath,
-    to_url: String,
-    og_image_url: Option<String>,
-}
-
-/// The notes that redirect, then the documents with an alternate URL. Where two share a
-/// route, the first is kept.
-fn document_redirects(
-    base_url: &str,
-    documents: &[&content::Document],
-    redirects: &[&content::RedirectNode],
-) -> Vec<Redirect> {
-    let notes = redirects.iter().map(|redirect| Redirect {
-        route: Route::Note {
-            note_id: redirect.id.clone(),
-        }
-        .route_path(),
-        to_url: redirect.target_url.clone(),
-        og_image_url: redirect
-            .target_og_image_path
-            .as_ref()
-            .map(|path| format!("{base_url}{path}")),
-    });
-    let alternates = documents.iter().filter_map(|document| {
-        Some(Redirect {
-            route: document.alternate_route_path()?,
-            to_url: document.route_path().url_path(),
-            og_image_url: Some(format!("{base_url}{}", document.og_image_path())),
-        })
-    });
-    let mut seen = HashSet::new();
-    notes
-        .chain(alternates)
-        .filter(|redirect| seen.insert(redirect.route.url_path()))
-        .collect()
-}
-
 /// Flatten the notes tree into the documents (and redirects) it contains.
 fn collect_notes<'a>(
     folder: &'a content::DocumentFolderNode,
@@ -629,32 +588,6 @@ mod tests {
                 "error: content/notes/A-B.md: /og-images/notes/a-b.png is already used by content/notes/A/B.md",
             ]
         );
-    }
-
-    #[test]
-    fn the_first_redirect_at_a_route_is_kept() {
-        let mut document = content::Document::empty();
-        document.base.document_type = content::DocumentType::Note;
-        document.base.id = vec!["new".into()];
-        document.base.alternate_id = Some(vec!["old".into()]);
-        let mut other = content::Document::empty();
-        other.base.document_type = content::DocumentType::Note;
-        other.base.id = vec!["other".into()];
-        other.base.alternate_id = Some(vec!["old".into()]);
-        let redirect = content::RedirectNode {
-            id: vec!["old".into()],
-            target_url: "/notes/target/".into(),
-            target_og_image_path: None,
-            source_path: "content/notes/old.md".into(),
-        };
-        let targets = |redirects: &[&content::RedirectNode]| -> Vec<String> {
-            document_redirects("https://example.com", &[&document, &other], redirects)
-                .into_iter()
-                .map(|redirect| redirect.to_url)
-                .collect()
-        };
-        assert_eq!(targets(&[]), ["/notes/new/"]);
-        assert_eq!(targets(&[&redirect]), ["/notes/target/"]);
     }
 
     #[test]
