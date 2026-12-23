@@ -65,6 +65,9 @@ pub const INDEX_FILENAME: &str = "index.md";
 pub const FRONTMATTER_DELIMITER: &str = "+++";
 pub const MD_EXTENSION: &str = "md";
 pub const MORE_SEPARATOR: &str = "<!-- more -->";
+/// An image beside a document that heads its page, and the file with its description.
+pub const HERO_IMAGE: &str = "hero.jpg";
+pub const HERO_TEXT: &str = "hero.txt";
 
 const HOME_NAME: &str = "Home";
 /// The notes section's own page (`notes/index.md`) is titled after the section.
@@ -72,12 +75,12 @@ const NOTES_ROOT_TITLE: &str = "Notes";
 /// The root note's preview, which has no id to name it after.
 const NOTES_ROOT_OG_IMAGE: &str = "index";
 const REDIRECT_PREFIX: &str = "#REDIRECT=";
-const ABOUT_FILENAME: &str = "about.md";
-const CREDITS_FILENAME: &str = "credits.md";
+pub const ABOUT_FILENAME: &str = "about.md";
+pub const CREDITS_FILENAME: &str = "credits.md";
 
 // ── Core types ──────────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum DocumentType {
     Blog,
     Update,
@@ -120,7 +123,7 @@ impl std::fmt::Display for DocumentType {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentMetadata {
     pub title: String,
     pub short: Option<String>,
@@ -142,7 +145,7 @@ pub struct DocumentMetadata {
     pub standard_site: Option<StandardSite>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StandardSite {
     /// AT-URI of the document record, e.g. `at://did:plc:.../site.standard.document/<rkey>`.
     pub uri: String,
@@ -151,7 +154,7 @@ pub struct StandardSite {
     pub hash: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentTaxonomies {
     pub tags: Vec<Tag>,
 }
@@ -212,6 +215,160 @@ impl std::fmt::Display for ProjectStatus {
 
 pub trait HasDocumentId {
     fn document_id(&self) -> &DocumentId;
+}
+
+// ── Location ────────────────────────────────────────────────────────────────
+
+/// Where a document is on the site, which follows from the path of its file alone.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Location {
+    pub document_type: DocumentType,
+    pub id: DocumentId,
+    /// The names of the folders it is in, then its own.
+    pub display_path: Vec<String>,
+}
+impl Location {
+    /// The location of the document at `source_path`, given from the site root. `None` if
+    /// there can't be a document there.
+    pub fn of(source_path: &Path) -> Option<Self> {
+        let relative = source_path.strip_prefix(CONTENT_DIR).ok()?;
+        for (file, name) in [(ABOUT_FILENAME, "About"), (CREDITS_FILENAME, "Credits")] {
+            if relative == Path::new(file) {
+                return Some(Self {
+                    document_type: DocumentType::Page,
+                    id: vec![name.to_lowercase()],
+                    display_path: vec![name.to_string()],
+                });
+            }
+        }
+        for document_type in [DocumentType::Blog, DocumentType::Update] {
+            if let Ok(post) = relative.strip_prefix(document_type.dir_name()) {
+                let (folder, file) = (post.parent()?, post.file_name()?);
+                if file != INDEX_FILENAME || folder.components().count() != 1 {
+                    return None;
+                }
+                let slug = folder.to_string_lossy().into_owned();
+                return Some(Self {
+                    document_type,
+                    id: vec![slug.clone()],
+                    display_path: vec![slug],
+                });
+            }
+        }
+        let note = relative.strip_prefix(DocumentType::Note.dir_name()).ok()?;
+        if note.extension()? != MD_EXTENSION
+            || note.iter().any(|part| part == bluesky::ARCHIVE_DIRECTORY)
+        {
+            return None;
+        }
+        // A folder's index is the folder's own page.
+        let named = match note.file_name()? == INDEX_FILENAME {
+            true => source_path.parent()?,
+            false => source_path,
+        };
+        let display_path = path_to_display_name(&DocumentType::Note.content_dir(), named);
+        Some(Self {
+            document_type: DocumentType::Note,
+            id: notes_display_path_to_id(&display_path),
+            display_path,
+        })
+    }
+
+    pub fn route_path(&self) -> paxhtml::RoutePath {
+        paxhtml::RoutePath::new(route_segments(self.document_type, &self.id), None)
+    }
+
+    /// Site-relative URL path for this document, e.g. `/blog/hello-again/`.
+    pub fn url_path(&self) -> String {
+        self.route_path().url_path()
+    }
+
+    /// The id that the title gives, if it isn't the document's own. The page there redirects
+    /// to this one.
+    pub fn alternate_id(&self, title: &str) -> Option<DocumentId> {
+        let (_, folders) = self.id.split_last()?;
+        let alternate: DocumentId = folders.iter().cloned().chain([slugify(title)]).collect();
+        (alternate != self.id).then_some(alternate)
+    }
+
+    /// The URL of the document's preview image.
+    pub fn og_image_path(&self) -> String {
+        let name = match self.id.is_empty() {
+            true => NOTES_ROOT_OG_IMAGE.to_string(),
+            false => self.id.join("-"),
+        };
+        format!("/og-images/{}/{name}.png", self.document_type.dir_name())
+    }
+
+    /// The title of a note, whose file doesn't give one. For any other document, the best
+    /// that can be done without reading it.
+    pub fn title(&self) -> String {
+        match self.id.is_empty() {
+            true => NOTES_ROOT_TITLE.to_string(),
+            false => self.display_path.last().cloned().unwrap_or_default(),
+        }
+    }
+}
+
+/// Whether a file beside a document, by its name, is served along with the document.
+pub fn is_document_asset(name: &str) -> bool {
+    let path = Path::new(name);
+    path.extension().is_none_or(|e| e != MD_EXTENSION) && !bluesky::is_legacy_cache_file(path)
+}
+
+// ── Parsing ─────────────────────────────────────────────────────────────────
+
+/// What a document's file says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedDocument {
+    /// Without `last_modified`, nor a note's `datetime`: the file doesn't give those.
+    pub metadata: DocumentMetadata,
+    /// Raw markdown text before the more separator (or the entire content if none).
+    pub description_raw: String,
+    /// Raw markdown text after the more separator, if present.
+    pub rest_of_content_raw: Option<String>,
+}
+
+/// Parses the text of the document at `location`.
+pub fn parse_document(text: &str, location: &Location) -> anyhow::Result<ParsedDocument> {
+    let (metadata, content_raw) = if location.document_type != DocumentType::Note {
+        let parts: Vec<_> = text.splitn(3, FRONTMATTER_DELIMITER).collect();
+        let [_, frontmatter, content] = parts[..] else {
+            anyhow::bail!("invalid markdown file: missing front matter");
+        };
+        (toml::from_str(frontmatter)?, content)
+    } else {
+        let (frontmatter, content) =
+            parse_note_frontmatter(text).context("invalid note frontmatter")?;
+        let metadata = DocumentMetadata {
+            title: location.title(),
+            short: None,
+            authored_by: frontmatter.authored_by,
+            datetime: None,
+            last_modified: None,
+            draft: false,
+            status: frontmatter.status,
+            taxonomies: frontmatter.taxonomies,
+            standard_site: None,
+        };
+        (metadata, content)
+    };
+    let (description_raw, rest_of_content_raw) = match content_raw.split_once(MORE_SEPARATOR) {
+        Some((desc, rest)) => (desc.trim().to_string(), Some(rest.trim().to_string())),
+        None => (content_raw.to_string(), None),
+    };
+    Ok(ParsedDocument {
+        metadata,
+        description_raw,
+        rest_of_content_raw,
+    })
+}
+
+/// The target of a note that only redirects, as a path from the note's directory.
+pub fn redirect_target(text: &str) -> Option<String> {
+    text.trim()
+        .strip_prefix(REDIRECT_PREFIX)
+        .map(|target| target.trim().to_string())
 }
 
 // ── Document ────────────────────────────────────────────────────────────────
@@ -339,112 +496,63 @@ impl Document {
         document_type: DocumentType,
         fast: bool,
     ) -> anyhow::Result<Self> {
-        let file =
+        let text =
             std::fs::read_to_string(path).with_context(|| format!("failed to read {path:?}"))?;
-
-        let (metadata, content_raw) = if document_type != DocumentType::Note {
-            let parts: Vec<_> = file.splitn(3, FRONTMATTER_DELIMITER).collect();
-            if parts.len() != 3 {
-                anyhow::bail!("invalid markdown file: missing front matter");
-            }
-
-            let mut metadata: DocumentMetadata = toml::from_str(parts[1])?;
-            let file_dates = get_file_dates(path, fast)?;
-            metadata.last_modified = Some(file_dates.last_commit);
-
-            (metadata, parts[2].to_string())
-        } else {
-            let (frontmatter, body) = parse_note_frontmatter(&file)
-                .with_context(|| format!("invalid note frontmatter in {path:?}"))?;
-            let file_dates = get_file_dates(path, fast)?;
-            let metadata = DocumentMetadata {
-                title: match id.is_empty() {
-                    true => NOTES_ROOT_TITLE.to_string(),
-                    false => display_path.last().cloned().unwrap(),
-                },
-                short: None,
-                authored_by: frontmatter.authored_by,
-                datetime: Some(file_dates.first_commit),
-                last_modified: Some(file_dates.last_commit),
-                draft: false,
-                status: frontmatter.status,
-                taxonomies: frontmatter.taxonomies,
-                standard_site: None,
-            };
-
-            (metadata, body.to_string())
+        let location = Location {
+            document_type,
+            id,
+            display_path,
         };
-
-        let (description_raw, rest_of_content_raw) = match content_raw.split_once(MORE_SEPARATOR) {
-            Some((desc, rest)) => (desc.trim().to_string(), Some(rest.trim().to_string())),
-            None => (content_raw, None),
-        };
+        let ParsedDocument {
+            mut metadata,
+            description_raw,
+            rest_of_content_raw,
+        } = parse_document(&text, &location).with_context(|| format!("in {path:?}"))?;
+        let file_dates = get_file_dates(path, fast)?;
+        metadata.last_modified = Some(file_dates.last_commit);
+        if document_type == DocumentType::Note {
+            metadata.datetime = Some(file_dates.first_commit);
+        }
 
         let mut files = vec![];
-        let mut hero_filename = None;
-        let mut hero_alt = None;
         for path in sorted_entries(path.parent().unwrap())? {
-            if path.extension().is_some_and(|e| e == MD_EXTENSION) {
-                continue;
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            if !path.is_dir() && is_document_asset(&name) {
+                files.push(path);
             }
-            if path.is_dir() {
-                continue;
-            }
-            if bluesky::is_legacy_cache_file(&path) {
-                continue;
-            }
-            if let Some(filename) = path.file_name() {
-                let filename = filename.to_string_lossy();
-                if filename == "hero.jpg" {
-                    hero_filename = Some(filename.to_string());
-                } else if filename == "hero.txt" {
-                    hero_alt = Some(std::fs::read_to_string(&path)?);
-                }
-            }
-            files.push(path);
         }
-
-        if hero_filename.is_some() && hero_alt.is_none() {
-            anyhow::bail!("hero.txt is missing for {id:?}");
-        }
-
-        let alternate_id = if !id.is_empty() {
-            let alternate_id = id[0..id.len() - 1]
-                .iter()
-                .cloned()
-                .chain([slugify(&metadata.title)])
-                .collect::<Vec<_>>();
-            if alternate_id == id {
-                None
-            } else {
-                Some(alternate_id)
-            }
-        } else {
-            None
+        let beside = |name: &str| files.iter().find(|file| file.ends_with(name));
+        let hero_filename_and_alt = match (beside(HERO_IMAGE), beside(HERO_TEXT)) {
+            (Some(_), Some(text)) => Some((HERO_IMAGE.to_string(), std::fs::read_to_string(text)?)),
+            (Some(_), None) => anyhow::bail!("hero.txt is missing for {:?}", location.id),
+            (None, _) => None,
         };
 
+        let alternate_id = location.alternate_id(&metadata.title);
         Ok(Document {
-            id,
+            id: location.id,
             alternate_id,
-            display_path,
+            display_path: location.display_path,
             document_type,
             source_path: path.to_path_buf(),
             metadata,
             description_raw,
             rest_of_content_raw,
             files,
-            hero_filename_and_alt: hero_filename.zip(hero_alt),
+            hero_filename_and_alt,
         })
     }
 
+    pub fn location(&self) -> Location {
+        Location {
+            document_type: self.document_type,
+            id: self.id.clone(),
+            display_path: self.display_path.clone(),
+        }
+    }
+
     pub fn og_image_path(&self) -> String {
-        let type_dir = self.document_type.dir_name();
-        let name = match self.id.is_empty() {
-            true => NOTES_ROOT_OG_IMAGE.to_string(),
-            false => self.id.join("-"),
-        };
-        let filename = format!("{name}.png");
-        format!("/og-images/{type_dir}/{filename}")
+        self.location().og_image_path()
     }
 
     pub fn tags(&self) -> Option<&Vec<String>> {
@@ -1264,13 +1372,6 @@ fn build_tag_index<'a>(
     tags
 }
 
-fn extract_redirect_target(content: &str) -> Option<String> {
-    content
-        .trim()
-        .strip_prefix(REDIRECT_PREFIX)
-        .map(|t| t.trim().to_string())
-}
-
 fn path_to_display_name(collection_path: &Path, path: &Path) -> Vec<String> {
     let mut output: Vec<String> = path
         .with_extension("")
@@ -1299,7 +1400,7 @@ fn read_notes_leaf(
     fast: bool,
 ) -> anyhow::Result<DocumentLeafNode<Document>> {
     let raw = std::fs::read_to_string(path).with_context(|| format!("failed to read {path:?}"))?;
-    if let Some(raw_target) = extract_redirect_target(&raw) {
+    if let Some(raw_target) = redirect_target(&raw) {
         return Ok(DocumentLeafNode::Redirect(RedirectNode {
             id,
             target_url: raw_target,
@@ -1473,6 +1574,69 @@ fn collect_note_content_items(folder: &DocumentFolderNode<Document>, items: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locations_follow_from_paths() {
+        let of = |path: &str| {
+            Location::of(Path::new(path)).map(|location| {
+                (
+                    location.url_path(),
+                    location.display_path.join("/"),
+                    location.title(),
+                )
+            })
+        };
+        let some = |url: &str, path: &str, title: &str| {
+            Some((url.to_string(), path.to_string(), title.to_string()))
+        };
+        assert_eq!(of("content/about.md"), some("/about/", "About", "About"));
+        assert_eq!(
+            of("content/blog/a-b/index.md"),
+            some("/blog/a-b/", "a-b", "a-b")
+        );
+        assert_eq!(
+            of("content/updates/x/index.md"),
+            some("/updates/x/", "x", "x")
+        );
+        assert_eq!(
+            of("content/notes/index.md"),
+            some("/notes/", "Home", "Notes")
+        );
+        assert_eq!(
+            of("content/notes/AI/index.md"),
+            some("/notes/ai/", "AI", "AI")
+        );
+        assert_eq!(
+            of("content/notes/AI/Large_models.md"),
+            some("/notes/ai/large-models/", "AI/Large models", "Large models")
+        );
+        for path in [
+            "content/other.md",
+            "content/blog/index.md",
+            "content/blog/a/notes.md",
+            "content/blog/a/b/index.md",
+            "content/notes/image.png",
+            "content/notes/_bluesky/1/post.md",
+            "static/notes/a.md",
+            "content",
+        ] {
+            assert_eq!(of(path), None, "{path}");
+        }
+    }
+
+    /// Reading the site's notes from disk gives the same as their paths alone.
+    #[test]
+    fn locations_match_the_documents_on_disk() {
+        let notes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content/notes");
+        let read = NotesCollection::read(&notes, true).unwrap();
+        let documents = read.documents.all_documents();
+        assert!(!documents.is_empty());
+        for document in documents {
+            let relative = document.source_path.strip_prefix(&notes).unwrap();
+            let from_root = DocumentType::Note.content_dir().join(relative);
+            assert_eq!(Location::of(&from_root), Some(document.location()));
+        }
+    }
 
     #[test]
     fn documents_with_equal_dates_are_ordered_by_id() {
