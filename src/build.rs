@@ -8,14 +8,16 @@ use std::{
 
 use anyhow::Context;
 use paxhtml::{RoutePath, bumpalo::Bump};
+use paxsite_engine::Limits;
 
 use crate::{
     Route, content,
     diagnostics::{Diagnostic, Diagnostics},
-    fonts, git, image_store, js, og_image, output,
+    fonts, image_store, js, og_image, output,
     resolved::Needs,
-    rss, serve, styles, syntax, timer, util,
-    views::{self, data::needs_of_list},
+    rss, serve,
+    site::{Disk, Head, Page, Site, SiteSettings},
+    styles, syntax, timer, util, views,
 };
 
 /// Builds the site and waits for every image.
@@ -115,18 +117,29 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         anyhow::Ok(Arc::new(image_store::ImageStore::new(&content)))
     })?;
 
-    let generation_date = git::head(Path::new(".")).map_or_else(
-        || {
-            eprintln!("warning: failed to read the date of HEAD from Git, using the current time");
-            chrono::Utc::now()
+    let site = Site::scan(
+        Arc::new(Disk { root: ".".into() }),
+        Path::new("."),
+        SiteSettings {
+            drafts,
+            started: chrono::Utc::now(),
         },
-        |head| head.time,
+        Limits::all_cores(),
+        |_| {},
     );
+    let runtime = tokio::runtime::Runtime::new()?;
+    let head = site.engine().input(&Head);
+    if head.is_none() {
+        eprintln!("warning: failed to read the date of HEAD from Git, using the current time");
+    }
+    let generation_date = head.map_or_else(chrono::Utc::now, |head| head.time);
 
     let pages = PageWriter {
         output_dir,
         content: &content,
         image_store: &image_store,
+        site: &site,
+        runtime: &runtime,
         generation_date,
         diagnostics: Mutex::default(),
     };
@@ -201,18 +214,17 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     timer.step("Wrote content", |_| {
         use rayon::prelude::*;
 
-        all_docs.par_iter().try_for_each(|doc| {
+        for doc in all_docs.iter().filter(|doc| !doc.summary.is_note()) {
+            pages.write_page(doc.route_path(), Page::Document(doc.source_path.clone()))?;
+        }
+        let notes: Vec<_> = all_docs
+            .iter()
+            .filter(|doc| doc.summary.is_note())
+            .collect();
+        notes.par_iter().try_for_each(|doc| {
             let page = content.document_page(doc);
             pages.write(doc.route_path(), page.needs(), |context| {
-                match doc.document_type {
-                    content::DocumentType::Blog => views::blog::post(context, &page),
-                    content::DocumentType::Update => views::updates::post(context, &page),
-                    content::DocumentType::Note => views::notes::note(context, &page, &rail),
-                    // Pages aren't in this list: each one is written by its own view.
-                    content::DocumentType::Page => {
-                        unreachable!("page {:?} is not written by the document loop", doc.id)
-                    }
-                }
+                views::notes::note(context, &page, &rail)
             })
         })
     })?;
@@ -230,21 +242,11 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         Arc::clone(&image_store).spawn_preview_generation(Arc::clone(&content), output_dir);
 
     timer.step("Wrote blog index", |_| {
-        let listed: Vec<_> = (content.blog.documents.iter())
-            .map(|document| content.listed(document))
-            .collect();
-        pages.write(Route::Blog, needs_of_list(&listed), |context| {
-            views::blog::index(context, &listed)
-        })
+        pages.write_page(Route::Blog, Page::Blog)
     })?;
 
     timer.step("Wrote updates index", |_| {
-        let listed: Vec<_> = (content.updates.documents.iter())
-            .map(|document| content.listed(document))
-            .collect();
-        pages.write(Route::Updates, needs_of_list(&listed), |context| {
-            views::updates::index(context, &listed)
-        })
+        pages.write_page(Route::Updates, Page::Updates)
     })?;
 
     timer.step("Wrote tags", |substeps| {
@@ -430,11 +432,32 @@ struct PageWriter<'a> {
     output_dir: &'a Path,
     content: &'a content::Content,
     image_store: &'a image_store::ImageStore,
+    site: &'a Site,
+    runtime: &'a tokio::runtime::Runtime,
     generation_date: chrono::DateTime<chrono::Utc>,
     diagnostics: Mutex<Vec<Diagnostic>>,
 }
 
 impl PageWriter<'_> {
+    /// Writes a page that the graph renders.
+    fn write_page(&self, route: impl Into<RoutePath>, page: Page) -> anyhow::Result<()> {
+        let rendered = self.runtime.block_on(self.site.engine().get(page))?;
+        self.report(rendered.diagnostics.clone());
+        let route = route.into();
+        #[cfg(feature = "dump_tree")]
+        if let Some(tree) = &rendered.tree {
+            let name = route.filename().replace(".html", ".json");
+            route
+                .clone()
+                .with_filename(name)
+                .write(self.output_dir, tree)?;
+        }
+        if let Some(html) = &rendered.html {
+            route.write(self.output_dir, html)?;
+        }
+        Ok(())
+    }
+
     fn write(
         &self,
         route: impl Into<RoutePath>,

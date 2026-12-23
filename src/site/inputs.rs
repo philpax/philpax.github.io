@@ -67,6 +67,8 @@ impl Input for Settings {
 pub struct SiteSettings {
     /// Whether drafts are part of the site.
     pub drafts: bool,
+    /// The time to give as the site's if it isn't in a repository.
+    pub started: DateTime<Utc>,
 }
 
 /// What was found out about files in earlier runs, so that hundreds of megabytes of media need

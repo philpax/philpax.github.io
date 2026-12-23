@@ -10,6 +10,7 @@ mod io;
 mod links;
 mod listings;
 mod music;
+mod pages;
 mod summaries;
 #[cfg(test)]
 mod testing;
@@ -26,6 +27,7 @@ pub use inputs::{
     Dir, EntryKind, FileStamp, HashIndex, Head, HeadCommit, Settings, SiteSettings, Stamp,
 };
 pub use io::{Disk, Io, SiteIo};
+pub use pages::{Page, Rendered};
 
 /// The graph of a site, with the site's files as they were when it was last told to look.
 pub struct Site {
@@ -102,4 +104,5 @@ mod level {
     /// Read many documents' summaries.
     pub const COLLECTION: u32 = SUMMARY + 1;
     pub const LIST: u32 = COLLECTION + 1;
+    pub const PAGE: u32 = LIST + 3;
 }

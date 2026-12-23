@@ -368,7 +368,7 @@ fn note_folder<Q: Query>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::site::{SiteSettings, testing::TestSite};
+    use crate::site::testing::{TestSite, settings};
 
     fn post(title: &str, day: u32, more: &str) -> String {
         format!(
@@ -399,7 +399,7 @@ mod tests {
         };
         assert_eq!(slugs(&site).await, ["draft", "new", "a", "b", "broken"]);
         site.engine()
-            .edit(|edit| edit.set(Settings, SiteSettings { drafts: false }));
+            .edit(|edit| edit.set(Settings, settings(false)));
         assert_eq!(slugs(&site).await, ["new", "a", "b", "broken"]);
         let broken = DocumentSummary("content/blog/broken/index.md".into());
         assert_eq!(site.get(broken).await.title, "broken");

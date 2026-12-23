@@ -159,7 +159,10 @@ pub fn linked_file(reference: &Reference) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::site::{Io as _, SiteSettings, testing::TestSite};
+    use crate::site::{
+        Io as _,
+        testing::{TestSite, settings},
+    };
 
     #[tokio::test(flavor = "multi_thread")]
     async fn links_lead_to_pages_that_are_published() {
@@ -184,7 +187,7 @@ mod tests {
             assert_eq!(target(path).await.as_deref(), url, "{path}");
         }
         site.engine()
-            .edit(|edit| edit.set(Settings, SiteSettings { drafts: false }));
+            .edit(|edit| edit.set(Settings, settings(false)));
         assert_eq!(target("content/blog/unfinished/index.md").await, None);
 
         site.save("content/notes/Projects/Engine.md", "+++\nnonsense\n+++\n");

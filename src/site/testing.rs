@@ -35,12 +35,12 @@ impl TestSite {
         for (path, contents) in files {
             io.write(path, contents);
         }
-        Self::with(Arc::new(io), SiteSettings { drafts: true })
+        Self::with(Arc::new(io), settings(true))
     }
 
     /// The site in `tests/fixture/`, committed at the start of 2025.
     pub fn fixture() -> Self {
-        Self::with(Arc::new(Memory::fixture()), SiteSettings { drafts: true })
+        Self::with(Arc::new(Memory::fixture()), settings(true))
     }
 
     /// Writes one file and tells the site.
@@ -79,6 +79,13 @@ impl TestSite {
 
     pub fn io(&self) -> &Arc<Memory> {
         &self.io
+    }
+}
+
+pub fn settings(drafts: bool) -> SiteSettings {
+    SiteSettings {
+        drafts,
+        started: DateTime::UNIX_EPOCH,
     }
 }
 
