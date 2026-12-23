@@ -18,6 +18,8 @@ mod listings;
 mod music;
 mod outputs;
 mod pages;
+#[cfg(test)]
+mod random;
 mod summaries;
 #[cfg(test)]
 mod testing;

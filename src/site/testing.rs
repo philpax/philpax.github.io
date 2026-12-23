@@ -134,6 +134,15 @@ impl Memory {
         memory
     }
 
+    /// The contents of every file.
+    pub fn files(&self) -> BTreeMap<PathBuf, Arc<[u8]>> {
+        let state = self.0.lock().unwrap();
+        let files = state.files.iter();
+        files
+            .map(|(path, (contents, _))| (path.clone(), Arc::clone(contents)))
+            .collect()
+    }
+
     pub fn text(&self, path: impl AsRef<Path>) -> String {
         let contents = self.read(path.as_ref()).unwrap();
         String::from_utf8(contents).unwrap()

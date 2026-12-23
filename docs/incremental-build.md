@@ -253,7 +253,7 @@ impl Engine {
 
 ### Phase 6: `paxsite build`
 
-**Commits:** List every output in the graph · Write only what changed and delete the rest · Fetch Bluesky embeds before rendering · Remove the old content loader · Remember file hashes between runs · Test that incremental and clean builds match
+**Commits:** List every output in the graph · Write only what changed and delete the rest · Fetch Bluesky embeds before rendering · Remove the old content loader · Remember file hashes between runs · Report the first error of a stylesheet · Test that incremental and clean builds match
 
 1. **`Outputs`** maps every output path to a page, copied file, `Make` or literal. It is the only list of what exists, and the writer deletes anything missing from it, so an omission removes live files. It covers: pages, redirects, alternate URLs, tag aliases, `static/`, baked files, icons, gardens, post media and shared avatars, previews, OG images (tag descriptions feed theirs), fonts, feeds, the stylesheet, the script and the `.well-known` file. A document that does not parse stays in it.
 2. **`build`**: check that the directory may be used, without writing to it; fetch Bluesky; ask for the fonts, `Outputs`, every page and every diagnostic. If there are errors, print them all, write nothing and exit 1. Otherwise ask for every `Make` at once, write the marker if the directory needs one, and write the site.
@@ -331,7 +331,7 @@ Engine tests use small made-up queries. Site tests run on an in-memory `TestSite
 |---|---|
 | 1 | `site::tests::body_edit_renders_only_that_page` |
 | 2 | `site::tests::{note_rename_reaches_rail_tags_and_parent, post_title_edit_skips_notes, excerpt_edit_skips_other_notes_and_front_page, heading_rename_rechecks_inbound_links, date_change_does_not_reparse}` |
-| 3 | `site::tests::incremental_matches_clean`: a seeded script of at least 200 random operations over a fixture site covering every page type and component, comparing everything in `Outputs` after each. `Make`s are compared by key, and both engines set `FontCut` from `WantedFonts` first |
+| 3 | `site::random::incremental_matches_clean`: seeded scripts of 240 random operations in all over a fixture site covering every page type and component, comparing everything in `Outputs` after each. `Make`s are compared by key, and both engines set `FontCut` from `WantedFonts` first |
 | 4 | `tests/build_cli.rs::{builds_are_reproducible, a_build_writes_what_changed_and_deletes_the_rest}`, `output::tests::only_what_differs_is_written` |
 | 5 | `tests/build_cli.rs::a_build_writes_what_changed_and_deletes_the_rest`, `output::tests::{symlink_is_replaced_not_followed, dangling_symlink_is_replaced, file_and_directory_swap, refuses_site_root_and_parents, refuses_unowned_directory}` |
 | 6 | `tests/build_cli.rs::errors_exit_1_and_leave_output_untouched`, which runs the binary; one unit test per converted panic and per site error, asserting its diagnostic; `site::tests::unparsable_document_stays_in_outputs` |
@@ -420,3 +420,5 @@ Measured results are recorded here as the work proceeds.
 - Phase 4 review: two critical findings. A file could stay in the inputs after its directory was gone, and a post could list the notes of a folder with the same id. Both are fixed, with nine smaller ones. The second review found that a change in the middle of a rescan could still leave a file behind. Rescanning was then rewritten to read each path once and replace everything known about it. Its random test, which also changes files while they are being read, passed for 600,000 seeds.
 - Cached images: with warm caches the site builds in 1.4s, where the same build took 8.8s before previews and OG images went through the engine. Their bytes, and those of the fonts and icons, are the same as before.
 - Gardens: all 17 match the committed files byte for byte. Growing them from nothing takes 3.8s in a release build on 32 threads and 5.7s on four, so the generated files need not stay committed.
+- Phase 6: from the pinned clone, all HTML and RSS, every image, font, icon and garden, and the list of files match the baseline. Only the contents of `styles.css` and `scripts.js`, the font file names and the one page noted under Phase 1 differ. With warm caches the whole site builds in 0.54s, where it took 8.8s before Phase 5.
+- Incremental against clean: no output differed from a new engine's in 96,000 random changes over 1,600 seeds. The first run found that Lightning CSS reports whichever of several errors it comes to first; the first in reading order is now given.
