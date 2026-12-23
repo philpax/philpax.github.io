@@ -1,0 +1,3 @@
+/* A small sheet with one garden, one character that only the sheet draws, and real tokens. */
+@import './tokens.css';
+@import './page.css';

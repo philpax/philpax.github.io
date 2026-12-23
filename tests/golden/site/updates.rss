@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>Philpax [updates]</title>
+    <link>https://philpax.me</link>
+    <description>More-frequent, less-formal updates from Philpax, your friendly neighbourhood polyglot programmer/engineer, cursed with more projects than time.</description>
+    <language>en-AU</language>
+    <lastBuildDate>Thu, 20 Feb 2025 10:00:00 +0000</lastBuildDate>
+    <generator>paxsite</generator>
+    <atom:link href="https://philpax.me/updates.rss" rel="self" type="application/rss+xml"/>
+    <item>
+      <title>Pull requests</title>
+      <link>https://philpax.me/updates/with-pull-requests/</link>
+      <description><![CDATA[<p>What was sent.</p>]]></description>
+      <author>Philpax</author>
+      <guid isPermaLink="false">https://philpax.me/updates/with-pull-requests/</guid>
+      <pubDate>Mon, 6 Jan 2025 08:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Small news</title>
+      <link>https://philpax.me/updates/small-news/</link>
+      <description><![CDATA[<p>It happened on <time datetime="2025-01-04">2025-01-04</time>, or over <time datetime="2025-01-02">01-02</time><span aria-hidden="true"> – </span><time datetime="2025-01-04">01-04</time>.</p>]]></description>
+      <author>Philpax</author>
+      <guid isPermaLink="false">https://philpax.me/updates/small-news/</guid>
+      <pubDate>Sun, 5 Jan 2025 08:00:00 +0000</pubDate>
+    </item>
+  </channel>
+</rss>

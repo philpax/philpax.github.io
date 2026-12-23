@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>Philpax [blog]</title>
+    <link>https://philpax.me</link>
+    <description>The blog of Philpax, your friendly neighbourhood polyglot programmer/engineer, cursed with more projects than time.</description>
+    <language>en-AU</language>
+    <lastBuildDate>Thu, 20 Feb 2025 10:00:00 +0000</lastBuildDate>
+    <generator>paxsite</generator>
+    <atom:link href="https://philpax.me/blog.rss" rel="self" type="application/rss+xml"/>
+    <item>
+      <title>The first post, with `code`</title>
+      <link>https://philpax.me/blog/first-post/</link>
+      <description><![CDATA[<p>An introduction with <strong>strong</strong>, <s>struck</s> and <a href="https://example.com/bare">https://example.com/bare</a> text.</p>]]></description>
+      <author>Philpax</author>
+      <guid isPermaLink="false">https://philpax.me/blog/first-post/</guid>
+      <pubDate>Wed, 1 Jan 2025 12:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Second post</title>
+      <link>https://philpax.me/blog/second-post/</link>
+      <description><![CDATA[<p>Only an introduction, and no contents.</p>]]></description>
+      <author>Philpax</author>
+      <guid isPermaLink="false">https://philpax.me/blog/second-post/</guid>
+      <pubDate>Sat, 1 Jun 2024 12:00:00 +0000</pubDate>
+    </item>
+  </channel>
+</rss>
