@@ -152,3 +152,10 @@ oxc_parser.opt-level = 3
 oxc_semantic.opt-level = 3
 oxc_transformer.opt-level = 3
 oxc_traverse.opt-level = 3
+
+# For `cargo serve`: optimised, but quick to build again after a change.
+[profile.serve]
+inherits = "release"
+incremental = true
+codegen-units = 256
+debug = "line-tables-only"
