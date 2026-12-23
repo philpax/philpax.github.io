@@ -23,14 +23,14 @@ use crate::{
     build::UNUSED,
     cache,
     diagnostics::Diagnostic,
-    site::{Artifact, Output, Served, SiteState, WholeSite},
+    site::{Artifact, Output, Scanner, Served, SiteState, WholeSite},
     util::pluralize,
 };
 
 impl Server {
     /// Brings everything up to date after each change, for as long as the server runs. Nothing
     /// else edits the graph.
-    pub async fn follow(&self, mut changes: Changes) -> anyhow::Result<()> {
+    pub async fn follow(&self, mut changes: Changes, mut scanner: Scanner) -> anyhow::Result<()> {
         let mut timing = None;
         loop {
             // The next change doesn't wait for the work that the last one made. It drops it, and
@@ -39,19 +39,19 @@ impl Server {
                 change = changes.next() => change?,
                 never = self.catch_up(timing.take()) => match never {},
             };
-            timing = self.apply(change);
+            timing = self.apply(change, &mut scanner);
         }
     }
 
     /// Tells the graph of a change. `None` if there was nothing to it.
-    fn apply(&self, change: Change) -> Option<Timing> {
+    fn apply(&self, change: Change, scanner: &mut Scanner) -> Option<Timing> {
         let start = Instant::now();
         let before = self.site.engine().revision();
         self.queries.store(0, Ordering::Relaxed);
         if change.head {
-            self.site.rescan_head();
+            scanner.rescan_head();
         }
-        let after = self.site.rescan(change.paths.iter().cloned());
+        let after = scanner.rescan(change.paths.iter().cloned());
         (after != before).then(|| Timing {
             paths: change.paths.into_iter().collect(),
             start,

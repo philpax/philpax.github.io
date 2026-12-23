@@ -28,7 +28,7 @@ mod testing;
 mod tests;
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fmt::Debug,
     path::{Path, PathBuf},
     sync::Arc,
@@ -40,9 +40,10 @@ use paxsite_content::{
 };
 use paxsite_engine::{Engine, Limits, Panicked, Revision};
 
+use links::{BlueskyPost, MissingMedia};
 use listings::AllEmbeds;
 
-use crate::diagnostics::Diagnostic;
+use crate::{diagnostics::Diagnostic, resolved::Embed};
 
 pub use bundles::{Script, Sheet};
 pub use checks::SiteReport;
@@ -77,7 +78,7 @@ impl Site {
         settings: SiteSettings,
         limits: Limits,
         on_query: impl Fn(&dyn Debug) + Send + Sync + 'static,
-    ) -> Self {
+    ) -> (Self, Scanner) {
         let engine = Engine::new(
             SiteIo(Arc::clone(&io)),
             root.to_path_buf(),
@@ -85,32 +86,38 @@ impl Site {
             limits,
         )
         .with_hook(on_query);
-        let site = Self { engine, io };
-        site.engine.edit(|edit| {
+        engine.edit(|edit| {
             edit.set(Settings, settings);
             let roots = inputs::ROOTS.iter().map(PathBuf::from);
-            inputs::rescan(&site.engine, &*site.io, roots, false, edit);
+            inputs::rescan(&engine, &*io, roots, false, edit);
         });
-        site.rescan_head();
-        site
+        let mut scanner = Scanner {
+            engine: engine.clone(),
+            io: Arc::clone(&io),
+        };
+        scanner.rescan_head();
+        (Self { engine, io }, scanner)
     }
 
     pub fn engine(&self) -> &Engine {
         &self.engine
     }
 
-    /// Looks again at paths that may have changed, given from the site root, and at whatever
-    /// is in those that are directories. Each file counts as changed, even if its size and
-    /// its time are the same: two quick saves can share both.
-    pub fn rescan(&self, paths: impl IntoIterator<Item = PathBuf>) -> Revision {
-        self.engine
-            .edit(|edit| inputs::rescan(&self.engine, &*self.io, paths, true, edit))
-    }
-
     /// Fetches every embedded Bluesky post that isn't archived, checks the archives of the
-    /// others, and looks again at those that changed. Gives what went wrong.
-    pub async fn fetch_posts(&self) -> Result<Vec<Diagnostic>, Panicked> {
-        let embeds = self.engine.get(AllEmbeds).await?;
+    /// others, and looks again at those that changed. Gives what went wrong, apart from what the
+    /// graph reports by itself.
+    pub async fn fetch_posts(&self, scanner: &mut Scanner) -> Result<Vec<Diagnostic>, Panicked> {
+        let mut embeds = BTreeMap::clone(&*self.engine.get(AllEmbeds).await?);
+        for post in embeds.keys().cloned().collect::<Vec<_>>() {
+            let is_invalid = matches!(
+                &*self.engine.get(BlueskyPost(post.clone())).await?,
+                Embed::Invalid(_)
+            );
+            let missing = self.engine.get(MissingMedia(post.clone())).await?;
+            if is_invalid || !missing.is_empty() {
+                embeds.remove(&post);
+            }
+        }
         let io = Arc::clone(&self.io);
         // One after another, since posts by one author share a picture.
         let archive = move || {
@@ -136,12 +143,29 @@ impl Site {
                 }
             }
         }
-        self.rescan(changed);
+        scanner.rescan(changed);
         Ok(errors)
+    }
+}
+
+/// Tells a site's graph what has changed on disk. A site has only one, and using it takes `&mut`,
+/// since two looks at once could each miss what the other found.
+pub struct Scanner {
+    engine: Engine,
+    io: Arc<dyn Io>,
+}
+
+impl Scanner {
+    /// Looks again at paths that may have changed, given from the site root, and at whatever
+    /// is in those that are directories. Each file counts as changed, even if its size and
+    /// its time are the same: two quick saves can share both.
+    pub fn rescan(&mut self, paths: impl IntoIterator<Item = PathBuf>) -> Revision {
+        self.engine
+            .edit(|edit| inputs::rescan(&self.engine, &*self.io, paths, true, edit))
     }
 
     /// Looks again at which commit is checked out.
-    pub fn rescan_head(&self) -> Revision {
+    pub fn rescan_head(&mut self) -> Revision {
         let head = self.io.head();
         self.engine.edit(|edit| edit.update(Head, |_| head))
     }

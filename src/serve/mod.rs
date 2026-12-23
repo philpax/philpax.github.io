@@ -104,9 +104,10 @@ async fn start(root: &Path, io: Arc<dyn Io>, options: Options) -> anyhow::Result
     let count = Arc::clone(&queries);
     let count = move |_: &dyn Debug| _ = count.fetch_add(1, Ordering::Relaxed);
     let started = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    let (site, scanner) = scan(root, io, options.drafts, Limits::half_for_makes(), count);
     let server = Arc::new(Server {
         root: root.to_path_buf(),
-        site: scan(root, io, options.drafts, Limits::half_for_makes(), count),
+        site,
         browsers: Browsers::default(),
         boot: format!("{:x}", started.unwrap_or_default().as_nanos()),
         verbose: options.verbose,
@@ -121,7 +122,7 @@ async fn start(root: &Path, io: Arc<dyn Io>, options: Options) -> anyhow::Result
     let router = http::router(Arc::clone(&server));
     tasks.spawn(async move { Ok(axum::serve(listener, router).await?) });
     let follower = Arc::clone(&server);
-    tasks.spawn(async move { follower.follow(changes).await });
+    tasks.spawn(async move { follower.follow(changes, scanner).await });
     Ok(Running {
         address,
         server,

@@ -144,7 +144,8 @@ pub fn is_source(path: &Path) -> bool {
 
 /// Looks at `paths`, and at everything in those that are directories, and sets the inputs to
 /// what is there now. `again` is whether the site has been scanned before, so that a file which
-/// wasn't there has been reported. Only one call may run at a time.
+/// wasn't there has been reported. Two calls at once could each miss what the other found, which
+/// is why there is only one [`super::Scanner`].
 ///
 /// The inputs always describe one whole tree: each entry of a listing has an input of its own,
 /// and nothing else has one. So each path is read once, and what was read replaces everything
@@ -445,32 +446,33 @@ mod tests {
         }
         let root = directory.path().to_path_buf();
         let io = Arc::new(Disk { root: root.clone() });
-        let site = Site::scan(io, &root, settings(true), Limits::all_cores(), |_| {});
+        let (site, mut scanner) =
+            Site::scan(io, &root, settings(true), Limits::all_cores(), |_| {});
         let unreadable = || site.engine().input(&Unreadable).map(|all| all.len());
         assert_eq!(unreadable(), Some(1));
         allow(0o755);
-        site.rescan(["content/locked".into()]);
+        scanner.rescan(["content/locked".into()]);
         assert_eq!(unreadable(), None);
 
         allow(0);
-        site.rescan(["content/locked".into()]);
+        scanner.rescan(["content/locked".into()]);
         assert_eq!(unreadable(), Some(1));
         // Only a file in it is reported, and there is another that nobody has heard of.
         allow(0o755);
         for file in ["a.md", "b.md"] {
             std::fs::write(locked.join(file), "").unwrap();
         }
-        site.rescan(["content/locked/a.md".into()]);
+        scanner.rescan(["content/locked/a.md".into()]);
         assert_eq!(unreadable(), None);
         let listing = site.engine().input(&Dir("content/locked".into())).unwrap();
         assert_eq!(listing.len(), 2);
 
         allow(0);
-        site.rescan(["content/locked".into()]);
+        scanner.rescan(["content/locked".into()]);
         assert_eq!(unreadable(), Some(1));
         allow(0o755);
         std::fs::remove_dir_all(&locked).unwrap();
-        site.rescan(["content/locked".into()]);
+        scanner.rescan(["content/locked".into()]);
         assert_eq!(unreadable(), None);
     }
 
@@ -488,7 +490,8 @@ mod tests {
         // Emacs marks a file that is being edited with one of these.
         symlink("nowhere", root.join("static/.#link")).unwrap();
         let io = Arc::new(Disk { root: root.clone() });
-        let site = Site::scan(io, &root, settings(true), Limits::all_cores(), |_| {});
+        let (site, mut scanner) =
+            Site::scan(io, &root, settings(true), Limits::all_cores(), |_| {});
         let unreadable = || -> Vec<_> {
             let all = site.engine().input(&Unreadable).unwrap_or_default();
             all.keys().map(|path| path.display().to_string()).collect()
@@ -499,17 +502,17 @@ mod tests {
 
         std::fs::remove_file(root.join("elsewhere")).unwrap();
         for path in ["static/link", "static"] {
-            site.rescan([path.into()]);
+            scanner.rescan([path.into()]);
             assert_eq!(unreadable(), ["static/link"]);
             assert_eq!(site.engine().input(&link), None);
         }
         std::fs::remove_file(root.join("static/link")).unwrap();
-        site.rescan(["static/link".into()]);
+        scanner.rescan(["static/link".into()]);
         assert_eq!(unreadable(), [""; 0]);
 
         let name = std::ffi::OsStr::from_bytes(b"caf\xe9.txt");
         std::fs::write(root.join("static/names").join(name), "").unwrap();
-        site.rescan(["static/names".into()]);
+        scanner.rescan(["static/names".into()]);
         assert_eq!(unreadable(), ["static/names"]);
     }
 
@@ -562,7 +565,7 @@ mod tests {
                     |_| {},
                 )
             };
-            let site = scan();
+            let (site, mut scanner) = scan();
             for _ in 0..40 {
                 world.change();
                 let batch = world.with(|state| {
@@ -570,14 +573,14 @@ mod tests {
                     let batch = batch.min(state.unreported.len());
                     state.unreported.drain(..batch).collect::<Vec<_>>()
                 });
-                site.rescan(batch);
+                scanner.rescan(batch);
             }
             world.with(|state| state.is_restless = false);
             match seed % 2 == 0 {
-                true => site.rescan(ROOTS.iter().map(PathBuf::from)),
-                false => site.rescan(world.with(|state| std::mem::take(&mut state.unreported))),
+                true => scanner.rescan(ROOTS.iter().map(PathBuf::from)),
+                false => scanner.rescan(world.with(|state| std::mem::take(&mut state.unreported))),
             };
-            assert_eq!(all_inputs(&site), all_inputs(&scan()), "seed {seed}");
+            assert_eq!(all_inputs(&site), all_inputs(&scan().0), "seed {seed}");
         }
     }
 

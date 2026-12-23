@@ -10,15 +10,19 @@ use std::{
 
 use anyhow::Context as _;
 use chrono::DateTime;
-use paxsite_content::{FileDates, bluesky::archive_path};
-use paxsite_engine::{Limits, Query};
+use paxsite_content::{
+    FileDates,
+    bluesky::{BlueskyPostData, archive_path},
+};
+use paxsite_engine::{Limits, Query, Revision};
 
-use super::{EntryKind, FileState, HeadCommit, Io, Site, SiteSettings, io::Readable};
-use crate::resolved::Reference;
+use super::{EntryKind, FileState, HeadCommit, Io, Scanner, Site, SiteSettings, io::Readable};
+use crate::{diagnostics::Diagnostic, resolved::Reference};
 
 /// A site whose files are in memory. Everything else about it is real.
 pub struct TestSite {
     site: Site,
+    scanner: Mutex<Scanner>,
     io: Arc<Memory>,
     ran: Arc<Mutex<Vec<String>>>,
 }
@@ -54,14 +58,32 @@ impl TestSite {
     pub fn with(io: Arc<Memory>, settings: SiteSettings) -> Self {
         let ran = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&ran);
-        let site = Site::scan(
+        let (site, scanner) = Site::scan(
             Arc::clone(&io) as Arc<dyn Io>,
             Path::new("/nonexistent"),
             settings,
             Limits::all_cores(),
             move |query| log.lock().unwrap().push(format!("{query:?}")),
         );
-        Self { site, io, ran }
+        Self {
+            site,
+            scanner: Mutex::new(scanner),
+            io,
+            ran,
+        }
+    }
+
+    pub fn rescan(&self, paths: impl IntoIterator<Item = PathBuf>) -> Revision {
+        self.scanner.lock().unwrap().rescan(paths)
+    }
+
+    pub fn rescan_head(&self) -> Revision {
+        self.scanner.lock().unwrap().rescan_head()
+    }
+
+    pub async fn fetch_posts(&mut self) -> Vec<Diagnostic> {
+        let scanner = self.scanner.get_mut().unwrap();
+        self.site.fetch_posts(scanner).await.unwrap()
     }
 
     /// A query's value.
@@ -254,14 +276,18 @@ impl Io for Memory {
         self.0.lock().unwrap().dates.get(file).copied()
     }
 
-    fn archive_post(&self, post: &Reference) -> anyhow::Result<()> {
-        let archive = archive_path(&post.directory, &post.url)?;
+    fn archive_post(&self, reference: &Reference) -> anyhow::Result<()> {
+        let archive = archive_path(&reference.directory, &reference.url)?;
         if self.stamp(&archive).is_ok() {
             return Ok(());
         }
         let posts = self.0.lock().unwrap().posts.clone();
-        let post = posts.get(&post.url).context("nobody posted that")?;
+        let post = posts.get(&reference.url).context("nobody posted that")?;
         self.write(archive, post);
+        let post: BlueskyPostData = serde_json::from_str(post)?;
+        for name in post.local_asset_filenames() {
+            self.write(reference.directory.join(name), "media");
+        }
         Ok(())
     }
 }

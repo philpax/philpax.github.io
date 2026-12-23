@@ -281,9 +281,9 @@ async fn missing_embed_is_a_placeholder() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn build_fetches_missing_embeds() {
-    let site = TestSite::fixture();
+    let mut site = TestSite::fixture();
     let (post, page) = new_embed(&site);
-    let errors = site.fetch_posts().await.unwrap();
+    let errors = site.fetch_posts().await;
     let errors: Vec<_> = errors.iter().map(ToString::to_string).collect();
     assert_eq!(
         errors,
@@ -291,15 +291,22 @@ async fn build_fetches_missing_embeds() {
     );
 
     site.io().publish_post(POST, &post);
-    assert_eq!(site.fetch_posts().await.unwrap(), []);
+    assert_eq!(site.fetch_posts().await, []);
     let rendered = site.get(page).await;
     assert!(rendered.text.unwrap().contains("A new post"));
     assert_eq!(rendered.diagnostics, []);
 
     // With nothing to fetch, nothing counts as changed.
     let revision = site.engine().revision();
-    assert_eq!(site.fetch_posts().await.unwrap(), []);
+    assert_eq!(site.fetch_posts().await, []);
     assert_eq!(site.engine().revision(), revision);
+
+    // One that is broken is an error of its page, and not one of fetching too.
+    let archive = "content/notes/Projects/_bluesky/3abcxyz/post.json";
+    site.save(archive, "{");
+    assert_eq!(site.fetch_posts().await, []);
+    let errors = site.errors().await;
+    assert_eq!(errors.len(), 1, "{errors:#?}");
 }
 
 /// The site's own files, some of them edited, without writing to any.
@@ -356,7 +363,8 @@ async fn time_edits_on_real_content() {
     });
     let shared = Arc::clone(&io) as Arc<dyn Io>;
     let limits = Limits::all_cores();
-    let site = Site::scan(shared, root, settings(true), limits, |_| {});
+    let (site, scanner) = Site::scan(shared, root, settings(true), limits, |_| {});
+    let scanner = Mutex::new(scanner);
     let engine = site.engine();
 
     let cold = Instant::now();
@@ -388,7 +396,7 @@ async fn time_edits_on_real_content() {
                 .unwrap()
                 .insert(path.into(), (edited, state));
             let start = Instant::now();
-            site.rescan([path.into()]);
+            scanner.lock().unwrap().rescan([path.into()]);
             let page = engine.get(Page::Document(path.into())).await.unwrap();
             times.push(start.elapsed());
             assert!(page.text.as_ref().unwrap().contains(&format!("Edit {n}.")));

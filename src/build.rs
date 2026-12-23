@@ -17,8 +17,8 @@ use crate::{
     diagnostics::Diagnostic,
     output::{self, Contents},
     site::{
-        Disk, FileHashes, FontCut, HashIndex, Head, Io, Output, Outputs, Script, Site, SiteReport,
-        SiteSettings, Stylesheet, WantedFonts,
+        Disk, FileHashes, FontCut, HashIndex, Head, Io, Output, Outputs, Scanner, Script, Site,
+        SiteReport, SiteSettings, Stylesheet, WantedFonts,
     },
     util::pluralize,
 };
@@ -31,9 +31,9 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
     let output = output::claim_directory(Path::new("."), out)?;
     tokio::runtime::Runtime::new()?.block_on(async {
         let mut steps = Steps::new(verbose);
-        let site = scan_here(drafts);
+        let (site, mut scanner) = scan_here(drafts);
         let engine = site.engine();
-        let mut found = site.fetch_posts().await?;
+        let mut found = site.fetch_posts(&mut scanner).await?;
         steps.done("Read the documents and fetched Bluesky posts");
 
         // Fonts are cut to what the pages say, and the stylesheet names the result.
@@ -86,7 +86,7 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
 pub fn check(drafts: bool, verbose: bool) -> anyhow::Result<()> {
     tokio::runtime::Runtime::new()?.block_on(async {
         let mut steps = Steps::new(verbose);
-        let site = scan_here(drafts);
+        let (site, _) = scan_here(drafts);
         report(&site.engine().get(SiteReport).await?)?;
         steps.done("Checked the site");
         println!("The site has no errors");
@@ -102,19 +102,19 @@ pub fn scan(
     drafts: bool,
     limits: Limits,
     on_query: impl Fn(&dyn Debug) + Send + Sync + 'static,
-) -> Site {
+) -> (Site, Scanner) {
     let settings = SiteSettings {
         drafts,
         started: chrono::Utc::now(),
     };
-    let site = Site::scan(io, root, settings, limits, on_query);
+    let (site, scanner) = Site::scan(io, root, settings, limits, on_query);
     if let Some(hashes) = cache::load(root, cache::HASHES) {
         site.engine().edit(|edit| edit.set(HashIndex, hashes));
     }
     if site.engine().input(&Head).is_none() {
         eprintln!("warning: failed to read the date of HEAD from Git, using the current time");
     }
-    site
+    (site, scanner)
 }
 
 // --- Private implementation details ---
@@ -146,7 +146,7 @@ impl Steps {
 }
 
 /// The site in the current directory, for a process that has nothing else to do.
-fn scan_here(drafts: bool) -> Site {
+fn scan_here(drafts: bool) -> (Site, Scanner) {
     let root = Path::new(".");
     let io = Arc::new(Disk { root: root.into() });
     scan(root, io, drafts, Limits::all_cores(), |_| {})
