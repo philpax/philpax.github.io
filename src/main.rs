@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use clap::{Parser, Subcommand};
 use paxhtml::RoutePath;
 
@@ -11,10 +13,13 @@ mod image_store;
 mod js;
 mod markdown;
 mod og_image;
+mod output;
 mod rss;
 mod serve;
 mod styles;
 mod syntax;
+#[cfg(test)]
+mod test_dir;
 mod timer;
 mod util;
 mod views;
@@ -117,6 +122,10 @@ struct Cli {
 enum Command {
     /// Build the site and exit. The default.
     Build {
+        /// The directory to build into. The builder deletes anything else in it, so it must
+        /// be empty, or one that paxsite built into before.
+        #[arg(long, value_name = "DIR", default_value = output::DEFAULT)]
+        out: PathBuf,
         /// Include drafts.
         #[arg(long)]
         drafts: bool,
@@ -142,8 +151,11 @@ enum Command {
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    match cli.command.unwrap_or(Command::Build { drafts: false }) {
-        Command::Build { drafts } => build::build(drafts, cli.verbose),
+    match cli.command.unwrap_or(Command::Build {
+        out: output::DEFAULT.into(),
+        drafts: false,
+    }) {
+        Command::Build { out, drafts } => build::build(&out, drafts, cli.verbose),
         Command::Check { drafts } => build::check(drafts, cli.verbose),
         Command::Serve {
             port,

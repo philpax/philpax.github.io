@@ -6,23 +6,28 @@ use anyhow::Context;
 use paxhtml::{RoutePath, bumpalo::Bump};
 
 use crate::{
-    Route, content, fonts, image_store, js, og_image, rss, serve, styles, syntax, timer, util,
-    views,
+    Route, content, fonts, image_store, js, og_image, output, rss, serve, styles, syntax, timer,
+    util, views,
 };
 
 /// Builds the site and waits for every image.
-pub fn build(drafts: bool, verbose: bool) -> anyhow::Result<()> {
-    run(Mode::Build, drafts, verbose)
+pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
+    run(Mode::Build, out, drafts, verbose)
 }
 
 /// Checks every page's links and anchors, writing nothing.
 pub fn check(drafts: bool, verbose: bool) -> anyhow::Result<()> {
-    run(Mode::Check, drafts, verbose)
+    run(Mode::Check, Path::new(output::DEFAULT), drafts, verbose)
 }
 
 /// Builds the site, then serves it while the images finish.
 pub fn serve(drafts: bool, verbose: bool, port: u16, public: bool) -> anyhow::Result<()> {
-    run(Mode::Serve { port, public }, drafts, verbose)
+    run(
+        Mode::Serve { port, public },
+        Path::new(output::DEFAULT),
+        drafts,
+        verbose,
+    )
 }
 
 // --- Private implementation details ---
@@ -62,28 +67,17 @@ fn copy_shared_avatars<'a>(
     Ok(())
 }
 
-fn run(mode: Mode, drafts: bool, verbose: bool) -> anyhow::Result<()> {
+fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
     let check = matches!(mode, Mode::Check);
     let mut timer = timer::Timer::new(verbose);
 
-    let output_dir = Path::new("public");
+    let output = output::claim_directory(Path::new("."), out)?;
+    let output_dir = output.path();
 
     if !check {
         timer.step("Cleared output directory", |_| {
-            if output_dir.is_dir() {
-                // Remove everything in the public directory; this is done
-                // manually so you can keep serving from the directory while
-                // the build is running.
-                for entry in std::fs::read_dir(output_dir)? {
-                    let path = entry?.path();
-                    if path.is_dir() {
-                        std::fs::remove_dir_all(&path)?;
-                    } else {
-                        std::fs::remove_file(&path)?;
-                    }
-                }
-            }
-            anyhow::Ok(())
+            output.prepare()?;
+            output.clear()
         })?;
 
         timer.step("Copied baked static content", |_| {
