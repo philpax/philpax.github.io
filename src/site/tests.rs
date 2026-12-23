@@ -6,14 +6,14 @@ use std::{
     io::{Cursor, Result},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{Instant, SystemTime},
+    time::Instant,
 };
 
 use paxsite_content::{DocumentType, FileDates, about_path, credits_path};
 use paxsite_engine::Limits;
 
 use super::{
-    Disk, EntryKind, Feed, FileState, HeadCommit, Io, Page, Pages, Settings, Site, SiteReport,
+    Disk, Feed, FileState, HeadCommit, Io, Page, Pages, Settings, Site, SiteReport,
     io::Readable,
     listings::DocumentPaths,
     testing::{TestSite, settings},
@@ -316,7 +316,7 @@ struct Edited {
 }
 
 impl Io for Edited {
-    fn list(&self, directory: &Path) -> Result<Vec<(String, EntryKind)>> {
+    fn list(&self, directory: &Path) -> Result<Vec<String>> {
         self.disk.list(directory)
     }
 
@@ -387,7 +387,7 @@ async fn time_edits_on_real_content() {
             let edited = [&text, format!("\n\nEdit {n}.\n").as_bytes()].concat();
             let state = FileState {
                 size: edited.len() as u64,
-                modified: SystemTime::now(),
+                modified: chrono::Utc::now(),
                 changed: (0, 0),
                 number: 0,
             };

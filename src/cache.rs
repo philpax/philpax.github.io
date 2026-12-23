@@ -24,10 +24,14 @@ pub fn save(root: &Path, name: &str, value: &impl Serialize) -> anyhow::Result<(
     let path = directory.join(name);
     // Renamed into place, so that a run that is stopped halfway leaves the old one.
     let temporary = directory.join(format!("{name}.{}.tmp", std::process::id()));
-    std::fs::create_dir_all(&directory)
+    let saved = std::fs::create_dir_all(&directory)
         .and_then(|()| std::fs::write(&temporary, serde_json::to_vec(value)?))
-        .and_then(|()| std::fs::rename(&temporary, &path))
-        .with_context(|| format!("failed to write {path:?}"))
+        .and_then(|()| std::fs::rename(&temporary, &path));
+    if saved.is_err() {
+        // Each run would leave another.
+        let _ = std::fs::remove_file(&temporary);
+    }
+    saved.with_context(|| format!("failed to write {path:?}"))
 }
 
 #[cfg(test)]
@@ -43,7 +47,13 @@ mod tests {
         save(directory.path(), "numbers.json", &[1, 2]).unwrap();
         assert_eq!(load(), Some(vec![1, 2]));
         let path = directory.path().join(CACHE_DIRECTORY).join("numbers.json");
-        std::fs::write(path, "[1,").unwrap();
+        std::fs::write(&path, "[1,").unwrap();
         assert_eq!(load(), None);
+
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir_all(path.join("in the way")).unwrap();
+        save(directory.path(), "numbers.json", &[1, 2]).unwrap_err();
+        let left = std::fs::read_dir(path.parent().unwrap()).unwrap();
+        assert_eq!(left.count(), 1);
     }
 }

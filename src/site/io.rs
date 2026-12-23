@@ -9,14 +9,13 @@ use std::{
 
 use paxsite_content::{CONTENT_DIR, FileDates, bluesky::ensure_posts_cached};
 
-use super::inputs::{EntryKind, FileState, HeadCommit};
+use super::inputs::{FileState, HeadCommit};
 use crate::{git, resolved::Reference};
 
 /// Everything the graph reads that isn't an input. Paths are given from the site root.
 pub trait Io: Send + Sync + 'static {
-    /// A directory's entries, in no particular order. Links count as what they point to, and as
-    /// files if that is nothing.
-    fn list(&self, directory: &Path) -> Result<Vec<(String, EntryKind)>>;
+    /// The names of what is in a directory, in no particular order.
+    fn list(&self, directory: &Path) -> Result<Vec<String>>;
 
     fn stamp(&self, file: &Path) -> Result<FileState>;
 
@@ -60,37 +59,39 @@ pub struct Disk {
 }
 
 impl Io for Disk {
-    fn list(&self, directory: &Path) -> Result<Vec<(String, EntryKind)>> {
-        let mut entries = Vec::new();
+    fn list(&self, directory: &Path) -> Result<Vec<String>> {
+        let mut names = Vec::new();
         for entry in std::fs::read_dir(self.root.join(directory))? {
             let entry = entry?;
-            let kind = entry.file_type()?;
-            let is_directory = match kind.is_symlink() {
-                true => std::fs::metadata(entry.path()).is_ok_and(|target| target.is_dir()),
-                false => kind.is_dir(),
-            };
-            let kind = match is_directory {
-                true => EntryKind::Directory,
-                false => EntryKind::File,
-            };
             let name = entry.file_name().into_string().map_err(|name| {
                 let error = format!("the name {name:?} in it is not UTF-8 text");
                 Error::new(ErrorKind::InvalidData, error)
             })?;
-            entries.push((name, kind));
+            if entry.file_type()?.is_symlink() && self.leads_back(directory, &name) {
+                let error = format!("the link {name:?} in it leads back to a directory it is in");
+                return Err(Error::other(error));
+            }
+            names.push(name);
         }
-        Ok(entries)
+        Ok(names)
     }
 
     fn stamp(&self, file: &Path) -> Result<FileState> {
         let path = self.root.join(file);
         let metadata = std::fs::metadata(&path).map_err(|error| {
             let is_link = path.symlink_metadata().is_ok_and(|link| link.is_symlink());
-            match error.kind() == ErrorKind::NotFound && is_link {
+            // Not a directory if a part of the way there is a file.
+            let is_nothing =
+                [ErrorKind::NotFound, ErrorKind::NotADirectory].contains(&error.kind());
+            match is_nothing && is_link {
                 true => Error::other("it is a link that leads nowhere"),
                 false => error,
             }
         })?;
+        if !metadata.is_file() {
+            // Reading a pipe, for one, could take for ever.
+            return Err(Error::other("it is not a file"));
+        }
         #[cfg(unix)]
         let (changed, number) = {
             use std::os::unix::fs::MetadataExt as _;
@@ -100,7 +101,7 @@ impl Io for Disk {
         let (changed, number) = ((0, 0), 0);
         Ok(FileState {
             size: metadata.len(),
-            modified: metadata.modified()?,
+            modified: metadata.modified()?.into(),
             changed,
             number,
         })
@@ -123,5 +124,109 @@ impl Io for Disk {
         let directory = self.root.join(&post.directory);
         ensure_posts_cached(&content, &[(post.url.clone(), directory)])?;
         Ok(())
+    }
+}
+
+// --- Private implementation details ---
+
+impl Disk {
+    /// Whether a link in `directory` leads to a directory on the way to it, so that following it
+    /// would never end.
+    fn leads_back(&self, directory: &Path, link: &str) -> bool {
+        let Ok(target) = self.root.join(directory).join(link).canonicalize() else {
+            return false;
+        };
+        directory.ancestors().any(|above| {
+            let above = self.root.join(above).canonicalize();
+            above.is_ok_and(|above| above == target)
+        })
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::{
+        os::unix::fs::symlink,
+        time::{Duration, SystemTime},
+    };
+
+    use super::*;
+    use crate::test_dir::TestDir;
+
+    fn disk(directory: &TestDir) -> Disk {
+        Disk {
+            root: directory.path().to_path_buf(),
+        }
+    }
+
+    #[test]
+    fn a_file_put_in_place_of_another_is_told_apart() {
+        let directory = TestDir::new("replaced");
+        let (disk, root) = (disk(&directory), directory.path());
+        // From before 1970, which has to be saved like any other time.
+        let time = SystemTime::UNIX_EPOCH - Duration::from_millis(1500);
+        let write = |name: &str, text: &str| {
+            std::fs::write(root.join(name), text).unwrap();
+            let file = File::options().write(true).open(root.join(name)).unwrap();
+            file.set_modified(time).unwrap();
+        };
+        write("file", "one");
+        let before = disk.stamp(Path::new("file")).unwrap();
+        assert_eq!(disk.stamp(Path::new("file")).unwrap(), before);
+        let saved = serde_json::to_string(&before).unwrap();
+        assert_eq!(serde_json::from_str::<FileState>(&saved).unwrap(), before);
+
+        write("other", "two");
+        std::fs::rename(root.join("other"), root.join("file")).unwrap();
+        let after = disk.stamp(Path::new("file")).unwrap();
+        assert_eq!((after.size, after.modified), (before.size, before.modified));
+        assert_ne!(after.number, before.number);
+        // Written in place, it keeps its number.
+        std::thread::sleep(Duration::from_millis(20));
+        write("file", "six");
+        let last = disk.stamp(Path::new("file")).unwrap();
+        assert_eq!((last.modified, last.number), (after.modified, after.number));
+        assert_ne!(last.changed, after.changed);
+    }
+
+    #[test]
+    fn what_is_neither_a_file_nor_absent_is_an_error() {
+        let directory = TestDir::new("odd");
+        let (disk, root) = (disk(&directory), directory.path());
+        std::fs::write(root.join("file"), "").unwrap();
+        for (link, target) in [
+            ("gone", "nowhere"),
+            ("through", "file/more"),
+            ("self", "self"),
+        ] {
+            symlink(target, root.join(link)).unwrap();
+        }
+        let socket = std::os::unix::net::UnixListener::bind(root.join("socket")).unwrap();
+        for name in ["gone", "through", "self", "socket"] {
+            let kind = disk.stamp(Path::new(name)).unwrap_err().kind();
+            let absent = [ErrorKind::NotFound, ErrorKind::NotADirectory];
+            assert!(!absent.contains(&kind), "{name}: {kind:?}");
+        }
+        drop(socket);
+        let kind = |name: &str| disk.stamp(Path::new(name)).unwrap_err().kind();
+        assert_eq!(kind("nothing"), ErrorKind::NotFound);
+        assert_eq!(kind("file/more"), ErrorKind::NotADirectory);
+    }
+
+    #[test]
+    fn links_that_lead_back_are_not_followed() {
+        let directory = TestDir::new("loops");
+        let (disk, root) = (disk(&directory), directory.path());
+        for name in ["a", "b", "c"] {
+            std::fs::create_dir(root.join(name)).unwrap();
+        }
+        symlink("../b", root.join("a/b")).unwrap();
+        assert_eq!(disk.list(Path::new("a")).unwrap(), ["b"]);
+        assert_eq!(disk.list(Path::new("a/b")).unwrap(), [""; 0]);
+        symlink("../a", root.join("b/a")).unwrap();
+        assert_eq!(disk.list(Path::new("a")).unwrap(), ["b"]);
+        assert!(disk.list(Path::new("a/b")).is_err());
+        symlink(".", root.join("c/here")).unwrap();
+        assert!(disk.list(Path::new("c")).is_err());
     }
 }

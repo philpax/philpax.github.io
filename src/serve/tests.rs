@@ -19,7 +19,7 @@ use tokio_tungstenite::{
 use super::*;
 use crate::{
     resolved::Reference,
-    site::{EntryKind, FileState, HeadCommit, Readable},
+    site::{FileState, HeadCommit, Readable},
     test_dir::TestDir,
 };
 
@@ -1052,7 +1052,7 @@ impl Fetcher {
 const NEW_POST: &str = "https://bsky.app/profile/example.test/post/3new";
 
 impl Io for Fetcher {
-    fn list(&self, directory: &Path) -> std::io::Result<Vec<(String, EntryKind)>> {
+    fn list(&self, directory: &Path) -> std::io::Result<Vec<String>> {
         self.disk.list(directory)
     }
     fn stamp(&self, file: &Path) -> std::io::Result<FileState> {

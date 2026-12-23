@@ -5,18 +5,17 @@ use std::{
     io::{Cursor, ErrorKind, Result},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{Duration, SystemTime},
 };
 
 use anyhow::Context as _;
-use chrono::DateTime;
+use chrono::{DateTime, Utc};
 use paxsite_content::{
     FileDates,
     bluesky::{BlueskyPostData, archive_path},
 };
 use paxsite_engine::{Limits, Query, Revision};
 
-use super::{EntryKind, FileState, HeadCommit, Io, Scanner, Site, SiteSettings, io::Readable};
+use super::{FileState, HeadCommit, Io, Scanner, Site, SiteSettings, io::Readable};
 use crate::{diagnostics::Diagnostic, resolved::Reference};
 
 /// A site whose files are in memory. Everything else about it is real.
@@ -193,12 +192,17 @@ impl Memory {
     pub fn write(&self, path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
         // From June 2025, which is after every commit.
         let clock = 1_748_736_000 + self.0.lock().unwrap().clock;
-        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(clock);
+        let time = DateTime::from_timestamp_secs(clock as i64).unwrap();
         self.write_at(path, contents, time);
     }
 
     /// Like [`Self::write`], at a given time.
-    pub fn write_at(&self, path: impl AsRef<Path>, contents: impl AsRef<[u8]>, time: SystemTime) {
+    pub fn write_at(
+        &self,
+        path: impl AsRef<Path>,
+        contents: impl AsRef<[u8]>,
+        time: DateTime<Utc>,
+    ) {
         let mut state = self.0.lock().unwrap();
         state.clock += 1;
         let contents: Arc<[u8]> = Arc::from(contents.as_ref());
@@ -264,26 +268,17 @@ impl Memory {
 }
 
 impl Io for Memory {
-    fn list(&self, directory: &Path) -> Result<Vec<(String, EntryKind)>> {
+    fn list(&self, directory: &Path) -> Result<Vec<String>> {
         let state = self.0.lock().unwrap();
-        let mut entries = BTreeMap::new();
-        for path in state.files.keys() {
-            let Ok(relative) = path.strip_prefix(directory) else {
-                continue;
-            };
-            let mut parts = relative.iter();
-            if let Some(name) = parts.next() {
-                let kind = match parts.next() {
-                    Some(_) => EntryKind::Directory,
-                    None => EntryKind::File,
-                };
-                entries.insert(name.to_str().unwrap().to_string(), kind);
-            }
-        }
-        match entries.is_empty() {
+        let inside = state.files.keys();
+        let inside = inside.filter_map(|path| path.strip_prefix(directory).ok()?.iter().next());
+        let names: BTreeSet<_> = inside
+            .map(|name| name.to_str().unwrap().to_string())
+            .collect();
+        match names.is_empty() {
             true => Err(ErrorKind::NotFound.into()),
             false if state.is_locked(directory) => Err(ErrorKind::PermissionDenied.into()),
-            false => Ok(entries.into_iter().collect()),
+            false => Ok(names.into_iter().collect()),
         }
     }
 

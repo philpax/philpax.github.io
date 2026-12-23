@@ -6,7 +6,6 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
     sync::Arc,
-    time::SystemTime,
 };
 
 use chrono::{DateTime, Utc};
@@ -50,7 +49,7 @@ pub struct FileStamp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileState {
     pub size: u64,
-    pub modified: SystemTime,
+    pub modified: DateTime<Utc>,
     /// When anything about the file last changed, in seconds and nanoseconds, and its number on
     /// the disk. One file can be given the size and the time of another, but not these. Zero
     /// where the system doesn't have them.
@@ -133,6 +132,7 @@ pub fn is_source(path: &Path) -> bool {
     let is_temporary = |name: &str| {
         name.ends_with('~')
             || name.starts_with(".#")
+            || (name.starts_with('#') && name.ends_with('#'))
             || name == "4913"
             || [".swp", ".swo", ".swx", ".tmp"]
                 .iter()
@@ -253,7 +253,7 @@ impl Found {
             }
         };
         let mut listing = Entries::new();
-        for (name, _) in entries {
+        for name in entries {
             let path = path.join(&name);
             if is_source(&path)
                 && let Some(kind) = self.look(io, &path)
@@ -271,8 +271,8 @@ fn is_absence(error: &std::io::Error) -> bool {
     [ErrorKind::NotFound, ErrorKind::NotADirectory].contains(&error.kind())
 }
 
-/// The outermost directory around `path` that has come or gone, or could not be read before, or
-/// `path` if there is none. A file can be reported without the new directory it is in.
+/// The outermost directory around `path` that has come or gone, or that could not be read before,
+/// or `path` if there is none. A file can be reported without the new directory it is in.
 fn outermost_change(
     engine: &Engine,
     io: &dyn Io,
@@ -283,8 +283,11 @@ fn outermost_change(
     while let Some((parent, _)) = place(path) {
         let is_known = is_known.entry(parent.to_path_buf()).or_insert_with(|| {
             let unreadable = engine.input(&Unreadable).unwrap_or_default();
+            let mut unreadable = unreadable.keys();
+            // The entries of a directory can be what can't be read, while their names can.
+            let was_read = !unreadable.any(|path| path == parent || path.parent() == Some(parent));
             engine.input(&Dir(parent.to_path_buf())).is_some()
-                && !unreadable.contains_key(parent)
+                && was_read
                 && io.list(parent).is_ok()
         });
         if *is_known {
@@ -351,6 +354,7 @@ mod tests {
             ("content/notes/A.md~", ""),
             ("content/notes/.A.md.swp", ""),
             ("content/notes/.#A.md", ""),
+            ("content/notes/#A.md#", ""),
             ("content/notes/4913", ""),
             ("content/notes/post.json.1-2.tmp", ""),
             ("static/CNAME", "example.com"),
@@ -454,18 +458,21 @@ mod tests {
         scanner.rescan(["content/locked".into()]);
         assert_eq!(unreadable(), None);
 
-        allow(0);
-        scanner.rescan(["content/locked".into()]);
-        assert_eq!(unreadable(), Some(1));
-        // Only a file in it is reported, and there is another that nobody has heard of.
-        allow(0o755);
-        for file in ["a.md", "b.md"] {
-            std::fs::write(locked.join(file), "").unwrap();
+        // Without permission to read it, or only to look at what is in it.
+        for (mode, count) in [(0, 1), (0o444, 3)] {
+            std::fs::write(locked.join("old.md"), "").unwrap();
+            std::fs::write(locked.join("older.md"), "").unwrap();
+            allow(mode);
+            scanner.rescan(["content/locked".into()]);
+            assert_eq!(unreadable(), Some(count));
+            // Only a file in it is reported, and there are others that nobody has heard of.
+            allow(0o755);
+            std::fs::write(locked.join("new.md"), "").unwrap();
+            scanner.rescan(["content/locked/new.md".into()]);
+            assert_eq!(unreadable(), None);
+            let listing = site.engine().input(&Dir("content/locked".into())).unwrap();
+            assert_eq!(listing.len(), 3);
         }
-        scanner.rescan(["content/locked/a.md".into()]);
-        assert_eq!(unreadable(), None);
-        let listing = site.engine().input(&Dir("content/locked".into())).unwrap();
-        assert_eq!(listing.len(), 2);
 
         allow(0);
         scanner.rescan(["content/locked".into()]);
@@ -704,7 +711,7 @@ mod tests {
     }
 
     impl Io for World {
-        fn list(&self, directory: &Path) -> Result<Vec<(String, EntryKind)>> {
+        fn list(&self, directory: &Path) -> Result<Vec<String>> {
             if self.at(directory)?.is_some() {
                 return Err(ErrorKind::NotADirectory.into());
             }
@@ -712,23 +719,17 @@ mod tests {
                 if state.locked.contains(directory) {
                     return Err(ErrorKind::PermissionDenied.into());
                 }
-                let inside = state.paths.iter();
-                let inside = inside.filter(|(path, _)| path.parent() == Some(directory));
-                let entry = |(path, size): (&PathBuf, &Option<u64>)| {
-                    let kind = match size {
-                        Some(_) => EntryKind::File,
-                        None => EntryKind::Directory,
-                    };
-                    (path.file_name().unwrap().to_str().unwrap().into(), kind)
-                };
-                Ok(inside.map(entry).collect())
+                let inside = state.paths.keys();
+                let inside = inside.filter(|path| path.parent() == Some(directory));
+                let name = |path: &PathBuf| path.file_name().unwrap().to_str().unwrap().into();
+                Ok(inside.map(name).collect())
             })
         }
 
         fn stamp(&self, file: &Path) -> Result<FileState> {
             Ok(FileState {
                 size: self.at(file)?.unwrap_or(0),
-                modified: SystemTime::UNIX_EPOCH,
+                modified: DateTime::UNIX_EPOCH,
                 changed: (0, 0),
                 number: 0,
             })

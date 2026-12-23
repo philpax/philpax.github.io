@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::{DateTime, Utc};
+use chrono::DateTime;
 use paxsite_content::FileDates;
 use paxsite_engine::{Cx, Query};
 use serde::{Deserialize, Serialize};
@@ -152,7 +152,7 @@ impl Query for Dates {
             return *dates;
         }
         let modified = cx.input(Stamp(self.0)).map(|stamp| stamp.file.modified);
-        let modified = modified.map_or(DateTime::UNIX_EPOCH, DateTime::<Utc>::from);
+        let modified = modified.unwrap_or(DateTime::UNIX_EPOCH);
         FileDates {
             first_commit: modified,
             last_commit: modified,
