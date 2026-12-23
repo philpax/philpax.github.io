@@ -549,3 +549,31 @@ async fn fixing_a_panic_is_noticed_even_if_the_value_is_unchanged() {
     assert_eq!(engine.value(CountFailures()).await, 0);
     assert_eq!(engine.value(ReadsChecked("a")).await, 2);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn collect_forgets_what_was_not_asked_for() {
+    let engine = Logged::new(());
+    assert_eq!(engine.value(Describe("a")).await, "even");
+    assert_eq!(engine.value(Describe("b")).await, "even");
+    engine.edit(|edit| edit.set(Number("c"), 1));
+    let (revision, _) = engine.get_with_revision(Describe("a")).await;
+    engine.collect(revision);
+    engine.ran();
+    assert_eq!(engine.value(Describe("a")).await, "even");
+    assert_eq!(engine.ran(), [""; 0]);
+    assert_eq!(engine.value(Describe("b")).await, "even");
+    assert_eq!(engine.ran().len(), 3);
+}
+
+/// An edit lands between asking for everything and collecting. Nothing has been verified in
+/// the newest revision yet, and all of it is still wanted.
+#[tokio::test(flavor = "multi_thread")]
+async fn collect_after_an_edit_keeps_the_graph() {
+    let engine = Logged::new(());
+    let (revision, _) = engine.get_with_revision(Describe("a")).await;
+    engine.edit(|edit| edit.set(Number("b"), 1));
+    engine.collect(revision);
+    engine.ran();
+    assert_eq!(engine.value(Describe("a")).await, "even");
+    assert_eq!(engine.ran(), [""; 0]);
+}

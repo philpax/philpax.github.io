@@ -254,6 +254,12 @@ impl Engine {
     pub fn prune(&self, max_age: std::time::Duration) -> anyhow::Result<usize> {
         self.shared.makes.prune(max_age)
     }
+
+    /// Forgets every result that was last current before `revision`, unless it is being
+    /// computed. The caller must have asked for everything it wants to keep in `revision`.
+    pub fn collect(&self, revision: Revision) {
+        self.shared.nodes.collect(revision);
+    }
 }
 
 /// Runs `f` on tokio's blocking pool. The permit goes with it, so work whose caller is gone

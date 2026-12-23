@@ -60,15 +60,31 @@ impl Nodes {
             .or_insert_with(|| Arc::new(Node::new(query.clone())));
         Arc::clone(&node)
     }
+
+    pub fn collect(&self, revision: Revision) {
+        let all: Vec<_> = self.0.iter().map(|nodes| Arc::clone(&nodes)).collect();
+        for nodes in all {
+            nodes.collect(revision);
+        }
+    }
 }
 
 trait AnyNodes: Send + Sync {
     fn as_any(&self) -> &dyn Any;
+    fn collect(&self, revision: Revision);
 }
 
 impl<Q: Query> AnyNodes for NodesOf<Q> {
     fn as_any(&self) -> &dyn Any {
         self
+    }
+
+    fn collect(&self, revision: Revision) {
+        self.retain(|_, node| {
+            let state = node.state.lock();
+            !state.running.is_empty()
+                || (state.memo.as_ref()).is_some_and(|memo| memo.verified_at >= revision)
+        });
     }
 }
 
