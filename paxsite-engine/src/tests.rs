@@ -285,6 +285,40 @@ async fn equal_result_stops_the_spread() {
     assert_eq!(engine.ran().len(), 3);
 }
 
+/// Many queries read one that reads many inputs, and is out of date. Only the first may look
+/// at all of those inputs. This counts how often one is looked up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn stale_query_is_looked_into_once() {
+    static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
+    #[derive(Clone, PartialEq, Eq, Debug)]
+    struct Counted(u64);
+    impl std::hash::Hash for Counted {
+        fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+            LOOKUPS.fetch_add(1, Ordering::Relaxed);
+            self.0.hash(state);
+        }
+    }
+    impl Input for Counted {
+        type Value = u64;
+    }
+    query!(Common() -> u64, level 0, |_, cx| {
+        (0..200).filter_map(|n| cx.input(Counted(n))).map(|n| *n % 2).sum()
+    });
+    query!(Reader(u64) -> u64, level 1, |Reader(n), cx| *cx.get(Common()).await + n);
+    query!(Readers() -> u64, level 2, |_, cx| {
+        cx.all((0..200).map(Reader).collect()).await.iter().map(|n| **n).sum()
+    });
+    let engine = Logged::new(());
+    engine.edit(|edit| edit.set(Counted(199), 0));
+    engine.value(Readers()).await;
+    engine.edit(|edit| edit.set(Counted(199), 1));
+    LOOKUPS.store(0, Ordering::Relaxed);
+    engine.value(Readers()).await;
+    // Once to find it out of date, once before running it, and once to run it.
+    let lookups = LOOKUPS.load(Ordering::Relaxed);
+    assert!(lookups <= 3 * 200, "{lookups}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn removed_input_is_noticed() {
     query!(Known(&'static str) -> bool, level 0, |Known(name), cx| {

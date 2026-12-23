@@ -97,6 +97,9 @@ pub(crate) struct Node<Q: Query> {
 
 struct State<O> {
     memo: Option<Memo<O>>,
+    /// The last revision in which the memo was found not to be current. Many queries can read
+    /// one that is out of date, and only the first has to look at what it read.
+    stale_in: Option<Revision>,
     /// The tasks computing this, at most one for each revision.
     running: Vec<Running<O>>,
 }
@@ -253,6 +256,7 @@ impl<Q: Query> Node<Q> {
             query,
             state: Mutex::new(State {
                 memo: None,
+                stale_in: None,
                 running: Vec::new(),
             }),
         }
@@ -297,9 +301,19 @@ impl<Q: Query> Node<Q> {
     }
 
     /// Finds whether the value is current by looking at what it read, and at what that read
-    /// in turn, without starting anything. A node that is current is marked, so it is looked
-    /// into once in each revision however many read it.
+    /// in turn, without starting anything. Either answer is marked on the node, so it is
+    /// looked into once in each revision however many read it.
     fn check(&self, snapshot: &Snapshot) -> Check {
+        let check = self.look_into(snapshot);
+        if matches!(check, Check::Stale) {
+            // Needs no care about a run that ends meanwhile: its result is verified in this
+            // revision, which is looked at first.
+            self.state.lock().stale_in = Some(snapshot.revision);
+        }
+        check
+    }
+
+    fn look_into(&self, snapshot: &Snapshot) -> Check {
         let revision = snapshot.revision;
         loop {
             let (reads, since) = {
@@ -314,6 +328,9 @@ impl<Q: Query> Node<Q> {
                     return Check::Current {
                         changed_at: memo.changed_at,
                     };
+                }
+                if state.stale_in == Some(revision) {
+                    return Check::Stale;
                 }
                 (Arc::clone(&memo.reads), memo.verified_at)
             };
