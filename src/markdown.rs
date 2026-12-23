@@ -229,7 +229,9 @@ impl<'a> MarkdownConverter<'a> {
                         && !i.url.starts_with("https://")
                         && !i.url.starts_with("//");
                     let src_url = if is_local {
-                        self.context.image_store.resolve_preview_url(&i.url)
+                        self.context
+                            .image_store
+                            .resolve_preview_url(self.directory(), &i.url)
                     } else {
                         i.url.clone()
                     };
@@ -387,6 +389,11 @@ impl<'a> MarkdownConverter<'a> {
             .unwrap_or_else(|| url.to_string())
     }
 
+    /// The directory the document is in, which its relative URLs start from.
+    fn directory(&self) -> &Path {
+        self.source_path.parent().unwrap_or(Path::new(""))
+    }
+
     fn warn(&self, message: impl Into<String>) {
         self.context.diagnostics.warn(&self.source_path, message);
     }
@@ -495,11 +502,10 @@ impl<'a> MarkdownConverter<'a> {
                 components::month_day_date_range(bump, &start, &attr("end")?, no_year)
             })),
             Some("BlueskyPost") => self.or_error(attr("post").and_then(|url| {
-                let directory = self.source_path.parent().unwrap_or(Path::new(""));
                 self.context
                     .content
                     .bluesky_posts
-                    .get(&(url.clone(), directory.to_path_buf()))
+                    .get(&(url.clone(), self.directory().to_path_buf()))
                     .map(|post| components::bluesky_post(bump, post))
                     .ok_or_else(|| format!("no archive of the Bluesky post {url}"))
             })),
@@ -675,7 +681,7 @@ impl<'a> MarkdownConverter<'a> {
                 let small_url = self
                     .context
                     .image_store
-                    .resolve_small_preview_url(image_attr);
+                    .resolve_small_preview_url(self.directory(), image_attr);
                 let body = paxhtml::Element::Fragment { children };
                 components::city_poster(
                     bump,

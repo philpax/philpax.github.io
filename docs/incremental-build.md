@@ -399,3 +399,4 @@ Measured results are recorded here as the work proceeds.
 
 - Baseline: `0aacc2e`, cloned to `/tmp/paxsite-pinned` and built with drafts in release mode. It has 704 files, 223 of them HTML. Two builds of it are identical.
 - Parser swap: `markdown_to_plaintext` gives the same text under markdown-rs and comrak for all 160 documents. All 704 output files match the baseline.
+- Phase 1: 703 of 704 output files match the baseline. `updates/when-you-add-an-updates-section/index.html` differs by design: it linked to a preview that exists only for an image of the same name in another post, and now links to its own image.

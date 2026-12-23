@@ -46,16 +46,16 @@ impl ImageStore {
         self.needs_preview.contains(source_path)
     }
 
-    /// Returns the preview filename for an image if it needs one, otherwise the original filename.
-    /// The `url` should be a relative path like `foo.png` or `./foo.png`.
-    pub fn resolve_preview_url(&self, url: &str) -> String {
-        self.resolve_preview_url_with_suffix(url, "_preview")
+    /// Returns the URL of an image's preview if it has one, otherwise `url`. The `url` is one
+    /// written in a document in `directory`, like `foo.png` or `./foo.png`.
+    pub fn resolve_preview_url(&self, directory: &Path, url: &str) -> String {
+        self.resolve_preview_url_with_suffix(directory, url, "_preview")
     }
 
-    /// Returns the small preview filename for an image if it needs one, otherwise the original filename.
-    /// Small previews are [`SMALL_PREVIEW_WIDTH`] wide, for layouts like CityPoster.
-    pub fn resolve_small_preview_url(&self, url: &str) -> String {
-        self.resolve_preview_url_with_suffix(url, "_small")
+    /// Like [`Self::resolve_preview_url`], for the small preview: [`SMALL_PREVIEW_WIDTH`]
+    /// wide, for layouts like CityPoster.
+    pub fn resolve_small_preview_url(&self, directory: &Path, url: &str) -> String {
+        self.resolve_preview_url_with_suffix(directory, url, "_small")
     }
 
     /// Spawn a background thread to generate preview images for all documents.
@@ -124,22 +124,10 @@ impl ImageStore {
     }
 }
 impl ImageStore {
-    fn resolve_preview_url_with_suffix(&self, url: &str, suffix: &str) -> String {
+    fn resolve_preview_url_with_suffix(&self, directory: &Path, url: &str, suffix: &str) -> String {
         let path = Path::new(url);
-        if !is_image_path(path) {
-            return url.to_string();
-        }
-
-        let filename = match path.file_name() {
-            Some(f) => f,
-            None => return url.to_string(),
-        };
-
-        if self
-            .needs_preview
-            .iter()
-            .any(|p| p.file_name() == Some(filename))
-        {
+        let source = paxsite_content::normalize_path(&directory.join(path));
+        if is_image_path(path) && self.needs_preview(&source) {
             let preview = suffixed_path(path, suffix);
             preview.to_string_lossy().into_owned()
         } else {
@@ -177,4 +165,36 @@ fn suffixed_path(path: &Path, suffix: &str) -> PathBuf {
     let stem = path.file_stem().unwrap().to_string_lossy();
     let ext = path.extension().unwrap().to_string_lossy();
     path.with_file_name(format!("{stem}{suffix}.{ext}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn previews_belong_to_the_documents_own_image() {
+        let store = ImageStore {
+            needs_preview: HashSet::from([PathBuf::from("content/blog/large/photo.png")]),
+        };
+        let large = Path::new("content/blog/large");
+        let small = Path::new("content/blog/small");
+        for (directory, url, expected) in [
+            (large, "photo.png", "photo_preview.png"),
+            (large, "./photo.png", "./photo_preview.png"),
+            (small, "photo.png", "photo.png"),
+            (small, "../large/photo.png", "../large/photo_preview.png"),
+            (large, "/photo.png", "/photo.png"),
+            (large, "photo.mp4", "photo.mp4"),
+        ] {
+            assert_eq!(store.resolve_preview_url(directory, url), expected);
+        }
+        assert_eq!(
+            store.resolve_small_preview_url(large, "photo.png"),
+            "photo_small.png"
+        );
+        assert_eq!(
+            store.resolve_small_preview_url(small, "photo.png"),
+            "photo.png"
+        );
+    }
 }
