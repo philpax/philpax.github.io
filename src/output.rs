@@ -3,7 +3,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::File,
+    fs::{File, TryLockError},
     io::{ErrorKind, Read},
     path::{Component, Path, PathBuf},
     sync::Arc,
@@ -12,6 +12,8 @@ use std::{
 use anyhow::Context as _;
 use futures_util::future::try_join_all;
 use paxsite_engine::Engine;
+
+use crate::artifacts;
 
 /// Marks a directory the builder created, or claimed while it was empty. It is not part
 /// of the site, but it is kept.
@@ -99,8 +101,16 @@ impl OutputDir {
         let directories = directories_of(&files)?;
         std::fs::create_dir_all(&self.path)
             .with_context(|| format!("failed to create {:?}", self.path))?;
+        #[cfg(unix)]
+        let _lock = DirectoryLock::take(&self.path)?;
         if self.needs_marker {
             let marker = self.path.join(MARKER);
+            // A build takes a while, and somebody could have put something there meanwhile.
+            anyhow::ensure!(
+                marker.is_file() || std::fs::read_dir(&self.path)?.next().is_none(),
+                "{:?} was empty when the build began, and isn't any more",
+                self.path
+            );
             std::fs::write(
                 &marker,
                 "Built by paxsite, which deletes other files here.\n",
@@ -143,6 +153,33 @@ pub struct Written {
 }
 
 // --- Private implementation details ---
+
+/// Keeps other builds from writing to a directory until this is dropped, or the process ends.
+#[cfg(unix)]
+struct DirectoryLock(File);
+
+#[cfg(unix)]
+impl DirectoryLock {
+    fn take(directory: &Path) -> anyhow::Result<Self> {
+        let file = File::open(directory)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Self(file)),
+            Err(TryLockError::WouldBlock) => {
+                anyhow::bail!("another build is writing to {directory:?}")
+            }
+            Err(TryLockError::Error(error)) => Err(error.into()),
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for DirectoryLock {
+    /// Closing the file is not enough: a process that is just being started has it open too,
+    /// until it runs its own program.
+    fn drop(&mut self) {
+        _ = self.0.unlock();
+    }
+}
 
 /// A file only this site has. Directory names would not do: `content`, `static`, `assets`
 /// and `public` are also a Hugo site's.
@@ -196,16 +233,19 @@ fn write_file(path: &Path, contents: &Contents) -> anyhow::Result<bool> {
     }
 
     // Beside it, and then renamed: a rename replaces a symlink and doesn't follow it.
+    // Its name can already be as long as a name can be.
     let name = path.file_name().context("a file has a name")?;
-    let mut temporary = std::ffi::OsString::from(TEMPORARY);
-    temporary.push(name);
-    let temporary = path.with_file_name(temporary);
+    let name = &artifacts::sha256(name.as_encoded_bytes())[..16];
+    let temporary = path.with_file_name(format!("{TEMPORARY}{name}"));
     if temporary.symlink_metadata().is_ok() {
         remove(&temporary)?;
     }
     match contents {
         Contents::Text(text) => std::fs::write(&temporary, text),
-        Contents::File(source) => std::fs::copy(source, &temporary).map(|_| ()),
+        // Without the source's permissions, which say who can edit it.
+        Contents::File(source) => File::open(source)
+            .and_then(|mut source| std::io::copy(&mut source, &mut File::create(&temporary)?))
+            .map(|_| ()),
     }
     .with_context(context)?;
     if existing.is_some_and(|existing| existing.is_dir()) {
@@ -560,12 +600,13 @@ mod tests {
         let output = output(&dir);
         write(&output, &[]).await;
         let gone = dir.path().join("site/content/gone");
-        for name in ["file", "directory", ".paxsite-new-file"] {
+        let temporary = format!("{TEMPORARY}{}", &artifacts::sha256(b"file")[..16]);
+        for name in ["file", "directory", &temporary] {
             std::os::unix::fs::symlink(&gone, output.path().join(name)).unwrap();
         }
         write(&output, &[("file", "a"), ("directory/file", "b")]).await;
         assert!(!gone.exists());
-        assert!(!output.path().join(".paxsite-new-file").exists());
+        assert!(output.path().join(temporary).symlink_metadata().is_err());
         assert_eq!(
             std::fs::read(output.path().join("directory/file")).unwrap(),
             b"b"
@@ -592,5 +633,49 @@ mod tests {
             .map(|(path, text)| (PathBuf::from(path), Contents::Text(text.to_string())));
         assert!(write_all(&output, both.into()).await.is_err());
         assert_eq!(std::fs::read(output.path().join("a/b")).unwrap(), b"file");
+    }
+
+    #[tokio::test]
+    async fn long_names_are_written() {
+        let dir = site();
+        let output = output(&dir);
+        let name = "n".repeat(255);
+        assert_eq!(write(&output, &[(&name, "text")]).await, [1, 0]);
+        assert_eq!(write(&output, &[(&name, "other")]).await, [1, 0]);
+    }
+
+    #[tokio::test]
+    async fn what_was_put_there_during_the_build_is_kept() {
+        let dir = site();
+        let output = output(&dir);
+        let theirs = output.path().join("important");
+        std::fs::create_dir_all(output.path()).unwrap();
+        std::fs::write(&theirs, "keep").unwrap();
+        assert!(write_all(&output, BTreeMap::new()).await.is_err());
+        assert!(theirs.exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn one_build_at_a_time_writes_to_a_directory() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = site();
+        let output = output(&dir);
+        let source = dir.path().join("private");
+        std::fs::write(&source, "text").unwrap();
+        std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let files = || BTreeMap::from([("copy".into(), Contents::File(source.clone()))]);
+        write_all(&output, files()).await.unwrap();
+        let mode = output.path().join("copy").metadata().unwrap().permissions();
+        assert_ne!(mode.mode() & 0o777, 0o600);
+
+        let other = File::open(output.path()).unwrap();
+        other.try_lock().unwrap();
+        let output = claim_directory(&dir.path().join("site"), output.path()).unwrap();
+        let error = write_all(&output, files()).await.unwrap_err();
+        assert!(error.to_string().contains("another build"), "{error}");
+        other.unlock().unwrap();
+        write_all(&output, files()).await.unwrap();
     }
 }
