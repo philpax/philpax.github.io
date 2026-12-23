@@ -1,7 +1,7 @@
 //! Every file that is published, and where it comes from.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -15,16 +15,16 @@ use paxsite_engine::{Cx, Engine, Made, Query};
 use super::{
     Feed, FontCut, Gardens, Icons, OgImages, Page, Pages, Previews, Stamp,
     documents::{Embeds, files_beside},
-    files::files_in,
+    files::{FileHash, ImageSize, KnownFile, KnownFiles, files_in},
     level,
     links::BlueskyPost,
     listings::DocumentPaths,
 };
 use crate::{
     Route,
-    fonts::Font,
+    fonts::{self, Font},
     gardens::Garden,
-    icon::Icon,
+    icon::{self, Icon},
     og_image::Og,
     previews::Preview,
     resolved::{Embed, Reference},
@@ -141,6 +141,41 @@ impl Query for Outputs {
     }
 }
 
+/// What is known of every file that is published as it is, or that slow work reads. Saved for
+/// the next run (see [`super::HashIndex`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FileHashes;
+
+impl Query for FileHashes {
+    type Output = KnownFiles;
+    const LEVEL: u32 = level::PAGE + 1;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let outputs = cx.get(Outputs).await;
+        let mut paths: BTreeSet<_> = fonts::source_paths().collect();
+        paths.insert(icon::SOURCE.into());
+        paths.extend(outputs.values().filter_map(|output| match output {
+            Output::File(path) => Some(path.clone()),
+            _ => None,
+        }));
+        let hashes = cx.all(paths.iter().cloned().map(FileHash).collect()).await;
+        let sizes = cx.all(paths.iter().cloned().map(ImageSize).collect()).await;
+        let known = paths.into_iter().zip(hashes.iter().zip(sizes));
+        known
+            .filter_map(|(path, (hash, image_size))| {
+                let stamp = cx.input(Stamp(path.clone()))?;
+                let known = KnownFile {
+                    size: stamp.size,
+                    modified: stamp.modified,
+                    hash: Option::clone(hash)?,
+                    image_size: *image_size,
+                };
+                Some((path, known))
+            })
+            .collect()
+    }
+}
+
 // --- Private implementation details ---
 
 /// The files beside documents, and the media of the posts embedded in them: the path of each in
@@ -203,7 +238,30 @@ fn is_inside(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::site::testing::TestSite;
+    use crate::site::{HashIndex, Io as _, testing::TestSite};
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn remembered_files_are_not_read_again() {
+        let site = TestSite::fixture();
+        let known = site.get(FileHashes).await;
+        let hashed = |site: &TestSite| {
+            let ran = site.ran().into_iter();
+            ran.filter(|query| query.starts_with("FileHash(")).count()
+        };
+        assert!(hashed(&site) > 10);
+        // Read as they are, if at all, these would have other hashes.
+        let mut changed = known.clone();
+        for known in changed.values_mut() {
+            known.hash.push('0');
+        }
+        site.engine()
+            .edit(|edit| edit.set(HashIndex, changed.clone()));
+        assert_eq!(site.get(FileHashes).await, changed);
+
+        let image = Path::new("content/blog/first-post/small.png");
+        site.save(image, site.io().read(image).unwrap());
+        assert_eq!(site.get(FileHashes).await[image].hash, known[image].hash);
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn unparsable_document_stays_in_outputs() {

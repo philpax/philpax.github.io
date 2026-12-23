@@ -52,7 +52,7 @@ pub use inputs::{
     Unreadable,
 };
 pub use io::{Disk, Io, SiteIo};
-pub use outputs::{Output, Outputs};
+pub use outputs::{FileHashes, Output, Outputs};
 pub use pages::{Page, Pages};
 
 /// The graph of a site, with the site's files as they were when it was last told to look.

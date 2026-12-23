@@ -6,6 +6,7 @@ use paxsite_content::DocumentId;
 
 mod artifacts;
 mod build;
+mod cache;
 mod diagnostics;
 mod elements;
 mod fonts;

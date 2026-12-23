@@ -253,7 +253,7 @@ impl Engine {
 
 ### Phase 6: `paxsite build`
 
-**Commits:** List every output in the graph · Write only what changed and delete the rest · Fetch Bluesky embeds before rendering · Remove the old content loader · Test that incremental and clean builds match
+**Commits:** List every output in the graph · Write only what changed and delete the rest · Fetch Bluesky embeds before rendering · Remove the old content loader · Remember file hashes between runs · Test that incremental and clean builds match
 
 1. **`Outputs`** maps every output path to a page, copied file, `Make` or literal. It is the only list of what exists, and the writer deletes anything missing from it, so an omission removes live files. It covers: pages, redirects, alternate URLs, tag aliases, `static/`, baked files, icons, gardens, post media and shared avatars, previews, OG images (tag descriptions feed theirs), fonts, feeds, the stylesheet, the script and the `.well-known` file. A document that does not parse stays in it.
 2. **`build`**: check that the directory may be used, without writing to it; fetch Bluesky; ask for the fonts, `Outputs`, every page and every diagnostic. If there are errors, print them all, write nothing and exit 1. Otherwise ask for every `Make` at once, write the marker if the directory needs one, and write the site.

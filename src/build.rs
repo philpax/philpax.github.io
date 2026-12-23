@@ -12,14 +12,14 @@ use futures_util::future::try_join_all;
 use paxsite_engine::{Engine, Limits};
 
 use crate::{
-    Route,
+    Route, cache,
     diagnostics::Diagnostic,
     js,
     output::{self, Contents},
     serve,
     site::{
-        Disk, FontCut, Head, Output, Outputs, Script, Site, SiteReport, SiteSettings, Stylesheet,
-        WantedFonts,
+        Disk, FileHashes, FontCut, HashIndex, Head, Output, Outputs, Script, Site, SiteReport,
+        SiteSettings, Stylesheet, WantedFonts,
     },
     util::pluralize,
 };
@@ -55,6 +55,11 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
         let written = output.write(engine, files).await?;
         steps.done("Wrote the site");
         engine.prune(UNUSED)?;
+        let hashes = engine.get(FileHashes).await?;
+        if engine.input(&HashIndex).as_ref() != Some(&hashes) {
+            cache::save(Path::new("."), cache::HASHES, &*hashes)?;
+        }
+        steps.done("Tidied the cache");
         println!(
             "Built {count} files in {:.2?}: wrote {}, deleted {}",
             steps.start.elapsed(),
@@ -124,6 +129,9 @@ fn scan(drafts: bool) -> Site {
     };
     let io = Arc::new(Disk { root: ".".into() });
     let site = Site::scan(io, Path::new("."), settings, Limits::all_cores(), |_| {});
+    if let Some(hashes) = cache::load(Path::new("."), cache::HASHES) {
+        site.engine().edit(|edit| edit.set(HashIndex, hashes));
+    }
     if site.engine().input(&Head).is_none() {
         eprintln!("warning: failed to read the date of HEAD from Git, using the current time");
     }
