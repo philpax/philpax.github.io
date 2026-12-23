@@ -183,47 +183,41 @@ const BROWSER_GENERATED: &str = "…“”‘’▸▾";
 /// Every `content:` string in the sheet, escapes decoded.
 pub fn css_content_strings(sheet: &str) -> String {
     let mut out = String::new();
-    let mut rest = sheet;
-    while let Some(start) = rest.find("content:") {
-        rest = &rest[start + "content:".len()..];
-        let end = rest.find([';', '}']).unwrap_or(rest.len());
-        let value = &rest[..end];
+    for value in sheet.split("content:").skip(1) {
         let mut chars = value.chars();
-        while let Some(c) = chars.next() {
-            let quote = match c {
-                '\'' | '"' => c,
-                _ => continue,
-            };
-            loop {
-                match chars.next() {
-                    None => break,
-                    Some(c) if c == quote => break,
-                    Some('\\') => {
-                        let hex: String = chars
-                            .clone()
-                            .take_while(|c| c.is_ascii_hexdigit())
-                            .take(6)
-                            .collect();
-                        if hex.is_empty() {
-                            out.extend(chars.next());
-                            continue;
-                        }
-                        for _ in 0..hex.len() {
-                            chars.next();
-                        }
-                        // One whitespace character ends an escape.
-                        if chars.clone().next().is_some_and(char::is_whitespace) {
-                            chars.next();
-                        }
-                        out.extend(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32));
-                    }
-                    Some(c) => out.push(c),
-                }
+        // Up to the end of the declaration.
+        while let Some(quote) = chars.next().filter(|c| !matches!(c, ';' | '}')) {
+            if matches!(quote, '\'' | '"') {
+                css_string(&mut chars, quote, &mut out);
             }
         }
-        rest = &rest[end..];
     }
     out
+}
+
+/// Adds the rest of a string that `quote` ends to `out`.
+fn css_string(chars: &mut std::str::Chars<'_>, quote: char, out: &mut String) {
+    while let Some(c) = chars.next().filter(|c| *c != quote) {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let hex: String = chars
+            .clone()
+            .take_while(char::is_ascii_hexdigit)
+            .take(6)
+            .collect();
+        if hex.is_empty() {
+            out.extend(chars.next());
+            continue;
+        }
+        chars.nth(hex.len() - 1);
+        // One whitespace character ends an escape.
+        if chars.clone().next().is_some_and(char::is_whitespace) {
+            chars.next();
+        }
+        out.extend(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32));
+    }
 }
 
 /// The script's characters, with `\uXXXX`, `\u{X}` and `\xXX` escapes decoded.
@@ -252,6 +246,10 @@ mod tests {
         assert_eq!(css_content_strings(sheet), "↗ / ");
         assert_eq!(css_content_strings("x { content: '\\2197 x'; }"), "↗x");
         assert_eq!(css_content_strings("x { content: '\\'a'; }"), "'a");
+        assert_eq!(
+            css_content_strings("x{content:';}' '→'}y{content:'↗'}"),
+            ";}→↗"
+        );
     }
 
     #[test]

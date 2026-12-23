@@ -45,7 +45,7 @@ cargo run -- check --drafts
 
 ### Styles
 
-The stylesheet is plain CSS in `assets/styles/`. `site/` is the site's sheet (`site.css` imports the rest, in order). `src/styles/mod.rs` bundles it with `document.css` and the syntax highlighter's generated theme, minifies the result with Lightning CSS and puts it into `/styles.css`, behind the fonts' generated `@font-face` rules. A new file in `site/` must be imported in `site.css`. No browser targets are set, so newer syntax is served as written.
+The stylesheet is plain CSS in `assets/styles/`. `site/` is the site's sheet (`site.css` imports the rest, in order). `src/styles/mod.rs` bundles it with `document.css` and the syntax highlighter's generated theme, minifies the result with Lightning CSS and puts it into `/styles.css`, behind the fonts' generated `@font-face` rules. A new file in `site/` must be imported in `site.css`. No browser targets are set, so newer syntax is served as it is. Lightning CSS still drops a declaration that a later one in the same rule overrides, such as `100vh` before `100svh`, so put a fallback for older browsers behind `@supports`.
 
 ### Page Grid
 

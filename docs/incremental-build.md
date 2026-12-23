@@ -414,3 +414,7 @@ Measured results are recorded here as the work proceeds.
   - The next is a note at 1.3ms. Every other document takes under 0.8ms.
   - The Music note takes 94ms. As planned, that is reported and not worked on.
   - Checking the site and rendering every document from nothing takes 0.28s, git included.
+- Phase 2 review: no critical findings. The site looks and works the same before and after. Broken scripts and media queries that built without an error are now errors. Two points were left as they are:
+  - The shader's source is in the script twice, because oxc inlines a constant and also keeps every top-level name. That costs about 50 bytes gzipped.
+  - A fallback that a later declaration in the same rule overrides is dropped. The sheet has none that matter, and CONTRIBUTING.md says to use `@supports`.
+- Phase 4 review: two critical findings. A file could stay in the inputs after its directory was gone, and a post could list the notes of a folder with the same id. Both are fixed, with nine smaller ones, and the fixes were reviewed again.

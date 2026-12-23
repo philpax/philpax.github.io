@@ -6,6 +6,7 @@ use std::{
 use lightningcss::{
     bundler::{Bundler, ResolveResult, SourceProvider},
     error::ErrorLocation,
+    rules::{CssRule, CssRuleList, Location},
     stylesheet::{MinifyOptions, ParserOptions, PrinterOptions},
 };
 
@@ -37,6 +38,17 @@ pub fn bundle(sources: &Sources, syntax: &SyntaxHighlighter) -> Result<String, D
     let mut sheet = Bundler::new(&files, None, ParserOptions::default())
         .bundle(Path::new(ENTRY))
         .map_err(|error| diagnostic(error.kind.to_string(), error.loc))?;
+    if let Some(at) = unreadable_media(&sheet.rules) {
+        let location = ErrorLocation {
+            filename: sheet.sources[at.source_index as usize].clone(),
+            line: at.line,
+            column: at.column,
+        };
+        return Err(diagnostic(
+            "this media query can't be read".to_string(),
+            Some(location),
+        ));
+    }
     sheet
         .minify(MinifyOptions::default())
         .map_err(|error| diagnostic(error.kind.to_string(), error.loc))?;
@@ -100,9 +112,30 @@ impl SourceProvider for Files<'_> {
     }
 }
 
+/// The first `@media` rule without a query. Lightning CSS leaves out a query that it can't read,
+/// and the rules inside would then always apply. A browser would never apply them.
+fn unreadable_media(rules: &CssRuleList) -> Option<Location> {
+    rules.0.iter().find_map(|rule| {
+        let nested = match rule {
+            CssRule::Media(media) if media.query.media_queries.is_empty() => {
+                return Some(media.loc);
+            }
+            CssRule::Media(rule) => &rule.rules,
+            CssRule::Supports(rule) => &rule.rules,
+            CssRule::Container(rule) => &rule.rules,
+            CssRule::LayerBlock(rule) => &rule.rules,
+            CssRule::Scope(rule) => &rule.rules,
+            CssRule::StartingStyle(rule) => &rule.rules,
+            CssRule::Style(rule) => &rule.rules,
+            _ => return None,
+        };
+        unreadable_media(nested)
+    })
+}
+
 /// A problem at a place in the sheet's sources, whose lines Lightning CSS counts from 0.
 fn diagnostic(message: String, location: Option<ErrorLocation>) -> Diagnostic {
-    match location {
+    match location.filter(|at| ![ENTRY, SYNTAX].contains(&at.filename.as_str())) {
         Some(at) => Diagnostic::error(
             Path::new(DIRECTORY).join(at.filename),
             format!("line {}, column {}: {message}", at.line + 1, at.column),
@@ -245,20 +278,51 @@ mod tests {
         assert!(error.message.starts_with("line 3, "), "{error}");
     }
 
+    /// There is no such file as the one that imports it.
+    #[test]
+    fn a_missing_first_file_is_not_placed_in_one_that_is_generated() {
+        let mut sources = sources("");
+        sources.remove("document.css");
+        let error = bundle(&sources, &SyntaxHighlighter::default()).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "error: assets/styles: no such file: assets/styles/document.css"
+        );
+    }
+
+    #[test]
+    fn media_queries_that_cannot_be_read_are_errors() {
+        let syntax = SyntaxHighlighter::default();
+        for query in ["(width >)", "screen and"] {
+            let nested = format!(".x {{\n  @media {query} {{ color: red; }}\n}}");
+            let error = bundle(&sources(&nested), &syntax).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "error: assets/styles/site/site.css: line 2, column 3: \
+                 this media query can't be read"
+            );
+        }
+        assert!(
+            bundle(
+                &sources("@media (width > 1px) { a { color: red; } }"),
+                &syntax
+            )
+            .is_ok()
+        );
+    }
+
     #[test]
     fn minified_sheet_keeps_modern_rules() {
         let sources = site_sources();
         let source: String = sources.values().map(String::as_str).collect();
         let css = bundle(&sources, &SyntaxHighlighter::default()).unwrap();
-        for rule in [
-            "@scope",
-            "@container",
-            "@property",
-            "@layer",
-            "light-dark(",
-            "color-mix(",
-            "oklch(",
-        ] {
+        // Each of them, and not only one of each kind.
+        for rule in ["@scope", "@container", "@property", "@media", "@supports"] {
+            let count = |css: &str| css.matches(rule).count();
+            assert!(count(&source) > 0, "the sheet no longer uses {rule}");
+            assert!(count(&css) >= count(&source), "minifying lost a {rule}");
+        }
+        for rule in ["@layer", "light-dark(", "color-mix(", "oklch("] {
             assert!(source.contains(rule), "the sheet no longer uses {rule}");
             assert!(css.contains(rule), "minifying lost {rule}");
         }

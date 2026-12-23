@@ -5,7 +5,8 @@ use oxc::{
     ast::ast::Program,
     codegen::{Codegen, CodegenOptions, CommentOptions},
     minifier::{MangleOptions, Minifier, MinifierOptions},
-    parser::Parser,
+    parser::{ParseOptions, Parser},
+    semantic::SemanticBuilder,
     span::SourceType,
 };
 
@@ -56,14 +57,28 @@ pub fn bundle(scripts: &[(String, String)]) -> Result<String, Diagnostic> {
 
 // --- Private implementation details ---
 
-/// Parses a classic script, not a module.
+/// Parses a classic script, not a module, and finds everything that would keep a browser from
+/// running it.
 fn parse<'a>(
     allocator: &'a Allocator,
     name: &str,
     source: &'a str,
 ) -> Result<Program<'a>, Diagnostic> {
-    let parsed = Parser::new(allocator, source, SourceType::script()).parse();
-    let Some(error) = parsed.diagnostics.first() else {
+    let parsed = Parser::new(allocator, source, SourceType::script())
+        .with_options(ParseOptions {
+            parse_regular_expression: true,
+            ..Default::default()
+        })
+        .parse();
+    let mut errors = parsed.diagnostics;
+    if errors.is_empty() {
+        // Names declared twice and the like, which the grammar allows.
+        errors = SemanticBuilder::new()
+            .with_check_syntax_error(true)
+            .build(&parsed.program)
+            .diagnostics;
+    }
+    let Some(error) = errors.first() else {
         return Ok(parsed.program);
     };
     let place = error.labels.first().map(|label| {
@@ -115,6 +130,26 @@ mod tests {
             Some(Path::new("assets/scripts/b.js"))
         );
         assert!(error.message.starts_with("line 2, column 11: "), "{error}");
+    }
+
+    /// A browser refuses the whole script for any of these.
+    #[test]
+    fn scripts_that_would_not_run_are_errors() {
+        let error = |scripts: &[&str]| {
+            let scripts: Vec<_> = (scripts.iter().enumerate())
+                .map(|(n, source)| (format!("{n}.js"), source.to_string()))
+                .collect();
+            bundle(&scripts).unwrap_err().to_string()
+        };
+        for source in ["let a; let a;", "break;", "let a = /(/;", "return;"] {
+            assert!(error(&[source]).contains("0.js: "), "{source}");
+        }
+        // Each is good on its own.
+        let error = error(&["const same = 1;", "const same = 2;"]);
+        assert!(
+            error.contains("joined") && error.contains("same"),
+            "{error}"
+        );
     }
 
     #[test]
