@@ -35,3 +35,24 @@ jobs:
 
       - name: Run tests
         run: cargo test --workspace
+
+      # Clippy finds threads, tasks and locks outside the engine and the server (see clippy.toml),
+      # but not a library that brings its own.
+      - name: Check that only the engine decides what runs at once
+        run: "! git grep -nE '^ *rayon\\b' -- '*Cargo.toml'"
+
+      - name: Run script tests
+        run: node assets/scripts/bluesky.test.cjs
+
+      - name: Grow every garden
+        run: cargo test --release --bin paxsite -- --ignored grows_every_garden
+
+      - name: Build the site
+        run: |
+          out="$RUNNER_TEMP/site"
+          cargo run --release -- build --out "$out"
+          gardens=$(grep -oE '/margins/[^)"'\'']+' "$out/styles.css" | sort -u)
+          test -n "$gardens"
+          for file in favicon.ico icon.png $gardens; do
+            test -s "$out/$file" || { echo "missing: $file"; exit 1; }
+          done
