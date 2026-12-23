@@ -1,0 +1,4 @@
+[submodule "assets/source/eglantine"]
+	path = assets/source/eglantine
+	url = https://github.com/cadaeix/eglantine-marginalia.git
+	shallow = true

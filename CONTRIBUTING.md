@@ -5,6 +5,7 @@
 - **Rust**: Install via [rustup](https://rustup.rs/)
 - **cargo-watch**: Install with `cargo install cargo-watch`
 - **Git**: Required for automatic date retrieval from commit history
+- **The submodule**: The margin gardens are grown by a library in `assets/source/eglantine/`. Clone with `--recurse-submodules`, or run `git submodule update --init` afterwards
 
 ### Running the Dev Server
 
