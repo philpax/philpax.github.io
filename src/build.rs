@@ -153,23 +153,25 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     // Where two outputs share a path, the later step wins: baked assets and documents'
     // files, then static files, then pages.
     timer.step("Copied documents' files", |_| {
-        use rayon::prelude::*;
-
-        all_docs.par_iter().try_for_each(|doc| {
+        let copies = all_docs.iter().map(async |doc| {
+            let directory = doc.source_path.parent().context("a file has a directory")?;
+            let directory = directory.to_path_buf();
             // Includes Bluesky assets fetched after the document's initial file scan.
-            let post_output_dir = doc.route_path().dir_path(output_dir);
-            for path in &content.document_asset_paths(doc) {
-                let output_path = util::document_asset_output_path(
-                    doc.source_path.parent().unwrap(),
-                    &post_output_dir,
-                    path,
-                )?;
-                std::fs::create_dir_all(output_path.parent().unwrap())?;
-                std::fs::copy(path, &output_path)
-                    .with_context(|| format!("failed to copy {path:?} to {output_path:?}"))?;
-            }
-            anyhow::Ok(())
-        })
+            let files = content.document_asset_paths(doc);
+            let destination = doc.route_path().dir_path(output_dir);
+            let copy = move || {
+                for path in &files {
+                    let output_path =
+                        util::document_asset_output_path(&directory, &destination, path)?;
+                    std::fs::create_dir_all(output_path.parent().unwrap())?;
+                    std::fs::copy(path, &output_path)
+                        .with_context(|| format!("failed to copy {path:?} to {output_path:?}"))?;
+                }
+                anyhow::Ok(())
+            };
+            site.engine().blocking(copy).await
+        });
+        runtime.block_on(try_join_all(copies))
     })?;
 
     timer.step("Copied static content", |_| {

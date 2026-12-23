@@ -4272,7 +4272,6 @@ dependencies = [
  "paxsite-content",
  "paxsite-engine",
  "paxsite-music",
- "rayon",
  "resvg",
  "rquickjs",
  "rss",

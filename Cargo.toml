@@ -34,7 +34,6 @@ resvg = "0.44"
 usvg = "0.44"
 fontdb = "0.22"
 ttf-parser = "0.24"
-rayon = "1.10"
 base64 = "0.22.1"
 # Shared HTTP client. `blocking` is for paxsite-content's sync build-time Bluesky fetches;
 # `rustls-tls` matches the TLS backend jacquard pulls in, so reqwest's features unify to a
@@ -85,7 +84,6 @@ resvg = { workspace = true }
 usvg = { workspace = true }
 fontdb = { workspace = true }
 ttf-parser = { workspace = true }
-rayon = { workspace = true }
 sha2 = { workspace = true }
 futures-util = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread"] }
