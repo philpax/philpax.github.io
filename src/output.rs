@@ -19,11 +19,16 @@ pub struct OutputDir {
 ///
 /// The builder deletes whatever it did not write, so it refuses any directory that holds
 /// the site or its sources, and any that it cannot tell is its own: one that is not empty,
-/// is not the site's `public/` and has no [`MARKER`].
+/// is not the site's `public/` and has no [`MARKER`]. It also refuses a `root` that is not
+/// the site's, since another project's `public/` is not the builder's.
 pub fn claim_directory(root: &Path, out: &Path) -> anyhow::Result<OutputDir> {
     let root = root
         .canonicalize()
         .with_context(|| format!("failed to find the site root {root:?}"))?;
+    anyhow::ensure!(
+        root.join(SITE_FILE).is_file(),
+        "{root:?} is not the site's root: it has no {SITE_FILE}"
+    );
     let path = resolve(&root.join(out))?;
 
     anyhow::ensure!(
@@ -31,8 +36,9 @@ pub fn claim_directory(root: &Path, out: &Path) -> anyhow::Result<OutputDir> {
         "refusing to build into {path:?}: it contains the site"
     );
     for source in ["content", "static", "assets", ".git"] {
+        let directory = root.join(source);
         anyhow::ensure!(
-            !path.starts_with(root.join(source)),
+            !path.starts_with(directory.canonicalize().unwrap_or(directory)),
             "refusing to build into {path:?}: it is inside {source}/"
         );
     }
@@ -109,6 +115,10 @@ impl OutputDir {
 
 // --- Private implementation details ---
 
+/// A file only this site has. Directory names would not do: `content`, `static`, `assets`
+/// and `public` are also a Hugo site's.
+const SITE_FILE: &str = "assets/styles/site/site.css";
+
 /// `path` with every symlink and `..` resolved. Unlike `canonicalize`, its last
 /// components may not exist yet.
 fn resolve(path: &Path) -> anyhow::Result<PathBuf> {
@@ -145,6 +155,8 @@ mod tests {
             std::fs::create_dir_all(dir.path().join("site").join(source)).unwrap();
         }
         std::fs::write(dir.path().join("site/src/main.rs"), "").unwrap();
+        std::fs::create_dir_all(dir.path().join("site/assets/styles/site")).unwrap();
+        std::fs::write(dir.path().join("site").join(SITE_FILE), "").unwrap();
         dir
     }
 
@@ -169,6 +181,31 @@ mod tests {
         }
         assert!(claim_directory(&root, dir.path()).is_err());
         assert!(!root.join("content/blog").exists());
+    }
+
+    #[test]
+    fn refuses_the_public_directory_of_another_project() {
+        let dir = site();
+        let other = dir.path().join("other");
+        for name in ["content", "static", "assets", "public"] {
+            std::fs::create_dir_all(other.join(name)).unwrap();
+        }
+        std::fs::write(other.join("public/important"), "keep").unwrap();
+        let error = claim_directory(&other, Path::new(DEFAULT)).unwrap_err();
+        assert!(error.to_string().contains("not the site's root"), "{error}");
+        assert!(other.join("public/important").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_directory_inside_symlinked_sources() {
+        let dir = site();
+        let root = dir.path().join("site");
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::rename(root.join("content"), &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, root.join("content")).unwrap();
+        assert!(claim_directory(&root, &elsewhere.join("new")).is_err());
+        assert!(claim_directory(&root, Path::new("content/new")).is_err());
     }
 
     #[cfg(unix)]

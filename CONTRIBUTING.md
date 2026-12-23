@@ -158,7 +158,9 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 | `src/views/components/` | Reusable UI components (Link, dates, BlueskyPost, etc.) |
 | `src/og_image/` | OpenGraph image generation (1200x630 PNG): a contour field seeded by the document's path, in its section's colours, or the document's hero image softened into the background where it has one, with the site's faces instanced from `assets/source/fonts/` |
 | `src/fonts/` | Font subsetting: characters from the built pages, HarfBuzz instancing, WOFF2, cache, `@font-face` rules |
-| `src/main.rs` | Build orchestration, output generation |
+| `src/main.rs` | Commands and routes |
+| `src/build.rs` | Build orchestration, output generation |
+| `src/output.rs` | Which directories the builder may write to and delete from |
 
 ### View Rendering
 
