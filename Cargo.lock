@@ -4347,6 +4347,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paxsite-engine"
+version = "0.1.0"
+dependencies = [
+ "parking_lot",
+]
+
+[[package]]
 name = "paxsite-music"
 version = "0.1.0"
 dependencies = [
