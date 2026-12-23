@@ -12,6 +12,7 @@ mod diagnostics;
 mod elements;
 mod fonts;
 mod git;
+mod icon;
 mod js;
 mod markdown;
 mod notes_tree;

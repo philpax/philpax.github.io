@@ -3,7 +3,6 @@
 //! faces and dark theme colours.
 
 use std::{
-    io::Cursor,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -11,12 +10,14 @@ use std::{
 use anyhow::{Context, Result};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
+use image::ImageFormat;
 use paxsite_content::DocumentType;
 use paxsite_engine::Make;
 use serde::Serialize;
 
 use crate::{
     artifacts::{self, Source},
+    icon,
     views::{self, CurrentPage, data::Summary},
 };
 
@@ -81,6 +82,7 @@ impl Make for Og {
             include_str!("hero.rs"),
             include_str!("tokens.rs"),
             include_str!("../fonts/subset.rs"),
+            include_str!("../icon.rs"),
         ];
         artifacts::version(&sources, DEPENDENCIES)
     }
@@ -253,6 +255,7 @@ struct Generator<'a> {
 
 impl<'a> Generator<'a> {
     fn new(root: &Path, style: &'a Style) -> Result<Self> {
+        let icon = icon::resized(&style.icon.read(root)?, icon::SIZE, ImageFormat::Png)?;
         let mut fontdb = fontdb::Database::new();
         let fonts = Fonts::load(&mut fontdb, root, &style.fonts)?;
         Ok(Self {
@@ -261,10 +264,7 @@ impl<'a> Generator<'a> {
             fonts,
             palette: Palette::from_tokens(&style.tokens)?,
             header: Header::from_tokens(&style.tokens)?,
-            icon_data_url: format!(
-                "data:image/png;base64,{}",
-                STANDARD.encode(icon(&style.icon.read(root)?)?)
-            ),
+            icon_data_url: format!("data:image/png;base64,{}", STANDARD.encode(icon)),
         })
     }
 
@@ -299,18 +299,6 @@ impl<'a> Generator<'a> {
         Ok(pixmap.encode_png()?)
     }
 }
-
-/// The site's icon at the size it is drawn from.
-fn icon(source: &[u8]) -> Result<Vec<u8>> {
-    let mut icon = Cursor::new(Vec::new());
-    image::load_from_memory(source)
-        .context("failed to read the icon")?
-        .resize(ICON_SIZE, ICON_SIZE, image::imageops::FilterType::Lanczos3)
-        .write_to(&mut icon, image::ImageFormat::Png)?;
-    Ok(icon.into_inner())
-}
-
-const ICON_SIZE: u32 = 128;
 const IMAGE_WIDTH: u32 = 1200;
 const IMAGE_HEIGHT: u32 = 630;
 /// Margin on all sides.

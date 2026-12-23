@@ -19,6 +19,7 @@ use super::{
     summaries::{DocumentSummary, TagsFile},
 };
 use crate::{
+    icon::{self, Icon},
     og_image::{self, Card, Og, Style},
     previews::Preview,
     styles,
@@ -55,6 +56,20 @@ impl Query for Previews {
                 Preview::both(&image).map(|(name, preview)| (directory.join(name), preview))
             })
             .collect()
+    }
+}
+
+/// The site's icons, by the path of the file from the root of the output.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Icons;
+
+impl Query for Icons {
+    type Output = BTreeMap<PathBuf, Icon>;
+    const LEVEL: u32 = level::FILE + 1;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let source = sources(&cx, vec![icon::SOURCE.into()]).await.remove(0);
+        Icon::all(&source).into()
     }
 }
 
@@ -103,12 +118,11 @@ impl Query for OgImages {
         }
 
         let tokens = cx.get(Text(styles::tokens_path())).await;
-        let icon = vec!["assets/source/icon.png".into()];
         let style = Arc::new(Style {
             author: paxsite_content::CONFIG.author.to_string(),
             // Without them, the stylesheet is an error, and so is drawing any of these.
             tokens: tokens.as_ref().clone().unwrap_or_default(),
-            icon: sources(&cx, icon).await.remove(0),
+            icon: sources(&cx, vec![icon::SOURCE.into()]).await.remove(0),
             fonts: sources(&cx, og_image::font_paths()).await,
         });
         cards
@@ -148,9 +162,11 @@ mod tests {
             changed(&|| site.save(POST, &retitled)).await,
             ["og-images/blog/first-post.png"]
         );
-        let icon = "assets/source/icon.png";
         let all = site.get(OgImages).await.len();
-        assert_eq!(changed(&|| site.save(icon, "another")).await.len(), all);
+        assert_eq!(
+            changed(&|| site.save(icon::SOURCE, "another")).await.len(),
+            all
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

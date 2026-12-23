@@ -36,7 +36,7 @@ pub use checks::SiteReport;
 pub use feeds::Feed;
 pub use files::Text;
 pub use fonts::{FontCut, Stylesheet, WantedFonts};
-pub use images::{OgImages, Previews};
+pub use images::{Icons, OgImages, Previews};
 pub use inputs::{
     Dir, EntryKind, FileStamp, HashIndex, Head, HeadCommit, Settings, SiteSettings, Stamp,
     Unreadable,

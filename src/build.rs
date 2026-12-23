@@ -17,8 +17,8 @@ use crate::{
     diagnostics::Diagnostic,
     js, output, serve,
     site::{
-        Disk, Feed, FontCut, Head, OgImages, Pages, Previews, Rendered, Script, Site, SiteReport,
-        SiteSettings, Stylesheet, WantedFonts,
+        Disk, Feed, FontCut, Head, Icons, OgImages, Pages, Previews, Rendered, Script, Site,
+        SiteReport, SiteSettings, Stylesheet, WantedFonts,
     },
     timer, util,
 };
@@ -238,6 +238,14 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
     timer.step("Wrote bundled JavaScript", |_| {
         RoutePath::from(Route::Scripts).write(output_dir, script)?;
         anyhow::Ok(())
+    })?;
+
+    timer.step("Made the icons", |_| {
+        let icons = runtime.block_on(site.engine().get(Icons))?;
+        let icons = icons
+            .iter()
+            .map(|(path, icon)| (path.clone(), icon.clone()));
+        runtime.block_on(make_all(site.engine(), output_dir, icons, verbose))
     })?;
 
     timer.step("Made image previews", |_| {
