@@ -37,7 +37,11 @@ impl Query for Served {
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let page = cx.get(Pages).await.get(&self.0).cloned();
         let is_there = page.is_some();
-        let rendered = cx.get(page.unwrap_or(Page::NotFound)).await;
+        // The bundles need every output there is, which can be looked up while the page renders.
+        let (rendered, bundles) = futures_util::join!(
+            cx.get(page.unwrap_or(Page::NotFound)),
+            cx.get(BundleVersion)
+        );
 
         let mut version = Version::default();
         match &rendered.text {
@@ -49,7 +53,7 @@ impl Query for Served {
             }
             None => version.add(&format!("{:?}", rendered.diagnostics)),
         }
-        version.add(&cx.get(BundleVersion).await);
+        version.add(&bundles);
         ServedPage {
             is_there,
             rendered,
@@ -144,7 +148,9 @@ const CSS_URLS: [Delimiters; 1] = [("url(", &[')'])];
 fn local_files(text: &str, delimiters: &[Delimiters], directory: &Path) -> BTreeSet<PathBuf> {
     let mut files = BTreeSet::new();
     for (start, end) in delimiters {
-        for rest in text.split(start).skip(1) {
+        // Many times quicker than `str::split`, for pages of a quarter of a megabyte.
+        for at in memchr::memmem::find_iter(text.as_bytes(), start) {
+            let rest = &text[at + start.len()..];
             let url = rest.split(*end).next().unwrap_or_default();
             let url = url.trim_matches(['"', '\'']);
             let path = url.split(['?', '#']).next().unwrap_or_default();

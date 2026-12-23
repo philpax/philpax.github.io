@@ -4434,6 +4434,7 @@ dependencies = [
  "futures-util",
  "image",
  "lightningcss",
+ "memchr",
  "mime_guess",
  "mkwebfont_hb-subset",
  "notify",

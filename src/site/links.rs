@@ -16,6 +16,7 @@ use crate::{
     previews,
     resolved::{Code, Embed, Highlighted, Needs, Reference, Resolved},
     syntax::highlighter,
+    views::components::PrMeta,
 };
 
 /// The URL of the page that shows the document at a path. `None` if there is no such page:
@@ -142,6 +143,20 @@ impl Query for Highlight {
     }
 }
 
+/// Reads a `<PrMeta>` tag. A post can have dozens, and parsing them would take a quarter of the
+/// time it does to render one.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PrMetaTag(pub String);
+
+impl Query for PrMetaTag {
+    type Output = Option<PrMeta>;
+    const LEVEL: u32 = level::FILE;
+
+    async fn run(self, _cx: Cx<Self>) -> Self::Output {
+        PrMeta::parse(&self.0)
+    }
+}
+
 /// Looks up everything that some Markdown refers to.
 pub async fn resolve<Q: Query>(cx: &Cx<Q>, needs: Needs) -> Resolved {
     let mut resolved = Resolved::default();
@@ -175,6 +190,10 @@ pub async fn resolve<Q: Query>(cx: &Cx<Q>, needs: Needs) -> Resolved {
     for (code, html) in code.iter().zip(highlighted.await) {
         resolved.insert_code(code.clone(), html);
     }
+
+    let tags: Vec<_> = needs.pr_metas.into_iter().collect();
+    let metas = cx.all(tags.iter().cloned().map(PrMetaTag).collect()).await;
+    resolved.pr_metas = tags.into_iter().zip(metas).collect();
 
     if needs.music_library {
         resolved.music_library = Some(cx.get(Music).await.as_ref().clone().ok());

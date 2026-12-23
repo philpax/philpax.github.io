@@ -2,20 +2,50 @@ use paxhtml::{bumpalo::Bump, html};
 
 use super::{display_date, parse_date};
 
-pub struct PrMetaProps {
+/// What a `<PrMeta>` tag says about a pull request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrMeta {
     pub date: Option<String>,
     pub start: Option<String>,
     pub end: Option<String>,
     pub add: u32,
     pub sub: u32,
     pub closed: bool,
-    pub tl_id: Option<String>,
 }
 
-/// Dates and diff stats following a pull request link; links to the PR's timeline row if it has one.
+impl PrMeta {
+    /// Whether some HTML begins with this tag.
+    pub fn opens(html: &str) -> bool {
+        html.trim_start().starts_with("<PrMeta")
+    }
+
+    /// `None` if that is not what `html` is.
+    pub fn parse(html: &str) -> Option<Self> {
+        let bump = Bump::new();
+        let element = paxhtml::parse_html(&bump, html.trim()).ok()?;
+        (element.tag() == Some("PrMeta")).then(|| Self::of(&element))
+    }
+
+    pub fn of(element: &paxhtml::Element) -> Self {
+        let text = |key: &str| Some(element.attr(key)?.value_as_str()?.to_string());
+        let number = |key: &str| Some(element.attr(key)?.value.as_ref()?.as_int()? as u32);
+        Self {
+            date: text("date"),
+            start: text("start"),
+            end: text("end"),
+            add: number("add").unwrap_or(0),
+            sub: number("sub").unwrap_or(0),
+            closed: element.attr("closed").is_some(),
+        }
+    }
+}
+
+/// Dates and diff stats following a pull request link; links to the PR's timeline row, by its
+/// id, if it has one.
 pub fn pr_meta<'bump>(
     bump: &'bump Bump,
-    props: PrMetaProps,
+    props: &PrMeta,
+    tl_id: Option<String>,
 ) -> Result<paxhtml::Element<'bump>, String> {
     let date = |date: &str| {
         let parsed = parse_date(date)?;
@@ -56,7 +86,7 @@ pub fn pr_meta<'bump>(
         </>
     };
 
-    let body = match props.tl_id {
+    let body = match tl_id {
         Some(id) => html! { in bump;
             <a href={format!("#{id}")} title="Jump to timeline entry">{inner}</a>
         },

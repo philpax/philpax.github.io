@@ -12,7 +12,10 @@ use paxhtml::bumpalo::Bump;
 use paxsite_content::{bluesky::BlueskyPostData, md::Node};
 use paxsite_music::MusicLibrary;
 
-use crate::{markdown::is_document_link, previews::is_local_image, syntax::highlighter};
+use crate::{
+    markdown::is_document_link, previews::is_local_image, syntax::highlighter,
+    views::components::PrMeta,
+};
 
 /// A URL as a document in `directory` writes it. Several documents can be rendered on one
 /// page, and the same URL means something else in each directory.
@@ -39,6 +42,8 @@ pub struct Needs {
     /// Bluesky posts, by their URL. Each directory keeps its own archive of one.
     pub embeds: BTreeSet<Reference>,
     pub code: BTreeSet<Code>,
+    /// `<PrMeta>` tags.
+    pub pr_metas: BTreeSet<String>,
     pub music_library: bool,
 }
 
@@ -65,6 +70,9 @@ impl Needs {
             Node::InlineCode(code) => {
                 let (language, source) = highlighter().parse_inline_code(&code.value);
                 self.add_code(language, source);
+            }
+            Node::Html(html) if PrMeta::opens(&html.value) => {
+                self.pr_metas.insert(html.value.clone());
             }
             Node::Html(html) => match component(&html.value) {
                 Some(Component::BlueskyPost { url }) => {
@@ -103,6 +111,8 @@ pub struct Resolved {
     pub embeds: References<Arc<Embed>>,
     /// HTML by grammar and then by source.
     pub code: HashMap<String, HashMap<String, Arc<Highlighted>>>,
+    /// By the HTML of the tag.
+    pub pr_metas: HashMap<String, Arc<Option<PrMeta>>>,
     /// `Some(None)` if there is no library to show, which is an error of the whole site.
     pub music_library: Option<Option<Arc<MusicLibrary>>>,
 }
@@ -148,6 +158,12 @@ impl Resolved {
             .entry(code.grammar)
             .or_default()
             .insert(code.source, html);
+    }
+
+    /// What a `<PrMeta>` tag says, or `None` if its HTML is wrong.
+    pub fn pr_meta(&self, html: &str) -> Arc<Option<PrMeta>> {
+        let known = self.pr_metas.get(html).cloned();
+        known.unwrap_or_else(|| Arc::new(PrMeta::parse(html)))
     }
 
     pub fn highlighted(&self, grammar: &str, source: &str) -> Option<&Highlighted> {

@@ -3,7 +3,10 @@
 use std::{path::PathBuf, sync::Arc};
 
 use chrono::{DateTime, Utc};
-use paxsite_content::{DocumentMetadata, DocumentType, Location, ProjectStatus, Tag, md::Node};
+use paxsite_content::{
+    DocumentMetadata, DocumentType, Location, ProjectStatus, Tag,
+    md::{Node, Root},
+};
 use paxsite_music::MusicLibrary;
 
 use crate::{markdown::inner_text, resolved::Needs};
@@ -108,7 +111,9 @@ impl Body {
     pub fn parse(description: &str, rest: Option<&str>) -> Self {
         let description = paxsite_content::parse_markdown(description);
         let has_separator = rest.is_some();
-        let rest = paxsite_content::parse_markdown(rest.unwrap_or_default());
+        let Node::Root(rest) = paxsite_content::parse_markdown(rest.unwrap_or_default()) else {
+            unreachable!("Markdown is parsed into a root");
+        };
 
         let ignored = |node: &Node| {
             matches!(
@@ -116,12 +121,20 @@ impl Body {
                 Node::Code(_) | Node::FootnoteReference(_) | Node::FootnoteDefinition(_)
             )
         };
-        let words = |node: &Node| inner_text(node, Some(ignored)).split_whitespace().count();
+        let words = |nodes: &[Node]| {
+            let text: String = nodes
+                .iter()
+                .map(|node| inner_text(node, Some(ignored)))
+                .collect();
+            text.split_whitespace().count()
+        };
+        let word_count = words(description.children()) + words(&rest.children);
+        // The rest is moved, since a long document takes a while to copy.
+        let mut children = description.children().to_vec();
+        children.extend(rest.children);
         Self {
-            word_count: words(&description) + words(&rest),
-            root: Node::Root(paxsite_content::md::Root {
-                children: [description.children(), rest.children()].concat(),
-            }),
+            word_count,
+            root: Node::Root(Root { children }),
             description,
             has_separator,
         }

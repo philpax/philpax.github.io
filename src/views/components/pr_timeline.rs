@@ -1,8 +1,12 @@
 use chrono::NaiveDate;
 use paxhtml::{bumpalo::Bump, html};
 
+use super::PrMeta;
 use super::{display_date, month_day};
-use crate::markdown::{Node, inner_text};
+use crate::{
+    markdown::{Node, inner_text},
+    resolved::Resolved,
+};
 
 #[derive(Debug, Clone)]
 pub struct PrEntry {
@@ -60,10 +64,10 @@ fn pr_anchor_suffix(url: &str) -> Option<String> {
 
 /// Walk a syntax tree and collect every Link followed by a `<PrMeta>` HTML node, tagged
 /// by the most recent `# heading` for project context.
-pub fn collect_pr_entries(bump: &Bump, root: &Node) -> Vec<PrEntry> {
+pub fn collect_pr_entries(resolved: &Resolved, root: &Node) -> Vec<PrEntry> {
     let mut entries = Vec::new();
     let mut current_project = String::new();
-    walk(bump, root, &mut current_project, &mut entries);
+    walk(resolved, root, &mut current_project, &mut entries);
     entries
 }
 
@@ -108,7 +112,12 @@ pub fn pr_timeline<'bump>(bump: &'bump Bump, entries: &[PrEntry]) -> paxhtml::El
     }
 }
 
-fn walk(bump: &Bump, node: &Node, current_project: &mut String, entries: &mut Vec<PrEntry>) {
+fn walk(
+    resolved: &Resolved,
+    node: &Node,
+    current_project: &mut String,
+    entries: &mut Vec<PrEntry>,
+) {
     if let Node::Heading(h) = node
         && h.depth == 1
     {
@@ -117,76 +126,44 @@ fn walk(bump: &Bump, node: &Node, current_project: &mut String, entries: &mut Ve
     let children = node.children();
     for (i, child) in children.iter().enumerate() {
         if let Node::Link(link) = child
-            && let Some(j) = find_following_prmeta(children, i)
-            && let Some(entry) = parse_pr_entry(bump, link, &children[j], current_project)
+            && let Some(html) = following_prmeta(children, i)
+            && let Some(meta) = &*resolved.pr_meta(html)
+            && let Some(entry) = pr_entry(link, meta, current_project)
         {
             entries.push(entry);
         }
-        walk(bump, child, current_project, entries);
+        walk(resolved, child, current_project, entries);
     }
 }
 
 /// Search forward from a Link for a `<PrMeta>` HTML node, allowing trivial inline
 /// nodes between them (whitespace, footnote references).
-fn find_following_prmeta(children: &[Node], start: usize) -> Option<usize> {
+fn following_prmeta(children: &[Node], start: usize) -> Option<&str> {
     let mut j = start + 1;
     while j < children.len() {
         match &children[j] {
             Node::Text(t) if t.value.chars().all(|c| c.is_whitespace()) => j += 1,
             Node::FootnoteReference(_) => j += 1,
-            Node::Html(h) if h.value.trim_start().starts_with("<PrMeta") => return Some(j),
+            Node::Html(h) if PrMeta::opens(&h.value) => return Some(&h.value),
             _ => return None,
         }
     }
     None
 }
 
-fn parse_pr_entry(
-    bump: &Bump,
+fn pr_entry(
     link: &paxsite_content::md::Link,
-    prmeta_node: &Node,
+    meta: &PrMeta,
     current_project: &str,
 ) -> Option<PrEntry> {
-    let Node::Html(h) = prmeta_node else {
-        return None;
-    };
-    let element = paxhtml::parse_html(bump, h.value.trim()).ok()?;
-    if element.tag() != Some("PrMeta") {
-        return None;
-    }
-
-    let date = element
-        .attr("date")
-        .and_then(|a| a.value_as_str())
-        .map(String::from);
-    let start_raw = element
-        .attr("start")
-        .and_then(|a| a.value_as_str())
-        .map(String::from);
-    let end_raw = element
-        .attr("end")
-        .and_then(|a| a.value_as_str())
-        .map(String::from);
-    let add = element
-        .attr("add")
-        .and_then(|a| a.value.as_ref())
-        .and_then(|v| v.as_int())
-        .unwrap_or(0) as u32;
-    let sub = element
-        .attr("sub")
-        .and_then(|a| a.value.as_ref())
-        .and_then(|v| v.as_int())
-        .unwrap_or(0) as u32;
-    let closed = element.attr("closed").is_some();
-
-    let (start, end) = match (date, start_raw, end_raw) {
+    let (start, end) = match (&meta.date, &meta.start, &meta.end) {
         (Some(d), _, _) => {
-            let d = NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok()?;
+            let d = NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()?;
             (d, d)
         }
         (None, Some(s), Some(e)) => (
-            NaiveDate::parse_from_str(&s, "%Y-%m-%d").ok()?,
-            NaiveDate::parse_from_str(&e, "%Y-%m-%d").ok()?,
+            NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()?,
+            NaiveDate::parse_from_str(e, "%Y-%m-%d").ok()?,
         ),
         _ => return None,
     };
@@ -206,9 +183,9 @@ fn parse_pr_entry(
         project: current_project.to_string(),
         start,
         end,
-        add,
-        sub,
-        closed,
+        add: meta.add,
+        sub: meta.sub,
+        closed: meta.closed,
     })
 }
 

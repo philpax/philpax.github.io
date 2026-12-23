@@ -79,7 +79,7 @@ impl<'a> Body<'a> {
         if !summary.is_note() {
             converter = converter
                 .with_document_base_url(summary.url_path())
-                .with_pr_entries(collect_pr_entries(context.bump, root));
+                .with_pr_entries(collect_pr_entries(context.resolved, root));
         }
         Self {
             blocks: html! { in context.bump;

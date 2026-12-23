@@ -160,39 +160,38 @@ pub fn note_excerpt(description: &Node) -> Option<String> {
 /// Recursively collects the text content of a syntax tree node. `ignore_node`, when
 /// provided, prunes matching subtrees (e.g. footnote definitions).
 pub fn inner_text(node: &Node, ignore_node: Option<fn(&Node) -> bool>) -> String {
-    if let Some(ignore_node) = ignore_node
-        && ignore_node(node)
-    {
-        return String::new();
-    }
-
-    if let Node::Text(text) = node {
-        text.value.clone()
-    } else if let Node::InlineCode(code) = node {
-        code.value.clone()
-    } else if matches!(node, Node::Break) {
-        "\n".to_string()
-    } else {
-        let mut output: String = node
-            .children()
-            .iter()
-            .map(|n| inner_text(n, ignore_node))
-            .collect();
-        if matches!(
-            node,
-            Node::Paragraph(_) | Node::Heading(_) | Node::Blockquote(_)
-        ) {
-            output.push('\n');
-        }
-        // Blank line before headings so sections read as separate.
-        if matches!(node, Node::Heading(_)) {
-            output.insert(0, '\n');
-        }
-        output
-    }
+    let mut text = String::new();
+    write_inner_text(node, ignore_node, &mut text);
+    text
 }
 
 // --- Private implementation details ---
+
+fn write_inner_text(node: &Node, ignore_node: Option<fn(&Node) -> bool>, text: &mut String) {
+    if ignore_node.is_some_and(|ignore_node| ignore_node(node)) {
+        return;
+    }
+    match node {
+        Node::Text(node) => text.push_str(&node.value),
+        Node::InlineCode(code) => text.push_str(&code.value),
+        Node::Break => text.push('\n'),
+        _ => {
+            // A blank line before headings, so that sections read as separate.
+            if matches!(node, Node::Heading(_)) {
+                text.push('\n');
+            }
+            for child in node.children() {
+                write_inner_text(child, ignore_node, text);
+            }
+            if matches!(
+                node,
+                Node::Paragraph(_) | Node::Heading(_) | Node::Blockquote(_)
+            ) {
+                text.push('\n');
+            }
+        }
+    }
+}
 
 /// A node's children, with adjacent text joined: the search for broken footnote references
 /// needs `[^x]` in one piece.

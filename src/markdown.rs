@@ -15,7 +15,7 @@ use crate::{
         ViewContext,
         components::{
             self, CodeBlock, CodeBlockProps, Footnote, FootnoteProps, Heading, HeadingProps,
-            InlineCode, InlineCodeProps, PrEntry, destination_class, pr_id_from_url,
+            InlineCode, InlineCodeProps, PrEntry, PrMeta, destination_class, pr_id_from_url,
             tl_id_from_url,
         },
     },
@@ -546,7 +546,7 @@ impl<'a> MarkdownConverter<'a> {
                     None => self.not_gathered("Bluesky post", &url),
                 }
             }
-            Some("PrMeta") => self.or_error(render_pr_meta(bump, &element, None)),
+            Some("PrMeta") => self.or_error(components::pr_meta(bump, &PrMeta::of(&element), None)),
             Some("PrTimeline") => components::pr_timeline(bump, &self.pr_entries),
             _ => element,
         }
@@ -647,7 +647,7 @@ impl<'a> MarkdownConverter<'a> {
             match &nodes[j] {
                 Node::Text(t) if t.value.chars().all(char::is_whitespace) => j += 1,
                 Node::FootnoteReference(_) => j += 1,
-                Node::Html(h) if h.value.trim_start().starts_with("<PrMeta") => break j,
+                Node::Html(h) if PrMeta::opens(&h.value) => break j,
                 _ => return None,
             }
         };
@@ -658,10 +658,9 @@ impl<'a> MarkdownConverter<'a> {
         for (idx, node) in nodes.iter().enumerate().take(prmeta_idx + 1).skip(i) {
             if idx == prmeta_idx
                 && let Node::Html(h) = node
-                && let Ok(element) = paxhtml::parse_html(bump, &h.value)
-                && element.tag() == Some("PrMeta")
+                && let Some(meta) = &*self.context.resolved.pr_meta(&h.value)
             {
-                children.push(self.or_error(render_pr_meta(bump, &element, tl_id.clone())));
+                children.push(self.or_error(components::pr_meta(bump, meta, tl_id.clone())));
             } else {
                 children.push(self.convert(node, parent_node));
             }
@@ -880,38 +879,6 @@ fn scan_footnote_refs(text: &str) -> Vec<&str> {
     refs
 }
 
-fn render_pr_meta<'bump>(
-    bump: &'bump paxhtml::bumpalo::Bump,
-    element: &paxhtml::Element<'bump>,
-    tl_id: Option<String>,
-) -> Result<paxhtml::Element<'bump>, String> {
-    let attr_str = |key: &str| {
-        element
-            .attr(key)
-            .and_then(|a| a.value_as_str())
-            .map(|s| s.to_string())
-    };
-    let attr_u32 = |key: &str| {
-        element
-            .attr(key)
-            .and_then(|a| a.value.as_ref())
-            .and_then(|v| v.as_int())
-            .unwrap_or(0) as u32
-    };
-    components::pr_meta(
-        bump,
-        components::PrMetaProps {
-            date: attr_str("date"),
-            start: attr_str("start"),
-            end: attr_str("end"),
-            add: attr_u32("add"),
-            sub: attr_u32("sub"),
-            closed: element.attr("closed").is_some(),
-            tl_id,
-        },
-    )
-}
-
 fn contains_link(nodes: &[Node]) -> bool {
     nodes
         .iter()
@@ -1063,7 +1030,7 @@ mod tests {
         let root = parse_markdown(markdown);
         let (html, errors) = render(|context| {
             MarkdownConverter::new(context, "content/test.md")
-                .with_pr_entries(components::collect_pr_entries(context.bump, &root))
+                .with_pr_entries(components::collect_pr_entries(context.resolved, &root))
                 .convert_blocks(&root)
         });
         let errors = errors
