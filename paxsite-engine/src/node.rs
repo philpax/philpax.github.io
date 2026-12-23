@@ -17,6 +17,22 @@ use tokio::sync::watch;
 
 use crate::{Cx, Input, Query, Revision, Shared, inputs::Snapshot};
 
+/// A query that panicked, whichever query was asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Panicked {
+    /// The query, as `Debug` shows it.
+    pub query: String,
+    pub message: String,
+}
+
+impl std::fmt::Display for Panicked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} panicked: {}", self.query, self.message)
+    }
+}
+
+impl std::error::Error for Panicked {}
+
 /// Every node, by type of query and then by query.
 #[derive(Default)]
 pub(crate) struct Nodes(DashMap<TypeId, Arc<dyn AnyNodes>>);
@@ -91,6 +107,7 @@ pub(crate) enum Outcome<O> {
         value: Arc<O>,
         changed_at: Revision,
     },
+    Panicked(Panicked),
     /// There is a newer revision, and nothing more to learn in this one.
     Superseded,
 }
@@ -102,6 +119,7 @@ impl<O> Clone for Outcome<O> {
                 value: Arc::clone(value),
                 changed_at: *changed_at,
             },
+            Outcome::Panicked(panicked) => Outcome::Panicked(panicked.clone()),
             Outcome::Superseded => Outcome::Superseded,
         }
     }
@@ -119,7 +137,7 @@ impl<O> Begun<O> {
             Begun::Now(outcome) => outcome,
             Begun::Later(mut receiver) => match receiver.wait_for(Option::is_some).await {
                 Ok(outcome) => outcome.clone().expect("it was waited for"),
-                Err(_) => panic!("the query panicked"),
+                Err(_) => Outcome::Superseded,
             },
         }
     }
@@ -129,6 +147,9 @@ impl<O> Begun<O> {
 #[derive(Default)]
 pub(crate) struct Reads {
     pub list: Vec<Read>,
+    /// Whether an error took the place of a value. The panic may go away with no edit to
+    /// anything here, so such a result is only good for its own revision.
+    pub saw_panic: bool,
 }
 
 pub(crate) enum Read {
@@ -191,6 +212,7 @@ impl<Q: Query> AnyNode for Node<Q> {
         Box::pin(async move {
             match begun.outcome().await {
                 Outcome::Ready { changed_at, .. } => Check::Current { changed_at },
+                Outcome::Panicked(_) => Check::Stale,
                 Outcome::Superseded => Check::Superseded,
             }
         })
@@ -278,6 +300,9 @@ impl<Q: Query> Node<Q> {
                 }
                 (Arc::clone(&memo.reads), memo.verified_at)
             };
+            if reads.saw_panic {
+                return Check::Stale;
+            }
             for read in &reads.list {
                 match read {
                     Read::Input(input) => {
@@ -330,6 +355,9 @@ impl<Q: Query> Node<Q> {
             };
             (Arc::clone(&memo.reads), memo.verified_at)
         };
+        if reads.saw_panic {
+            return Check::Stale;
+        }
         for read in &reads.list {
             match read {
                 Read::Input(input) => {
@@ -383,7 +411,17 @@ impl<Q: Query> Node<Q> {
                 self.store(shared, snapshot.revision, value, reads)
             }
             Err(payload) if payload.is::<Stop>() => Outcome::Superseded,
-            Err(payload) => resume_unwind(payload),
+            Err(payload) => {
+                let panicked = match payload.downcast::<Panicked>() {
+                    // From a query that this one read.
+                    Ok(panicked) => *panicked,
+                    Err(payload) => Panicked {
+                        query: format!("{:?}", self.query),
+                        message: panic_message(&*payload),
+                    },
+                };
+                self.discard(shared, snapshot.revision, panicked)
+            }
         }
     }
 
@@ -415,6 +453,24 @@ impl<Q: Query> Node<Q> {
         drop(state);
         drop(previous);
         outcome
+    }
+
+    /// Drops the previous result of a query that panicked. Were it kept, a later run could
+    /// give an equal value, and whoever saw the panic would not learn that it is over.
+    fn discard(
+        &self,
+        shared: &Shared,
+        revision: Revision,
+        panicked: Panicked,
+    ) -> Outcome<Q::Output> {
+        let mut state = self.state.lock();
+        if shared.current.read().revision != revision {
+            return Outcome::Superseded;
+        }
+        let previous = state.memo.take();
+        drop(state);
+        drop(previous);
+        Outcome::Panicked(panicked)
     }
 }
 
@@ -459,10 +515,6 @@ impl<Q: Query> Drop for Task<Q> {
             .lock()
             .running
             .retain(|running| running.revision != self.revision);
-        // Dropping the sender passes the panic on to those waiting.
-        if std::thread::panicking() {
-            return;
-        }
         let outcome = self.outcome.take().unwrap_or(Outcome::Superseded);
         self.sender.send_replace(Some(outcome));
     }
@@ -474,4 +526,14 @@ struct Stop;
 /// Ends the running query, whose result would be thrown away.
 pub(crate) fn stop() -> ! {
     resume_unwind(Box::new(Stop))
+}
+
+fn panic_message(payload: &(dyn Any + Send)) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        message.to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "no message".to_string()
+    }
 }

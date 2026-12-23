@@ -20,6 +20,7 @@ use tokio::sync::Semaphore;
 
 pub use cx::Cx;
 pub use inputs::{Edit, Input, Revision};
+pub use node::Panicked;
 
 use inputs::Snapshot;
 use node::{Nodes, Outcome};
@@ -138,17 +139,29 @@ impl Engine {
     /// A query's value in the newest revision. If an edit lands meanwhile, this starts
     /// again, so the value is current when it is returned. Dropping the future stops the
     /// restarts.
-    pub async fn get<Q: Query>(&self, query: Q) -> Arc<Q::Output> {
+    ///
+    /// Fails if the query, or one it reads, panicked. The next request runs it again.
+    pub async fn get<Q: Query>(&self, query: Q) -> Result<Arc<Q::Output>, Panicked> {
+        self.get_with_revision(query).await.1
+    }
+
+    /// Like [`Engine::get`], with the revision the answer is for.
+    pub async fn get_with_revision<Q: Query>(
+        &self,
+        query: Q,
+    ) -> (Revision, Result<Arc<Q::Output>, Panicked>) {
         loop {
             let snapshot = Arc::clone(&self.shared.current.read());
             let node = self.shared.nodes.get(&query);
-            let outcome = node.begin(&self.shared, &snapshot).outcome();
             // The token too, since a superseded task ends only once it lets go of its thread.
-            let outcome = snapshot.superseded.run_until_cancelled(outcome).await;
-            if let Some(Outcome::Ready { value, .. }) = outcome
-                && self.revision() == snapshot.revision
-            {
-                return value;
+            let outcome = node.begin(&self.shared, &snapshot).outcome();
+            let answer = match snapshot.superseded.run_until_cancelled(outcome).await {
+                Some(Outcome::Ready { value, .. }) => Ok(value),
+                Some(Outcome::Panicked(panicked)) => Err(panicked),
+                Some(Outcome::Superseded) | None => continue,
+            };
+            if self.revision() == snapshot.revision {
+                return (snapshot.revision, answer);
             }
         }
     }

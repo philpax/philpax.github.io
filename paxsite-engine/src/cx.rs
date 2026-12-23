@@ -7,7 +7,7 @@ use parking_lot::Mutex;
 use crate::{
     Input, Query, Shared,
     inputs::Snapshot,
-    node::{Outcome, Read, Reads, stop},
+    node::{Outcome, Panicked, Read, Reads, stop},
 };
 
 /// The world as the query `C` sees it: the inputs and the other queries, all in one
@@ -24,6 +24,7 @@ pub struct Cx<C: Query> {
 
 impl<C: Query> Cx<C> {
     /// A query's value.
+    /// If it panicked, so does this query.
     ///
     /// The query must be of a lower level, or the program doesn't build:
     ///
@@ -48,13 +49,34 @@ impl<C: Query> Cx<C> {
 
     /// The values of several queries, in order. They all start at once.
     pub async fn all<Q: Query>(&self, queries: Vec<Q>) -> Vec<Arc<Q::Output>> {
-        let begun = self.begin(queries);
-        let mut values = Vec::with_capacity(begun.len());
-        for begun in begun {
+        let mut values = Vec::with_capacity(queries.len());
+        for begun in self.begin(queries) {
             match begun.outcome().await {
                 Outcome::Ready { value, .. } => values.push(value),
+                // Not reported a second time: the panic hook ran for the original.
+                Outcome::Panicked(panicked) => std::panic::resume_unwind(Box::new(panicked)),
                 Outcome::Superseded => stop(),
             }
+        }
+        values
+    }
+
+    /// Like [`Cx::all`], but a query that panicked gives an error in its place. This query
+    /// then runs again in the next revision, whatever changes.
+    pub async fn try_all<Q: Query>(
+        &self,
+        queries: Vec<Q>,
+    ) -> Vec<Result<Arc<Q::Output>, Panicked>> {
+        let mut values = Vec::with_capacity(queries.len());
+        for begun in self.begin(queries) {
+            values.push(match begun.outcome().await {
+                Outcome::Ready { value, .. } => Ok(value),
+                Outcome::Panicked(panicked) => {
+                    self.reads.lock().saw_panic = true;
+                    Err(panicked)
+                }
+                Outcome::Superseded => stop(),
+            });
         }
         values
     }

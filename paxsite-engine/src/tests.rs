@@ -82,7 +82,7 @@ impl Logged {
     /// Like [`Self::value`], from a task that is already running.
     fn ask<Q: Query<Output: Clone + Debug>>(&self, query: Q) -> tokio::task::JoinHandle<Q::Output> {
         let engine = self.engine.clone();
-        tokio::spawn(async move { (*engine.get(query).await).clone() })
+        tokio::spawn(async move { (*engine.get(query).await.unwrap()).clone() })
     }
 }
 
@@ -468,4 +468,81 @@ async fn blocking_limit_counts_cancelled_work() {
     holder.release();
     next.await.unwrap();
     assert!(started.load(Ordering::SeqCst));
+}
+
+query!(Checked(&'static str) -> u64, level 0, |Checked(name), cx| {
+    let n = cx.input(Number(name)).map_or(0, |n| *n);
+    assert!(n != 13, "unlucky");
+    n
+});
+query!(ReadsChecked(&'static str) -> u64, level 1, |ReadsChecked(name), cx| {
+    *cx.get(Checked(name)).await + 1
+});
+
+#[tokio::test(flavor = "multi_thread")]
+async fn panic_reaches_the_caller() {
+    let engine = Logged::new(());
+    engine.edit(|edit| edit.set(Number("a"), 13));
+    // The query that panicked is named, not the one that was asked for.
+    let panicked = engine.get(ReadsChecked("a")).await.unwrap_err();
+    assert_eq!(panicked.query, "Checked(\"a\")");
+    assert_eq!(panicked.message, "unlucky");
+    // The rest of the engine is unaffected.
+    assert_eq!(engine.value(ReadsChecked("b")).await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn panicked_query_runs_again() {
+    query!(FailsOnce() -> u64, level 0, |FailsOnce(), cx| {
+        assert!(cx.io::<AtomicBool>().swap(true, Ordering::SeqCst), "the first time");
+        1
+    });
+    let engine = Logged::new(AtomicBool::new(false));
+    assert!(engine.get(FailsOnce()).await.is_err());
+    // In the same revision, with nothing changed.
+    assert_eq!(engine.value(FailsOnce()).await, 1);
+    assert_eq!(engine.ran(), ["FailsOnce", "FailsOnce"]);
+}
+
+query!(CountFailures() -> usize, level 1, |CountFailures(), cx| {
+    let all = cx.try_all(vec![Checked("a"), Checked("b"), Checked("c")]).await;
+    all.iter().filter(|value| value.is_err()).count()
+});
+
+#[tokio::test(flavor = "multi_thread")]
+async fn try_all_contains_a_panic() {
+    let engine = Logged::new(());
+    engine.edit(|edit| edit.set(Number("b"), 13));
+    assert_eq!(engine.value(CountFailures()).await, 1);
+    engine.ran();
+
+    // It runs again in the next revision whatever changed, in case the panic is over.
+    engine.edit(|edit| edit.set(Number("unrelated"), 1));
+    assert_eq!(engine.value(CountFailures()).await, 1);
+    assert!(engine.ran().contains(&"CountFailures".to_string()));
+
+    engine.edit(|edit| edit.set(Number("b"), 1));
+    assert_eq!(engine.value(CountFailures()).await, 0);
+    engine.ran();
+    engine.edit(|edit| edit.set(Number("unrelated"), 2));
+    assert_eq!(engine.value(CountFailures()).await, 0);
+    assert_eq!(engine.ran(), [""; 0]);
+}
+
+/// The value after the panic equals the one before it. Whoever saw the panic must still
+/// find out that it is over.
+#[tokio::test(flavor = "multi_thread")]
+async fn fixing_a_panic_is_noticed_even_if_the_value_is_unchanged() {
+    let engine = Logged::new(());
+    engine.edit(|edit| edit.set(Number("a"), 1));
+    assert_eq!(engine.value(ReadsChecked("a")).await, 2);
+    assert_eq!(engine.value(CountFailures()).await, 0);
+
+    engine.edit(|edit| edit.set(Number("a"), 13));
+    assert!(engine.get(ReadsChecked("a")).await.is_err());
+    assert_eq!(engine.value(CountFailures()).await, 1);
+
+    engine.edit(|edit| edit.set(Number("a"), 1));
+    assert_eq!(engine.value(CountFailures()).await, 0);
+    assert_eq!(engine.value(ReadsChecked("a")).await, 2);
 }
