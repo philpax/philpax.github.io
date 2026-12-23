@@ -2,17 +2,22 @@
 //! wordmark and section box, and the page's title and subtitle, in the site's
 //! faces and dark theme colours.
 
+use std::{
+    io::Cursor,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
 use anyhow::{Context, Result};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
-use rayon::prelude::*;
-use std::{path::Path, sync::Arc, thread::JoinHandle};
+use paxsite_content::DocumentType;
+use paxsite_engine::Make;
+use serde::Serialize;
 
 use crate::{
-    content::{
-        Content, Document, DocumentFolderNode, DocumentLeafNode, DocumentNode, DocumentType,
-    },
-    views::{self, CurrentPage},
+    artifacts::{self, Source},
+    views::{self, CurrentPage, data::Summary},
 };
 
 mod field;
@@ -20,10 +25,6 @@ mod hero;
 mod tokens;
 
 use tokens::{Palette, Section, hex};
-
-// -----------------------------------------------------------------------------
-// Public API
-// -----------------------------------------------------------------------------
 
 /// Preview of a non-document page, by name: `index`, `blog`, `updates`, `tags`,
 /// `credits` or `404`.
@@ -36,36 +37,173 @@ pub fn tag_image_path(tag: &str) -> String {
     format!("/og-images/tags/{tag}.png")
 }
 
-/// Spawns OG image generation on a background thread.
-pub fn spawn_generation(
-    content: Arc<Content>,
-    output_dir: &Path,
-    author: &str,
-    tokens: &str,
-) -> JoinHandle<Result<()>> {
-    let output_dir = output_dir.to_path_buf();
-    let author = author.to_string();
-    let tokens = tokens.to_string();
-
-    std::thread::spawn(move || {
-        let generator = Generator::new(author, &tokens)?;
-        previews(&content)
-            .par_iter()
-            .try_for_each(|(path, preview)| {
-                let output_path = output_dir.join(path.trim_start_matches('/'));
-                generator
-                    .generate(preview, &output_path)
-                    .with_context(|| format!("Failed to generate OG image for {}", preview.title))
-            })
-    })
+/// A preview image.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Og {
+    card: Card,
+    /// Selects the part of the field shown; stable per page.
+    seed: u64,
+    style: Arc<Style>,
 }
 
-// -----------------------------------------------------------------------------
-// Private implementation (in order of use)
-// -----------------------------------------------------------------------------
+/// What every preview is drawn with.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Style {
+    pub author: String,
+    /// The text of `tokens.css`.
+    pub tokens: String,
+    pub icon: Source,
+    /// The files at [`font_paths`].
+    pub fonts: Vec<Source>,
+}
 
-/// Which section's colours and box a preview uses.
-#[derive(Clone, Copy)]
+impl Og {
+    /// The image served at `url`.
+    pub fn new(url: &str, card: Card, style: Arc<Style>) -> Self {
+        Self {
+            card,
+            seed: fnv1a(url),
+            style,
+        }
+    }
+}
+
+impl Make for Og {
+    const KIND: &'static str = "og";
+    const EXTENSION: &'static str = "png";
+
+    fn version() -> String {
+        /// To raise when upgrading `resvg`, `usvg`, `image` or `mkwebfont_hb-subset`.
+        const DEPENDENCIES: u32 = 1;
+        let sources = [
+            include_str!("mod.rs"),
+            include_str!("field.rs"),
+            include_str!("hero.rs"),
+            include_str!("tokens.rs"),
+            include_str!("../fonts/subset.rs"),
+        ];
+        artifacts::version(&sources, DEPENDENCIES)
+    }
+
+    fn make(&self, root: &Path) -> Result<Vec<u8>> {
+        Generator::new(root, &self.style)?
+            .draw(root, &self.card, self.seed)
+            .with_context(|| format!("failed to draw the preview image of {:?}", self.card.title))
+    }
+}
+
+/// The original of each face that previews use, from the site root.
+pub fn font_paths() -> Vec<PathBuf> {
+    [DISPLAY, UI, WORDMARK]
+        .map(|(file, _)| Path::new(crate::fonts::SOURCE_DIR).join(file))
+        .to_vec()
+}
+
+/// What a preview shows.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Card {
+    look: Look,
+    /// Wordmark alone, centred and large, instead of the header row and title
+    /// (the front page).
+    wordmark_only: bool,
+    /// Label on the section's box, as in the nav; omitted where the title names it.
+    label: Option<&'static str>,
+    /// Drawn before the title in muted ink (a tag's `#`).
+    prefix: Option<&'static str>,
+    title: String,
+    /// Line under the title: a document's date or a page's lede.
+    subtitle: Option<String>,
+    /// A document's hero image, softened into the background in place of the
+    /// field.
+    hero: Option<Source>,
+}
+
+impl Card {
+    /// The preview of a post, an update or a note.
+    pub fn document(summary: &Summary, hero: Option<Source>) -> Self {
+        let (look, section) = match summary.document_type() {
+            DocumentType::Blog | DocumentType::Page => (Look::Post, CurrentPage::Blog),
+            DocumentType::Update => (Look::Update, CurrentPage::Updates),
+            DocumentType::Note => (Look::Note, CurrentPage::Notes),
+        };
+        Self {
+            label: Some(section.name()),
+            subtitle: dates(summary.datetime, summary.last_modified),
+            hero,
+            ..Self::titled(look, &summary.title)
+        }
+    }
+
+    pub fn tag(tag: &str, description: Option<&str>) -> Self {
+        Self {
+            label: Some(CurrentPage::Tags.name()),
+            prefix: Some("#"),
+            subtitle: description.map(paxsite_content::markdown_to_plaintext),
+            ..Self::titled(Look::Tag, tag)
+        }
+    }
+
+    /// The previews of the other pages, with the names that [`page_image_path`] takes.
+    pub fn pages(credits_title: &str) -> [(&'static str, Self); 6] {
+        let page = |look, title: &str, subtitle: &str| Self {
+            subtitle: Some(subtitle.to_string()),
+            ..Self::titled(look, title)
+        };
+        let index = Self {
+            wordmark_only: true,
+            ..Self::titled(Look::Post, paxsite_content::CONFIG.name)
+        };
+        let credits_title = paxsite_content::markdown_to_plaintext(credits_title);
+        [
+            ("index", index),
+            (
+                "blog",
+                page(Look::Post, CurrentPage::Blog.name(), views::blog::LEDE),
+            ),
+            (
+                "updates",
+                page(
+                    Look::Update,
+                    CurrentPage::Updates.name(),
+                    views::updates::LEDE,
+                ),
+            ),
+            (
+                "tags",
+                page(Look::Tag, CurrentPage::Tags.name(), views::tags::LEDE),
+            ),
+            (
+                "credits",
+                page(Look::Credits, &credits_title, views::credits::LEDE),
+            ),
+            (
+                "404",
+                page(
+                    Look::Post,
+                    CurrentPage::NotFound.name(),
+                    views::not_found::LEDE,
+                ),
+            ),
+        ]
+    }
+
+    fn titled(look: Look, title: &str) -> Self {
+        Self {
+            look,
+            wordmark_only: false,
+            label: None,
+            prefix: None,
+            title: title.to_string(),
+            subtitle: None,
+            hero: None,
+        }
+    }
+}
+
+// --- Private implementation details ---
+
+/// Which section's colours a preview uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 enum Look {
     Post,
     Update,
@@ -75,14 +213,6 @@ enum Look {
 }
 
 impl Look {
-    const ALL: [Look; 5] = [
-        Look::Post,
-        Look::Update,
-        Look::Note,
-        Look::Tag,
-        Look::Credits,
-    ];
-
     /// Section name in the tokens.
     fn token(self) -> &'static str {
         match self {
@@ -93,152 +223,6 @@ impl Look {
             Look::Credits => "credits",
         }
     }
-
-    /// Label on the section's box, as in the nav.
-    fn label(self) -> &'static str {
-        match self {
-            Look::Post => CurrentPage::Blog,
-            Look::Update => CurrentPage::Updates,
-            Look::Note => CurrentPage::Notes,
-            Look::Tag => CurrentPage::Tags,
-            Look::Credits => CurrentPage::Credits,
-        }
-        .name()
-    }
-}
-
-/// What a preview shows.
-struct Preview {
-    look: Look,
-    /// Wordmark alone, centred and large, instead of the header row and title
-    /// (the front page).
-    wordmark_only: bool,
-    /// Whether the section's box is drawn; omitted where the title names it.
-    boxed: bool,
-    /// Drawn before the title in muted ink (a tag's `#`).
-    prefix: Option<&'static str>,
-    title: String,
-    /// Line under the title: a document's date or a page's lede.
-    subtitle: Option<String>,
-    /// Selects the part of the field shown; stable per page.
-    seed: u64,
-    /// A document's hero image, softened into the background in place of the
-    /// field.
-    hero: Option<std::path::PathBuf>,
-}
-
-/// Every preview to draw, by served path.
-fn previews(content: &Content) -> Vec<(String, Preview)> {
-    let mut documents: Vec<&Document> = Vec::new();
-    documents.extend(&content.blog.documents);
-    documents.extend(&content.updates.documents);
-    collect_notes(&mut documents, &content.notes.documents);
-    let documents = documents.into_iter().filter_map(|doc| {
-        let look = match doc.document_type {
-            DocumentType::Blog => Look::Post,
-            DocumentType::Update => Look::Update,
-            DocumentType::Note => Look::Note,
-            // A page's preview is drawn by name below, from `page`, not as a document.
-            DocumentType::Page => return None,
-        };
-        let preview = Preview {
-            look,
-            wordmark_only: false,
-            boxed: true,
-            prefix: None,
-            title: doc.metadata.title.clone(),
-            subtitle: dates(doc.metadata.datetime, doc.metadata.last_modified),
-            seed: 0,
-            hero: doc
-                .hero_filename_and_alt
-                .as_ref()
-                .map(|(filename, _)| doc.source_path.with_file_name(filename)),
-        };
-        Some((doc.og_image_path(), preview))
-    });
-
-    let page = |name: &str, look, title: &str, subtitle: &str| {
-        let preview = Preview {
-            look,
-            wordmark_only: false,
-            boxed: false,
-            prefix: None,
-            title: title.to_string(),
-            subtitle: Some(subtitle.to_string()),
-            seed: 0,
-            hero: None,
-        };
-        (page_image_path(name), preview)
-    };
-    let index = Preview {
-        look: Look::Post,
-        wordmark_only: true,
-        boxed: false,
-        prefix: None,
-        title: paxsite_content::CONFIG.name.to_string(),
-        subtitle: None,
-        seed: 0,
-        hero: None,
-    };
-    let pages = [
-        (page_image_path("index"), index),
-        page(
-            "blog",
-            Look::Post,
-            CurrentPage::Blog.name(),
-            views::blog::LEDE,
-        ),
-        page(
-            "updates",
-            Look::Update,
-            CurrentPage::Updates.name(),
-            views::updates::LEDE,
-        ),
-        page(
-            "tags",
-            Look::Tag,
-            CurrentPage::Tags.name(),
-            views::tags::LEDE,
-        ),
-        page(
-            "credits",
-            Look::Credits,
-            &paxsite_content::markdown_to_plaintext(&content.credits.metadata.title),
-            views::credits::LEDE,
-        ),
-        page(
-            "404",
-            Look::Post,
-            CurrentPage::NotFound.name(),
-            views::not_found::LEDE,
-        ),
-    ];
-
-    let tags = content.tags.keys().map(|tag| {
-        let preview = Preview {
-            look: Look::Tag,
-            wordmark_only: false,
-            boxed: true,
-            prefix: Some("#"),
-            title: tag.clone(),
-            subtitle: content
-                .tag_descriptions
-                .get(tag)
-                .map(|description| paxsite_content::markdown_to_plaintext(description)),
-            seed: 0,
-            hero: None,
-        };
-        (tag_image_path(tag), preview)
-    });
-
-    documents
-        .chain(pages)
-        .chain(tags)
-        .map(|(path, preview)| {
-            let seed = fnv1a(&path);
-            (path, Preview { seed, ..preview })
-        })
-        .collect()
 }
 
 /// A document's date, plus its last-modified date if later.
@@ -254,49 +238,43 @@ fn dates(datetime: Option<DateTime<Utc>>, last_modified: Option<DateTime<Utc>>) 
     })
 }
 
-struct Generator {
-    author: String,
+struct Generator<'a> {
+    style: &'a Style,
     fontdb: Arc<fontdb::Database>,
     fonts: Fonts,
     palette: Palette,
-    /// Colours per look, in `Look::ALL` order.
-    sections: Vec<Section>,
     header: Header,
     icon_data_url: String,
 }
 
-impl Generator {
-    fn new(author: String, tokens: &str) -> Result<Self> {
+impl<'a> Generator<'a> {
+    fn new(root: &Path, style: &'a Style) -> Result<Self> {
         let mut fontdb = fontdb::Database::new();
-        let fonts = Fonts::load(&mut fontdb)?;
-        let icon =
-            std::fs::read("assets/baked/static/icon.png").context("failed to read the icon")?;
+        let fonts = Fonts::load(&mut fontdb, root, &style.fonts)?;
         Ok(Self {
-            author,
+            style,
             fontdb: Arc::new(fontdb),
             fonts,
-            palette: Palette::from_tokens(tokens)?,
-            header: Header::from_tokens(tokens)?,
-            sections: Look::ALL
-                .iter()
-                .map(|look| Section::from_tokens(tokens, look.token()))
-                .collect::<Result<_>>()?,
-            icon_data_url: format!("data:image/png;base64,{}", STANDARD.encode(icon)),
+            palette: Palette::from_tokens(&style.tokens)?,
+            header: Header::from_tokens(&style.tokens)?,
+            icon_data_url: format!(
+                "data:image/png;base64,{}",
+                STANDARD.encode(icon(&style.icon.read(root)?)?)
+            ),
         })
     }
 
-    /// Draws `preview` to `output_path`.
-    fn generate(&self, preview: &Preview, output_path: &Path) -> Result<()> {
-        let section = &self.sections[preview.look as usize];
+    /// Draws `card` as PNG.
+    fn draw(&self, root: &Path, card: &Card, seed: u64) -> Result<Vec<u8>> {
+        let section = Section::from_tokens(&self.style.tokens, card.look.token())?;
         // A hero carries its own background; the field is drawn on the canvas alone.
-        let background = match &preview.hero {
-            Some(path) => hero::background(path, &self.palette).with_context(|| {
-                format!("Failed to soften the hero image for {}", preview.title)
-            })?,
+        let background = match &card.hero {
+            Some(hero) => hero::background(&hero.read(root)?, &self.palette)
+                .with_context(|| format!("failed to soften the hero image {:?}", hero.path))?,
             None => field::render(
                 IMAGE_WIDTH,
                 IMAGE_HEIGHT,
-                preview.seed,
+                seed,
                 self.palette.canvas,
                 section.accent,
             ),
@@ -307,22 +285,28 @@ impl Generator {
             .context("failed to make the image's canvas")?;
 
         let tree = usvg::Tree::from_str(
-            &self.svg(preview, section),
+            &self.svg(card, &section),
             &usvg::Options {
                 fontdb: self.fontdb.clone(),
                 ..Default::default()
             },
         )?;
         resvg::render(&tree, usvg::Transform::identity(), &mut pixmap.as_mut());
-
-        if let Some(parent) = output_path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        pixmap.save_png(output_path)?;
-        Ok(())
+        Ok(pixmap.encode_png()?)
     }
 }
 
+/// The site's icon at the size it is drawn from.
+fn icon(source: &[u8]) -> Result<Vec<u8>> {
+    let mut icon = Cursor::new(Vec::new());
+    image::load_from_memory(source)
+        .context("failed to read the icon")?
+        .resize(ICON_SIZE, ICON_SIZE, image::imageops::FilterType::Lanczos3)
+        .write_to(&mut icon, image::ImageFormat::Png)?;
+    Ok(icon.into_inner())
+}
+
+const ICON_SIZE: u32 = 128;
 const IMAGE_WIDTH: u32 = 1200;
 const IMAGE_HEIGHT: u32 = 630;
 /// Margin on all sides.
@@ -344,10 +328,31 @@ struct Font {
     data: Arc<Vec<u8>>,
 }
 
+/// A font's file and where on its axes it is used.
+type Instance = (&'static str, &'static [(&'static [u8; 4], Option<f32>)]);
+
+/// Document title: heading face, semibold, display optical size.
+const DISPLAY: Instance = (
+    "fraunces/Fraunces[SOFT,WONK,opsz,wght].ttf",
+    &[
+        (b"wght", Some(560.0)),
+        (b"opsz", Some(72.0)),
+        (b"SOFT", None),
+        (b"WONK", None),
+    ],
+);
+const UI: Instance = ("figtree/Figtree[wght].ttf", &[(b"wght", Some(400.0))]);
+const WORDMARK: Instance = ("alegreya/Alegreya[wght].ttf", &[(b"wght", Some(600.0))]);
+
 impl Fonts {
-    fn load(db: &mut fontdb::Database) -> Result<Self> {
-        let mut load = |source: &str, axes: &[(&[u8; 4], Option<f32>)]| -> Result<Font> {
-            let data = crate::fonts::static_instance(source, axes)?;
+    /// `sources` are the files at [`font_paths`].
+    fn load(db: &mut fontdb::Database, root: &Path, sources: &[Source]) -> Result<Self> {
+        let [display, ui, wordmark] = sources else {
+            anyhow::bail!("previews need three fonts, not {}", sources.len());
+        };
+        let mut load = |source: &Source, (_, axes): Instance| -> Result<Font> {
+            let data = crate::fonts::static_instance(&source.read(root)?, axes)
+                .with_context(|| format!("failed to instance {:?}", source.path))?;
             let before = db.len();
             db.load_font_data(data.clone());
             let family = db
@@ -355,25 +360,16 @@ impl Fonts {
                 .nth(before)
                 .and_then(|face| face.families.first())
                 .map(|(family, _)| family.clone())
-                .with_context(|| format!("{source} has no family name"))?;
+                .with_context(|| format!("{:?} has no family name", source.path))?;
             Ok(Font {
                 family,
                 data: Arc::new(data),
             })
         };
         Ok(Self {
-            // Document title: heading face, semibold, display optical size.
-            display: load(
-                "fraunces/Fraunces[SOFT,WONK,opsz,wght].ttf",
-                &[
-                    (b"wght", Some(560.0)),
-                    (b"opsz", Some(72.0)),
-                    (b"SOFT", None),
-                    (b"WONK", None),
-                ],
-            )?,
-            ui: load("figtree/Figtree[wght].ttf", &[(b"wght", Some(400.0))])?,
-            wordmark: load("alegreya/Alegreya[wght].ttf", &[(b"wght", Some(600.0))])?,
+            display: load(display, DISPLAY)?,
+            ui: load(ui, UI)?,
+            wordmark: load(wordmark, WORDMARK)?,
         })
     }
 }
@@ -443,13 +439,13 @@ impl Header {
     }
 }
 
-impl Generator {
+impl Generator<'_> {
     /// The wordmark, `height` tall with top-left at `x`, `y`: icon to the box
     /// edges, then the name on `solid`.
     fn wordmark(&self, x: f32, y: f32, height: f32, solid: &str) -> String {
         let header = &self.header;
         let k = height / header.brand_height();
-        let name = self.author.to_lowercase();
+        let name = self.style.author.to_lowercase();
         let (name_size, tracking) = (header.brand_size * k, header.brand_tracking);
         let width = self.wordmark_width(height);
         format!(
@@ -472,7 +468,7 @@ impl Generator {
     fn wordmark_width(&self, height: f32) -> f32 {
         let header = &self.header;
         let k = height / header.brand_height();
-        let name = self.author.to_lowercase();
+        let name = self.style.author.to_lowercase();
         height
             + header.s3 * k * 2.0
             + self
@@ -482,8 +478,8 @@ impl Generator {
     }
 
     /// Everything drawn over the field, as SVG.
-    fn svg(&self, preview: &Preview, section: &Section) -> String {
-        if preview.wordmark_only {
+    fn svg(&self, card: &Card, section: &Section) -> String {
+        if card.wordmark_only {
             let height = WORDMARK_ALONE_HEIGHT;
             let width = self.wordmark_width(height);
             let wordmark = self.wordmark(
@@ -510,11 +506,10 @@ impl Generator {
         let brand = self.wordmark(PADDING, PADDING, BOX_HEIGHT, &solid);
 
         // Section box, centred on the wordmark as in the header.
-        let section_box = (preview.boxed)
-            .then_some(section.icon_svg.as_ref())
-            .flatten()
-            .map(|icon| {
-                let label = preview.look.label();
+        let section_box = card
+            .label
+            .zip(section.icon_svg.as_ref())
+            .map(|(label, icon)| {
                 let label_size = header.nav_size * k;
                 let (pad_x, pad_y) = (header.s3 * k, header.s2 * k);
                 let (icon_size, icon_gap) = (label_size * 0.85, label_size * 0.3);
@@ -549,8 +544,8 @@ impl Generator {
 
         // Title at the largest size fitting three lines, truncated beyond that.
         let max_width = w - PADDING * 2.0;
-        let prefix = preview.prefix.unwrap_or_default();
-        let full_title = format!("{prefix}{}", preview.title);
+        let prefix = card.prefix.unwrap_or_default();
+        let full_title = format!("{prefix}{}", card.title);
         let display = &self.fonts.display;
         let (title_size, lines) = TITLE_SIZES
             .iter()
@@ -569,7 +564,7 @@ impl Generator {
         // Subtitle, up to two lines.
         let (sub_size, sub_gap) = (28.0, 18.0);
         let sub_line = sub_size * 1.3;
-        let sub_lines = preview
+        let sub_lines = card
             .subtitle
             .as_deref()
             .map(|subtitle| {
@@ -709,21 +704,4 @@ fn escape_xml(s: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
-}
-
-fn collect_notes<'a>(docs: &mut Vec<&'a Document>, folder: &'a DocumentFolderNode) {
-    if let Some(DocumentLeafNode::Document(doc)) = &folder.index {
-        docs.push(doc.as_ref());
-    }
-    for child in folder.children.values() {
-        match child {
-            DocumentNode::Folder(folder) => {
-                collect_notes(docs, folder);
-            }
-            DocumentNode::Leaf(DocumentLeafNode::Document(document)) => {
-                docs.push(document.as_ref());
-            }
-            DocumentNode::Leaf(DocumentLeafNode::Redirect(_)) => {}
-        }
-    }
 }

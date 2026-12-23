@@ -7,21 +7,25 @@ use anyhow::Context as _;
 use paxsite_engine::{Make, artifact_hash};
 use serde::{Deserialize, Serialize};
 
-use crate::artifacts;
+use crate::artifacts::{self, Source};
 
 mod subset;
 mod text;
+pub use subset::static_instance;
 pub use text::Characters;
 #[cfg(test)]
 pub use text::css_content_strings;
+
+/// Original fonts and their licences, from the site root.
+pub const SOURCE_DIR: &str = "assets/source/fonts";
 
 /// One face, cut to the characters it sets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Font {
     /// Its name in [`FACES`], which says how it is instanced.
     face: String,
-    /// The SHA-256 of its original.
-    source_hash: String,
+    /// Its original.
+    source: Source,
     /// In order, each once.
     characters: String,
 }
@@ -41,8 +45,7 @@ impl Make for Font {
         let face = (FACES.iter())
             .find(|face| face.name == self.face)
             .with_context(|| format!("there is no face named {:?}", self.face))?;
-        let source = artifacts::read_source(&root.join(face.path()), &self.source_hash)?;
-        subset::cut(face, &source, &self.characters)
+        subset::cut(face, &self.source.read(root)?, &self.characters)
             .with_context(|| format!("failed to cut {}", face.source))
     }
 }
@@ -62,21 +65,18 @@ impl Font {
 }
 
 /// The original of each face, from the site root.
-pub fn sources() -> impl Iterator<Item = PathBuf> {
+pub fn source_paths() -> impl Iterator<Item = PathBuf> {
     FACES.iter().map(Face::path)
 }
 
-/// Every face, cut to its share of `characters`. `source_hashes` are those of [`sources`].
-pub fn covering(
-    characters: &Characters,
-    source_hashes: impl IntoIterator<Item = String>,
-) -> Vec<Font> {
+/// Every face, cut to its share of `characters`. `sources` are the files at [`source_paths`].
+pub fn covering(characters: &Characters, sources: Vec<Source>) -> Vec<Font> {
     FACES
         .iter()
-        .zip(source_hashes)
-        .map(|(face, source_hash)| Font {
+        .zip(sources)
+        .map(|(face, source)| Font {
             face: face.name.to_string(),
-            source_hash,
+            source,
             characters: characters.get(face.role).iter().collect(),
         })
         .collect()
@@ -94,19 +94,7 @@ pub fn rules(fonts: &[Font]) -> String {
     rules.join("\n")
 }
 
-/// A face from `SOURCE_DIR` pinned on every axis, all glyphs kept, as TTF; for
-/// renderers that can't vary axes (the preview images). `axes` must name every
-/// axis the font has: a value, or `None` for the default.
-pub fn static_instance(source: &str, axes: &[(&[u8; 4], Option<f32>)]) -> anyhow::Result<Vec<u8>> {
-    let path = Path::new(SOURCE_DIR).join(source);
-    let bytes = std::fs::read(&path).with_context(|| format!("failed to read {path:?}"))?;
-    subset::static_instance(&bytes, axes).with_context(|| format!("failed to instance {path:?}"))
-}
-
 // --- Private implementation details ---
-
-/// Original fonts and their licences.
-const SOURCE_DIR: &str = "assets/source/fonts";
 
 /// A face as the sheet uses it.
 struct Face {
@@ -301,7 +289,10 @@ mod tests {
         let source = std::fs::read(root.join(face.path())).unwrap();
         let font = Font {
             face: face.name.into(),
-            source_hash: artifacts::sha256(&source),
+            source: Source {
+                path: face.path(),
+                hash: artifacts::sha256(&source),
+            },
             characters: "ab".into(),
         };
         let whole = font.make(root).unwrap();
@@ -313,10 +304,8 @@ mod tests {
         assert!(cut.glyph_index('a').is_some() && cut.glyph_index('b').is_some());
         assert!(cut.glyph_index('c').is_none());
 
-        let other = Font {
-            source_hash: String::new(),
-            ..font
-        };
+        let mut other = font;
+        other.source.hash.clear();
         assert!(other.make(root).is_err());
     }
 }

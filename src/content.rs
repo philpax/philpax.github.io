@@ -12,11 +12,8 @@ use crate::{
     views::data::Body,
 };
 
-pub use paxsite_content::{
-    DocumentId, DocumentLeafNode, DocumentNode, DocumentType, HasDocumentId, Tag,
-};
+pub use paxsite_content::{DocumentId, HasDocumentId};
 
-pub type DocumentFolderNode = paxsite_content::DocumentFolderNode<Document>;
 pub type DocumentCollection = paxsite_content::DocumentCollection<Document>;
 pub type NotesCollection = paxsite_content::NotesCollection<Document>;
 
@@ -72,9 +69,6 @@ pub struct Content {
     pub blog: DocumentCollection,
     pub updates: DocumentCollection,
     pub notes: NotesCollection,
-    pub tags: HashMap<Tag, Vec<(DocumentType, DocumentId)>>,
-    /// Tag descriptions (inline Markdown) from `content/tags.toml`.
-    pub tag_descriptions: HashMap<Tag, String>,
     pub about: Document,
     pub credits: Document,
     pub bluesky_posts: HashMap<(String, PathBuf), paxsite_content::bluesky::BlueskyPostData>,
@@ -86,8 +80,6 @@ impl Content {
             blog: DocumentCollection::empty(),
             updates: DocumentCollection::empty(),
             notes: NotesCollection::empty(),
-            tags: HashMap::new(),
-            tag_descriptions: HashMap::new(),
             about: Document::empty(),
             credits: Document::empty(),
             bluesky_posts: HashMap::new(),
@@ -159,8 +151,6 @@ impl Content {
             blog,
             updates,
             notes,
-            tags: raw.tags,
-            tag_descriptions: raw.tag_config.descriptions,
             about,
             credits,
             bluesky_posts: HashMap::new(),
@@ -212,6 +202,8 @@ fn extract_bluesky_urls(node: &Node, content_dir: &Path, out: &mut Vec<(String, 
 
 #[cfg(test)]
 mod tests {
+    use paxsite_content::DocumentType;
+
     use super::*;
 
     /// A note in `directory` with `embeds` copies of an embedded post.

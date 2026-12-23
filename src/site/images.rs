@@ -3,15 +3,26 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
-use paxsite_content::{DocumentType, Location};
+use paxsite_content::{DocumentType, HERO_IMAGE, Location, credits_path};
 use paxsite_engine::{Cx, Query};
 
 use super::{
-    documents::files_beside, files::FileHash, level, links::NeedsPreview, listings::DocumentPaths,
+    Dir,
+    documents::files_beside,
+    files::{Text, sources},
+    level,
+    links::NeedsPreview,
+    listings::{DocumentPaths, TagIndex},
+    summaries::{DocumentSummary, Tags},
 };
-use crate::previews::Preview;
+use crate::{
+    og_image::{self, Card, Og, Style},
+    previews::Preview,
+    styles,
+};
 
 /// The previews of every large image, by the path of the file from the root of the output.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -36,16 +47,72 @@ impl Query for Previews {
         let mut needed = needed.into_iter();
         images.retain(|_| *needed.next().expect("one answer for each image"));
 
-        let hashes = images.iter().map(|(_, image)| FileHash(image.clone()));
-        let hashes = cx.all(hashes.collect()).await;
+        let paths = images.iter().map(|(_, image)| image.clone()).collect();
         images
-            .iter()
-            .zip(hashes)
-            .filter_map(|((directory, image), hash)| {
-                let previews = Preview::both(image, Option::as_ref(&hash)?);
-                Some(previews.map(|(name, preview)| (directory.join(name), preview)))
+            .into_iter()
+            .zip(sources(&cx, paths).await)
+            .flat_map(|((directory, _), image)| {
+                Preview::both(&image).map(|(name, preview)| (directory.join(name), preview))
             })
-            .flatten()
+            .collect()
+    }
+}
+
+/// The images that stand for pages where they are shared, by the path of the file from the
+/// root of the output.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct OgImages;
+
+impl Query for OgImages {
+    type Output = BTreeMap<PathBuf, Og>;
+    const LEVEL: u32 = level::LIST + 2;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let mut cards = Vec::new();
+
+        let paths = cx.get(DocumentPaths).await;
+        let paths = paths.iter().filter(|path| {
+            Location::of(path).is_some_and(|at| at.document_type != DocumentType::Page)
+        });
+        let summaries = cx.all(paths.cloned().map(DocumentSummary).collect()).await;
+        for summary in &summaries {
+            let directory = summary.source_path.parent().unwrap_or(Path::new(""));
+            let beside = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
+            let hero = match beside.contains_key(HERO_IMAGE) {
+                true => sources(&cx, vec![directory.join(HERO_IMAGE)]).await.pop(),
+                false => None,
+            };
+            let card = Card::document(summary, hero);
+            cards.push((summary.location.og_image_path(), card));
+        }
+
+        let credits = cx.get(DocumentSummary(credits_path())).await;
+        for (name, card) in Card::pages(&credits.title) {
+            cards.push((og_image::page_image_path(name), card));
+        }
+
+        let tags = cx.get(Tags).await;
+        for tag in cx.get(TagIndex).await.keys() {
+            let description = tags.config.descriptions.get(tag);
+            let card = Card::tag(tag, description.map(String::as_str));
+            cards.push((og_image::tag_image_path(tag), card));
+        }
+
+        let tokens = cx.get(Text(styles::tokens_path())).await;
+        let icon = vec!["assets/source/icon.png".into()];
+        let style = Arc::new(Style {
+            author: paxsite_content::CONFIG.author.to_string(),
+            // Without them, the stylesheet is an error, and so is drawing any of these.
+            tokens: tokens.as_ref().clone().unwrap_or_default(),
+            icon: sources(&cx, icon).await.remove(0),
+            fonts: sources(&cx, og_image::font_paths()).await,
+        });
+        cards
+            .into_iter()
+            .map(|(url, card)| {
+                let path = url.trim_start_matches('/').into();
+                (path, Og::new(&url, card, Arc::clone(&style)))
+            })
             .collect()
     }
 }
@@ -54,6 +121,33 @@ impl Query for Previews {
 mod tests {
     use super::*;
     use crate::site::testing::TestSite;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_images_that_show_something_new_are_drawn_again() {
+        const POST: &str = "content/blog/first-post/index.md";
+        let site = TestSite::fixture();
+        let changed = async |change: &dyn Fn()| -> Vec<String> {
+            let before = site.get(OgImages).await;
+            change();
+            let after = site.get(OgImages).await;
+            assert!(before.keys().eq(after.keys()));
+            let changed = after.into_iter().filter(|(path, og)| before[path] != *og);
+            changed
+                .map(|(path, _)| path.display().to_string())
+                .collect()
+        };
+        let text = site.io().text(POST);
+        let edited = text.clone() + "\n\nMore.\n";
+        assert_eq!(changed(&|| site.save(POST, &edited)).await, [""; 0]);
+        let retitled = text.replacen("The first post", "The very first post", 1);
+        assert_eq!(
+            changed(&|| site.save(POST, &retitled)).await,
+            ["og-images/blog/first-post.png"]
+        );
+        let icon = "assets/source/icon.png";
+        let all = site.get(OgImages).await.len();
+        assert_eq!(changed(&|| site.save(icon, "another")).await.len(), all);
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn each_note_of_a_folder_has_the_previews_of_its_images() {

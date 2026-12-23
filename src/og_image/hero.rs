@@ -5,9 +5,8 @@
 //! drawn over it keeps its contrast. It replaces the contour field rather than
 //! sitting under it.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use image::imageops::FilterType;
-use std::path::Path;
 
 use super::{
     IMAGE_HEIGHT, IMAGE_WIDTH,
@@ -15,11 +14,8 @@ use super::{
 };
 
 /// The area behind a preview, as opaque RGBA covering the whole image.
-pub fn background(path: &Path, palette: &Palette) -> Result<Vec<u8>> {
-    let image = image::ImageReader::open(path)
-        .with_context(|| format!("failed to open the hero image {path:?}"))?
-        .decode()
-        .with_context(|| format!("failed to decode the hero image {path:?}"))?;
+pub fn background(image: &[u8], palette: &Palette) -> Result<Vec<u8>> {
+    let image = image::load_from_memory(image)?;
 
     // Centre crop to the preview's aspect, then scale to exactly its size.
     let (width, height) = (image.width(), image.height());

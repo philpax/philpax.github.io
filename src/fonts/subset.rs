@@ -66,7 +66,9 @@ pub fn instance_and_subset(
     Ok(subset.underlying_blob().to_vec())
 }
 
-/// Pins every axis of `source`. See [`super::static_instance`].
+/// A font pinned on every axis, all glyphs kept, as TTF; for renderers that can't vary axes
+/// (the preview images). `axes` must name every axis the font has: a value, or `None` for the
+/// default.
 pub fn static_instance(source: &[u8], axes: &[(&[u8; 4], Option<f32>)]) -> anyhow::Result<Vec<u8>> {
     let font = FontFace::new(Blob::from_bytes(source)?)?;
     let input = SubsetInput::new()?;

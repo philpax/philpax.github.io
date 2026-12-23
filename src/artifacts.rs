@@ -1,9 +1,10 @@
 //! What the site's slow work has in common: the fonts, images and drawings that the engine
 //! makes and keeps in `.cache/artifacts/`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 /// A version for a [`paxsite_engine::Make`], which changes with the code that makes it.
@@ -19,15 +20,29 @@ pub fn version(sources: &[&str], dependencies: u32) -> String {
     hex(&hasher.finalize())
 }
 
-/// Reads a file whose SHA-256 was `hash` when it was asked for. Fails if it has changed since,
-/// or the result would be kept as if it were made from the earlier contents.
-pub fn read_source(path: &Path, hash: &str) -> anyhow::Result<Vec<u8>> {
-    let contents = std::fs::read(path).with_context(|| format!("failed to read {path:?}"))?;
-    anyhow::ensure!(
-        sha256(&contents) == hash,
-        "{path:?} changed while it was in use"
-    );
-    Ok(contents)
+/// A file that slow work reads. A result is made again when the file changes, since this is
+/// part of what identifies it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Source {
+    /// From the site root.
+    pub path: PathBuf,
+    /// Its SHA-256 when the work was asked for, or empty if it wasn't there.
+    pub hash: String,
+}
+
+impl Source {
+    /// Reads the file. Fails if it has changed since the work was asked for, or the result
+    /// would be kept as if it were made from the earlier contents.
+    pub fn read(&self, root: &Path) -> anyhow::Result<Vec<u8>> {
+        let contents = std::fs::read(root.join(&self.path))
+            .with_context(|| format!("failed to read {:?}", self.path))?;
+        anyhow::ensure!(
+            sha256(&contents) == self.hash,
+            "{:?} changed while it was in use",
+            self.path
+        );
+        Ok(contents)
+    }
 }
 
 /// The SHA-256 of `contents` in hexadecimal.
@@ -41,18 +56,15 @@ pub fn hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{path::PathBuf, sync::Arc};
+    use std::sync::Arc;
 
     use paxsite_engine::{Engine, Limits, Make};
 
     use super::*;
     use crate::test_dir::TestDir;
 
-    #[derive(serde::Serialize)]
-    struct Copy {
-        path: PathBuf,
-        hash: String,
-    }
+    #[derive(Serialize)]
+    struct Copy(Source);
 
     impl Make for Copy {
         const KIND: &'static str = "copy";
@@ -63,7 +75,7 @@ mod tests {
         }
 
         fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>> {
-            read_source(&root.join(&self.path), &self.hash)
+            self.0.read(root)
         }
     }
 
@@ -73,10 +85,10 @@ mod tests {
         let root = directory.path().to_path_buf();
         let engine = Engine::new((), root.clone(), root.join("cache"), Limits::all_cores());
         std::fs::write(root.join("a"), "before").unwrap();
-        let copy = Arc::new(Copy {
+        let copy = Arc::new(Copy(Source {
             path: "a".into(),
             hash: sha256(b"before"),
-        });
+        }));
 
         std::fs::write(root.join("a"), "after").unwrap();
         let error = engine.make(Arc::clone(&copy)).await.unwrap_err();

@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use lightningcss::{
     bundler::{Bundler, ResolveResult, SourceProvider},
@@ -10,6 +13,11 @@ use crate::{diagnostics::Diagnostic, syntax::SyntaxHighlighter};
 
 /// Where the sheet's source files are, from the site root.
 pub const DIRECTORY: &str = "assets/styles";
+
+/// The sheet's design tokens, from the site root. The preview images are drawn with them too.
+pub fn tokens_path() -> PathBuf {
+    Path::new(DIRECTORY).join("site/tokens.css")
+}
 
 /// The sheet's source files, by path from [`DIRECTORY`].
 pub type Sources = BTreeMap<String, String>;

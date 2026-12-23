@@ -2,7 +2,7 @@
 
 use paxsite_engine::{Cx, Input, Query};
 
-use super::{Page, Pages, Script, Sheet, files::FileHash, level};
+use super::{Page, Pages, Script, Sheet, files::sources, level};
 use crate::{
     diagnostics::Diagnostic,
     fonts::{self, Characters, Font},
@@ -37,13 +37,8 @@ impl Query for WantedFonts {
         let text = |bundle: &Result<String, Diagnostic>| bundle.clone().unwrap_or_default();
         characters.add_generated(&text(&sheet), &text(&script));
 
-        let sources = fonts::sources().map(FileHash).collect();
-        let hashes = cx.all(sources).await;
-        // Cutting one that isn't there fails, and says so.
-        let hashes = hashes
-            .iter()
-            .map(|hash| Option::clone(hash).unwrap_or_default());
-        fonts::covering(&characters, hashes)
+        let sources = sources(&cx, fonts::source_paths().collect()).await;
+        fonts::covering(&characters, sources)
     }
 }
 

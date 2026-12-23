@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::{FileStamp, HashIndex, Head, SiteIo, Stamp, level};
-use crate::artifacts::hex;
+use crate::artifacts::{Source, hex};
 
 /// The text of a file, or why there is none.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -61,6 +61,19 @@ impl Query for FileHash {
         })
         .await
     }
+}
+
+/// Files for slow work to read. One that isn't there is only an error once it is read.
+pub async fn sources<Q: Query>(cx: &Cx<Q>, paths: Vec<PathBuf>) -> Vec<Source> {
+    let hashes = cx.all(paths.iter().cloned().map(FileHash).collect()).await;
+    paths
+        .into_iter()
+        .zip(hashes)
+        .map(|(path, hash)| Source {
+            path,
+            hash: Option::clone(&hash).unwrap_or_default(),
+        })
+        .collect()
 }
 
 /// The width and height of an image, or `None` if it isn't one.

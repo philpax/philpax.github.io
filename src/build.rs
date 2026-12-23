@@ -15,12 +15,12 @@ use paxsite_engine::{Engine, Limits, Make, Query};
 use crate::{
     Route, content,
     diagnostics::Diagnostic,
-    js, og_image, output, serve,
+    js, output, serve,
     site::{
-        Disk, Feed, FontCut, Head, Pages, Previews, Rendered, Script, Site, SiteReport,
-        SiteSettings, Stylesheet, Text, WantedFonts,
+        Disk, Feed, FontCut, Head, OgImages, Pages, Previews, Rendered, Script, Site, SiteReport,
+        SiteSettings, Stylesheet, WantedFonts,
     },
-    styles, timer, util,
+    timer, util,
 };
 
 /// Builds the site and waits for every image.
@@ -184,18 +184,6 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         anyhow::Ok(())
     })?;
 
-    let tokens = Path::new(styles::DIRECTORY).join("site/tokens.css");
-    let tokens = runtime.block_on(site.engine().get(Text(tokens.clone())))?;
-    let tokens = (tokens.as_ref().as_ref())
-        .map_err(|error| anyhow::anyhow!("failed to read the design tokens: {error}"))?;
-
-    // Spawn background image generation tasks (non-blocking)
-    let og_image_handle = og_image::spawn_generation(
-        Arc::clone(&content),
-        output_dir,
-        paxsite_content::CONFIG.author,
-        tokens,
-    );
     timer.step("Wrote standard.site well-known", |_| {
         // Emit /.well-known/site.standard.publication pointing at the publication
         // record's (deterministic) AT-URI. No-op when standard.site is disabled.
@@ -260,24 +248,18 @@ fn run(mode: Mode, out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()
         runtime.block_on(make_all(site.engine(), output_dir, previews, verbose))
     })?;
 
-    // Collect background tasks
-    let background_tasks = vec![("OG images", og_image_handle)];
-
+    timer.step("Drew OG images", |_| {
+        let images = runtime.block_on(site.engine().get(OgImages))?;
+        let images = images
+            .iter()
+            .map(|(path, image)| (path.clone(), image.clone()));
+        runtime.block_on(make_all(site.engine(), output_dir, images, verbose))
+    })?;
     if let Mode::Serve { port, public } = mode {
-        for (name, _) in &background_tasks {
-            timer.report(name, "generating in background");
-        }
         timer.finish();
-        return serve::serve(output_dir, port, public, background_tasks);
+        return serve::serve(output_dir, port, public);
     }
 
-    for (name, handle) in background_tasks {
-        timer.step(&format!("Generated {name}"), |_| {
-            handle
-                .join()
-                .map_err(|_| anyhow::anyhow!("{name} generation thread panicked"))?
-        })?;
-    }
     timer.finish();
     Ok(())
 }

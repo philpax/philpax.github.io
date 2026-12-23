@@ -10,7 +10,7 @@ use image::{ImageFormat, ImageReader, imageops::FilterType};
 use paxsite_engine::Make;
 use serde::Serialize;
 
-use crate::artifacts;
+use crate::artifacts::{self, Source};
 
 /// Images larger than this in either dimension get a resized preview.
 const PREVIEW_MAX_DIMENSION: u32 = 1536;
@@ -45,26 +45,22 @@ pub fn is_local_image(url: &str) -> bool {
 /// A smaller version of an image, in the same format.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Preview {
-    /// The image, from the site root.
-    source: PathBuf,
-    /// The SHA-256 of the image.
-    hash: String,
+    source: Source,
     max_width: u32,
     max_height: u32,
 }
 
 impl Preview {
-    /// Both previews of the image at `source`, each with the name of its file.
-    pub fn both(source: &Path, hash: &str) -> [(PathBuf, Self); 2] {
+    /// Both previews of an image, each with the name of its file.
+    pub fn both(source: &Source) -> [(PathBuf, Self); 2] {
         let sizes = [
             ("_preview", PREVIEW_MAX_DIMENSION, PREVIEW_MAX_DIMENSION),
             ("_small", SMALL_PREVIEW_WIDTH, u32::MAX),
         ];
-        let name = Path::new(source.file_name().unwrap_or_default());
+        let name = Path::new(source.path.file_name().unwrap_or_default());
         sizes.map(|(suffix, max_width, max_height)| {
             let preview = Self {
-                source: source.to_path_buf(),
-                hash: hash.to_string(),
+                source: source.clone(),
                 max_width,
                 max_height,
             };
@@ -85,8 +81,8 @@ impl Make for Preview {
     }
 
     fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>> {
-        let contents = artifacts::read_source(&root.join(&self.source), &self.hash)?;
-        let format = ImageFormat::from_path(&self.source)?;
+        let contents = self.source.read(root)?;
+        let format = ImageFormat::from_path(&self.source.path)?;
         let mut preview = Cursor::new(Vec::new());
         ImageReader::with_format(Cursor::new(contents), format)
             .decode()
@@ -95,7 +91,7 @@ impl Make for Preview {
                     .resize(self.max_width, self.max_height, FilterType::Lanczos3)
                     .write_to(&mut preview, format)
             })
-            .with_context(|| format!("failed to resize {:?}", self.source))?;
+            .with_context(|| format!("failed to resize {:?}", self.source.path))?;
         Ok(preview.into_inner())
     }
 }
@@ -151,15 +147,17 @@ mod tests {
     #[test]
     fn previews_fit_their_size_and_keep_their_format() {
         let directory = TestDir::new("previews");
-        let source = Path::new("wide.png");
         let mut contents = Cursor::new(Vec::new());
         image::DynamicImage::new_rgb8(2000, 1000)
             .write_to(&mut contents, ImageFormat::Png)
             .unwrap();
-        std::fs::write(directory.path().join(source), contents.get_ref()).unwrap();
+        std::fs::write(directory.path().join("wide.png"), contents.get_ref()).unwrap();
 
-        let hash = artifacts::sha256(contents.get_ref());
-        let previews = Preview::both(source, &hash).map(|(name, preview)| {
+        let source = Source {
+            path: "wide.png".into(),
+            hash: artifacts::sha256(contents.get_ref()),
+        };
+        let previews = Preview::both(&source).map(|(name, preview)| {
             let made = preview.make(directory.path()).unwrap();
             assert_eq!(image::guess_format(&made).unwrap(), ImageFormat::Png);
             let made = image::load_from_memory(&made).unwrap();
