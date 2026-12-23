@@ -28,7 +28,8 @@ use std::{
     sync::Arc,
 };
 
-use paxsite_engine::{Engine, Limits, Revision};
+use inputs::Scan;
+use paxsite_engine::{Edit, Engine, Limits, Revision};
 
 pub use bundles::{Script, Sheet};
 pub use checks::SiteReport;
@@ -68,8 +69,9 @@ impl Site {
         let site = Self { engine, io };
         site.engine.edit(|edit| {
             edit.set(Settings, settings);
+            let mut scan = site.look(edit, false);
             for root in inputs::ROOTS {
-                inputs::rescan(&site.engine, &*site.io, Path::new(root), edit);
+                scan.path(Path::new(root));
             }
         });
         site.rescan_head();
@@ -85,8 +87,9 @@ impl Site {
     /// its time are the same: two quick saves can share both.
     pub fn rescan(&self, paths: impl IntoIterator<Item = PathBuf>) -> Revision {
         self.engine.edit(|edit| {
+            let mut scan = self.look(edit, true);
             for path in paths {
-                inputs::rescan(&self.engine, &*self.io, &path, edit);
+                scan.path(&path);
             }
         })
     }
@@ -95,6 +98,15 @@ impl Site {
     pub fn rescan_head(&self) -> Revision {
         let head = self.io.head();
         self.engine.edit(|edit| edit.update(Head, |_| head))
+    }
+
+    fn look<'a>(&'a self, edit: &'a mut Edit, again: bool) -> Scan<'a> {
+        Scan {
+            engine: &self.engine,
+            io: &*self.io,
+            edit,
+            again,
+        }
     }
 }
 

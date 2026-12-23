@@ -3,6 +3,7 @@
 
 use std::{
     collections::BTreeMap,
+    io::ErrorKind,
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -38,8 +39,17 @@ impl Input for Stamp {
 pub struct FileStamp {
     pub size: u64,
     pub modified: SystemTime,
-    /// How often the file has been reported as changed since the site was first scanned.
+    /// How often the file has been reported as changed. 0 only if it was there when the site was
+    /// first scanned, and has been left alone since.
     pub reports: u64,
+}
+
+/// The directories that are there and can't be read, with the reason. Not set if there are none.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Unreadable;
+
+impl Input for Unreadable {
+    type Value = BTreeMap<PathBuf, String>;
 }
 
 /// The commit that is checked out, which dates the site. Not set outside a repository.
@@ -108,114 +118,180 @@ pub fn is_source(path: &Path) -> bool {
         .all(|part| part.to_str().is_some_and(|name| !is_temporary(name)))
 }
 
-/// Sets the inputs for the file or directory at `path`, for everything in it, and for the
-/// directory it is in. `engine` holds them as they were.
-pub fn rescan(engine: &Engine, io: &dyn Io, path: &Path, edit: &mut Edit) {
-    if !is_source(path) {
-        return;
-    }
-    let path = outermost_change(engine, io, path);
-    match list(io, path) {
-        Some(entries) => rescan_directory(engine, io, path, entries, edit),
-        None => {
-            forget_directory(engine, path, edit);
-            rescan_file(io, path, edit);
-        }
-    }
-    if let Some(parent) = path.parent().filter(|parent| is_source(parent)) {
-        match list(io, parent) {
-            Some(entries) => edit.set(Dir(parent.to_path_buf()), entries),
-            None => edit.remove(Dir(parent.to_path_buf())),
-        }
-    }
+/// Looks at files and directories, and sets the inputs that follow from them.
+pub struct Scan<'a> {
+    /// Holds the inputs as they were.
+    pub engine: &'a Engine,
+    pub io: &'a dyn Io,
+    pub edit: &'a mut Edit,
+    /// Whether the site has been scanned before, so that a file which wasn't there has been
+    /// reported.
+    pub again: bool,
 }
 
-// --- Private implementation details ---
+impl Scan<'_> {
+    /// Sets the inputs for the file or directory at `path`, for everything in it, and for the
+    /// directory it is in. Anything else that has come or gone beside it is looked at too, so
+    /// that a listing never names what the inputs don't have, or the reverse.
+    pub fn path(&mut self, path: &Path) {
+        if !is_source(path) {
+            // One that holds some of the roots, such as `assets`.
+            for root in ROOTS.iter().map(Path::new) {
+                if root.starts_with(path) {
+                    self.path(root);
+                }
+            }
+            return;
+        }
+        let path = self.outermost_change(path);
+        match self.list(path) {
+            Some(entries) => self.directory(path, entries),
+            None => self.file(path),
+        }
+        if let Some(parent) = path.parent().filter(|parent| is_source(parent)) {
+            match self.list(parent) {
+                Some(entries) => {
+                    let before = self.engine.input(&Dir(parent.to_path_buf()));
+                    let before = before.unwrap_or_default();
+                    let is_new = |name: &str, kind| {
+                        before.get(name) != Some(&kind) && parent.join(name) != path
+                    };
+                    self.entries(parent, entries, is_new);
+                }
+                None => self.forget(parent),
+            }
+        }
+    }
+
+    // --- Private implementation details ---
+
+    /// The outermost directory around `path` that has come or gone, or `path` if none has. A
+    /// file can be reported without the new directory it is in.
+    fn outermost_change<'p>(&self, path: &'p Path) -> &'p Path {
+        let mut path = path;
+        while let Some(parent) = path.parent().filter(|parent| is_source(parent)) {
+            let known = self.engine.input(&Dir(parent.to_path_buf())).is_some();
+            if known && self.io.list(parent).is_ok() {
+                break;
+            }
+            path = parent;
+        }
+        path
+    }
+
+    /// The entries of a directory that are part of the site, or `None` if it isn't there or
+    /// can't be read.
+    fn list(&mut self, directory: &Path) -> Option<Entries> {
+        let (entries, error) = match self.io.list(directory) {
+            Ok(entries) => {
+                let mut entries: Entries = entries.into_iter().collect();
+                entries.retain(|name, _| is_source(&directory.join(name)));
+                (Some(entries), None)
+            }
+            Err(error) => {
+                let absent = [ErrorKind::NotFound, ErrorKind::NotADirectory];
+                let error = (!absent.contains(&error.kind())).then(|| error.to_string());
+                (None, error)
+            }
+        };
+        let directory = directory.to_path_buf();
+        self.edit.update(Unreadable, move |before| {
+            let mut all = before.cloned().unwrap_or_default();
+            all.remove(&directory);
+            all.extend(error.map(|error| (directory, error)));
+            (!all.is_empty()).then_some(all)
+        });
+        entries
+    }
+
+    fn directory(&mut self, path: &Path, entries: Entries) {
+        self.edit.remove(Stamp(path.to_path_buf()));
+        self.entries(path, entries, |_, _| true);
+    }
+
+    /// Sets a directory's listing, forgets what is no longer in it, and looks at those of its
+    /// entries that are `chosen`.
+    fn entries(
+        &mut self,
+        directory: &Path,
+        entries: Entries,
+        chosen: impl Fn(&str, EntryKind) -> bool,
+    ) {
+        if let Some(before) = self.engine.input(&Dir(directory.to_path_buf())) {
+            for name in before.keys().filter(|name| !entries.contains_key(*name)) {
+                self.forget(&directory.join(name));
+            }
+        }
+        for (name, kind) in entries.iter().filter(|(name, kind)| chosen(name, **kind)) {
+            let path = directory.join(name);
+            match kind {
+                EntryKind::File => self.file(&path),
+                EntryKind::Directory => {
+                    let entries = self.list(&path).unwrap_or_default();
+                    self.directory(&path, entries);
+                }
+            }
+        }
+        self.edit.set(Dir(directory.to_path_buf()), entries);
+    }
+
+    fn file(&mut self, path: &Path) {
+        self.forget_entries(path);
+        let state = self.io.stamp(path).ok();
+        let first = u64::from(self.again);
+        self.edit.update(Stamp(path.to_path_buf()), move |before| {
+            state.map(|(size, modified)| FileStamp {
+                size,
+                modified,
+                reports: before.map_or(first, |before| before.reports + 1),
+            })
+        });
+    }
+
+    /// Unsets the inputs for what was at `path`.
+    fn forget(&mut self, path: &Path) {
+        self.forget_entries(path);
+        self.edit.remove(Stamp(path.to_path_buf()));
+        let path = path.to_path_buf();
+        self.edit.update(Unreadable, move |before| {
+            let mut all = before?.clone();
+            all.retain(|directory, _| !directory.starts_with(&path));
+            (!all.is_empty()).then_some(all)
+        });
+    }
+
+    /// Unsets the inputs for everything that was in a directory, if there was one at `path`.
+    fn forget_entries(&mut self, path: &Path) {
+        let Some(entries) = self.engine.input(&Dir(path.to_path_buf())) else {
+            return;
+        };
+        for (name, kind) in entries.iter() {
+            let path = path.join(name);
+            match kind {
+                EntryKind::File => self.edit.remove(Stamp(path)),
+                EntryKind::Directory => self.forget_entries(&path),
+            }
+        }
+        self.edit.remove(Dir(path.to_path_buf()));
+    }
+}
 
 type Entries = BTreeMap<String, EntryKind>;
-
-/// The outermost directory around `path` that has come or gone, or `path` if none has. A file
-/// can be reported without the new directory it is in.
-fn outermost_change<'a>(engine: &Engine, io: &dyn Io, path: &'a Path) -> &'a Path {
-    let mut path = path;
-    while let Some(parent) = path.parent().filter(|parent| is_source(parent)) {
-        let known = engine.input(&Dir(parent.to_path_buf())).is_some();
-        if known && io.list(parent).is_ok() {
-            break;
-        }
-        path = parent;
-    }
-    path
-}
-
-/// The entries of a directory that are part of the site, or `None` if it isn't there.
-fn list(io: &dyn Io, directory: &Path) -> Option<Entries> {
-    let entries = io.list(directory).ok()?;
-    Some(
-        entries
-            .into_iter()
-            .filter(|(name, _)| is_source(&directory.join(name)))
-            .collect(),
-    )
-}
-
-fn rescan_directory(engine: &Engine, io: &dyn Io, path: &Path, entries: Entries, edit: &mut Edit) {
-    edit.remove(Stamp(path.to_path_buf()));
-    if let Some(before) = engine.input(&Dir(path.to_path_buf())) {
-        for name in before.keys().filter(|name| !entries.contains_key(*name)) {
-            let gone = path.join(name);
-            forget_directory(engine, &gone, edit);
-            edit.remove(Stamp(gone));
-        }
-    }
-    for (name, kind) in &entries {
-        let path = path.join(name);
-        match kind {
-            EntryKind::File => {
-                forget_directory(engine, &path, edit);
-                rescan_file(io, &path, edit);
-            }
-            EntryKind::Directory => {
-                let entries = list(io, &path).unwrap_or_default();
-                rescan_directory(engine, io, &path, entries, edit);
-            }
-        }
-    }
-    edit.set(Dir(path.to_path_buf()), entries);
-}
-
-fn rescan_file(io: &dyn Io, path: &Path, edit: &mut Edit) {
-    let state = io.stamp(path).ok();
-    edit.update(Stamp(path.to_path_buf()), move |before| {
-        state.map(|(size, modified)| FileStamp {
-            size,
-            modified,
-            reports: before.map_or(0, |before| before.reports + 1),
-        })
-    });
-}
-
-/// Unsets the inputs for everything that was in a directory, if there was one at `path`.
-fn forget_directory(engine: &Engine, path: &Path, edit: &mut Edit) {
-    let Some(entries) = engine.input(&Dir(path.to_path_buf())) else {
-        return;
-    };
-    for (name, kind) in entries.iter() {
-        let path = path.join(name);
-        match kind {
-            EntryKind::File => edit.remove(Stamp(path)),
-            EntryKind::Directory => forget_directory(engine, &path, edit),
-        }
-    }
-    edit.remove(Dir(path.to_path_buf()));
-}
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
+    use paxsite_engine::Limits;
+
     use super::*;
-    use crate::site::testing::TestSite;
+    use crate::{
+        site::{
+            Disk, Site,
+            testing::{TestSite, settings},
+        },
+        test_dir::TestDir,
+    };
 
     fn names(site: &TestSite, directory: &str) -> Option<Vec<String>> {
         let entries = site.engine().input(&Dir(directory.into()))?;
@@ -295,6 +371,25 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_leaves_and_returns_has_changed() {
+        let site = TestSite::of(&[("content/a.md", "one"), ("content/b.md", "one")]);
+        let (path, before) = ("content/a.md", stamp(&site, "content/a.md").unwrap());
+        site.io().remove(path);
+        site.rescan([path.into()]);
+        site.io().write_at(path, "two", before.modified);
+        site.rescan([path.into()]);
+        assert_ne!(stamp(&site, path).unwrap(), before);
+    }
+
+    #[test]
+    fn a_directory_above_some_roots_can_be_reported() {
+        let site = TestSite::of(&[("content/a.md", "one")]);
+        site.io().write("assets/scripts/a.js", "");
+        site.rescan(["assets".into()]);
+        assert!(stamp(&site, "assets/scripts/a.js").is_some());
+    }
+
+    #[test]
     fn a_file_can_take_the_place_of_a_directory() {
         let site = TestSite::of(&[("static/a/b.txt", "b"), ("static/c", "c")]);
         site.io().remove("static/a/b.txt");
@@ -315,5 +410,111 @@ mod tests {
                 ("c".to_string(), EntryKind::Directory),
             ])))
         );
+    }
+
+    /// A path's listing, and the size and time of its file.
+    type State = (PathBuf, Option<Arc<Entries>>, Option<(u64, SystemTime)>);
+
+    /// What the inputs hold for every path that the test below could have made.
+    fn inputs(site: &Site) -> Vec<State> {
+        let mut paths = vec![PathBuf::from("content")];
+        let mut deepest = paths.clone();
+        for _ in 0..DEPTH {
+            let entries = deepest
+                .iter()
+                .flat_map(|path| NAMES.map(|name| path.join(name)));
+            deepest = entries.collect();
+            paths.extend(deepest.clone());
+        }
+        let engine = site.engine();
+        let state = |path: PathBuf| {
+            let stamp = engine.input(&Stamp(path.clone()));
+            let stamp = stamp.map(|stamp| (stamp.size, stamp.modified));
+            (path.clone(), engine.input(&Dir(path)), stamp)
+        };
+        paths.into_iter().map(state).collect()
+    }
+
+    const NAMES: [&str; 2] = ["a", "b.md"];
+    const DEPTH: usize = 3;
+
+    /// Changes a directory at random, and reports the changes late, in batches of any size, or
+    /// not at all and then everything. Either way the inputs end up as a fresh scan has them.
+    #[test]
+    fn rescans_end_up_the_same_as_a_fresh_scan() {
+        for seed in 1..=300 {
+            for overflow in [false, true] {
+                random_changes(seed, overflow);
+            }
+        }
+    }
+
+    fn random_changes(seed: u64, overflow: bool) {
+        let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut random = move |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % below as u64) as usize
+        };
+        let directory = TestDir::new("rescan");
+        let root = directory.path();
+        std::fs::create_dir(root.join("content")).unwrap();
+        let scan = || {
+            let io = Arc::new(Disk { root: root.into() });
+            Site::scan(io, root, settings(true), Limits::all_cores(), |_| {})
+        };
+        let site = scan();
+
+        let mut unreported: Vec<PathBuf> = Vec::new();
+        for _ in 0..40 {
+            let mut path = PathBuf::from("content");
+            for _ in 0..=random(DEPTH) {
+                path.push(NAMES[random(NAMES.len())]);
+            }
+            let full = root.join(&path);
+            let has_place = full.parent().unwrap().is_dir();
+            match random(4) {
+                0 | 1 if has_place && !full.is_dir() => {
+                    std::fs::write(&full, "x".repeat(random(5))).unwrap();
+                    unreported.push(path);
+                }
+                2 if has_place && !full.exists() => {
+                    std::fs::create_dir(&full).unwrap();
+                    unreported.push(path);
+                }
+                3 if full.exists() => {
+                    remove(root, &path, &mut unreported);
+                }
+                _ => {}
+            }
+            if random(3) == 0 {
+                let batch = random(unreported.len() + 1);
+                site.rescan(unreported.drain(..batch));
+            }
+        }
+        match overflow {
+            true => site.rescan(ROOTS.iter().map(PathBuf::from)),
+            false => site.rescan(unreported),
+        };
+        assert_eq!(
+            inputs(&site),
+            inputs(&scan()),
+            "seed {seed}, overflow {overflow}"
+        );
+    }
+
+    /// Removes what is at a path from the inside out, as a file watcher sees it.
+    fn remove(root: &Path, path: &Path, removed: &mut Vec<PathBuf>) {
+        let full = root.join(path);
+        if full.is_dir() {
+            for entry in std::fs::read_dir(&full).unwrap() {
+                remove(root, &path.join(entry.unwrap().file_name()), removed);
+            }
+            std::fs::remove_dir(&full).unwrap();
+        } else {
+            std::fs::remove_file(&full).unwrap();
+        }
+        removed.push(path.to_path_buf());
     }
 }

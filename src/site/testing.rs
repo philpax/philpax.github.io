@@ -131,10 +131,19 @@ impl Memory {
     }
 
     pub fn write(&self, path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
-        let mut state = self.0.lock().unwrap();
-        state.clock += 1;
+        let clock = {
+            let mut state = self.0.lock().unwrap();
+            state.clock += 1;
+            state.clock
+        };
         // From June 2025, which is after every commit.
-        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_748_736_000 + state.clock);
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_748_736_000 + clock);
+        self.write_at(path, contents, time);
+    }
+
+    /// Like [`Self::write`], at a given time.
+    pub fn write_at(&self, path: impl AsRef<Path>, contents: impl AsRef<[u8]>, time: SystemTime) {
+        let mut state = self.0.lock().unwrap();
         let contents = Arc::from(contents.as_ref());
         state
             .files
