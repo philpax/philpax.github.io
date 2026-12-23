@@ -103,7 +103,8 @@ pub struct Resolved {
     pub embeds: References<Arc<Embed>>,
     /// HTML by grammar and then by source.
     pub code: HashMap<String, HashMap<String, Arc<Highlighted>>>,
-    pub music_library: Option<Arc<MusicLibrary>>,
+    /// `Some(None)` if there is no library to show, which is an error of the whole site.
+    pub music_library: Option<Option<Arc<MusicLibrary>>>,
 }
 
 /// The HTML of highlighted code, or why it could not be highlighted.

@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashSet},
     path::Path,
 };
 
@@ -8,13 +8,14 @@ use serde::Deserialize;
 
 use crate::{Document, DocumentMetadata, Tag};
 
-/// Tag descriptions and old names from `content/tags.toml`.
+/// Tag descriptions and old names from `content/tags.toml`. Both are in order, so that the first
+/// error is always the same one.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct TagConfig {
     #[serde(default)]
-    pub aliases: HashMap<Tag, Tag>,
+    pub aliases: BTreeMap<Tag, Tag>,
     #[serde(flatten)]
-    pub descriptions: HashMap<Tag, String>,
+    pub descriptions: BTreeMap<Tag, String>,
 }
 
 impl TagConfig {
@@ -30,7 +31,7 @@ impl TagConfig {
         for tag in config.descriptions.keys().chain(config.aliases.keys()) {
             validate_tag_name(tag)?;
         }
-        let mut aliases = HashMap::new();
+        let mut aliases = BTreeMap::new();
         for alias in config.aliases.keys() {
             anyhow::ensure!(
                 !config.descriptions.contains_key(alias),

@@ -11,7 +11,7 @@ use paxsite_content::{
 use paxsite_engine::{Cx, Query};
 
 use super::{
-    Script, Settings, Sheet, Stamp,
+    Dir, Script, Settings, Sheet, Stamp, Unreadable,
     documents::{Anchors, Links},
     level,
     links::{LinkTarget, RedirectTarget, linked_file},
@@ -72,6 +72,19 @@ impl Query for SiteDiagnostics {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let mut found = Vec::new();
+        for (path, error) in cx.input(Unreadable).unwrap_or_default().iter() {
+            let error = format!("it can't be read: {error}");
+            found.push(Diagnostic::error(path, error));
+        }
+        // An empty part of the site is not an error, but losing one by accident is: the next
+        // build would delete all of its pages.
+        for directory in [DocumentType::Blog, DocumentType::Update, DocumentType::Note]
+            .map(|document_type| document_type.content_dir())
+        {
+            if cx.input(Dir(directory.clone())).is_none() {
+                found.push(Diagnostic::error(directory, "there is no such directory"));
+            }
+        }
         for folder in [DocumentType::Blog, DocumentType::Update]
             .into_iter()
             .flat_map(|document_type| post_folders(&cx, document_type))
@@ -87,12 +100,13 @@ impl Query for SiteDiagnostics {
             }
         }
 
-        for path in redirects(&*cx.get(NotePaths).await) {
+        let redirects = redirects(&*cx.get(NotePaths).await);
+        for path in &redirects {
             if let Err(error) = &*cx.get(RedirectTarget(path.clone())).await {
                 found.push(Diagnostic::error(path, error));
             }
         }
-        found.extend(shared_outputs(&cx.get(DocumentPaths).await));
+        found.extend(shared_outputs(&cx.get(DocumentPaths).await, &redirects));
         found.extend(tag_problems(&cx).await);
 
         if let Err(error) = &*cx.get(Music).await {
@@ -160,16 +174,18 @@ async fn link_error<Q: Query>(cx: &Cx<Q>, path: &Path, url: &str) -> Option<Stri
     Some(format!("broken anchor '{url}' → '{page}#{fragment}'"))
 }
 
-/// Documents whose page or preview would be written over an earlier document's. Their names
-/// differ, but not once they are made into URLs.
-fn shared_outputs(paths: &[PathBuf]) -> Vec<Diagnostic> {
+/// Documents and redirects whose page or preview would take the place of an earlier one's.
+/// Their names differ, but not once they are made into URLs.
+fn shared_outputs(documents: &[PathBuf], redirects: &[PathBuf]) -> Vec<Diagnostic> {
     let mut owners: HashMap<String, &Path> = HashMap::new();
     let mut errors = Vec::new();
-    for path in paths {
+    let documents = documents.iter().map(|path| (path, true));
+    for (path, has_preview) in documents.chain(redirects.iter().map(|path| (path, false))) {
         let Some(location) = Location::of(path) else {
             continue;
         };
-        for output in [location.url_path(), location.og_image_path()] {
+        let preview = has_preview.then(|| location.og_image_path());
+        for output in std::iter::once(location.url_path()).chain(preview) {
             if let Some(owner) = owners.get(&output) {
                 let error = format!("{output} is already used by {}", owner.display());
                 errors.push(Diagnostic::error(path, error));
@@ -220,7 +236,7 @@ async fn tag_problems<Q: Query>(cx: &Cx<Q>) -> Vec<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::site::testing::TestSite;
+    use crate::site::{Page, testing::TestSite};
 
     async fn report(site: &TestSite) -> Vec<String> {
         let found = site.get(SiteReport).await;
@@ -284,6 +300,23 @@ mod tests {
             errors,
             ["error: content/updates/empty: there is no index.md in it"]
         );
+        // Git doesn't keep an empty directory.
+        let errors = after(|site| {
+            let updates = site.engine().input(&Dir("content/updates".into())).unwrap();
+            for update in updates.keys() {
+                let directory = PathBuf::from("content/updates").join(update);
+                let files = site.engine().input(&Dir(directory.clone())).unwrap();
+                for file in files.keys() {
+                    site.io().remove(directory.join(file));
+                }
+            }
+            site.rescan(["content/updates".into()]);
+        })
+        .await;
+        assert!(
+            errors.contains(&"error: content/updates: there is no such directory".to_string()),
+            "{errors:?}"
+        );
         let errors = after(|site| remove(site, "content/credits.md")).await;
         assert_eq!(errors, ["error: content/credits.md: there is no such file"]);
     }
@@ -295,6 +328,19 @@ mod tests {
             errors,
             ["error: content/notes/Old.md: \
                  it redirects to \"Gone.md\", where there is no page"]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn redirects_to_a_heading() {
+        let redirect = "#REDIRECT=Projects/Engine.md#parts";
+        let errors = after(|site| site.save("content/notes/Old.md", redirect)).await;
+        assert_eq!(
+            errors,
+            [
+                "error: content/notes/Old.md: it redirects to \"Projects/Engine.md#parts\", \
+                 but can only lead to a whole page"
+            ]
         );
     }
 
@@ -317,6 +363,33 @@ mod tests {
                  content/notes/C.md",
             ]
         );
+    }
+
+    /// A folder's own page and a note beside the folder have the same address.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_redirect_that_shares_an_address() {
+        let errors = after(|site| {
+            site.save("content/notes/X/index.md", "");
+            site.save("content/notes/X.md", "#REDIRECT=Projects/Engine.md");
+        })
+        .await;
+        assert_eq!(
+            errors,
+            ["error: content/notes/X.md: /notes/x/ is already used by \
+                 content/notes/X/index.md"]
+        );
+    }
+
+    /// The page is there without its library, and says nothing of it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_page_does_without_a_broken_library() {
+        let site = TestSite::fixture();
+        site.save("assets/baked/music.json", "{");
+        let page = site
+            .get(Page::Document("content/notes/Media/Music.md".into()))
+            .await;
+        assert_eq!(page.diagnostics, []);
+        assert!(page.text.is_some());
     }
 
     #[tokio::test(flavor = "multi_thread")]

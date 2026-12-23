@@ -518,7 +518,8 @@ impl<'a> MarkdownConverter<'a> {
         let no_year = element.attr("noyear").is_some();
         match element.tag() {
             Some("MusicLibrary") => match &self.context.resolved.music_library {
-                Some(library) => components::music_library(bump, library),
+                Some(Some(library)) => components::music_library(bump, library),
+                Some(None) => paxhtml::Element::Empty,
                 None => self.not_gathered("music library", ""),
             },
             Some("MonthDayDate") => self.or_error(

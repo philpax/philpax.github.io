@@ -56,6 +56,11 @@ impl Query for RedirectTarget {
         let Ok(Source::Redirect(target)) = &*cx.get(Raw(self.0.clone())).await else {
             return Err("it does not redirect".to_string());
         };
+        if target.contains('#') {
+            return Err(format!(
+                "it redirects to {target:?}, but can only lead to a whole page"
+            ));
+        }
         let path = linked_file(&Reference {
             directory: self.0.parent().unwrap_or(Path::new("")).to_path_buf(),
             url: target.clone(),
@@ -172,8 +177,7 @@ pub async fn resolve<Q: Query>(cx: &Cx<Q>, needs: Needs) -> Resolved {
     }
 
     if needs.music_library {
-        // Without one, its absence is an error of the site, and the page shows nothing.
-        resolved.music_library = cx.get(Music).await.as_ref().clone().ok();
+        resolved.music_library = Some(cx.get(Music).await.as_ref().clone().ok());
     }
     resolved
 }

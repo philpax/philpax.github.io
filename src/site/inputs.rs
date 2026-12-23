@@ -381,6 +381,41 @@ mod tests {
         assert_ne!(stamp(&site, path).unwrap(), before);
     }
 
+    /// Nothing says what is in it, which is not the same as nothing being there.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_directory_is_noted_until_it_can_be_read_or_goes() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let directory = TestDir::new("unreadable");
+        let locked = directory.path().join("content/locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        let allow = |mode| {
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        allow(0);
+        if std::fs::read_dir(&locked).is_ok() {
+            // Nothing is closed to root.
+            return;
+        }
+        let root = directory.path().to_path_buf();
+        let io = Arc::new(Disk { root: root.clone() });
+        let site = Site::scan(io, &root, settings(true), Limits::all_cores(), |_| {});
+        let unreadable = || site.engine().input(&Unreadable).map(|all| all.len());
+        assert_eq!(unreadable(), Some(1));
+        allow(0o755);
+        site.rescan(["content/locked".into()]);
+        assert_eq!(unreadable(), None);
+
+        allow(0);
+        site.rescan(["content/locked".into()]);
+        assert_eq!(unreadable(), Some(1));
+        allow(0o755);
+        std::fs::remove_dir(&locked).unwrap();
+        site.rescan(["content/locked".into()]);
+        assert_eq!(unreadable(), None);
+    }
+
     #[test]
     fn a_directory_above_some_roots_can_be_reported() {
         let site = TestSite::of(&[("content/a.md", "one")]);

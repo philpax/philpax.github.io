@@ -39,6 +39,7 @@ pub use fonts::{FontCut, Stylesheet, WantedFonts};
 pub use images::{OgImages, Previews};
 pub use inputs::{
     Dir, EntryKind, FileStamp, HashIndex, Head, HeadCommit, Settings, SiteSettings, Stamp,
+    Unreadable,
 };
 pub use io::{Disk, Io, SiteIo};
 pub use pages::{Page, Pages, Rendered};
