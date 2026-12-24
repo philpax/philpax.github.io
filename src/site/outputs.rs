@@ -28,7 +28,7 @@ pub struct Outputs;
 
 /// The directories whose files are published as they are, from the site root. Where both have a
 /// file at the same path, the first one's is.
-pub const STATIC: [&str; 2] = ["static", "assets/baked/static"];
+pub const STATIC: [&str; 2] = ["static", paxsite_music::STATIC_PATH];
 
 /// What a file is made from.
 #[derive(Debug, Clone, PartialEq)]

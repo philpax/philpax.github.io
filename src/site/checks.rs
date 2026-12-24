@@ -17,7 +17,7 @@ use super::{
     files::FileHash,
     links::{LinkTarget, MissingMedia, RedirectTarget, linked_file},
     listings::{AllEmbeds, DocumentPaths, NotePaths, TagIndex, post_folders},
-    music::{Music, music_path},
+    music::Music,
     outputs::STATIC,
     summaries::TagsFile,
 };
@@ -181,7 +181,7 @@ impl Query for SiteDiagnostics {
         }
 
         if let Err(error) = &*cx.get(Music).await {
-            found.push(Diagnostic::error(music_path(), error));
+            found.push(Diagnostic::error(paxsite_music::LIBRARY_PATH, error));
         }
         found.extend(cx.get(OgImages).await.as_ref().as_ref().err().cloned());
         let sheet = cx.get(Sheet).await;

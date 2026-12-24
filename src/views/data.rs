@@ -270,8 +270,8 @@ impl Listening {
         let albums = library
             .most_listened(paxsite_music::MOST_LISTENED)
             .into_iter()
-            .map(|album| {
-                let index = library.albums.iter().position(|a| std::ptr::eq(a, album));
+            .map(|index| {
+                let album = &library.albums[index];
                 ListenedAlbum {
                     artist: album.artist.clone(),
                     album: album.album.clone(),
@@ -280,11 +280,8 @@ impl Listening {
                     } else {
                         album.play_count()
                     },
-                    cover: album
-                        .cover
-                        .as_ref()
-                        .map(|file| format!("/{}/{file}", paxsite_music::COVERS_DIR)),
-                    album_href: in_library(index.map(|i| anchors.album(i))),
+                    cover: album.cover_url(),
+                    album_href: in_library(Some(anchors.album(index))),
                     artist_href: in_library(anchors.artist(&album.artist)),
                 }
             })

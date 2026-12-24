@@ -1,18 +1,13 @@
 //! The music library, and what the front page says about it.
 
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use paxsite_engine::{Cx, Level, Query};
-use paxsite_music::MusicLibrary;
+use paxsite_music::{LIBRARY_PATH, MusicLibrary};
 
 use super::{documents::UsesMusicLibrary, files::Text, listings::NotePaths};
 use crate::views::data::Listening;
-
-/// Written by `music-export`.
-pub fn music_path() -> PathBuf {
-    "assets/baked/music.txt".into()
-}
 
 /// The library, or why it can't be read.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -23,7 +18,7 @@ impl Query for Music {
     const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let text = cx.get(Text(music_path())).await;
+        let text = cx.get(Text(LIBRARY_PATH.into())).await;
         let library: MusicLibrary = text
             .as_ref()
             .as_ref()?
@@ -43,7 +38,7 @@ impl Query for MusicDate {
     const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let text = cx.get(Text(music_path())).await;
+        let text = cx.get(Text(LIBRARY_PATH.into())).await;
         paxsite_music::exported_at(text.as_ref().as_ref().ok()?).ok()
     }
 }

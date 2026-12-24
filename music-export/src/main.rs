@@ -16,10 +16,11 @@ use anyhow::Context as _;
 use blackbird_shared::config::ConfigFile;
 use blackbird_state::{CoverArtId, bs};
 use chrono::{SubsecRound as _, TimeDelta, Utc};
-use paxsite_music::{Album, COVERS_DIR, MOST_LISTENED, MusicLibrary, RECENT_PLAYS_DAYS, Track};
+use paxsite_music::{
+    Album, LIBRARY_PATH, MOST_LISTENED, MusicLibrary, RECENT_PLAYS_DAYS, Track, covers_path,
+};
 use serde::{Deserialize, Serialize};
 
-const DEFAULT_OUTPUT_PATH: &str = "assets/baked/music.txt";
 /// Navidrome's album name for files with no album tag.
 const UNKNOWN_ALBUM: &str = "[Unknown Album]";
 /// Front page covers display at 2.5rem; this covers a 3x screen.
@@ -32,7 +33,7 @@ async fn main() -> anyhow::Result<()> {
     let output_path = std::env::args()
         .nth(1)
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(DEFAULT_OUTPUT_PATH));
+        .unwrap_or_else(|| PathBuf::from(LIBRARY_PATH));
     let server = Config::load().server;
     let exported_at = Utc::now().trunc_subsecs(0);
 
@@ -123,13 +124,10 @@ async fn main() -> anyhow::Result<()> {
         exported_at,
         albums,
     };
-    let covers_dir = output_path
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join("static")
-        .join(COVERS_DIR);
+    let covers_dir = covers_path(&output_path);
     save_covers(&client, &mut library, &cover_art_ids, &covers_dir).await?;
-    for album in library.most_listened(MOST_LISTENED) {
+    for index in library.most_listened(MOST_LISTENED) {
+        let album = &library.albums[index];
         println!(
             "{:>5} recent plays: {} - {}",
             album.recent_plays, album.album, album.artist
@@ -169,14 +167,8 @@ async fn save_covers(
     dir: &Path,
 ) -> anyhow::Result<()> {
     std::fs::create_dir_all(dir).with_context(|| format!("Failed to create {}", dir.display()))?;
-    let shown: Vec<usize> = library
-        .most_listened(MOST_LISTENED)
-        .into_iter()
-        .filter_map(|album| library.albums.iter().position(|a| std::ptr::eq(a, album)))
-        .collect();
-
     let mut kept = HashSet::new();
-    for index in shown {
+    for index in library.most_listened(MOST_LISTENED) {
         let Some(id) = &cover_art_ids[index] else {
             continue;
         };
