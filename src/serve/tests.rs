@@ -1143,8 +1143,8 @@ impl Io for Fetcher {
     fn head(&self) -> Option<HeadCommit> {
         self.disk.head()
     }
-    fn commit_dates(&self, file: &Path) -> Option<FileDates> {
-        self.disk.commit_dates(file)
+    fn commit_dates(&self, file: &Path, commit: &str) -> Option<FileDates> {
+        self.disk.commit_dates(file, commit)
     }
     fn archive_post(&self, post: &Reference) -> anyhow::Result<()> {
         self.asked.fetch_add(1, Ordering::Relaxed);

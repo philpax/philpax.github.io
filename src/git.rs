@@ -21,12 +21,15 @@ pub fn head(root: &Path) -> Option<HeadCommit> {
     })
 }
 
-/// When `file`, given from `root`, was first and last committed, following it through
-/// renames. `None` if it never was. A single `git log` over all files is quicker, but gets
+/// When `file`, given from `root`, was first and last committed as of `commit`, following it
+/// through renames. `None` if it never was. A single `git log` over all files is quicker, but gets
 /// the first commit of renamed files wrong.
-pub fn file_dates(root: &Path, file: &Path) -> Option<FileDates> {
+pub fn file_dates(root: &Path, file: &Path, commit: &str) -> Option<FileDates> {
     let file = file.to_str()?;
-    let output = git(root, &["log", "--format=%cI", "--follow", "--", file])?;
+    let output = git(
+        root,
+        &["log", "--format=%cI", "--follow", commit, "--", file],
+    )?;
     // Newest first.
     let dates: Vec<_> = output.lines().filter_map(date).collect();
     Some(FileDates {
@@ -107,7 +110,8 @@ mod tests {
         let text = "Long enough to be recognised after it has been renamed.\n".repeat(5);
         std::fs::write(root.join("old.md"), &text).unwrap();
         git_at(root, "2025-01-01T00:00:00Z", &["init", "-q"]);
-        assert!(file_dates(root, Path::new("old.md")).is_none());
+        assert!(file_dates(root, Path::new("old.md"), "HEAD").is_none());
+        let mut commits = Vec::new();
         for (day, change) in [
             (1, &["add", "old.md"][..]),
             (2, &["mv", "old.md", "new.md"]),
@@ -115,8 +119,13 @@ mod tests {
             let date = format!("2025-01-0{day}T00:00:00Z");
             git_at(root, &date, change);
             git_at(root, &date, &["commit", "-q", "-m", "test"]);
+            commits.push(head(root).unwrap().id);
         }
-        let dates = file_dates(root, Path::new("new.md")).unwrap();
+        let dates = |file: &str, commit: usize| file_dates(root, Path::new(file), &commits[commit]);
+        assert_eq!(dates("new.md", 0), None);
+        let before = dates("old.md", 0).unwrap();
+        assert_eq!(before.last_commit, before.first_commit);
+        let dates = dates("new.md", 1).unwrap();
         assert_eq!(dates.first_commit.to_rfc3339(), "2025-01-01T00:00:00+00:00");
         assert_eq!(dates.last_commit.to_rfc3339(), "2025-01-02T00:00:00+00:00");
     }

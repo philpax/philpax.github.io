@@ -183,7 +183,7 @@ impl Engine {
 |---|---|---|
 | `Text(path)` | `Stamp` | Reads the file. Equal text stops here |
 | `FileHash(path)`, `ImageSize(path)` | `Stamp` | Uses `HashIndex` when the path and everything in `Stamp` but the counter match, so 400MB of media is not re-read each start. `FileHashes` collects them all, and the front ends save that to `.cache/hashes.json` when they finish or go idle. Queries never write it |
-| `GitDates(path)` | `Head` | Runs `git log --format=%cI --follow -- <path>` through `blocking`. Keep that exact command: a single-pass `git log --name-status` got the creation date wrong for 27 of 160 files |
+| `GitDates(path)` | `Head` | Runs `git log --format=%cI --follow <commit> -- <path>` through `blocking`, with the commit from `Head`: what is checked out can be something else for a moment. Keep that exact command: a single-pass `git log --name-status` got the creation date wrong for 27 of 160 files |
 | `Dates(path)` | `GitDates`; `Stamp` only if the file has no commits | Editing a committed file does not re-run git |
 | `Raw(path)` | `Text` | Frontmatter and body; a `Result` |
 | `Body(path)` | `Raw` | AST and word count |

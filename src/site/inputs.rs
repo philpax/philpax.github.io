@@ -750,7 +750,7 @@ mod tests {
             None
         }
 
-        fn commit_dates(&self, _: &Path) -> Option<FileDates> {
+        fn commit_dates(&self, _: &Path, _: &str) -> Option<FileDates> {
             None
         }
 

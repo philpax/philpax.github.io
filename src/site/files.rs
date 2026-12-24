@@ -132,9 +132,11 @@ impl Query for GitDates {
     const LEVEL: u32 = level::FILE;
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        cx.input(Head)?;
+        // Not whatever is checked out by now, which can be something else for a moment.
+        let commit = cx.input(Head)?;
         let io = SiteIo::clone(cx.io());
-        cx.blocking(move || io.commit_dates(&self.0)).await
+        cx.blocking(move || io.commit_dates(&self.0, &commit.id))
+            .await
     }
 }
 
@@ -172,8 +174,25 @@ fn known<Q: Query>(cx: &Cx<Q>, path: &Path, stamp: FileStamp) -> Option<KnownFil
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
-    use crate::site::testing::TestSite;
+    use crate::site::testing::{TestSite, settings};
+
+    /// Git can have moved on already, or be about to come back.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn dates_are_those_of_the_commit_the_site_knows_of() {
+        let site = TestSite::fixture();
+        let note = PathBuf::from("content/notes/Projects/Engine.md");
+        let before = site.get(GitDates(note.clone())).await.unwrap();
+        let site = TestSite::with(Arc::clone(site.io()), settings(true));
+        site.io().commit(9);
+        assert_eq!(site.get(GitDates(note.clone())).await, Some(before));
+        site.rescan_head();
+        let after = site.get(GitDates(note)).await.unwrap();
+        assert_eq!(after.first_commit, before.first_commit);
+        assert!(after.last_commit > before.last_commit);
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn editing_a_committed_file_does_not_ask_git() {

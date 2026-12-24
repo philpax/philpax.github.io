@@ -136,6 +136,8 @@ struct State {
     /// Raised by each write, for its time.
     clock: u64,
     dates: HashMap<PathBuf, FileDates>,
+    /// The dates as of each commit, by its id.
+    commits: HashMap<String, HashMap<PathBuf, FileDates>>,
     head: Option<HeadCommit>,
     /// The posts there are to fetch, as their archives, by URL.
     posts: HashMap<String, String>,
@@ -276,10 +278,9 @@ impl Memory {
             });
             dates.last_commit = time;
         }
-        state.head = Some(HeadCommit {
-            id: format!("commit on day {days}"),
-            time,
-        });
+        let id = format!("commit on day {days}");
+        state.commits.insert(id.clone(), state.dates.clone());
+        state.head = Some(HeadCommit { id, time });
     }
 }
 
@@ -313,8 +314,9 @@ impl Io for Memory {
         self.0.lock().unwrap().head.clone()
     }
 
-    fn commit_dates(&self, file: &Path) -> Option<FileDates> {
-        self.0.lock().unwrap().dates.get(file).copied()
+    fn commit_dates(&self, file: &Path, commit: &str) -> Option<FileDates> {
+        let state = self.0.lock().unwrap();
+        state.commits.get(commit)?.get(file).copied()
     }
 
     fn archive_post(&self, reference: &Reference) -> anyhow::Result<()> {

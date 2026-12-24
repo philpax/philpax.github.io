@@ -24,8 +24,9 @@ pub trait Io: Send + Sync + 'static {
     /// The commit that is checked out, if the site is in a repository.
     fn head(&self) -> Option<HeadCommit>;
 
-    /// When a file was first and last committed, if it ever was. Slow: it starts a process.
-    fn commit_dates(&self, file: &Path) -> Option<FileDates>;
+    /// When a file was first and last committed as of a commit, if it ever was. Slow: it starts
+    /// a process.
+    fn commit_dates(&self, file: &Path, commit: &str) -> Option<FileDates>;
 
     /// Makes sure that a Bluesky post and its media are archived in the directory of the
     /// document that embeds it, and fetches what isn't. Slow.
@@ -115,8 +116,8 @@ impl Io for Disk {
         git::head(&self.root)
     }
 
-    fn commit_dates(&self, file: &Path) -> Option<FileDates> {
-        git::file_dates(&self.root, file)
+    fn commit_dates(&self, file: &Path, commit: &str) -> Option<FileDates> {
+        git::file_dates(&self.root, file, commit)
     }
 
     fn archive_post(&self, post: &Reference) -> anyhow::Result<()> {

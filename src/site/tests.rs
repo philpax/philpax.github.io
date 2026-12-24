@@ -348,8 +348,8 @@ impl Io for Edited {
         self.disk.head()
     }
 
-    fn commit_dates(&self, file: &Path) -> Option<FileDates> {
-        self.disk.commit_dates(file)
+    fn commit_dates(&self, file: &Path, commit: &str) -> Option<FileDates> {
+        self.disk.commit_dates(file, commit)
     }
 
     fn archive_post(&self, post: &Reference) -> anyhow::Result<()> {
