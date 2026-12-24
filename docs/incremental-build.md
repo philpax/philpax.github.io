@@ -1,6 +1,6 @@
 # Incremental build pipeline (issue #28)
 
-Status: in progress on the `incremental-build` branch. Written against `main` at `cc76f40f7e4720f4f1d67fc4b96cdd7cfb9dea28`; line numbers refer to that commit. This copy is the plan. A commit that departs from it updates it.
+Status: built and reviewed on the `incremental-build` branch. Two timings are still to be confirmed on a quiet machine: AC.9, and the second half of AC.19 (see the end of Results). Written against `main` at `cc76f40f7e4720f4f1d67fc4b96cdd7cfb9dea28`; line numbers refer to that commit. This copy is the plan. A commit that departs from it updates it.
 
 ## Goal
 
@@ -31,7 +31,7 @@ Replace the recompute-everything build with a parallel incremental graph over de
 - Only slow results are saved to disk. All the HTML takes about 60ms on one core, so saving it would gain little.
 - Work happens on a branch, in granular commits made along the way.
 
-**Measurements** (optimised, one thread, fastest of many runs; benchmark in `/tmp/paxsite-bench.QZI8Ua`)
+**Measurements** (optimised, one thread, fastest of many runs; from a benchmark that is not in the repository)
 
 | | |
 |---|---|
@@ -76,7 +76,7 @@ Eight phases on one branch.
    - `generation_date` (`main.rs:217`) and `last_build_date` (`rss.rs:39`) use the clock. Use the `HEAD` commit time (`git log -1 --format=%cI`), falling back to the clock with a warning when git is unavailable.
    - Sort `read_dir` results in `Document::read` and `DocumentCollection::read`. Break ties in the date sort by id.
    - Give output path collisions a fixed precedence: generated page, redirect, `static/`, then generated or baked assets. Today a page and an alternate-URL redirect at the same path race.
-4. **Capture a baseline.** Dates now come from `HEAD`, so later commits would change every page. Pin the inputs: `git clone` the repository to `/tmp/paxsite-pinned` at this commit, and always run the binary under test inside that clone, never committing there. With steps 1-3 done and nothing else, build it with drafts to `/tmp/paxsite-baseline`. Later phases build the same clone to a new directory and compare with `diff -r`. From Phase 2, copy the branch's `assets/styles` and `assets/scripts` into the clone. From Phase 5, also copy `assets/source/gardens.toml` and the checked-out `assets/source/eglantine/`, and delete the clone's `assets/baked/static/margins/`, `icon.png` and `favicon.ico`, so the comparison cannot pass by copying old files. None of this moves the clone's `HEAD`.
+4. **Capture a baseline.** Dates now come from `HEAD`, so later commits would change every page. Pin the inputs: `git clone` the repository to a temporary directory at this commit, and always run the binary under test inside that clone, never committing there. With steps 1-3 done and nothing else, build it with drafts to another. Later phases build the same clone to a new directory and compare with `diff -r`. From Phase 2, copy the branch's `assets/styles` and `assets/scripts` into the clone. From Phase 5, also copy `assets/source/gardens.toml` and the checked-out `assets/source/eglantine/`, and delete the clone's `assets/baked/static/margins/`, `icon.png` and `favicon.ico`, so the comparison cannot pass by copying old files. None of this moves the clone's `HEAD`.
 5. **Own AST + comrak**, in one commit (`paxsite-content/src/md.rs`)
    - Define an owned `Node` enum with only the variants the site renders: Root, Heading, Text, Paragraph, Strong, Emphasis, Delete, List, ListItem, Code, Blockquote, Break, InlineCode, Image, Link, Html, FootnoteReference, FootnoteDefinition, Table, TableRow, TableCell, ThematicBreak. Keep mdast's field names so view changes are mechanical. Derive `Debug, Clone, PartialEq, Eq, Hash`; provide `children()`.
    - `parse_markdown` uses `comrak` 1.4 (`default-features = false`) with strikethrough, table, autolink, tasklist and footnotes. `comrak_node` in the benchmark's `repo/src/bench.rs` is a working adapter. It merges adjacent text nodes, which the `[^x]` broken-reference scan relies on.
@@ -376,7 +376,7 @@ Known gaps:
 - **`paxsite-engine/README.md`**: what it guarantees (AC.13, AC.19-22), how checking and superseding work, and how to write a query. Keep it to about a page.
 - **CONTRIBUTING.md**: rewrite "Running the Dev Server", "Build Flags" and the agent rules on builds and release mode. Update Styles, Fonts, Margin Gardens, Key Files, Directory Structure and the crate table; describe `assets/baked/` as the music export only. Replace the "Fetching runs even in `--fast` mode" note. Cover cloning with `--recurse-submodules` and updating Églantine. Add a "Build graph" section: how to add an input, a query or a `Make`; pages gather, then render; no direct disk reads or concurrency in site code.
 - **README.md**: new commands and the submodule; remove the `--poll` advice and the `--fast` section.
-- **`docs/incremental-build.md`**: this plan, kept current as above. At the end, mark it finished, add the final measurements, and remove references to `/tmp` paths. It explains why things were built this way; CONTRIBUTING.md describes how they work now, and links to it.
+- **`docs/incremental-build.md`**: this plan, kept current as above. At the end, mark it finished and add the final measurements. It explains why things were built this way; CONTRIBUTING.md describes how they work now, and links to it.
 - Comment the symlink rule and the `FontCut` input where they live in the code.
 
 ## Risks, Blockers, and Required Decisions
@@ -399,7 +399,7 @@ No open blockers. The operator approved building the engine, the parser, the que
 
 Measured results are recorded here as the work proceeds.
 
-- Baseline: `0aacc2e`, cloned to `/tmp/paxsite-pinned` and built with drafts in release mode. It has 704 files, 223 of them HTML. Two builds of it are identical.
+- Baseline: `0aacc2e`, cloned to a temporary directory and built with drafts in release mode. It has 704 files, 223 of them HTML. Two builds of it are identical.
 - Parser swap: `markdown_to_plaintext` gives the same text under markdown-rs and comrak for all 160 documents. All 704 output files match the baseline.
 - Phase 1: 703 of 704 output files match the baseline. `updates/when-you-add-an-updates-section/index.html` differs by design: it linked to a preview that exists only for an image of the same name in another post, and now links to its own image.
 - Minified stylesheet: 83KB becomes 50KB, or 19.7KB and 11.1KB gzipped. Chromium accepts the same declarations in both sheets. Screenshots of nine pages at two widths in both themes match those of the old sheet. The `scroll-fade` animation in `components.css` had to be written as longhands, because Lightning CSS moves `animation-timeline` into the `animation` shorthand, which browsers reject.
@@ -436,3 +436,8 @@ Measured results are recorded here as the work proceeds.
   - That difference was an image that a page loaded while it was being rewritten in place with the bytes it already had. Nothing has changed when the write is over, so no reload follows.
   - Allowing a file to be read again is not noticed until something else happens to the file. Watching permissions would report every save of some editors twice.
   - No test notices if the server stops calling `collect`. Only the memory it uses would show it, and the engine has a test of its own.
+- At the end: all HTML and RSS, every image, font, icon and garden, and the list of files still match the baseline, with the exceptions noted under Phase 6. Screenshots of nine pages of each, at two widths and in both themes, are identical. Another 96,000 random changes over 1,600 seeds gave no difference between an incremental and a clean site.
+- Reload latency and scaling could only be measured while other work kept every core of the machine busy, so AC.9 and the second half of AC.19 are not confirmed. To do so, run these alone on a quiet machine: `cargo test --profile serve -- --ignored --nocapture reload_latency_on_real_content` and `cargo test --release -- --ignored --nocapture render_scales_with_cores`.
+  - The largest document took 6 to 13ms from save to reload in the median of 50 edits, against a target of 5ms. The fastest edits mostly took 3.7 to 4.2ms. An edit during the check of the site took no longer than one after it. The version from before the later features, run in turn with this one, was no faster.
+  - The Music note took 140 to 220ms.
+  - Rendering every page but the Music note took 69 to 122ms with one worker, and was at best 6.0 times as fast with 16, against a target of 8 times with all cores.
