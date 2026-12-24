@@ -3,53 +3,66 @@
 //! After a change that is meant to alter the output, run the tests with `PAXSITE_BLESS=1` to
 //! write the new output there, and review the difference.
 
+#![allow(clippy::disallowed_types)]
+
 mod common;
 
 use std::{
     path::{Path, PathBuf},
-    sync::LazyLock,
+    sync::{Arc, Mutex, PoisonError, Weak},
 };
 
 use common::{FixtureSite, files};
 
-/// The fixture, built with and without drafts. Kept for the whole run, because cutting its
-/// fonts takes most of the time.
+/// The fixture, built with and without drafts.
 struct Built {
     _site: FixtureSite,
     drafts: PathBuf,
     published: PathBuf,
 }
 
-static BUILT: LazyLock<Built> = LazyLock::new(|| {
-    let site = FixtureSite::new();
-    Built {
-        drafts: site.build("drafts", &["--drafts"]),
-        published: site.build("published", &[]),
-        _site: site,
+impl Built {
+    /// Shared by the tests that run at the same time, because cutting its fonts takes most of
+    /// the time. The last of them removes it, which nobody would do for a static.
+    fn get() -> Arc<Self> {
+        static BUILT: Mutex<Weak<Built>> = Mutex::new(Weak::new());
+        let mut built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
+        built.upgrade().unwrap_or_else(|| {
+            let site = FixtureSite::new();
+            let new = Arc::new(Self {
+                drafts: site.build("drafts", &["--drafts"]),
+                published: site.build("published", &[]),
+                _site: site,
+            });
+            *built = Arc::downgrade(&new);
+            new
+        })
     }
-});
+}
 
 #[test]
 fn pages_and_feeds_match() {
+    let site = Built::get();
     let is_text = |path: &String| path.ends_with(".html") || path.ends_with(".rss");
     let golden = golden().join("site");
-    let paths: Vec<_> = files(&BUILT.drafts).into_iter().filter(is_text).collect();
+    let paths: Vec<_> = files(&site.drafts).into_iter().filter(is_text).collect();
     if blessing() {
         let _ = std::fs::remove_dir_all(&golden);
     } else {
         assert_eq!(paths, files(&golden));
     }
     for path in paths {
-        let built = std::fs::read_to_string(BUILT.drafts.join(&path)).unwrap();
+        let built = std::fs::read_to_string(site.drafts.join(&path)).unwrap();
         compare(&golden.join(&path), &built);
     }
 }
 
 #[test]
 fn file_list_matches() {
+    let site = Built::get();
     for (name, directory) in [
-        ("files-drafts.txt", &BUILT.drafts),
-        ("files-published.txt", &BUILT.published),
+        ("files-drafts.txt", &site.drafts),
+        ("files-published.txt", &site.published),
     ] {
         let list: String = files(directory)
             .iter()
