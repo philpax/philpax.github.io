@@ -5,13 +5,12 @@ use std::path::Path;
 use anyhow::Context;
 use inquire::{Select, Text};
 use paxsite_content::{
-    DocumentTaxonomies, DocumentType, Tag, display_name_to_filename, note_path, notes_dir,
-    read_frontmatter, write_frontmatter,
+    DocumentType, Location, Tag, display_name_to_filename, note_path, notes_dir, parse_document,
 };
 
 use crate::{
     notes::{ensure_note_folder_indices, select_note_folder},
-    util::open_in_editor,
+    util::{edit_frontmatter, open_in_editor},
 };
 
 pub(crate) fn edit_content(root: &Path) -> anyhow::Result<()> {
@@ -68,7 +67,9 @@ fn edit_metadata(
     content: &paxsite_content::Content,
     item: &paxsite_content::ContentItem,
 ) -> anyhow::Result<()> {
-    let (mut metadata, body) = read_frontmatter(&item.source_path)?;
+    let text = std::fs::read_to_string(&item.source_path)?;
+    let location = Location::of(&item.source_path).context("no document can be here")?;
+    let mut metadata = parse_document(&text, &location)?.metadata;
     content.tag_config.canonicalize_metadata(&mut metadata);
 
     let title = Text::new("Title:").with_default(&metadata.title).prompt()?;
@@ -135,11 +136,17 @@ fn edit_metadata(
         }
     }
 
-    metadata.taxonomies = Some(DocumentTaxonomies {
-        tags: selected_tags,
-    });
-
-    write_frontmatter(&item.source_path, &metadata, &body)?;
+    edit_frontmatter(&item.source_path, |post| {
+        post.set_title(&metadata.title);
+        post.set_short(metadata.short.as_deref());
+        if let Some(datetime) = metadata.datetime {
+            post.set_datetime(datetime);
+        }
+        match selected_tags == current_tags {
+            true => Ok(()),
+            false => post.set_tags(&selected_tags),
+        }
+    })?;
     println!("Updated {}", item.source_path.display());
 
     Ok(())

@@ -4492,6 +4492,7 @@ dependencies = [
  "sha2",
  "toml",
  "toml-datetime-compat",
+ "toml_edit",
 ]
 
 [[package]]

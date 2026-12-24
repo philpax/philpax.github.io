@@ -4,12 +4,12 @@ use std::path::Path;
 
 use anyhow::Context;
 use inquire::{Confirm, Select};
-use paxsite_content::{
-    CONFIG, Document, StandardSite, markdown_to_plaintext, read_frontmatter,
-    standard_site::PUBLICATION_RKEY, write_frontmatter,
-};
+use paxsite_content::{CONFIG, Document, markdown_to_plaintext, standard_site::PUBLICATION_RKEY};
 
-use crate::atproto::{self, Datetime, Document as PdsDocument, Publication, Str, UriValue};
+use crate::{
+    atproto::{self, Datetime, Document as PdsDocument, Publication, Str, UriValue},
+    util::edit_frontmatter,
+};
 
 pub(crate) async fn publish_content(root: &Path) -> anyhow::Result<()> {
     let content = paxsite_content::Content::read()?;
@@ -41,10 +41,11 @@ async fn publish_doc(root: &Path, doc: &Document) -> anyhow::Result<()> {
         anyhow::bail!("{} is not a draft", doc.id.join("/"));
     }
 
-    let (mut metadata, body) = read_frontmatter(&doc.source_path)?;
-    metadata.draft = false;
-    metadata.datetime = Some(chrono::Utc::now());
-    write_frontmatter(&doc.source_path, &metadata, &body)?;
+    edit_frontmatter(&doc.source_path, |post| {
+        post.set_draft(false);
+        post.set_datetime(chrono::Utc::now());
+        Ok(())
+    })?;
     println!("Published {}", doc.source_path.display());
 
     // Mirror to the PDS as a standard.site document, if configured. Re-read the
@@ -94,12 +95,9 @@ impl StandardSiteSession {
             .await
             .with_context(|| format!("failed to publish {}", doc.id.join("/")))?;
 
-        let (mut metadata, body) = read_frontmatter(&doc.source_path)?;
-        metadata.standard_site = Some(StandardSite {
-            uri: uri.clone(),
-            hash: doc.standard_site_fingerprint(),
-        });
-        write_frontmatter(&doc.source_path, &metadata, &body)?;
+        edit_frontmatter(&doc.source_path, |post| {
+            post.set_standard_site(&uri, &doc.standard_site_fingerprint())
+        })?;
 
         println!("  → standard.site: {uri}");
         Ok(())

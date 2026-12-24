@@ -48,6 +48,7 @@ chrono = { version = "0.4.37", default-features = false, features = [
     "now",
 ] }
 toml = "0.8.12"
+toml_edit = "0.22"
 toml-datetime-compat = { version = "0.3.0", features = ["chrono"] }
 sha2 = "0.10"
 # An alpha release, so it is pinned exactly.

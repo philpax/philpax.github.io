@@ -9,12 +9,14 @@ use serde::{Deserialize, Serialize};
 pub use paxhtml::util::slugify;
 
 pub mod bluesky;
+mod frontmatter;
 pub mod md;
 pub mod standard_site;
 pub mod tags;
 #[cfg(test)]
 mod test_dir;
 
+pub use frontmatter::FrontMatter;
 pub use md::{inner_text, markdown_to_plaintext, parse_markdown};
 
 // ── Site configuration ────────────────────────────────────────────────────────
@@ -63,7 +65,6 @@ pub type Tag = String;
 
 pub const CONTENT_DIR: &str = "content";
 pub const INDEX_FILENAME: &str = "index.md";
-pub const FRONTMATTER_DELIMITER: &str = "+++";
 pub const MD_EXTENSION: &str = "md";
 pub const MORE_SEPARATOR: &str = "<!-- more -->";
 /// An image beside a document that heads its page, and the file with its description.
@@ -366,11 +367,9 @@ pub struct ParsedDocument {
 /// Parses the text of the document at `location`.
 pub fn parse_document(text: &str, location: &Location) -> anyhow::Result<ParsedDocument> {
     let (metadata, content_raw) = if location.document_type != DocumentType::Note {
-        let parts: Vec<_> = text.splitn(3, FRONTMATTER_DELIMITER).collect();
-        let [_, frontmatter, content] = parts[..] else {
-            anyhow::bail!("invalid markdown file: missing front matter");
-        };
-        (toml::from_str(frontmatter)?, content)
+        let split = frontmatter::split(text)?;
+        let (metadata, content) = split.context("invalid markdown file: missing front matter")?;
+        (parse_toml(metadata)?, content)
     } else {
         let (frontmatter, content) =
             parse_note_frontmatter(text).context("invalid note frontmatter")?;
@@ -834,100 +833,6 @@ pub fn normalize_path(path: &Path) -> PathBuf {
     components.iter().collect()
 }
 
-// ── Frontmatter utilities ───────────────────────────────────────────────────
-
-/// Generates TOML frontmatter between delimiters.
-pub fn generate_frontmatter(metadata: &DocumentMetadata) -> String {
-    let mut output = format!("{FRONTMATTER_DELIMITER}\n");
-    output.push_str(&format!(
-        "title = {}\n",
-        toml::Value::from(metadata.title.as_str())
-    ));
-
-    if let Some(short) = &metadata.short {
-        output.push_str(&format!("short = {}\n", toml::Value::from(short.as_str())));
-    }
-
-    if let Some(author) = &metadata.authored_by {
-        output.push_str(&format!(
-            "authored_by = {}\n",
-            toml::Value::from(author.as_str())
-        ));
-    }
-
-    if let Some(dt) = metadata.datetime {
-        output.push_str(&format!("datetime = {}\n", dt.format("%Y-%m-%dT%H:%M:%SZ")));
-    }
-
-    if metadata.draft {
-        output.push_str("draft = true\n");
-    }
-
-    if let Some(status) = &metadata.status {
-        match status.year {
-            Some(year) => output.push_str(&format!(
-                "status = {{ kind = \"{}\", year = {year} }}\n",
-                status.kind.label()
-            )),
-            None => output.push_str(&format!(
-                "status = {{ kind = \"{}\" }}\n",
-                status.kind.label()
-            )),
-        }
-    }
-
-    if let Some(taxonomies) = &metadata.taxonomies {
-        output.push_str("\n[taxonomies]\n");
-        let tags: Vec<String> = taxonomies
-            .tags
-            .iter()
-            .map(|t| format!("{}", toml::Value::from(t.as_str())))
-            .collect();
-        output.push_str(&format!("tags=[{}]\n", tags.join(", ")));
-    }
-
-    if let Some(standard_site) = &metadata.standard_site {
-        output.push_str("\n[standard_site]\n");
-        output.push_str(&format!(
-            "uri = {}\n",
-            toml::Value::from(standard_site.uri.as_str())
-        ));
-        output.push_str(&format!(
-            "hash = {}\n",
-            toml::Value::from(standard_site.hash.as_str())
-        ));
-    }
-
-    output.push_str(&format!("{FRONTMATTER_DELIMITER}\n"));
-    output
-}
-
-/// Reads frontmatter from a blog/update file, returning the metadata and the body content.
-pub fn read_frontmatter(path: &Path) -> anyhow::Result<(DocumentMetadata, String)> {
-    let content = std::fs::read_to_string(path)?;
-    let parts: Vec<_> = content.splitn(3, FRONTMATTER_DELIMITER).collect();
-    if parts.len() != 3 {
-        anyhow::bail!("invalid markdown file: missing frontmatter");
-    }
-    let metadata: DocumentMetadata = toml::from_str(parts[1])?;
-    // Strip the newline that terminates the closing `+++` line; `generate_frontmatter`
-    // re-emits it, so keeping it here would duplicate it on round-trip.
-    let body = parts[2].strip_prefix('\n').unwrap_or(parts[2]).to_string();
-    Ok((metadata, body))
-}
-
-/// Writes updated frontmatter + body back to a file.
-pub fn write_frontmatter(
-    path: &Path,
-    metadata: &DocumentMetadata,
-    body: &str,
-) -> anyhow::Result<()> {
-    let frontmatter = generate_frontmatter(metadata);
-    let content = format!("{frontmatter}{body}");
-    std::fs::write(path, content)?;
-    Ok(())
-}
-
 // ── File dates ──────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -952,27 +857,20 @@ struct NoteFrontmatter {
 }
 
 fn parse_note_frontmatter(file: &str) -> anyhow::Result<(NoteFrontmatter, &str)> {
-    let mut lines = file.split_inclusive('\n');
-    let Some(first_line) = lines
-        .next()
-        .filter(|line| line.trim_end_matches(['\r', '\n']) == FRONTMATTER_DELIMITER)
-    else {
+    let Some((frontmatter, body)) = frontmatter::split(file)? else {
         return Ok((NoteFrontmatter::default(), file));
     };
-
-    let start = first_line.len();
-    let mut end = start;
-    for line in lines {
-        if line.trim_end_matches(['\r', '\n']) == FRONTMATTER_DELIMITER {
-            let frontmatter: NoteFrontmatter = toml::from_str(&file[start..end])?;
-            if let Some(status) = &frontmatter.status {
-                status.validate()?;
-            }
-            return Ok((frontmatter, &file[end + line.len()..]));
-        }
-        end += line.len();
+    let frontmatter: NoteFrontmatter = parse_toml(frontmatter)?;
+    if let Some(status) = &frontmatter.status {
+        status.validate()?;
     }
-    anyhow::bail!("missing closing +++ delimiter");
+    Ok((frontmatter, body))
+}
+
+/// Parses frontmatter. Its errors count the lines from the start of the file, which is the
+/// delimiter's.
+fn parse_toml<T: serde::de::DeserializeOwned>(frontmatter: &str) -> anyhow::Result<T> {
+    Ok(toml::from_str(&format!("\n{frontmatter}"))?)
 }
 
 /// A directory's entries in name order. `read_dir` gives them in whatever order the
@@ -1269,24 +1167,6 @@ mod tests {
     }
 
     #[test]
-    fn generated_frontmatter_writes_a_project_status() {
-        let mut metadata = Document::empty().metadata;
-        metadata.status = Some(ProjectStatus {
-            kind: ProjectStatusKind::Done,
-            year: Some(2023),
-        });
-        assert!(
-            generate_frontmatter(&metadata).contains(r#"status = { kind = "done", year = 2023 }"#)
-        );
-
-        metadata.status = Some(ProjectStatus {
-            kind: ProjectStatusKind::Active,
-            year: None,
-        });
-        assert!(generate_frontmatter(&metadata).contains(r#"status = { kind = "active" }"#));
-    }
-
-    #[test]
     fn note_frontmatter_is_optional_and_preserves_plain_markdown() {
         for body in [
             "",
@@ -1351,17 +1231,55 @@ mod tests {
         }
     }
 
+    /// The names of the keys are in two places: here, and where they are set.
     #[test]
-    fn author_credits_round_trip_through_generated_frontmatter() {
-        let mut document = Document::empty();
-        document.metadata.title = "An example".into();
-        document.metadata.authored_by = Some("A \"quoted\" author < &".into());
-        let source = generate_frontmatter(&document.metadata);
-        let parsed: DocumentMetadata =
-            toml::from_str(source.split(FRONTMATTER_DELIMITER).nth(1).unwrap()).unwrap();
-        assert_eq!(parsed.authored_by, document.metadata.authored_by);
-        let legacy: DocumentMetadata = toml::from_str("title = \"Legacy\"").unwrap();
-        assert!(legacy.authored_by.is_none());
+    fn what_is_set_in_frontmatter_is_read_back() {
+        let datetime = chrono::DateTime::from_timestamp(1_738_454_400, 0).unwrap();
+        let mut post = FrontMatter::new("Text.");
+        post.set_title("A \"quoted\" title");
+        post.set_short(Some("Short < &"));
+        post.set_datetime(datetime);
+        post.set_draft(true);
+        post.set_tags(&["ai".into(), "meta".into()]).unwrap();
+        post.set_standard_site("at://a/b", "c").unwrap();
+        let location = Location::of(Path::new("content/blog/a/index.md")).unwrap();
+        let read = parse_document(&post.to_string(), &location).unwrap();
+        assert_eq!(read.description_raw, "Text.");
+        assert_eq!(
+            read.metadata,
+            DocumentMetadata {
+                short: Some("Short < &".into()),
+                datetime: Some(datetime),
+                draft: true,
+                taxonomies: Some(DocumentTaxonomies {
+                    tags: vec!["ai".into(), "meta".into()],
+                }),
+                standard_site: Some(StandardSite {
+                    uri: "at://a/b".into(),
+                    hash: "c".into(),
+                }),
+                ..DocumentMetadata::titled("A \"quoted\" title")
+            }
+        );
+    }
+
+    #[test]
+    fn errors_in_frontmatter_give_the_line_of_the_file() {
+        for (path, text) in [
+            (
+                "content/blog/a/index.md",
+                "+++\ntitle = \"A\"\ndraft = maybe\n+++\n",
+            ),
+            (
+                "content/notes/A.md",
+                "+++\nauthored_by = \"A\"\ntaxonomies = maybe\n+++\n",
+            ),
+        ] {
+            let location = Location::of(Path::new(path)).unwrap();
+            let error = parse_document(text, &location).unwrap_err();
+            let error = format!("{error:#}");
+            assert!(error.contains("line 3"), "{error}");
+        }
     }
 
     #[test]

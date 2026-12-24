@@ -4,10 +4,7 @@ use std::path::Path;
 
 use anyhow::Context;
 use inquire::{Select, Text};
-use paxsite_content::{
-    DocumentMetadata, DocumentTaxonomies, Stream, Tag, generate_frontmatter, note_path, post_path,
-    title_to_slug,
-};
+use paxsite_content::{FrontMatter, Stream, Tag, note_path, post_path, title_to_slug};
 
 use crate::{
     notes::{ensure_note_folder_indices, select_note_folder},
@@ -69,20 +66,6 @@ fn create_post(root: &Path, stream: Stream) -> anyhow::Result<()> {
         }
     }
 
-    let metadata = DocumentMetadata {
-        title: title.clone(),
-        short: Some(short),
-        authored_by: None,
-        datetime: Some(datetime),
-        last_modified: None,
-        draft: true,
-        status: None,
-        taxonomies: Some(DocumentTaxonomies {
-            tags: selected_tags,
-        }),
-        standard_site: None,
-    };
-
     let slug = title_to_slug(&title);
     let path = post_path(root, stream, &slug);
 
@@ -92,10 +75,14 @@ fn create_post(root: &Path, stream: Stream) -> anyhow::Result<()> {
 
     std::fs::create_dir_all(path.parent().unwrap())?;
 
-    let frontmatter = generate_frontmatter(&metadata);
-    let content =
-        format!("{frontmatter}\nIntroduction paragraph.\n\n<!-- more -->\n\nFull content here.\n");
-    std::fs::write(&path, content)?;
+    let mut post =
+        FrontMatter::new("\nIntroduction paragraph.\n\n<!-- more -->\n\nFull content here.\n");
+    post.set_title(&title);
+    post.set_short(Some(&short));
+    post.set_datetime(datetime);
+    post.set_draft(true);
+    post.set_tags(&selected_tags)?;
+    std::fs::write(&path, post.to_string())?;
 
     println!("Created {}", path.display());
     open_in_editor(&path);

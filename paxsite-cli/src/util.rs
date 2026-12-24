@@ -5,6 +5,9 @@ use std::{
     process::Command,
 };
 
+use anyhow::Context;
+use paxsite_content::FrontMatter;
+
 /// Launches `$EDITOR`/`$VISUAL` (falling back to `vi`) on `path`.
 pub(crate) fn open_in_editor(path: &Path) {
     let editor = std::env::var("EDITOR")
@@ -18,6 +21,18 @@ pub(crate) fn open_in_editor(path: &Path) {
         .stdout(std::process::Stdio::inherit())
         .stderr(std::process::Stdio::inherit())
         .status();
+}
+
+/// Changes the frontmatter of the document at `path`, and nothing else in it.
+pub(crate) fn edit_frontmatter(
+    path: &Path,
+    edit: impl FnOnce(&mut FrontMatter) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("failed to read {path:?}"))?;
+    let mut frontmatter = FrontMatter::parse(&text).with_context(|| format!("in {path:?}"))?;
+    edit(&mut frontmatter)?;
+    std::fs::write(path, frontmatter.to_string())
+        .with_context(|| format!("failed to write {path:?}"))
 }
 
 /// Walks up from the current directory to the project root — the directory with
