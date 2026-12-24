@@ -14,9 +14,9 @@ const PREVIEW_MAX_DIMENSION: u32 = 1536;
 /// Small preview width: 2x the widest CityPoster display width (~27rem).
 const SMALL_PREVIEW_WIDTH: u32 = 864;
 
-/// Whether an image of this width and height is large enough to have previews.
-pub fn needs_preview((width, height): (u32, u32)) -> bool {
-    width > PREVIEW_MAX_DIMENSION || height > PREVIEW_MAX_DIMENSION
+/// Whether an image is of a kind that has previews, and large enough at this width and height.
+pub fn needs_preview(path: &Path, (width, height): (u32, u32)) -> bool {
+    may_have_previews(path) && (width > PREVIEW_MAX_DIMENSION || height > PREVIEW_MAX_DIMENSION)
 }
 
 /// The URL of an image's preview, for an image that has them.
@@ -34,8 +34,8 @@ pub fn small_preview_url(url: &str) -> String {
         .into_owned()
 }
 
-/// Whether a file is an image, by its name.
-pub fn is_image(path: &Path) -> bool {
+/// Whether a file is an image of a kind that has previews, by its name.
+pub fn may_have_previews(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_lowercase().as_str()))
@@ -87,7 +87,9 @@ impl Make for Preview {
 
 // --- Private implementation details ---
 
-const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
+/// Those that `image` is built to read and write. A GIF would lose its animation, and a WebP
+/// would grow, since `image` can only write it without loss: both are served as they are.
+const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg"];
 
 /// Returns a suffixed path for an image (e.g. `foo.png` with `_preview` -> `foo_preview.png`).
 fn suffixed_path(path: &Path, suffix: &str) -> PathBuf {
@@ -118,6 +120,19 @@ mod tests {
         ] {
             assert_eq!(preview_url(url), preview);
             assert_eq!(small_preview_url(url), small);
+        }
+    }
+
+    #[test]
+    fn only_large_images_that_can_be_resized_have_previews() {
+        for (path, size, is_needed) in [
+            ("a/photo.png", (1537, 1), true),
+            ("a/photo.JPG", (1, 1537), true),
+            ("a/photo.jpg", (1536, 1536), false),
+            ("a/moving.gif", (2000, 2000), false),
+            ("a/photo.webp", (2000, 2000), false),
+        ] {
+            assert_eq!(needs_preview(Path::new(path), size), is_needed, "{path}");
         }
     }
 

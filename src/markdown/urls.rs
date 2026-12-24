@@ -55,9 +55,9 @@ impl<'a> Url<'a> {
         }
     }
 
-    /// Whether it is an image beside a document, which may have previews.
+    /// Whether it is an image beside a document, of a kind that may have previews.
     pub fn is_local_image(self) -> bool {
-        matches!(self, Self::File { path } if previews::is_image(Path::new(path)))
+        matches!(self, Self::File { path } if previews::may_have_previews(Path::new(path)))
     }
 }
 

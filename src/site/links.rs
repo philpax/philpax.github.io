@@ -100,7 +100,7 @@ impl Query for NeedsPreview {
             && cx
                 .get(ImageSize(self.0.clone()))
                 .await
-                .is_some_and(previews::needs_preview)
+                .is_some_and(|size| previews::needs_preview(&self.0, size))
     }
 }
 
