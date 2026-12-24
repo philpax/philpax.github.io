@@ -139,9 +139,9 @@ impl Level {
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     /// For [`Engine::blocking`] and [`Cx::blocking`].
-    pub blocking: usize,
+    blocking: usize,
     /// For [`Engine::make`].
-    pub makes: usize,
+    makes: usize,
 }
 
 impl Limits {
@@ -304,8 +304,8 @@ impl Engine {
         self.shared.makes.make(artifact).await
     }
 
-    /// Deletes made files that no run has asked for in `max_age`. Returns how many.
-    pub fn prune(&self, max_age: std::time::Duration) -> anyhow::Result<usize> {
+    /// Deletes made files that no run has asked for in `max_age`.
+    pub fn prune(&self, max_age: std::time::Duration) -> anyhow::Result<()> {
         self.shared.makes.prune(max_age)
     }
 

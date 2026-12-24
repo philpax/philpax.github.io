@@ -22,8 +22,8 @@ use crate::{Cx, Input, Query, Revision, Shared, inputs::Snapshot};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Panicked {
     /// The query, as `Debug` shows it.
-    pub query: String,
-    pub message: String,
+    pub(crate) query: String,
+    pub(crate) message: String,
 }
 
 impl std::fmt::Display for Panicked {

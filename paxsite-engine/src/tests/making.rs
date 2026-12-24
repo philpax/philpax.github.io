@@ -310,7 +310,7 @@ async fn prune_stays_in_its_directory() {
         std::os::unix::fs::symlink(&others[4], cache.join("artifacts/shout/link")).unwrap();
     }
 
-    assert_eq!(engine.prune(30 * DAY).unwrap(), 1);
+    engine.prune(30 * DAY).unwrap();
     assert!(!old.path.exists());
     assert!(used.path.exists() && new.path.exists());
     for path in &others {

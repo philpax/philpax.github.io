@@ -120,11 +120,10 @@ impl Makes {
         }
     }
 
-    pub fn prune(&self, max_age: Duration) -> anyhow::Result<usize> {
+    pub fn prune(&self, max_age: Duration) -> anyhow::Result<()> {
         let Some(oldest) = SystemTime::now().checked_sub(max_age) else {
-            return Ok(0);
+            return Ok(());
         };
-        let mut pruned = 0;
         // Only files directly in a kind's directory, and never through a symlink.
         for kind in entries(&self.artifacts)? {
             if !kind.file_type()?.is_dir() {
@@ -135,11 +134,11 @@ impl Makes {
                 // that is under way marks the file as used before it leaves the list.
                 let running = self.running.lock();
                 if !running.contains_key(&file.path()) {
-                    pruned += usize::from(remove_if_older(&file, oldest)?);
+                    remove_if_older(&file, oldest)?;
                 }
             }
         }
-        Ok(pruned)
+        Ok(())
     }
 
     /// Joins the run that is making `path`, or starts one.
@@ -259,16 +258,15 @@ fn refresh(path: &Path) -> bool {
 
 /// Removes a file last used before `oldest`. Another process can be making and pruning files
 /// here too, so one that is already gone is no error.
-fn remove_if_older(file: &std::fs::DirEntry, oldest: SystemTime) -> anyhow::Result<bool> {
+fn remove_if_older(file: &std::fs::DirEntry, oldest: SystemTime) -> anyhow::Result<()> {
     let removed = file.metadata().and_then(|metadata| {
-        let old = metadata.is_file() && metadata.modified()? < oldest;
-        if old {
+        if metadata.is_file() && metadata.modified()? < oldest {
             std::fs::remove_file(file.path())?;
         }
-        Ok(old)
+        Ok(())
     });
     match removed {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         removed => removed.with_context(|| format!("failed to prune {:?}", file.path())),
     }
 }
