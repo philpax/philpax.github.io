@@ -1,6 +1,6 @@
 # Incremental build pipeline (issue #28)
 
-Status: built and reviewed on the `incremental-build` branch. Two timings are still to be confirmed on a quiet machine: AC.9, and the second half of AC.19 (see the end of Results). Written against `main` at `cc76f40f7e4720f4f1d67fc4b96cdd7cfb9dea28`; line numbers refer to that commit. This copy is the plan. A commit that departs from it updates it.
+Status: finished. Everything in it is done, except that rendering does not quite scale as AC.19 asks (see the end of Results), which the operator accepted. Written against `main` at `cc76f40f7e4720f4f1d67fc4b96cdd7cfb9dea28`; line numbers refer to that commit. This copy is the plan. A commit that departs from it updates it.
 
 ## Goal
 
@@ -437,7 +437,7 @@ Measured results are recorded here as the work proceeds.
   - Allowing a file to be read again is not noticed until something else happens to the file. Watching permissions would report every save of some editors twice.
   - No test notices if the server stops calling `collect`. Only the memory it uses would show it, and the engine has a test of its own.
 - At the end: all HTML and RSS, every image, font, icon and garden, and the list of files still match the baseline, with the exceptions noted under Phase 6. Screenshots of nine pages of each, at two widths and in both themes, are identical. Another 96,000 random changes over 1,600 seeds gave no difference between an incremental and a clean site.
-- Reload latency and scaling could only be measured while other work kept every core of the machine busy, so AC.9 and the second half of AC.19 are not confirmed. To do so, run these alone on a quiet machine: `cargo test --profile serve -- --ignored --nocapture reload_latency_on_real_content` and `cargo test --release -- --ignored --nocapture render_scales_with_cores`.
-  - The largest document took 6 to 16ms from save to reload in the median of 50 edits, against a target of 5ms. The fastest edits mostly took 3.7 to 4.2ms. An edit during the check of the site took about as long as one after it. The version from before the later features, run in turn with this one, was no faster.
-  - The Music note took 140 to 220ms.
-  - Rendering every page but the Music note took 69 to 122ms with one worker, and was at best 6.0 times as fast with 16, against a target of 8 times with all cores.
+- Reload latency, on 16 cores with 32 threads and little else running, over three rounds of 50 edits each: the largest document takes 3.8 to 4.4ms from save to reload in the median, against a target of 5ms, so AC.9 is met. An edit that comes while the site is still being checked takes 3.1 to 4.1ms. The Music note takes 98 to 107ms, and up to 108ms during the check; as planned, that is reported and not worked on. With every core busy with something else, the medians for the largest document were 5 to 16ms.
+- Scaling: rendering every page but the Music note takes about 61ms with one worker. It was at most 6 times as fast with more. A trace of every task showed that the engine kept all cores busy until most pages were done, and that one core then worked for another 4ms on the music library, which the front page needs for the most listened albums. The front page asked for that last; it now asks for everything at once.
+  - Since then it is about 8 times as fast with 16 workers, and 6.5 times with all 32, measured while the machine had some other work. The second half of AC.19 asks for 8 times with all cores. The operator accepted this as close enough.
+  - What is left is reading the library: 8ms on one core, however many there are. A smaller file for the front page alone, written by `music-export`, would remove it.
