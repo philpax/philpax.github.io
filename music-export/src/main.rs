@@ -1,4 +1,4 @@
-//! Exports the music library from a Navidrome server to `assets/baked/music.json`
+//! Exports the music library from a Navidrome server to `assets/baked/music.txt`
 //! (format in `paxsite-music`).
 //!
 //! Usage: `cargo run -p music-export [-- <output path>]`
@@ -19,7 +19,7 @@ use chrono::{SubsecRound as _, TimeDelta, Utc};
 use paxsite_music::{Album, COVERS_DIR, MOST_LISTENED, MusicLibrary, RECENT_PLAYS_DAYS, Track};
 use serde::{Deserialize, Serialize};
 
-const DEFAULT_OUTPUT_PATH: &str = "assets/baked/music.json";
+const DEFAULT_OUTPUT_PATH: &str = "assets/baked/music.txt";
 /// Navidrome's album name for files with no album tag.
 const UNKNOWN_ALBUM: &str = "[Unknown Album]";
 /// Front page covers display at 2.5rem; this covers a 3x screen.

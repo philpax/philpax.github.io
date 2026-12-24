@@ -10,7 +10,7 @@ use crate::views::data::Listening;
 
 /// Written by `music-export`.
 pub fn music_path() -> PathBuf {
-    "assets/baked/music.json".into()
+    "assets/baked/music.txt".into()
 }
 
 /// The library, or why it can't be read.

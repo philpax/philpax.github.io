@@ -1,4 +1,4 @@
-//! The music library written by `music-export` to `assets/baked/music.json` and
+//! The music library written by `music-export` to `assets/baked/music.txt` and
 //! read by the `<MusicLibrary />` component and the front page.
 use std::collections::{HashMap, HashSet};
 

@@ -477,7 +477,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_page_does_without_a_broken_library() {
         let site = TestSite::fixture();
-        site.save("assets/baked/music.json", "{");
+        site.save("assets/baked/music.txt", "{");
         let page = site
             .get(Page::Document("content/notes/Media/Music.md".into()))
             .await;
@@ -528,7 +528,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn files_of_the_whole_site() {
         for (path, contents) in [
-            ("assets/baked/music.json", "{"),
+            ("assets/baked/music.txt", "{"),
             ("assets/styles/site/site.css", ".x { color: red; } }"),
             ("assets/scripts/website.js", "let a = ;"),
         ] {
