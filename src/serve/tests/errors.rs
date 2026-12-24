@@ -255,12 +255,8 @@ async fn work_that_fails_is_shown_until_it_is_done() {
 async fn the_rest_of_the_site_is_checked_after_an_edit() {
     let server = TestServer::start().await;
     let mut tab = server.open(ENGINE_URL).await;
-    let errors = || -> Vec<String> {
-        let found = Arc::clone(&server.running.server.errors.lock().site);
-        let errors = found.iter().filter(|found| found.is_error());
-        errors.map(ToString::to_string).collect()
-    };
-    assert_eq!(errors(), [""; 0]);
+    let mut post = server.open(POST_URL).await;
+    post.shows(&[], 0).await;
 
     server.replace(ENGINE, "# How it works", "# How it runs");
     tab.reloads().await;
@@ -268,7 +264,7 @@ async fn the_rest_of_the_site_is_checked_after_an_edit() {
     let link = "../../notes/Projects/Engine.md#how-it-works";
     let error =
         format!("error: {POST}: broken anchor '{link}' → '/notes/projects/engine/#how-it-works'");
-    assert_eq!(errors(), [error]);
+    post.shows(&[&error], 0).await;
 
     let ran = &server.running.server.queries;
     server.replace(ENGINE, "There are some.", "There are three.");
@@ -391,7 +387,7 @@ async fn a_last_good_page_reloads_once_it_is_another() {
         ..Rendered::default()
     };
     let path = Path::new("blog/first-post/index.html");
-    (server.running.server).remember_page(path, &Arc::new(page));
+    (server.running.server.good).keep(path, &Arc::new(page));
     server.replace(ENGINE, "There are some.", "There are three.");
     tab.reloads().await;
     assert!(tab.html.contains("Another version."));

@@ -19,6 +19,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use futures_util::future::join_all;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
@@ -45,6 +46,16 @@ impl Server {
         format!(
             "<script src=\"{SCRIPT}\" data-socket=\"{SOCKET}\" data-version=\"{version}\"></script>"
         )
+    }
+
+    /// Prints what is wrong, and shows it on every open page, wherever that has changed.
+    pub async fn tell_everyone(&self) {
+        self.errors.print();
+        join_all(self.browsers.paths().into_iter().map(async |path| {
+            let shown = self.shown(&path).await;
+            self.errors.tell(&self.browsers, &path, &shown.page);
+        }))
+        .await;
     }
 }
 
@@ -189,7 +200,7 @@ impl Server {
         // next change is not missed.
         let shown = self.shown(&path).await;
         self.browsers.reload_others(&path, &shown.version);
-        self.tell(&path, &shown.page);
+        self.errors.tell(&self.browsers, &path, &shown.page);
         loop {
             tokio::select! {
                 news = news.recv() => match news {

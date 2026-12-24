@@ -1,253 +1,121 @@
-//! What is wrong with the site, as the terminal and the open pages are told of it, and what is
-//! served in place of whatever can't be made.
+//! What is wrong with the site, as the terminal and the open pages are told of it.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-use futures_util::future::join_all;
+use parking_lot::Mutex;
 use paxsite_content::Location;
-use paxsite_engine::{Artifact, Made};
+use paxsite_engine::Artifact;
 
-use super::{Server, live::News};
+use super::live::{Browsers, News};
 use crate::{
-    artifacts::sha256,
     diagnostics::Diagnostic,
     markdown::Reference,
-    route::Asset,
-    site::{
-        FilesVersion, IsIncomplete, Output, Outputs, Rendered, Script, Served, ServedPage,
-        SiteState, Stylesheet, TextOutput,
-    },
+    site::{Output, ServedPage, SiteState},
 };
 
-/// Everything that is known to be wrong.
+/// Everything that is known to be wrong. Whatever finds an error only adds it here, and it is
+/// printed once, with the rest.
 #[derive(Default)]
-pub struct Errors {
-    /// What the last check of the site found.
-    pub site: Arc<Vec<Diagnostic>>,
-    /// The slow work that failed, by the output it was for, with the reason.
-    pub failed: BTreeMap<PathBuf, (Artifact, Diagnostic)>,
-    /// Why there are no new fonts.
-    pub fonts: Option<String>,
-    /// The Bluesky posts that couldn't be fetched.
-    pub posts: BTreeMap<Reference, Diagnostic>,
-    printed: BTreeSet<Diagnostic>,
-}
-
-/// What there was before something went wrong.
-#[derive(Default)]
-pub struct LastGood {
-    pages: HashMap<PathBuf, Arc<Rendered>>,
-    /// The stylesheet, the script and the feeds.
-    texts: HashMap<PathBuf, String>,
-    outputs: Arc<BTreeMap<PathBuf, Output>>,
-    /// How many different [`Self::outputs`] there have been.
-    generation: u64,
-}
-
-/// What a browser gets for a page.
-pub struct Shown {
-    pub page: Arc<ServedPage>,
-    /// What is served in its place, if that is another.
-    pub last_good: Option<Arc<Rendered>>,
-    /// Changes whenever anything that is served for it does.
-    pub version: String,
-}
-
-impl Server {
-    /// The page at a path in the output. If a query panicked, that is an error of the page.
-    pub async fn shown(&self, path: &Path) -> Shown {
-        let engine = self.site.engine();
-        // At once, since a browser is waiting to hear of the page.
-        let (page, is_incomplete, sheet, script) = futures_util::join!(
-            engine.get(Served(path.to_path_buf())),
-            self.is_incomplete(),
-            engine.get(Stylesheet),
-            engine.get(Script)
-        );
-        let page = page
-            .unwrap_or_else(|panicked| Arc::new(ServedPage::failed(Diagnostic::general(panicked))));
-
-        // What the graph has is all there is to say, unless something else is served.
-        let mut parts = vec![page.version.clone()];
-        let has_errors = page.rendered.text.is_none();
-        let is_missed = has_errors || (!page.is_there && is_incomplete);
-        let last_good = is_missed.then(|| self.good.lock().pages.get(path).cloned());
-        let last_good = last_good.flatten();
-        if let Some(html) = last_good.as_ref().and_then(|last| last.text.as_ref()) {
-            parts.push(sha256(html.as_bytes()));
-            parts.push(self.files_version(FilesVersion::of_page(html, path)).await);
-        }
-        for (asset, bundle) in [(Asset::Stylesheet, sheet), (Asset::Script, script)] {
-            if bundle.is_ok_and(|bundle| bundle.text.is_some()) {
-                continue;
-            }
-            let path = asset.output();
-            let last = self.good.lock().texts.get(&path).cloned();
-            if let Some(last) = last {
-                parts.push(sha256(last.as_bytes()));
-                parts.push(self.files_version(FilesVersion::of_sheet(&last)).await);
-            }
-        }
-        if is_incomplete {
-            // Files that are missed are those of the last complete site.
-            parts.push(self.good.lock().generation.to_string());
-        }
-        let version = match &parts[..] {
-            [version] => version.clone(),
-            parts => sha256(parts.join(" ").as_bytes())[..16].to_string(),
-        };
-        Shown {
-            page,
-            last_good,
-            version,
-        }
-    }
-
-    /// Makes what is served at `path`, and remembers whether that failed.
-    pub async fn make(&self, path: &Path, artifact: &Artifact) -> anyhow::Result<Made> {
-        let engine = self.site.engine();
-        let made = engine.make(artifact.clone()).await;
-        let is_wanted = async || {
-            let outputs = engine.get(Outputs).await.unwrap_or_default();
-            outputs.get(path) == Some(&Output::Made(artifact.clone()))
-        };
-        let is_news = match &made {
-            Ok(_) => self.errors.lock().failed.remove(path).is_some(),
-            // Its source can have been replaced meanwhile, and that is no error.
-            Err(_) if !is_wanted().await => false,
-            Err(error) => {
-                let failure = (artifact.clone(), Diagnostic::failed_to_make(path, error));
-                let before = (self.errors.lock().failed).insert(path.to_path_buf(), failure);
-                before.is_none()
-            }
-        };
-        if is_news {
-            self.tell_everyone().await;
-        }
-        made
-    }
-
-    /// Prints what is wrong, and shows it on every open page, wherever that has changed.
-    pub async fn tell_everyone(&self) {
-        self.errors.lock().print();
-        join_all(self.browsers.paths().into_iter().map(async |path| {
-            let shown = self.shown(&path).await;
-            self.tell(&path, &shown.page);
-        }))
-        .await;
-    }
-
-    /// Shows what is wrong on every open copy of a page.
-    pub fn tell(&self, path: &Path, page: &ServedPage) {
-        // Held until they have been told, or older news could come last.
-        let errors = self.errors.lock();
-        self.browsers.tell(path, &errors.about(page));
-    }
-
-    /// Keeps what a complete site has for when it no longer is.
-    pub async fn remember_site(&self, site: &SiteState) {
-        for (path, output) in site.outputs.iter() {
-            match output {
-                Output::Text(TextOutput::Page(page)) => {
-                    if let Ok(page) = self.site.engine().get(page.clone()).await {
-                        self.remember_page(path, &page);
-                    }
-                }
-                Output::Text(text) => {
-                    if let Ok(text) = self.text(text).await {
-                        let _ = self.or_last_good(path, text);
-                    }
-                }
-                Output::Made(_) | Output::File(_) => {}
-            }
-        }
-        if site.is_complete {
-            let mut good = self.good.lock();
-            good.pages.retain(|path, _| site.outputs.contains_key(path));
-            good.texts.retain(|path, _| site.outputs.contains_key(path));
-            if good.outputs != site.outputs {
-                good.outputs = Arc::clone(&site.outputs);
-                good.generation += 1;
-            }
-        }
-    }
-
-    pub fn remember_page(&self, path: &Path, page: &Arc<Rendered>) {
-        if page.text.is_some() {
-            let page = Arc::clone(page);
-            self.good.lock().pages.insert(path.to_path_buf(), page);
-        }
-    }
-
-    /// `text`, or what it was before it had an error.
-    pub fn or_last_good(
-        &self,
-        path: &Path,
-        text: Result<String, String>,
-    ) -> Result<String, String> {
-        let mut good = self.good.lock();
-        match text {
-            Ok(text) => {
-                good.texts.insert(path.to_path_buf(), text.clone());
-                Ok(text)
-            }
-            Err(error) => good.texts.get(path).cloned().ok_or(error),
-        }
-    }
-
-    /// What was at a path where there is nothing now, if that is because of an error.
-    pub async fn missed_output(&self, path: &Path) -> Option<Output> {
-        let is_missed = self.is_incomplete().await;
-        let last = is_missed.then(|| self.good.lock().outputs.get(path).cloned());
-        last.flatten()
-    }
-}
-
-// --- Private implementation details ---
-
-impl Server {
-    async fn files_version(&self, files: FilesVersion) -> String {
-        let version = self.site.engine().get(files).await;
-        version.map_or_else(
-            |panicked| panicked.to_string(),
-            |version| version.to_string(),
-        )
-    }
-
-    async fn is_incomplete(&self) -> bool {
-        // If even this panics, something is missing.
-        let is_incomplete = self.site.engine().get(IsIncomplete).await;
-        is_incomplete.map_or(true, |is_incomplete| *is_incomplete)
-    }
-}
+pub struct Errors(Mutex<Known>);
 
 impl Errors {
-    fn all(&self) -> BTreeSet<Diagnostic> {
-        let mut all: BTreeSet<_> = self.site.iter().cloned().collect();
-        all.extend(self.failed.values().map(|(_, error)| error.clone()));
-        all.extend(self.fonts.as_ref().map(Diagnostic::general));
-        all.extend(self.posts.values().cloned());
-        all
+    /// Takes in what a check of the whole site found, and forgets the failures that no longer
+    /// concern it.
+    pub fn checked(&self, site: &SiteState) {
+        let mut known = self.0.lock();
+        known.site = Arc::clone(&site.diagnostics);
+        (known.failed).retain(|path, (artifact, _)| is_wanted(&site.outputs, path, artifact));
+        (known.posts).retain(|post, _| site.missing_posts.contains_key(post));
+    }
+
+    /// Takes in that the site couldn't be checked.
+    pub fn not_checked(&self, error: Diagnostic) {
+        self.0.lock().site = Arc::new(vec![error]);
+    }
+
+    /// Takes in that the slow work for an output was done. Gives whether that is news.
+    pub fn made(&self, path: &Path) -> bool {
+        self.0.lock().failed.remove(path).is_some()
+    }
+
+    /// Takes in that the slow work for an output failed. Gives whether that is news.
+    pub fn not_made(&self, path: &Path, artifact: &Artifact, error: &anyhow::Error) -> bool {
+        let failure = (artifact.clone(), Diagnostic::failed_to_make(path, error));
+        let mut known = self.0.lock();
+        let before = known.failed.insert(path.to_path_buf(), failure.clone());
+        before != Some(failure)
+    }
+
+    /// Takes in why there are no new fonts, or that there is no reason any more.
+    pub fn fonts_cut(&self, error: Option<Diagnostic>) {
+        self.0.lock().fonts = error;
+    }
+
+    /// Takes in why a Bluesky post couldn't be fetched, or that it was.
+    pub fn post_fetched(&self, post: Reference, error: Option<Diagnostic>) {
+        let posts = &mut self.0.lock().posts;
+        match error {
+            Some(error) => posts.insert(post, error),
+            None => posts.remove(&post),
+        };
     }
 
     /// Prints everything, unless it is what was last printed.
-    fn print(&mut self) {
-        let all = self.all();
-        if self.printed == all {
+    pub fn print(&self) {
+        let mut known = self.0.lock();
+        let all = known.all();
+        if known.printed == all {
             return;
         }
         for diagnostic in &all {
             eprintln!("{diagnostic}");
         }
         let has_errors = |all: &BTreeSet<Diagnostic>| all.iter().any(Diagnostic::is_error);
-        if has_errors(&self.printed) && !has_errors(&all) {
+        if has_errors(&known.printed) && !has_errors(&all) {
             eprintln!("The site has no errors");
         }
-        self.printed = all;
+        known.printed = all;
+    }
+
+    /// Shows what is wrong on every open copy of a page.
+    pub fn tell(&self, browsers: &Browsers, path: &Path, page: &ServedPage) {
+        // Held until they have been told, or older news could come last.
+        let known = self.0.lock();
+        browsers.tell(path, &known.about(page));
+    }
+}
+
+/// Whether the output at a path is still made by this work.
+pub fn is_wanted(outputs: &BTreeMap<PathBuf, Output>, path: &Path, artifact: &Artifact) -> bool {
+    matches!(outputs.get(path), Some(Output::Made(wanted)) if wanted == artifact)
+}
+
+// --- Private implementation details ---
+
+#[derive(Default)]
+struct Known {
+    /// What the last check of the site found.
+    site: Arc<Vec<Diagnostic>>,
+    /// The slow work that failed, by the output it was for.
+    failed: BTreeMap<PathBuf, (Artifact, Diagnostic)>,
+    fonts: Option<Diagnostic>,
+    /// By the post that couldn't be fetched.
+    posts: BTreeMap<Reference, Diagnostic>,
+    printed: BTreeSet<Diagnostic>,
+}
+
+impl Known {
+    fn all(&self) -> BTreeSet<Diagnostic> {
+        let failed = self.failed.values().map(|(_, error)| error);
+        let all = self.site.iter().chain(failed);
+        all.chain(&self.fonts)
+            .chain(self.posts.values())
+            .cloned()
+            .collect()
     }
 
     /// What a page says: its own errors and those of the site, and how many other documents have.

@@ -12,7 +12,7 @@ use std::{
 
 use futures_util::future::join_all;
 use paxsite_content::Location;
-use paxsite_engine::{Artifact, Make as _, Revision};
+use paxsite_engine::{Make as _, Revision};
 use tokio::{
     task::{JoinHandle, spawn_blocking},
     time::sleep,
@@ -69,11 +69,8 @@ impl Server {
                     timing = self.apply(change, &mut scanner);
                 }
                 error = finish(&mut fetch) => if let Some(Fetch { post, document, .. }) = fetch.take() {
-                    let mut errors = self.errors.lock();
-                    match error {
-                        Some(error) => errors.posts.insert(post, Diagnostic::error(document, error)),
-                        None => errors.posts.remove(&post),
-                    };
+                    let error = error.map(|error| Diagnostic::error(document, error));
+                    self.errors.post_fetched(post, error);
                 },
                 need = self.catch_up(
                     timing.take(), may_fetch, &asked, &on_settled, &mut memory
@@ -159,7 +156,7 @@ impl Server {
         let site = match site {
             Ok(site) => site,
             Err(panicked) => {
-                self.errors.lock().site = Arc::new(vec![Diagnostic::general(panicked)]);
+                self.errors.not_checked(Diagnostic::general(panicked));
                 self.tell_everyone().await;
                 return None;
             }
@@ -167,16 +164,7 @@ impl Server {
         // Everything that is still of use has now been asked for: by this, or for the pages
         // that are open.
         engine.collect(revision);
-        {
-            let mut errors = self.errors.lock();
-            errors.site = Arc::clone(&site.diagnostics);
-            let is_wanted = |path: &PathBuf, artifact: &Artifact| match site.outputs.get(path) {
-                Some(Output::Made(wanted)) => wanted == artifact,
-                _ => false,
-            };
-            (errors.failed).retain(|path, (artifact, _)| is_wanted(path, artifact));
-            (errors.posts).retain(|post, _| site.missing_posts.contains_key(post));
-        }
+        self.errors.checked(&site);
         self.tell_everyone().await;
         self.remember_site(&site).await;
 
@@ -195,6 +183,20 @@ impl Server {
         Some((revision, site))
     }
 
+    /// Keeps what a site has for when it no longer does.
+    pub async fn remember_site(&self, site: &SiteState) {
+        for (path, output) in site.outputs.iter() {
+            if let Output::Text(text) = output
+                && let Ok(rendered) = text.rendered(self.site.engine()).await
+            {
+                self.good.keep(path, &rendered);
+            }
+        }
+        if site.is_complete {
+            self.good.keep_outputs(&site.outputs);
+        }
+    }
+
     /// Cuts the fonts again if the pages need others. What goes wrong is told on every page.
     async fn cut_fonts(&self, site: &SiteState) -> Option<NewFonts> {
         let engine = self.site.engine();
@@ -205,9 +207,9 @@ impl Server {
         }
         let (fonts, error) = match recut(engine, site).await {
             Ok(fonts) => (fonts, None),
-            Err(error) => (None, Some(format!("{error:#}"))),
+            Err(error) => (None, Some(Diagnostic::general(format!("{error:#}")))),
         };
-        self.errors.lock().fonts = error;
+        self.errors.fonts_cut(error);
         self.tell_everyone().await;
         fonts
     }

@@ -6,7 +6,10 @@
 mod errors;
 mod follow;
 mod http;
+mod last_good;
 mod live;
+mod make;
+mod shown;
 #[cfg(test)]
 mod tests;
 mod watcher;
@@ -23,12 +26,12 @@ use std::{
 };
 
 use anyhow::Context as _;
-use parking_lot::Mutex;
 use paxsite_engine::Revision;
 use tokio::{net::TcpListener, task::JoinSet};
 
-use errors::{Errors, LastGood};
+use errors::Errors;
 use follow::Follower;
+use last_good::LastGood;
 use live::Browsers;
 use watcher::Changes;
 
@@ -74,8 +77,8 @@ struct Server {
     is_public: bool,
     /// How many queries have run since the last change.
     queries: Arc<AtomicUsize>,
-    errors: Mutex<Errors>,
-    good: Mutex<LastGood>,
+    errors: Errors,
+    good: LastGood,
 }
 
 /// What to call while a server runs. The tests look on through these.
@@ -136,8 +139,8 @@ fn open(
         verbose: options.verbose,
         is_public: options.public,
         queries,
-        errors: Mutex::default(),
-        good: Mutex::default(),
+        errors: Errors::default(),
+        good: LastGood::default(),
     };
     let follower = Follower {
         changes,

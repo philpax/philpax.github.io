@@ -20,10 +20,7 @@ use tower::ServiceExt as _;
 use tower_http::services::ServeFile;
 
 use super::{Server, live};
-use crate::{
-    diagnostics::Diagnostic,
-    site::{Output, Outputs, TextOutput},
-};
+use crate::site::{Output, Outputs, TextOutput};
 
 pub fn router(server: Arc<Server>) -> Router {
     Router::new()
@@ -70,11 +67,17 @@ async fn check_host(State(server): State<Arc<Server>>, request: Request, next: N
 }
 
 async fn respond(State(server): State<Arc<Server>>, request: Request) -> Response {
-    server.respond(request).await.unwrap_or_else(|error| {
+    let response = server.respond(request).await;
+    response.unwrap_or_else(|error| {
         let error = format!("{error:#}");
         eprintln!("error: {error}");
-        (StatusCode::INTERNAL_SERVER_ERROR, NO_STORE, error).into_response()
+        failure(error)
     })
+}
+
+/// Says why there is no answer.
+fn failure(error: String) -> Response {
+    (StatusCode::INTERNAL_SERVER_ERROR, NO_STORE, error).into_response()
 }
 
 /// For files. Browsers may keep them, and ask each time whether theirs is still right.
@@ -92,11 +95,13 @@ impl Server {
             None if outputs.contains_key(&path.join(INDEX)) => {
                 return Ok(to_directory(request.uri()));
             }
-            None => self.missed_output(&path).await,
+            // It can be missing because of an error.
+            None if self.is_incomplete().await => self.good.output(&path),
             output => output.cloned(),
         };
-        let text = match &output {
-            Some(Output::Text(TextOutput::Page(_))) | None => return Ok(self.page(path).await),
+        let rendered = match &output {
+            Some(Output::Text(TextOutput::Page(_))) | None => return Ok(self.page(&path).await),
+            Some(Output::Text(text)) => text.rendered(engine).await?,
             Some(Output::Made(artifact)) => {
                 let made = self.make(&path, artifact).await?;
                 return Ok(artifact_file(&path, &made, request).await);
@@ -104,65 +109,26 @@ impl Server {
             Some(Output::File(source)) => {
                 return Ok(file(&path, &self.site.root().join(source), request).await);
             }
-            Some(Output::Text(text)) => self.text(text).await?,
         };
-        Ok(match self.or_last_good(&path, text) {
-            Ok(text) => {
+        let rendered = self.good.keep_or_last(&path, rendered);
+        Ok(match &rendered.text {
+            Some(text) => {
                 let content_type = [(header::CONTENT_TYPE, content_type(&path))];
-                (NO_STORE, content_type, text).into_response()
+                (NO_STORE, content_type, text.clone()).into_response()
             }
-            // The report of the site has them too, so they are not printed for each request.
-            Err(errors) => (StatusCode::INTERNAL_SERVER_ERROR, NO_STORE, errors).into_response(),
+            None => {
+                let errors = rendered.diagnostics.iter().map(ToString::to_string);
+                failure(errors.collect::<Vec<_>>().join("\n"))
+            }
         })
     }
 
-    /// What a text output holds, or what is wrong with it.
-    pub async fn text(&self, output: &TextOutput) -> anyhow::Result<Result<String, String>> {
-        let rendered = output.rendered(self.site.engine()).await?;
-        Ok(rendered.text.clone().ok_or_else(|| {
-            let errors = rendered.diagnostics.iter().map(ToString::to_string);
-            errors.collect::<Vec<_>>().join("\n")
-        }))
+    /// The page at `path`, with the script that reloads it.
+    async fn page(&self, path: &Path) -> Response {
+        let shown = self.shown(path).await;
+        let html = shown.html().into_owned() + &self.script_tag(&shown.version);
+        (shown.status, NO_STORE, Html(html)).into_response()
     }
-
-    /// The page at `path`, or the one that says there is none. In place of one with errors, or
-    /// one that is missing because of them, it is the last one without.
-    async fn page(&self, path: PathBuf) -> Response {
-        let shown = self.shown(&path).await;
-        let rendered = &shown.page.rendered;
-        let last_good = shown.last_good.and_then(|last| last.text.clone());
-        let (status, html) = match (&rendered.text, last_good) {
-            (Some(html), _) if shown.page.is_there => {
-                self.remember_page(&path, rendered);
-                (StatusCode::OK, html.clone())
-            }
-            (Some(_), Some(last)) => (StatusCode::OK, last),
-            (Some(not_found), None) => (StatusCode::NOT_FOUND, not_found.clone()),
-            (None, last) => {
-                let html = last.unwrap_or_else(|| error_page(&rendered.diagnostics));
-                (StatusCode::INTERNAL_SERVER_ERROR, html)
-            }
-        };
-        let html = html + &self.script_tag(&shown.version);
-        (status, NO_STORE, Html(html)).into_response()
-    }
-}
-
-/// Stands in for a page that hasn't been without errors since the server started.
-fn error_page(errors: &[Diagnostic]) -> String {
-    let errors: Vec<_> = errors
-        .iter()
-        .map(|error| escape(&error.to_string()))
-        .collect();
-    format!(
-        "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>Errors</title></head>\
-         <body><h1>This page has errors</h1><pre>{}</pre></body></html>",
-        errors.join("\n")
-    )
-}
-
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;")
 }
 
 /// What a directory's URL shows.
