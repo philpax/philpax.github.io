@@ -136,13 +136,13 @@ impl Changes {
         for path in event.paths {
             if self.head_log.as_ref() == Some(&path) {
                 self.waiting.look_after(COMMITTED, Place::Head);
-            } else if let Some(delays) = delays(&event.kind, &path) {
-                if delays != NOW && delays != WRITTEN {
+            } else if let Some(happened) = Happened::of(&event.kind, &path) {
+                if happened.is_to_another() {
                     self.follow(&path);
                 }
                 for name in self.names(&path) {
                     let place = Place::Path(name);
-                    self.waiting.look_after(delays, place);
+                    self.waiting.look_after(happened.delays(), place);
                 }
             }
         }
@@ -256,23 +256,73 @@ const EVENTS: EventKindMask = {
     }
 };
 
-const NOW: &[Duration] = &[Duration::ZERO];
-/// After the last write, where a file's end can't be seen.
-const WRITTEN: &[Duration] = &[Duration::from_millis(10)];
-/// Many editors move a file away before they write it again, and it should not be missed in
-/// between.
-const GONE: &[Duration] = &[Duration::from_millis(50)];
-/// A new file is ready once it is closed, which says so itself. But a link never is.
-const CREATED: &[Duration] = &[Duration::from_millis(50)];
-/// A new directory can't be watched before it is there, and what is put into it meanwhile goes
-/// unseen.
-const NEW_DIRECTORY: &[Duration] = &[
-    Duration::ZERO,
-    Duration::from_millis(50),
-    Duration::from_millis(500),
-];
+/// What has happened at a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Happened {
+    /// A file was written and closed, so it is whole.
+    Written,
+    /// A part of a file was written, where its end can't be seen.
+    Writing,
+    /// A file or a link was made.
+    Created,
+    /// A file or a link was moved there, as whole as it was before.
+    Arrived,
+    /// A directory was made or moved there.
+    NewDirectory,
+    /// What was there is gone.
+    Gone,
+}
+
+impl Happened {
+    /// What an event says of a path, or `None` if that is nothing new.
+    fn of(event: &EventKind, path: &Path) -> Option<Self> {
+        match event {
+            EventKind::Create(CreateKind::Folder) => Some(Self::NewDirectory),
+            EventKind::Create(_) => Some(Self::Created),
+            EventKind::Access(AccessKind::Close(AccessMode::Write)) => Some(Self::Written),
+            EventKind::Modify(ModifyKind::Name(name)) => match name {
+                // Either name has had an event of its own.
+                RenameMode::Both => None,
+                RenameMode::To if path.is_dir() => Some(Self::NewDirectory),
+                RenameMode::To => Some(Self::Arrived),
+                _ => Some(Self::Gone),
+            },
+            EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Any) => Some(Self::Writing),
+            EventKind::Remove(_) => Some(Self::Gone),
+            _ => None,
+        }
+    }
+
+    /// Whether something else is at the path than before, or nothing, and not the same file with
+    /// other contents.
+    fn is_to_another(self) -> bool {
+        match self {
+            Self::Written | Self::Writing => false,
+            Self::Created | Self::Arrived | Self::NewDirectory | Self::Gone => true,
+        }
+    }
+
+    /// When to look at the path, in milliseconds from then.
+    fn delays(self) -> &'static [u64] {
+        match self {
+            Self::Written | Self::Arrived => NOW,
+            // After the last write.
+            Self::Writing => &[10],
+            // A new file is ready once it is closed, which says so itself. But a link never is.
+            Self::Created => &[50],
+            // It can't be watched before it is there, and what is put into it meanwhile goes
+            // unseen.
+            Self::NewDirectory => &[0, 50, 500],
+            // Many editors move a file away before they write it again, and it should not be
+            // missed in between.
+            Self::Gone => &[50],
+        }
+    }
+}
+
+const NOW: &[u64] = &[0];
 /// Git writes its log before it moves the branch.
-const COMMITTED: &[Duration] = &[Duration::from_millis(50), Duration::from_secs(1)];
+const COMMITTED: &[u64] = &[50, 1000];
 
 /// Something to look at again.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -289,11 +339,15 @@ struct Waiting {
 }
 
 impl Waiting {
-    /// Looks at a place after each of these times, and not when it was going to before.
-    fn look_after(&mut self, delays: &[Duration], place: Place) {
+    /// Looks at a place after each of these times, in milliseconds, and not when it was going to
+    /// before.
+    fn look_after(&mut self, delays: &[u64], place: Place) {
         self.due.retain(|(_, waiting)| *waiting != place);
         let now = Instant::now();
-        let due = delays.iter().map(|delay| (now + *delay, place.clone()));
+        let due = delays.iter().map(|delay| {
+            let due = now + Duration::from_millis(*delay);
+            (due, place.clone())
+        });
         self.due.extend(due);
     }
 
@@ -309,25 +363,6 @@ impl Waiting {
             }
         }
         change
-    }
-}
-
-/// How long after an event to look at the path it is about, or `None` if it says nothing new.
-fn delays(kind: &EventKind, path: &Path) -> Option<&'static [Duration]> {
-    match kind {
-        EventKind::Create(CreateKind::Folder) => Some(NEW_DIRECTORY),
-        EventKind::Create(_) => Some(CREATED),
-        EventKind::Access(AccessKind::Close(AccessMode::Write)) => Some(NOW),
-        EventKind::Modify(ModifyKind::Name(name)) => match name {
-            // Either name has had an event of its own.
-            RenameMode::Both => None,
-            RenameMode::To if path.is_dir() => Some(NEW_DIRECTORY),
-            RenameMode::To => Some(NOW),
-            _ => Some(GONE),
-        },
-        EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Any) => Some(WRITTEN),
-        EventKind::Remove(_) => Some(GONE),
-        _ => None,
     }
 }
 
@@ -449,6 +484,35 @@ mod tests {
         assert_eq!(reported(&mut changes).await, paths(["content/notes/A.md"]));
     }
 
+    /// As `ln -sf` puts them there, and some editors.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_link_that_is_moved_to_its_place_is_followed() {
+        use std::os::unix::fs::symlink;
+
+        let (directory, root, mut changes) = site();
+        let outside = directory.path().join("outside");
+        std::fs::write(&outside, "text").unwrap();
+        let note = root.join("content/notes/A.md");
+        for (target, name) in [
+            (&note, "content/notes/B.md"),
+            (&outside, "content/notes/C.md"),
+        ] {
+            symlink(target, root.join("new")).unwrap();
+            std::fs::rename(root.join("new"), root.join(name)).unwrap();
+            assert_eq!(reported(&mut changes).await, paths([name]));
+            std::fs::write(target, "more").unwrap();
+            assert!(reported(&mut changes).await.contains(Path::new(name)));
+        }
+
+        // A file in place of a link has nothing more to do with what that led to.
+        std::fs::write(root.join("new"), "text").unwrap();
+        std::fs::rename(root.join("new"), root.join("content/notes/B.md")).unwrap();
+        reported(&mut changes).await;
+        std::fs::write(&note, "text").unwrap();
+        assert_eq!(reported(&mut changes).await, paths(["content/notes/A.md"]));
+    }
+
     #[tokio::test]
     async fn everything_is_looked_at_once_events_are_lost() {
         let (_directory, root, mut changes) = site();
@@ -480,7 +544,7 @@ mod tests {
         let mut waiting = Waiting::default();
         let place = Place::Path("content/new".into());
         let start = Instant::now();
-        waiting.look_after(NEW_DIRECTORY, place.clone());
+        waiting.look_after(Happened::NewDirectory.delays(), place.clone());
         waiting.look_after(COMMITTED, Place::Head);
         let mut looks = |after: u64| {
             let change = waiting.take(start + Duration::from_millis(after));
@@ -495,8 +559,8 @@ mod tests {
         assert_eq!(looks(9999), (0, false));
 
         // The last event counts.
-        waiting.look_after(GONE, place.clone());
-        waiting.look_after(NOW, place);
+        waiting.look_after(Happened::Gone.delays(), place.clone());
+        waiting.look_after(Happened::Written.delays(), place);
         assert_eq!(waiting.due.len(), 1);
     }
 }
