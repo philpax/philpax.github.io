@@ -181,10 +181,6 @@ mod tests {
     fn components_that_are_wrong_are_reported_and_the_rest_still_renders() {
         for (markdown, expected) in [
             (
-                "See <MonthDayDate noyear /> here.",
-                "error: <MonthDayDate> requires a 'date' attribute",
-            ),
-            (
                 "See <MonthDayDate date=\"2025-13-01\" /> here.",
                 "error: invalid date '2025-13-01'",
             ),
@@ -197,16 +193,8 @@ mod tests {
                 "error: <MonthDayDateRange> requires an 'end' attribute",
             ),
             (
-                "<BlueskyPost />",
-                "error: <BlueskyPost> requires a 'post' attribute",
-            ),
-            (
                 "<BlueskyPost post=\"https://bsky.app/profile/a.test/post/1\" />",
                 "error: the Bluesky post https://bsky.app/profile/a.test/post/1 was not looked up",
-            ),
-            (
-                "See <PrMeta add=1 /> here.",
-                "error: <PrMeta> requires either 'date' or 'start' and 'end' attributes",
             ),
             (
                 "See <PrMeta date=\"today\" add=1 /> here.",

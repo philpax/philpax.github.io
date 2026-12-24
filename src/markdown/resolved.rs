@@ -180,9 +180,13 @@ mod tests {
     use paxsite_content::parse_markdown;
 
     use super::*;
+    use crate::markdown::{
+        Mode,
+        testing::{origin, render_with},
+    };
 
     #[test]
-    fn everything_the_converter_looks_up_is_found() {
+    fn everything_the_converter_looks_up_is_listed() {
         let markdown = r#"
 [one](other.md#part), [two](/blog/), [three](https://example.com/a.md) and `rs:Option<T>`, `plain`.[^n]
 
@@ -192,7 +196,7 @@ mod tests {
 a = 1
 ```
 
-```unknown
+```text
 b
 ```
 
@@ -208,27 +212,26 @@ b
 
 [^n]: A note with [a link](note.md).
 "#;
+        let root = parse_markdown(markdown);
         let mut needs = Needs::default();
-        needs.add(&parse_markdown(markdown), Path::new("content/notes/a.md"));
-        let urls = |references: &BTreeSet<Reference>| -> Vec<String> {
-            assert!(
-                references
-                    .iter()
-                    .all(|r| r.directory == Path::new("content/notes"))
-            );
-            references.iter().map(|r| r.url.clone()).collect()
-        };
+        needs.add(&root, origin().source_path());
+        let mut resolved = Resolved::default();
+        for link in needs.links {
+            resolved.links.insert(link, None);
+        }
+        for image in needs.images {
+            resolved.previews.insert(image, false);
+        }
+        for post in needs.embeds {
+            resolved.embeds.insert(post, Arc::new(Embed::Missing));
+        }
+        resolved.music_library = needs.music_library.then_some(None);
+        let (_, problems) = render_with(resolved, &root, origin(), Mode::Blocks);
         assert_eq!(
-            urls(&needs.links),
-            ["caption.md", "note.md", "other.md#part"]
+            problems,
+            [
+                "warning: the Bluesky post https://bsky.app/profile/a.test/post/1 has not been fetched yet"
+            ]
         );
-        assert_eq!(urls(&needs.images), ["city.jpg", "deep.png"]);
-        assert_eq!(
-            urls(&needs.embeds),
-            ["https://bsky.app/profile/a.test/post/1"]
-        );
-        let code: Vec<_> = needs.code.iter().map(|c| c.grammar.as_str()).collect();
-        assert_eq!(code, ["rust", "toml"]);
-        assert!(needs.music_library);
     }
 }

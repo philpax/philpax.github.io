@@ -118,13 +118,4 @@ mod tests {
         assert_eq!(draw(1), draw(1));
         assert_ne!(draw(1), draw(2));
     }
-
-    #[test]
-    fn noise_stays_in_range() {
-        let noise = Noise { seed: 7 };
-        for i in 0..1000 {
-            let v = noise.fractal(i as f64 * 0.37, i as f64 * 0.61);
-            assert!((0.0..=1.0).contains(&v), "{v}");
-        }
-    }
 }

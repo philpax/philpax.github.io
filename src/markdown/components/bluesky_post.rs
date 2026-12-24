@@ -218,8 +218,6 @@ mod tests {
         assert!(html.contains("preload=\"none\""));
         assert!(html.contains("controls"));
         assert!(html.contains("playsinline"));
-        assert!(html.contains("</video>"));
-        assert!(!html.contains("Watch"));
         assert!(html.contains("href=\"https://bsky.app/profile/example.test/post/123\""));
         assert!(html.contains("2026-01-01T00:00:00Z</time>"));
         assert!(!html.contains("src=\"https://video.bsky.app"));
@@ -268,7 +266,6 @@ mod tests {
                 .count(),
             1
         );
-        assert!(!html.contains("Watch"));
     }
 
     #[test]

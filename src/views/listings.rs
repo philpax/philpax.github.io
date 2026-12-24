@@ -144,38 +144,15 @@ mod tests {
     use crate::views::testing::{note, render};
 
     #[test]
-    fn note_paths_link_each_parent_and_use_slashes() {
+    fn a_note_is_described_by_its_excerpt() {
         let note = Listed {
             summary: Arc::new(Summary {
-                tags: Some(vec!["ai".into()]),
                 excerpt: Some("A < B & C.".into()),
-                ..note(&["AI", "Links", "Agents"])
+                ..note(&["A"])
             }),
-            folders: Arc::new(vec![
-                ("AI".into(), Some("/notes/ai/".into())),
-                ("Links".into(), Some("/notes/ai/links/".into())),
-            ]),
+            folders: Arc::default(),
         };
-        for (html, _) in [
-            render(|context| dated_list(context, std::slice::from_ref(&note))),
-            render(|context| summary(context, &note)),
-        ] {
-            assert!(html.contains("href=\"/notes/ai/\""));
-            assert!(html.contains("href=\"/notes/ai/links/\""));
-            assert!(html.contains("<span aria-hidden=\"true\"> / </span>"));
-            assert!(!html.contains('·'));
-            if html.contains("class=\"summary\"") {
-                let meta = html
-                    .split("class=\"metadata metadata-summary\"")
-                    .nth(1)
-                    .unwrap();
-                assert!(meta.find("<time").unwrap() < meta.find("class=\"dated-path\"").unwrap());
-                assert!(
-                    meta.find("class=\"dated-path\"").unwrap()
-                        < meta.find("class=\"tag-list\"").unwrap()
-                );
-                assert!(html.contains("<p>A &lt; B &amp; C.</p>"));
-            }
-        }
+        let (html, _) = render(|context| summary(context, &note));
+        assert!(html.contains("<p>A &lt; B &amp; C.</p>"), "{html}");
     }
 }

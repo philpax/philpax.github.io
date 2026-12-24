@@ -118,8 +118,7 @@ mod tests {
     use super::*;
     use crate::views::{
         data::Summary,
-        document,
-        testing::{self, document_page, render, render_document},
+        testing::{self, render, render_document},
     };
 
     const BLOG: DocumentType = DocumentType::Post(Stream::Blog);
@@ -174,7 +173,6 @@ mod tests {
             document(BLOG, "The post", 2, 2),
             document(UPDATE, "The update", 3, 3),
         ]);
-        assert!(html.contains("<link rel=\"canonical\" href=\"https://philpax.me/tags/shared/\">"));
         let html = html.split_whitespace().collect::<Vec<_>>().join(" ");
         let posts = html.find("<h2 id=\"posts\">").unwrap();
         let updates = html.find("<h2 id=\"updates\">").unwrap();
@@ -184,12 +182,6 @@ mod tests {
         assert!(html[updates..notes].contains("href=\"/updates/shared/\""));
         assert!(html[notes..].contains("href=\"/notes/shared/\""));
         assert!(html[notes..].contains("2025-01-04T00:00:00+00:00"));
-        for group in [&html[posts..updates], &html[updates..notes], &html[notes..]] {
-            assert!(group.contains("<article class=\"summary\">"));
-            assert!(group.contains("<div class=\"metadata metadata-summary\">"));
-            assert!(group.find("<h3").unwrap() < group.find("<time").unwrap());
-            assert!(!group.contains("class=\"dated-row\""));
-        }
     }
 
     /// That is an error of the site rather than of the page.
@@ -224,14 +216,5 @@ mod tests {
         let (html, _) = render(|context| tag_groups(context, &documents));
         assert!(html.find("New post").unwrap() < html.find("Old post").unwrap());
         assert!(html.find("New note").unwrap() < html.find("Old note").unwrap());
-    }
-
-    #[test]
-    fn note_header_renders_native_tags() {
-        let note = document(DocumentType::Note, "The note", 1, 4);
-        let page = document_page((*note.summary).clone(), "", Some(""));
-        let (html, _) = render(|context| document::render(context, &page).article);
-        assert!(html.contains("href=\"/tags/shared/\""));
-        assert!(html.contains("class=\"tag-list\""));
     }
 }

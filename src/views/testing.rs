@@ -17,23 +17,31 @@ use crate::{
 
 /// The HTML of an element whose Markdown refers to nothing, and the errors in it.
 pub fn render(view: impl for<'a> FnOnce(ViewContext<'a>) -> Element<'a>) -> (String, Vec<String>) {
-    render_with(&Resolved::default(), view)
-}
-
-pub fn render_with(
-    resolved: &Resolved,
-    view: impl for<'a> FnOnce(ViewContext<'a>) -> Element<'a>,
-) -> (String, Vec<String>) {
-    render_any(resolved, |context| {
-        paxhtml::Document::new(context.bump, [view(context)])
-    })
+    render_document(|context| paxhtml::Document::new(context.bump, [view(context)]))
 }
 
 /// Like [`render`], for a whole page.
 pub fn render_document(
     view: impl for<'a> FnOnce(ViewContext<'a>) -> paxhtml::Document<'a>,
 ) -> (String, Vec<String>) {
-    render_any(&Resolved::default(), view)
+    let bump = Bump::new();
+    let diagnostics = Diagnostics::default();
+    let context = ViewContext {
+        bump: &bump,
+        markdown: markdown::Context {
+            diagnostics: &diagnostics,
+            resolved: &Resolved::default(),
+        },
+        generation_date: chrono::DateTime::UNIX_EPOCH,
+    };
+    let html = view(context).write_to_string().unwrap();
+    let errors = diagnostics
+        .take()
+        .iter()
+        .filter(|diagnostic| diagnostic.is_error())
+        .map(ToString::to_string)
+        .collect();
+    (html, errors)
 }
 
 /// A post at `content/blog/<slug>/index.md`, from 2025-01-01.
@@ -85,30 +93,4 @@ pub fn document_page(summary: Summary, description: &str, rest: Option<&str>) ->
         folders: Arc::default(),
         children: vec![],
     }
-}
-
-// --- Private implementation details ---
-
-fn render_any(
-    resolved: &Resolved,
-    view: impl for<'a> FnOnce(ViewContext<'a>) -> paxhtml::Document<'a>,
-) -> (String, Vec<String>) {
-    let bump = Bump::new();
-    let diagnostics = Diagnostics::default();
-    let context = ViewContext {
-        bump: &bump,
-        markdown: markdown::Context {
-            diagnostics: &diagnostics,
-            resolved,
-        },
-        generation_date: chrono::DateTime::UNIX_EPOCH,
-    };
-    let html = view(context).write_to_string().unwrap();
-    let errors = diagnostics
-        .take()
-        .iter()
-        .filter(|diagnostic| diagnostic.is_error())
-        .map(ToString::to_string)
-        .collect();
-    (html, errors)
 }

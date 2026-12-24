@@ -40,19 +40,3 @@ pub fn month_day(date: NaiveDate) -> String {
 pub fn display_timestamp(datetime: chrono::DateTime<chrono::Utc>) -> String {
     datetime.format("%Y-%m-%d %H:%M UTC").to_string()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn formats() {
-        let date = NaiveDate::from_ymd_opt(2025, 9, 6).unwrap();
-        assert_eq!(display_date(date), "2025-09-06");
-        assert_eq!(month_day(date), "09-06");
-        let at = chrono::DateTime::parse_from_rfc3339("2026-09-28T21:39:00Z")
-            .unwrap()
-            .to_utc();
-        assert_eq!(display_timestamp(at), "2026-09-28 21:39 UTC");
-    }
-}

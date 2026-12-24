@@ -156,147 +156,100 @@ fn tags<'a>(bump: &'a Bump, document: &Summary) -> Option<Segment<'a>> {
 mod tests {
     use std::sync::Arc;
 
-    use paxsite_content::{DocumentType, Stream};
+    use paxsite_content::ProjectStatusKind;
 
     use super::*;
-    use crate::views::testing;
+    use crate::views::testing::{note, post, render};
 
-    fn render(document: &Summary, word_count: Option<usize>, folders: &Folders) -> String {
-        let (html, errors) = testing::render(|context| match word_count {
-            Some(word_count) => document_meta(context, document, word_count),
-            None => {
-                let listed = Listed {
-                    summary: Arc::new(document.clone()),
-                    folders: Arc::new(folders.clone()),
-                };
-                summary_meta(context, &listed)
-            }
-        });
-        assert_eq!(errors, [""; 0]);
-        html.split_whitespace().collect()
-    }
-
-    const BLOG: DocumentType = DocumentType::Post(Stream::Blog);
-    const UPDATE: DocumentType = DocumentType::Post(Stream::Updates);
-
-    /// On its own page and in a list.
-    const LAYOUTS: [Option<usize>; 2] = [Some(1234), None];
-
-    fn document(kind: DocumentType) -> Summary {
-        let mut document = match kind {
-            DocumentType::Note => testing::note(&["a"]),
-            _ => testing::post("a"),
+    /// The text of a document's row on its own page and in a list.
+    fn rows(document: &Summary, folders: &Folders) -> [String; 2] {
+        let listed = Listed {
+            summary: Arc::new(document.clone()),
+            folders: Arc::new(folders.clone()),
         };
-        document.location.document_type = kind;
-        document
+        let (page, _) = render(|context| document_meta(context, document, 1234));
+        let (list, _) = render(|context| summary_meta(context, &listed));
+        let text = |html: String| {
+            let html = scraper::Html::parse_fragment(&html);
+            let text: String = html.root_element().text().collect();
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        [page, list].map(text)
     }
 
-    #[test]
-    fn document_and_summary_rows_separate_nonempty_segments() {
-        for kind in [BLOG, UPDATE, DocumentType::Note] {
-            let mut document = document(kind);
-            for words in LAYOUTS {
-                let html = render(&document, words, &vec![]);
-                let full = words.is_some();
-                let expected = if full {
-                    1 + usize::from(kind != DocumentType::Note)
-                } else {
-                    0
-                };
-                assert_eq!(html.matches("aria-hidden=\"true\"").count(), expected);
-                assert!(!html.contains("metadata-tags"));
-                assert_eq!(html.contains("1,234words"), full);
-                assert_eq!(html.contains("<span>Post</span>"), full && kind == BLOG);
-                assert_eq!(html.contains("<span>Update</span>"), full && kind == UPDATE);
-                let day = if kind == DocumentType::Note {
-                    "02"
-                } else {
-                    "01"
-                };
-                assert!(html.contains(&format!("2025-01-{day}T00:00:00+00:00")));
-            }
-            document.draft = true;
-            document.tags = Some(vec!["ai".into()]);
-            for words in LAYOUTS {
-                let html = render(&document, words, &vec![]);
-                let expected = match words {
-                    Some(_) => 3 + usize::from(kind != DocumentType::Note),
-                    None => 2,
-                };
-                assert_eq!(
-                    html.matches("aria-hidden=\"true\">/</span>").count(),
-                    expected
-                );
-                assert!(html.find("<time").unwrap() < html.find("<em>draft</em>").unwrap());
-                assert!(html.find("<em>draft</em>").unwrap() < html.find("metadata-tags").unwrap());
-                assert!(html.contains("href=\"/tags/ai/\""));
-            }
+    fn everything(document: Summary) -> Summary {
+        Summary {
+            status: Some(ProjectStatus {
+                kind: ProjectStatusKind::Paused,
+                year: Some(2019),
+            }),
+            authored_by: Some(" Someone ".into()),
+            draft: true,
+            tags: Some(vec!["ai".into(), "xr".into()]),
+            ..document
         }
     }
 
     #[test]
-    fn note_paths_appear_before_tags_and_keep_unlinked_folders() {
-        let mut note = document(DocumentType::Note);
-        note.tags = Some(vec!["ai".into()]);
+    fn a_row_has_the_facts_there_are_in_order() {
         let folders = vec![
             ("AI".into(), Some("/notes/ai/".into())),
-            ("Missing < &".into(), None),
+            ("No page".into(), None),
         ];
-        let html = render(&note, None, &folders);
-        assert!(html.contains("href=\"/notes/ai/\""));
-        assert!(html.contains("<span>Missing&lt;&amp;</span>"));
-        assert!(html.find("<time").unwrap() < html.find("dated-path").unwrap());
-        assert!(html.find("dated-path").unwrap() < html.find("metadata-tags").unwrap());
-        assert_eq!(html.matches("aria-hidden=\"true\">/</span>").count(), 3);
+        for (document, folders, expected) in [
+            (
+                post("a"),
+                vec![],
+                ["Post / 2025-01-01 / 1,234 words", "2025-01-01"],
+            ),
+            (
+                everything(post("a")),
+                vec![],
+                [
+                    "Post / 2025-01-01 / paused (2019) / 1,234 words / by Someone / draft / #ai #xr",
+                    "2025-01-01 / paused (2019) / by Someone / draft / #ai #xr",
+                ],
+            ),
+            (
+                everything(note(&["AI", "No page", "A"])),
+                folders,
+                [
+                    "2025-01-02 / paused (2019) / 1,234 words / by Someone / draft / #ai #xr",
+                    "2025-01-02 / paused (2019) / by Someone / AI / No page / draft / #ai #xr",
+                ],
+            ),
+        ] {
+            assert_eq!(rows(&document, &folders), expected);
+        }
     }
 
     #[test]
-    fn author_credits_are_escaped_and_separated_in_both_layouts() {
-        let mut note = document(DocumentType::Note);
-        note.authored_by = Some("Claude < & Opus".into());
-        for words in LAYOUTS {
-            let html = render(&note, words, &vec![]);
-            assert!(html.contains("<span>by<em>Claude&lt;&amp;Opus</em></span>"));
-            assert!(!html.contains("< &"));
-            assert!(html.find("<time").unwrap() < html.find("metadata-author").unwrap());
-            assert_eq!(
-                html.matches("aria-hidden=\"true\">/</span>").count(),
-                1 + usize::from(words.is_some())
-            );
-        }
-        note.authored_by = Some(" \n ".into());
-        for words in LAYOUTS {
-            assert!(!render(&note, words, &vec![]).contains("metadata-author"));
-        }
-    }
-
-    #[test]
-    fn project_status_follows_the_date_and_precedes_the_folders() {
-        let mut note = document(DocumentType::Note);
-        note.status = Some(ProjectStatus {
-            kind: paxsite_content::ProjectStatusKind::Paused,
-            year: Some(2019),
-        });
-        let folders = vec![("Projects".into(), Some("/notes/projects/".into()))];
-        let html = render(&note, None, &folders);
-        assert!(html.contains("metadata-status"));
-        assert!(html.contains("status-paused"));
-        assert!(html.contains("2019"));
-        assert!(
-            html.find(">paused").unwrap() < html.find("status-year").unwrap(),
-            "the metadata row puts the year after the state word: {html}"
-        );
-        assert!(html.find("<time").unwrap() < html.find("metadata-status").unwrap());
-        assert!(html.find("metadata-status").unwrap() < html.find("dated-path").unwrap());
-
-        note.status = None;
-        assert!(!render(&note, Some(1234), &vec![]).contains("metadata-status"));
+    fn a_blank_author_is_none() {
+        let blank = Summary {
+            authored_by: Some(" \n ".into()),
+            ..post("a")
+        };
+        assert_eq!(rows(&blank, &vec![]), rows(&post("a"), &vec![]));
     }
 
     #[test]
     fn notes_without_modification_dates_use_their_creation_date() {
-        let mut note = document(DocumentType::Note);
-        note.last_modified = None;
-        assert!(render(&note, None, &vec![]).contains("2025-01-01T00:00:00+00:00"));
+        let unmodified = Summary {
+            last_modified: None,
+            ..note(&["a"])
+        };
+        let [_, list] = rows(&unmodified, &vec![]);
+        assert_eq!(list, "2025-01-01");
+    }
+
+    #[test]
+    fn only_folders_with_a_page_are_links() {
+        let folders = vec![
+            ("AI".into(), Some("/notes/ai/".into())),
+            ("No page".into(), None),
+        ];
+        let (html, _) = render(|context| folder_path(context.bump, &folders).unwrap());
+        assert!(html.contains("<a href=\"/notes/ai/\""), "{html}");
+        assert_eq!(html.matches("<a ").count(), 1, "{html}");
     }
 }

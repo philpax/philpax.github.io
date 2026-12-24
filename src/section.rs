@@ -88,3 +88,22 @@ impl Section {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::styles::site_sources;
+
+    #[test]
+    fn the_sheet_has_the_colours_of_every_section() {
+        let sheet: String = site_sources().into_values().collect();
+        let has = |rule: String| assert!(sheet.contains(&rule), "the sheet has no {rule}");
+        for section in Section::ALL {
+            has(format!("[data-section='{}'] {{", section.directory()));
+            has(format!("--c-{}-solid: ", section.token()));
+        }
+        for section in Section::NAV {
+            has(format!(".link-{} {{", section.token()));
+        }
+    }
+}
