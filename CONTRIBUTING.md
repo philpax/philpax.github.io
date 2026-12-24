@@ -174,7 +174,7 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 | `src/main.rs` | Commands |
 | `src/build.rs` | `build` and `check` |
 | `src/layout.rs` | Where the sources, the cache and the output are in the site's directory |
-| `src/output.rs` | Which directories the builder may write to and delete from, and writing only what differs |
+| `src/output/` | Which directories the builder may write to and delete from (`mod.rs`), and writing only what differs (`sync.rs`) |
 | `src/cache.rs` | What is remembered between runs, such as the hashes of files |
 
 ### View Rendering

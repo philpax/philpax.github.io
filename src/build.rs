@@ -65,7 +65,9 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
         steps.done("Made fonts, images and gardens");
 
         let count = files.len();
-        let written = output.write(engine, files).await?;
+        let written = output
+            .write(files, async |work| engine.blocking(work).await)
+            .await?;
         steps.done("Wrote the site");
         let hashes = engine.get(FileHashes).await?;
         if engine.input(&HashIndex).as_ref() != Some(&hashes) {
