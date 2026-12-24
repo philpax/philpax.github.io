@@ -14,7 +14,7 @@ use super::{
     outputs::{Output, TextOutput},
     published::{Outputs, PartErrors},
 };
-use crate::diagnostics::{Diagnostic, Severity};
+use crate::diagnostics::Diagnostic;
 
 /// Errors first, and each once.
 ///
@@ -55,13 +55,7 @@ impl Query for SiteReport {
         for text in cx.try_all(texts).await {
             match text {
                 Ok(text) => found.extend(text.diagnostics.iter().cloned()),
-                Err(panicked) => {
-                    found.insert(Diagnostic {
-                        severity: Severity::Error,
-                        source: None,
-                        message: panicked.to_string(),
-                    });
-                }
+                Err(panicked) => _ = found.insert(Diagnostic::general(panicked)),
             }
         }
         let hashes = files.iter().map(|path| FileHash(PathBuf::clone(path)));

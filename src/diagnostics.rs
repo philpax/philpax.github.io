@@ -42,9 +42,27 @@ impl Diagnostic {
         }
     }
 
+    /// An error that no one file is to blame for.
+    pub fn general(message: impl ToString) -> Self {
+        Self {
+            severity: Severity::Error,
+            source: None,
+            message: message.to_string(),
+        }
+    }
+
     pub fn is_error(&self) -> bool {
         self.severity == Severity::Error
     }
+}
+
+/// Prints what went wrong with something that the site is fine without.
+pub fn warn(message: impl ToString) {
+    let warning = Diagnostic {
+        severity: Severity::Warning,
+        ..Diagnostic::general(message)
+    };
+    eprintln!("{warning}");
 }
 
 /// What one render has found so far. Views add to it through a shared reference, as they

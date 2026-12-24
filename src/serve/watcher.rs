@@ -17,6 +17,7 @@ use tokio::{
 };
 
 use crate::{
+    diagnostics::warn,
     git,
     layout::{ROOTS, source_directories},
     site::concerns_sources,
@@ -115,14 +116,14 @@ impl Changes {
             Ok(_) => {
                 for directory in source_directories() {
                     if let Err(error) = self.watch_tree(&self.root.join(directory)) {
-                        eprintln!("warning: {error:#}");
+                        warn(format!("{error:#}"));
                     }
                 }
                 return self.look_at_everything();
             }
             // Watching it again could fail in the same way, without end.
             Err(error) => {
-                eprintln!("warning: failed to watch some files: {error}");
+                warn(format!("failed to watch some files: {error}"));
                 if error.paths.is_empty() {
                     return self.look_at_everything();
                 }
@@ -173,7 +174,7 @@ impl Changes {
         let is_whole = |name| *path == self.root.join(name);
         if source_directories().into_iter().any(is_whole) {
             if let Err(error) = self.watch_tree(path) {
-                eprintln!("warning: {error:#}");
+                warn(format!("{error:#}"));
             }
             return;
         }
@@ -207,7 +208,7 @@ impl Changes {
             .into_iter()
             .any(|name| target.starts_with(self.root.join(name)));
         if !is_inside && let Err(error) = self.watcher.watch(path, RecursiveMode::Recursive) {
-            eprintln!("warning: failed to watch {path:?}: {error}");
+            warn(format!("failed to watch {path:?}: {error}"));
         }
         self.links.push(Link {
             path: path.to_path_buf(),

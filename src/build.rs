@@ -14,7 +14,7 @@ use paxsite_engine::{Engine, Limits};
 
 use crate::{
     cache,
-    diagnostics::Diagnostic,
+    diagnostics::{self, Diagnostic},
     output::{self, Contents},
     site::{
         Disk, FileHash, FileHashes, FontCut, HashIndex, Head, Io, Output, Outputs, Scanner, Site,
@@ -114,7 +114,7 @@ pub fn scan(
         site.engine().edit(|edit| edit.set(HashIndex, hashes));
     }
     if site.engine().input(&Head).is_none() {
-        eprintln!("warning: failed to read the date of HEAD from Git, using the current time");
+        diagnostics::warn("failed to read the date of HEAD from Git, using the current time");
     }
     (site, scanner)
 }
@@ -174,7 +174,7 @@ fn fail_if(errors: usize) -> anyhow::Result<()> {
 /// takes longer.
 fn warn<T>(result: anyhow::Result<T>) {
     if let Err(error) = result {
-        eprintln!("warning: {error:#}");
+        diagnostics::warn(format!("{error:#}"));
     }
 }
 

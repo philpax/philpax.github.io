@@ -19,14 +19,14 @@ use tokio::{
 };
 
 use super::{
-    Saved, Server, errors,
+    Saved, Server,
     recut::recut,
     watcher::{Change, Changes},
 };
 use crate::{
     build::UNUSED,
     cache,
-    diagnostics::Diagnostic,
+    diagnostics::{self, Diagnostic},
     fonts::Font,
     gardens::Garden,
     icon::Icon,
@@ -147,7 +147,7 @@ impl Server {
         let site = match site {
             Ok(site) => site,
             Err(panicked) => {
-                self.errors.lock().site = Arc::new(vec![errors::general(panicked)]);
+                self.errors.lock().site = Arc::new(vec![Diagnostic::general(panicked)]);
                 self.tell_everyone().await;
                 return None;
             }
@@ -231,7 +231,7 @@ impl Server {
             pruning.prune(UNUSED)
         });
         if let Err(error) = tidied.await {
-            eprintln!("warning: {error:#}");
+            diagnostics::warn(format!("{error:#}"));
         }
     }
 }

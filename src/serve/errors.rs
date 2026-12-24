@@ -14,7 +14,7 @@ use paxsite_engine::{Artifact, Made};
 use super::{Server, live::News};
 use crate::{
     artifacts::sha256,
-    diagnostics::{Diagnostic, Severity},
+    diagnostics::Diagnostic,
     markdown::Reference,
     route::Asset,
     site::{
@@ -68,7 +68,8 @@ impl Server {
             engine.get(Stylesheet),
             engine.get(Script)
         );
-        let page = page.unwrap_or_else(|panicked| Arc::new(ServedPage::failed(general(panicked))));
+        let page = page
+            .unwrap_or_else(|panicked| Arc::new(ServedPage::failed(Diagnostic::general(panicked))));
 
         // What the graph has is all there is to say, unless something else is served.
         let mut parts = vec![page.version.clone()];
@@ -206,15 +207,6 @@ impl Server {
     }
 }
 
-/// An error that no one file is to blame for.
-pub fn general(error: impl ToString) -> Diagnostic {
-    Diagnostic {
-        severity: Severity::Error,
-        source: None,
-        message: error.to_string(),
-    }
-}
-
 // --- Private implementation details ---
 
 impl Server {
@@ -237,12 +229,10 @@ impl Errors {
     fn all(&self) -> BTreeSet<Diagnostic> {
         let mut all: BTreeSet<_> = self.site.iter().cloned().collect();
         for (path, (_, error)) in &self.failed {
-            all.insert(general(format!(
-                "failed to make {}: {error}",
-                path.display()
-            )));
+            let error = format!("failed to make {}: {error}", path.display());
+            all.insert(Diagnostic::general(error));
         }
-        all.extend(self.fonts.as_ref().map(general));
+        all.extend(self.fonts.as_ref().map(Diagnostic::general));
         all.extend(self.posts.values().cloned());
         all
     }
