@@ -456,20 +456,17 @@ fn render_scales_with_cores() {
             start.elapsed()
         })
     };
-    let median = |workers: usize| {
-        let mut times: Vec<_> = (0..15).map(|_| time(workers)).collect();
-        times.sort();
-        times[times.len() / 2]
-    };
+    // Something else can only make it slower.
+    let fastest = |workers: usize| (0..25).map(|_| time(workers)).min().unwrap();
     let cores = std::thread::available_parallelism().unwrap().get();
     // The first run also builds the highlighter's tables.
     time(cores);
     let mut workers = 1;
-    let one = median(1);
+    let one = fastest(1);
     println!("1 worker: {one:?}");
     while workers < cores {
         workers = (workers * 2).min(cores);
-        let time = median(workers);
+        let time = fastest(workers);
         let ratio = one.as_secs_f64() / time.as_secs_f64();
         println!("{workers} workers: {time:?}, {ratio:.1} times faster");
         if workers == cores && cores >= 16 {

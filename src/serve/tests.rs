@@ -120,10 +120,10 @@ impl TestServer {
         self.write(path, text.replacen(from, to, 1));
     }
 
-    /// The median time over 50 edits of a file, from closing it until the page at `url` is told
-    /// to reload. Each edit comes once there is nothing left to do for the last one, or as soon
+    /// The fastest and the median time of 50 edits of a file, from closing it until the page at
+    /// `url` is told to reload. On a busy machine, the fastest says more of the server. Each edit comes once there is nothing left to do for the last one, or as soon
     /// as the page is open again.
-    async fn median_latency(&self, path: &str, url: &str, is_idle: bool) -> Duration {
+    async fn latency(&self, path: &str, url: &str, is_idle: bool) -> [Duration; 2] {
         let text = self.read(path);
         let mut tab = self.open(url).await;
         let mut times = Vec::new();
@@ -144,7 +144,7 @@ impl TestServer {
         }
         self.write(path, text);
         times.sort();
-        times[times.len() / 2]
+        [times[0], times[times.len() / 2]]
     }
 
     async fn open(&self, path: &str) -> Tab<'_> {
@@ -1000,8 +1000,8 @@ async fn reload_latency_on_real_content() {
     ] {
         for (is_idle, when) in [(true, "idle"), (false, "still checking the site")] {
             server.settles().await;
-            let median = server.median_latency(path, url, is_idle).await;
-            println!("{median:?} while {when}: {path}");
+            let [fastest, median] = server.latency(path, url, is_idle).await;
+            println!("median {median:?}, fastest {fastest:?} while {when}: {path}");
         }
     }
 }
