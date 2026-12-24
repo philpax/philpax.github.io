@@ -57,7 +57,7 @@ pub use gardens::Gardens;
 pub use images::{Icons, OgImages, Previews};
 pub use inputs::{
     Dir, EntryKind, FileStamp, FileState, HashIndex, Head, HeadCommit, ROOTS, Settings,
-    SiteSettings, Stamp, Unreadable,
+    SiteSettings, Stamp, Unreadable, concerns_sources,
 };
 #[cfg(test)]
 pub use io::Readable;

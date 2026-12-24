@@ -16,7 +16,10 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 
-use crate::{git, site::ROOTS};
+use crate::{
+    git,
+    site::{ROOTS, concerns_sources},
+};
 
 /// What to look at again.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -29,44 +32,45 @@ pub struct Change {
 
 /// The changes to a site's files, from when this was made.
 pub struct Changes {
+    /// The site's, with no symlinks in it.
+    root: PathBuf,
     events: mpsc::UnboundedReceiver<notify::Result<Event>>,
     waiting: Waiting,
     /// Dropping this ends the events.
-    _watcher: RecommendedWatcher,
+    watcher: RecommendedWatcher,
+    links: Vec<Link>,
+    head_log: Option<PathBuf>,
 }
 
 impl Changes {
     /// Watches the site in `root`, which has no symlinks in it.
     pub fn watch(root: &Path) -> anyhow::Result<Self> {
         let (sender, events) = mpsc::unbounded_channel();
-        let config = notify::Config::default().with_event_kinds(EVENTS);
+        let config = notify::Config::default()
+            .with_event_kinds(EVENTS)
+            .with_follow_symlinks(false);
         // One that comes after the last was dropped is of no use to anyone.
         let send = move |event| _ = sender.send(event);
-        let mut watcher = RecommendedWatcher::new(send, config)?;
-        for directory in ["content", "static", "assets"] {
-            let path = root.join(directory);
-            if path.is_dir() {
-                watcher
-                    .watch(&path, RecursiveMode::Recursive)
-                    .with_context(|| format!("failed to watch {path:?}"))?;
-            }
-        }
-        // Git adds a line to it for each commit and each switch to another.
-        let head_log = git::head_log(root);
-        if let Some(directory) = head_log.as_deref().and_then(Path::parent) {
-            watcher
+        let mut changes = Self {
+            root: root.to_path_buf(),
+            events,
+            waiting: Waiting::default(),
+            watcher: RecommendedWatcher::new(send, config)?,
+            links: vec![],
+            // Git adds a line to it for each commit and each switch to another.
+            head_log: git::head_log(root),
+        };
+        // For the directories themselves, which can go and come back.
+        let head_logs = changes.head_log.as_deref().and_then(Path::parent);
+        for directory in [Some(root), head_logs].into_iter().flatten() {
+            (changes.watcher)
                 .watch(directory, RecursiveMode::NonRecursive)
                 .with_context(|| format!("failed to watch {directory:?}"))?;
         }
-        Ok(Self {
-            events,
-            waiting: Waiting {
-                root: root.to_path_buf(),
-                head_log,
-                due: BTreeSet::new(),
-            },
-            _watcher: watcher,
-        })
+        for directory in WATCHED {
+            changes.watch_tree(&root.join(directory))?;
+        }
+        Ok(changes)
     }
 
     /// Waits for the next change. Nothing is lost if this is dropped before it is done.
@@ -75,10 +79,10 @@ impl Changes {
             let due = self.waiting.due.first().map(|(due, _)| *due);
             tokio::select! {
                 event = self.events.recv() => {
-                    self.waiting.add(event.context("the file watcher stopped")?);
+                    self.add(event.context("the file watcher stopped")?);
                     // Whatever else came with it, so that all of it is one change.
                     while let Ok(event) = self.events.try_recv() {
-                        self.waiting.add(event);
+                        self.add(event);
                     }
                 }
                 () = sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {}
@@ -92,6 +96,153 @@ impl Changes {
 }
 
 // --- Private implementation details ---
+
+/// The directories with sources in them, in the site's root.
+const WATCHED: [&str; 3] = ["content", "static", "assets"];
+
+/// A link. What it leads to, and everything in there if that is a directory, has another name
+/// through it, and an event only ever has one.
+struct Link {
+    path: PathBuf,
+    /// Where it leads, with no symlinks on the way.
+    target: PathBuf,
+}
+
+impl Changes {
+    fn add(&mut self, event: notify::Result<Event>) {
+        let event = match event {
+            Ok(event) if !event.need_rescan() => event,
+            // Some events were lost, so anything can have changed, and new directories be there
+            // that nobody watches.
+            Ok(_) => {
+                for directory in WATCHED {
+                    if let Err(error) = self.watch_tree(&self.root.join(directory)) {
+                        eprintln!("warning: {error:#}");
+                    }
+                }
+                return self.look_at_everything();
+            }
+            // Watching it again could fail in the same way, without end.
+            Err(error) => {
+                eprintln!("warning: failed to watch some files: {error}");
+                if error.paths.is_empty() {
+                    return self.look_at_everything();
+                }
+                Event {
+                    paths: error.paths,
+                    ..Event::new(EventKind::Modify(ModifyKind::Any))
+                }
+            }
+        };
+        for path in event.paths {
+            if self.head_log.as_ref() == Some(&path) {
+                self.waiting.look_after(COMMITTED, Place::Head);
+            } else if let Some(delays) = delays(&event.kind, &path) {
+                if delays != NOW && delays != WRITTEN {
+                    self.follow(&path);
+                }
+                for name in self.names(&path) {
+                    let place = Place::Path(name);
+                    self.waiting.look_after(delays, place);
+                }
+            }
+        }
+    }
+
+    fn look_at_everything(&mut self) {
+        for root in ROOTS {
+            self.waiting.look_after(NOW, Place::Path(root.into()));
+        }
+        self.waiting.look_after(COMMITTED, Place::Head);
+    }
+
+    /// Watches everything in a directory, if it is there, and in those that links in it lead to.
+    fn watch_tree(&mut self, directory: &Path) -> anyhow::Result<()> {
+        // There can have been another by this name.
+        let _ = self.watcher.unwatch(directory);
+        self.links.retain(|link| !link.path.starts_with(directory));
+        if directory.is_dir() {
+            (self.watcher)
+                .watch(directory, RecursiveMode::Recursive)
+                .with_context(|| format!("failed to watch {directory:?}"))?;
+            self.find_links(directory);
+        }
+        Ok(())
+    }
+
+    /// Keeps up with what came to be at a path, or is gone from there.
+    fn follow(&mut self, path: &Path) {
+        if WATCHED.iter().any(|name| *path == self.root.join(name)) {
+            if let Err(error) = self.watch_tree(path) {
+                eprintln!("warning: {error:#}");
+            }
+            return;
+        }
+        self.links.retain(|link| !link.path.starts_with(path));
+        match path.symlink_metadata() {
+            Ok(metadata) if metadata.is_symlink() => self.add_link(path),
+            Ok(metadata) if metadata.is_dir() => self.find_links(path),
+            _ => {}
+        }
+    }
+
+    fn find_links(&mut self, directory: &Path) {
+        let entries = std::fs::read_dir(directory).into_iter().flatten();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let concerns = path.strip_prefix(&self.root).is_ok_and(concerns_sources);
+            match entry.file_type() {
+                Ok(kind) if kind.is_symlink() => self.add_link(&path),
+                Ok(kind) if kind.is_dir() && concerns => self.find_links(&path),
+                _ => {}
+            }
+        }
+    }
+
+    fn add_link(&mut self, path: &Path) {
+        let Ok(target) = path.canonicalize() else {
+            return;
+        };
+        // What is in the site is watched by its own name.
+        let is_inside = WATCHED
+            .iter()
+            .any(|name| target.starts_with(self.root.join(name)));
+        if !is_inside && let Err(error) = self.watcher.watch(path, RecursiveMode::Recursive) {
+            eprintln!("warning: failed to watch {path:?}: {error}");
+        }
+        self.links.push(Link {
+            path: path.to_path_buf(),
+            target,
+        });
+    }
+
+    /// Every name in the site of what an event calls `path`, from the site's root.
+    fn names(&self, path: &Path) -> BTreeSet<PathBuf> {
+        let mut names = BTreeSet::from([path.to_path_buf()]);
+        for link in &self.links {
+            if let Ok(rest) = path.strip_prefix(&link.path)
+                && rest != Path::new("")
+            {
+                names.insert(link.target.join(rest));
+            }
+        }
+        for link in &self.links {
+            let through = |name: &PathBuf| match name.strip_prefix(&link.target).ok()? {
+                rest if rest == Path::new("") => Some(link.path.clone()),
+                rest => Some(link.path.join(rest)),
+            };
+            let others: Vec<_> = names.iter().filter_map(through).collect();
+            names.extend(others);
+        }
+        let names = names
+            .iter()
+            .filter_map(|name| name.strip_prefix(&self.root).ok());
+        names
+            .filter(|name| concerns_sources(name))
+            .map(Path::to_path_buf)
+            .collect()
+    }
+}
 
 /// The events to ask for. Linux says when a file that was written is closed, and only then is
 /// it whole. Elsewhere there is only each write.
@@ -132,38 +283,12 @@ enum Place {
 }
 
 /// What has changed and can't be looked at yet.
+#[derive(Default)]
 struct Waiting {
-    root: PathBuf,
-    head_log: Option<PathBuf>,
     due: BTreeSet<(Instant, Place)>,
 }
 
 impl Waiting {
-    fn add(&mut self, event: notify::Result<Event>) {
-        let event = match event {
-            Ok(event) if !event.need_rescan() => event,
-            // Some events were lost, so anything can have changed.
-            missed => {
-                if let Err(error) = missed {
-                    eprintln!("warning: failed to watch some files: {error}");
-                }
-                for root in ROOTS {
-                    self.look_after(NOW, Place::Path(root.into()));
-                }
-                return self.look_after(COMMITTED, Place::Head);
-            }
-        };
-        for path in event.paths {
-            if self.head_log.as_ref() == Some(&path) {
-                self.look_after(COMMITTED, Place::Head);
-            } else if let Ok(relative) = path.strip_prefix(&self.root)
-                && let Some(delays) = delays(&event.kind, &path)
-            {
-                self.look_after(delays, Place::Path(relative.to_path_buf()));
-            }
-        }
-    }
-
     /// Looks at a place after each of these times, and not when it was going to before.
     fn look_after(&mut self, delays: &[Duration], place: Place) {
         self.due.retain(|(_, waiting)| *waiting != place);
@@ -203,5 +328,162 @@ fn delays(kind: &EventKind, path: &Path) -> Option<&'static [Duration]> {
         EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Any) => Some(WRITTEN),
         EventKind::Remove(_) => Some(GONE),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use notify::event::Flag;
+
+    use super::*;
+    use crate::test_dir::TestDir;
+
+    /// A site with a note, and what is reported of it.
+    fn site() -> (TestDir, PathBuf, Changes) {
+        let directory = TestDir::new("watcher");
+        let root = directory.path().canonicalize().unwrap().join("site");
+        for made in WATCHED.map(|name| root.join(name)) {
+            std::fs::create_dir_all(made).unwrap();
+        }
+        std::fs::create_dir(root.join("content/notes")).unwrap();
+        std::fs::write(root.join("content/notes/A.md"), "text").unwrap();
+        let changes = Changes::watch(&root).unwrap();
+        (directory, root, changes)
+    }
+
+    /// All that is reported until nothing has been for longer than anything waits.
+    async fn reported(changes: &mut Changes) -> BTreeSet<PathBuf> {
+        let mut paths = BTreeSet::new();
+        let wait = Duration::from_millis(700);
+        while let Ok(change) = tokio::time::timeout(wait, changes.next()).await {
+            paths.extend(change.unwrap().paths);
+        }
+        paths
+    }
+
+    fn paths<const N: usize>(paths: [&str; N]) -> BTreeSet<PathBuf> {
+        paths.map(PathBuf::from).into()
+    }
+
+    #[tokio::test]
+    async fn only_sources_are_reported() {
+        let (_directory, root, mut changes) = site();
+        std::fs::write(root.join("Cargo.toml"), "").unwrap();
+        std::fs::create_dir(root.join("target")).unwrap();
+        std::fs::write(root.join("content/notes/A.md~"), "").unwrap();
+        assert_eq!(reported(&mut changes).await, paths([]));
+        std::fs::write(root.join("content/notes/A.md"), "more").unwrap();
+        assert_eq!(reported(&mut changes).await, paths(["content/notes/A.md"]));
+    }
+
+    #[tokio::test]
+    async fn a_directory_that_comes_back_is_watched_again() {
+        let (_directory, root, mut changes) = site();
+        for name in ["content", "static"] {
+            let (path, away) = (root.join(name), root.join("away"));
+            std::fs::rename(&path, &away).unwrap();
+            assert!(reported(&mut changes).await.contains(Path::new(name)));
+            // Another one, as copying it back would make.
+            std::fs::create_dir_all(path.join("notes")).unwrap();
+            assert!(reported(&mut changes).await.contains(Path::new(name)));
+            std::fs::write(path.join("notes/B.md"), "").unwrap();
+            let file = format!("{name}/notes/B.md");
+            assert_eq!(reported(&mut changes).await, paths([&file]));
+            std::fs::remove_dir_all(&away).unwrap();
+            reported(&mut changes).await;
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_file_is_reported_by_all_of_its_names() {
+        use std::os::unix::fs::symlink;
+
+        let (directory, root, mut changes) = site();
+        let outside = directory.path().join("outside");
+        std::fs::create_dir_all(outside.join("deep")).unwrap();
+        // One that is made, and one that is moved to its place.
+        symlink(&outside, root.join("static/out")).unwrap();
+        symlink(root.join("content/notes"), root.join("other")).unwrap();
+        std::fs::rename(root.join("other"), root.join("content/more")).unwrap();
+        symlink("nowhere", root.join("static/broken")).unwrap();
+        let links = paths(["content/more", "static/broken", "static/out"]);
+        assert_eq!(reported(&mut changes).await, links);
+
+        let expect = async |changes: &mut Changes| {
+            std::fs::write(outside.join("deep/file"), "text").unwrap();
+            assert_eq!(reported(changes).await, paths(["static/out/deep/file"]));
+            let both = paths(["content/more/A.md", "content/notes/A.md"]);
+            for name in ["content/notes/A.md", "content/more/A.md"] {
+                std::fs::write(root.join(name), "text").unwrap();
+                assert_eq!(reported(changes).await, both);
+            }
+        };
+        expect(&mut changes).await;
+        // The same if they are there from the start.
+        let mut changes = Changes::watch(&root).unwrap();
+        expect(&mut changes).await;
+
+        std::fs::remove_file(root.join("content/more")).unwrap();
+        symlink("A.md", root.join("content/notes/B.md")).unwrap();
+        reported(&mut changes).await;
+        std::fs::write(root.join("content/notes/A.md"), "text").unwrap();
+        let both = paths(["content/notes/A.md", "content/notes/B.md"]);
+        assert_eq!(reported(&mut changes).await, both);
+        std::fs::remove_file(root.join("content/notes/B.md")).unwrap();
+        reported(&mut changes).await;
+        std::fs::write(root.join("content/notes/A.md"), "text").unwrap();
+        assert_eq!(reported(&mut changes).await, paths(["content/notes/A.md"]));
+    }
+
+    #[tokio::test]
+    async fn everything_is_looked_at_once_events_are_lost() {
+        let (_directory, root, mut changes) = site();
+        // As if nothing had been said of this.
+        changes.watcher.unwatch(&root.join("content")).unwrap();
+        std::fs::create_dir(root.join("content/new")).unwrap();
+        let lost = Event::new(EventKind::Other).set_flag(Flag::Rescan);
+        changes.add(Ok(lost));
+        let change = changes.next().await.unwrap();
+        let roots: BTreeSet<_> = ROOTS.iter().map(PathBuf::from).collect();
+        assert_eq!(change.paths, roots);
+        assert!(reported(&mut changes).await.is_empty());
+        std::fs::write(root.join("content/new/file"), "").unwrap();
+        assert_eq!(reported(&mut changes).await, paths(["content/new/file"]));
+    }
+
+    #[tokio::test]
+    async fn events_that_come_together_are_one_change() {
+        let (_directory, root, mut changes) = site();
+        for n in 0..50 {
+            std::fs::write(root.join(format!("static/{n}")), "").unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(changes.next().await.unwrap().paths.len(), 50);
+    }
+
+    #[test]
+    fn places_are_looked_at_as_often_as_they_need() {
+        let mut waiting = Waiting::default();
+        let place = Place::Path("content/new".into());
+        let start = Instant::now();
+        waiting.look_after(NEW_DIRECTORY, place.clone());
+        waiting.look_after(COMMITTED, Place::Head);
+        let mut looks = |after: u64| {
+            let change = waiting.take(start + Duration::from_millis(after));
+            (change.paths.len(), change.head)
+        };
+        // A little later than each is due, since the clock goes on meanwhile.
+        assert_eq!(looks(20), (1, false));
+        assert_eq!(looks(80), (1, true));
+        assert_eq!(looks(450), (0, false));
+        assert_eq!(looks(600), (1, false));
+        assert_eq!(looks(1100), (0, true));
+        assert_eq!(looks(9999), (0, false));
+
+        // The last event counts.
+        waiting.look_after(GONE, place.clone());
+        waiting.look_after(NOW, place);
+        assert_eq!(waiting.due.len(), 1);
     }
 }

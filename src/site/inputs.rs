@@ -142,6 +142,12 @@ pub fn is_source(path: &Path) -> bool {
         .all(|part| part.to_str().is_some_and(|name| !is_temporary(name)))
 }
 
+/// Whether a change at a path can concern the site: at that of a source, or of a directory with
+/// some in it, such as `assets`.
+pub fn concerns_sources(path: &Path) -> bool {
+    is_source(path) || ROOTS.iter().any(|root| Path::new(root).starts_with(path))
+}
+
 /// Looks at `paths`, and at everything in those that are directories, and sets the inputs to
 /// what is there now. `again` is whether the site has been scanned before, so that a file which
 /// wasn't there has been reported. Two calls at once could each miss what the other found, which
