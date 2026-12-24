@@ -29,7 +29,7 @@ pub struct Errors {
     /// What the last check of the site found.
     pub site: Arc<Vec<Diagnostic>>,
     /// The slow work that failed, by the output it was for, with the reason.
-    pub failed: BTreeMap<PathBuf, (Artifact, String)>,
+    pub failed: BTreeMap<PathBuf, (Artifact, Diagnostic)>,
     /// Why there are no new fonts.
     pub fonts: Option<String>,
     /// The Bluesky posts that couldn't be fetched.
@@ -120,7 +120,7 @@ impl Server {
             // Its source can have been replaced meanwhile, and that is no error.
             Err(_) if !is_wanted().await => false,
             Err(error) => {
-                let failure = (artifact.clone(), format!("{error:#}"));
+                let failure = (artifact.clone(), Diagnostic::failed_to_make(path, error));
                 let before = (self.errors.lock().failed).insert(path.to_path_buf(), failure);
                 before.is_none()
             }
@@ -228,10 +228,7 @@ impl Server {
 impl Errors {
     fn all(&self) -> BTreeSet<Diagnostic> {
         let mut all: BTreeSet<_> = self.site.iter().cloned().collect();
-        for (path, (_, error)) in &self.failed {
-            let error = format!("failed to make {}: {error}", path.display());
-            all.insert(Diagnostic::general(error));
-        }
+        all.extend(self.failed.values().map(|(_, error)| error.clone()));
         all.extend(self.fonts.as_ref().map(Diagnostic::general));
         all.extend(self.posts.values().cloned());
         all

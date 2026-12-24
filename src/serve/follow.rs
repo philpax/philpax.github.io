@@ -19,26 +19,28 @@ use tokio::{
 };
 
 use super::{
-    Saved, Server,
-    recut::recut,
+    Server,
     watcher::{Change, Changes},
 };
 use crate::{
-    build::UNUSED,
-    cache,
-    diagnostics::{self, Diagnostic},
-    fonts::Font,
+    diagnostics::Diagnostic,
     gardens::Garden,
     icon::Icon,
     markdown::Reference,
-    site::{FontCut, Output, Scanner, SiteState, Stylesheet, WholeSite},
+    session::{Memory, NewFonts, recut},
+    site::{Output, Scanner, SiteState, Stylesheet, WholeSite},
     util::pluralize,
 };
 
 impl Server {
     /// Brings everything up to date after each change, for as long as the server runs. Nothing
     /// else edits the graph.
-    pub async fn follow(&self, mut changes: Changes, mut scanner: Scanner) -> anyhow::Result<()> {
+    pub async fn follow(
+        &self,
+        mut changes: Changes,
+        mut scanner: Scanner,
+        mut memory: Memory,
+    ) -> anyhow::Result<()> {
         let mut timing = None;
         let mut fetch: Option<Fetch> = None;
         // The posts that have been fetched or couldn't be, since a document beside them was saved.
@@ -65,10 +67,8 @@ impl Server {
                         None => errors.posts.remove(&post),
                     };
                 },
-                need = self.catch_up(timing.take(), may_fetch, &asked) => match need {
-                    Need::Fonts(fonts) => {
-                        self.site.engine().edit(|edit| edit.set(FontCut, fonts));
-                    }
+                need = self.catch_up(timing.take(), may_fetch, &asked, &mut memory) => match need {
+                    Need::Fonts(fonts) => fonts.put_to_use(self.site.engine()),
                     Need::Post(post, document) => {
                         asked.insert(post.clone());
                         // On its own, so that no change stops it. The watcher sees the files.
@@ -103,6 +103,7 @@ impl Server {
         timing: Option<Timing>,
         may_fetch: bool,
         asked: &HashSet<Reference>,
+        memory: &mut Memory,
     ) -> Need {
         self.update_browsers(timing).await;
         if let Some((revision, site)) = self.check_site().await {
@@ -118,7 +119,7 @@ impl Server {
             self.settled.send_replace(Some(revision));
             // Once there has been nothing new for a while.
             sleep(Duration::from_secs(1)).await;
-            self.tidy(&site).await;
+            memory.tidy(&self.site, Arc::clone(&site.hashes)).await;
         }
         std::future::pending().await
     }
@@ -183,56 +184,21 @@ impl Server {
         Some((revision, site))
     }
 
-    /// Cuts the fonts again if the pages ask for characters that nobody had asked for. This takes
-    /// seconds, and a change in the meantime doesn't stop it: whoever needs the same fonts after
-    /// that finds them made, or waits for the rest of the same work.
-    async fn cut_fonts(&self, site: &SiteState) -> Option<Vec<Font>> {
+    /// Cuts the fonts again if the pages need others. What goes wrong is told on every page.
+    async fn cut_fonts(&self, site: &SiteState) -> Option<NewFonts> {
         let engine = self.site.engine();
-        if engine
-            .get(Stylesheet)
-            .await
-            .is_ok_and(|sheet| sheet.text.is_none())
-        {
+        let sheet = engine.get(Stylesheet).await;
+        if sheet.is_ok_and(|sheet| sheet.text.is_none()) {
             // The last good one goes on being served, and names the fonts there are.
             return None;
         }
-        let current = engine.input(&FontCut).unwrap_or_default();
-        let has_errors = site.diagnostics.iter().any(Diagnostic::is_error);
-        let fonts = recut(&current, &site.fonts, has_errors);
-        let wanted = fonts.iter().flatten();
-        let made = wanted.map(|font| engine.make(Artifact::new(font.clone())));
-        let made: Result<Vec<_>, _> = join_all(made).await.into_iter().collect();
-        let error = made.err().map(|error| format!("{error:#}"));
-        let has_failed = error.is_some();
+        let (fonts, error) = match recut(engine, site).await {
+            Ok(fonts) => (fonts, None),
+            Err(error) => (None, Some(format!("{error:#}"))),
+        };
         self.errors.lock().fonts = error;
         self.tell_everyone().await;
-        fonts.filter(|_| !has_failed)
-    }
-
-    /// Saves what the next start can use, and deletes what nothing has used for long.
-    async fn tidy(&self, site: &SiteState) {
-        let engine = self.site.engine();
-        let now = Saved {
-            hashes: Some(Arc::clone(&site.hashes)),
-            fonts: engine.input(&FontCut),
-        };
-        let (hashes, fonts) = (now.hashes.clone(), now.fonts.clone());
-        {
-            let mut saved = self.saved.lock();
-            if *saved == now {
-                return;
-            }
-            *saved = now;
-        }
-        let (root, pruning) = (self.root.clone(), engine.clone());
-        let tidied = engine.blocking(move || {
-            cache::save(&root, cache::HASHES, &hashes.as_deref())?;
-            cache::save(&root, cache::FONTS, &fonts.as_deref())?;
-            pruning.prune(UNUSED)
-        });
-        if let Err(error) = tidied.await {
-            diagnostics::warn(format!("{error:#}"));
-        }
+        fonts
     }
 }
 
@@ -241,7 +207,7 @@ impl Server {
 /// What only the loop can do for the site.
 enum Need {
     /// To serve these fonts from now on.
-    Fonts(Vec<Font>),
+    Fonts(NewFonts),
     /// To fetch a post, which this document embeds.
     Post(Reference, PathBuf),
 }

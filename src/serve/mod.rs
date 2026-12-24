@@ -7,7 +7,6 @@ mod errors;
 mod follow;
 mod http;
 mod live;
-mod recut;
 #[cfg(test)]
 mod tests;
 mod watcher;
@@ -25,7 +24,7 @@ use std::{
 
 use anyhow::Context as _;
 use parking_lot::Mutex;
-use paxsite_engine::{Limits, Revision};
+use paxsite_engine::Revision;
 use tokio::{net::TcpListener, sync::watch, task::JoinSet};
 
 use errors::{Errors, LastGood};
@@ -33,10 +32,8 @@ use live::Browsers;
 use watcher::Changes;
 
 use crate::{
-    build::scan,
-    cache,
-    fonts::Font,
-    site::{Disk, FontCut, HashIndex, Io, KnownFiles, Site},
+    session::{Purpose, Session},
+    site::{Disk, Io, Site},
 };
 
 pub struct Options {
@@ -80,16 +77,8 @@ struct Server {
     queries: Arc<AtomicUsize>,
     errors: Mutex<Errors>,
     good: Mutex<LastGood>,
-    saved: Mutex<Saved>,
     /// The newest revision with nothing left to do.
     settled: watch::Sender<Option<Revision>>,
-}
-
-/// What the cache has for the next start.
-#[derive(Default, PartialEq)]
-struct Saved {
-    hashes: Option<Arc<KnownFiles>>,
-    fonts: Option<Arc<Vec<Font>>>,
 }
 
 /// A server that has started. Dropping this stops it.
@@ -121,11 +110,11 @@ async fn start(root: &Path, io: Arc<dyn Io>, options: Options) -> anyhow::Result
         tests::on_query(_query);
     };
     let started = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-    let (site, scanner) = scan(io, options.drafts, Limits::half_for_makes(), count);
-    // Close enough to show pages with, until they have been looked at.
-    if let Some(fonts) = cache::load(root, cache::FONTS) {
-        site.engine().edit(|edit| edit.set(FontCut, fonts));
-    }
+    let Session {
+        site,
+        scanner,
+        memory,
+    } = Session::open(io, options.drafts, Purpose::Serve, count);
     let server = Arc::new(Server {
         root: root.to_path_buf(),
         site,
@@ -136,19 +125,14 @@ async fn start(root: &Path, io: Arc<dyn Io>, options: Options) -> anyhow::Result
         queries,
         errors: Mutex::default(),
         good: Mutex::default(),
-        saved: Mutex::default(),
         settled: watch::Sender::new(None),
     });
-    *server.saved.lock() = Saved {
-        hashes: server.site.engine().input(&HashIndex),
-        fonts: server.site.engine().input(&FontCut),
-    };
     let mut tasks = JoinSet::new();
     let address = listener.local_addr()?;
     let router = http::router(Arc::clone(&server));
     tasks.spawn(async move { Ok(axum::serve(listener, router).await?) });
     let follower = Arc::clone(&server);
-    tasks.spawn(async move { follower.follow(changes, scanner).await });
+    tasks.spawn(async move { follower.follow(changes, scanner, memory).await });
     Ok(Running {
         address,
         server,

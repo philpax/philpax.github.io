@@ -51,6 +51,11 @@ impl Diagnostic {
         }
     }
 
+    /// The error of an output that is made by slow work.
+    pub fn failed_to_make(output: &Path, error: &anyhow::Error) -> Self {
+        Self::general(format!("failed to make {}: {error:#}", output.display()))
+    }
+
     pub fn is_error(&self) -> bool {
         self.severity == Severity::Error
     }

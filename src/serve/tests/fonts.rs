@@ -1,18 +1,22 @@
 //! Fonts that are cut again while the site is served, and what the next start knows of them.
 
 use super::*;
+use crate::{
+    cache,
+    site::{FontCut, HashIndex},
+};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_next_start_has_the_hashes_and_the_fonts() {
     let server = TestServer::start().await;
     let root = server.directory.path();
-    let fonts = || cache::load::<Vec<Font>>(root, cache::FONTS);
+    let fonts = || cache::load::<FontCut>(root);
     let waiting = Instant::now();
     while fonts().is_none() {
         assert!(waiting.elapsed() < Duration::from_secs(20));
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let hashes = cache::load::<KnownFiles>(root, cache::HASHES).unwrap();
+    let hashes = cache::load::<HashIndex>(root).unwrap();
     assert!(hashes.len() > 10);
 
     let io = Arc::new(Disk { root: root.into() });

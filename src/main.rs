@@ -21,6 +21,7 @@ mod resize;
 mod route;
 mod section;
 mod serve;
+mod session;
 mod site;
 mod styles;
 mod syntax;

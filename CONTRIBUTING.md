@@ -173,9 +173,10 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 | `src/fonts/` | Font subsetting: characters from the built pages, HarfBuzz instancing, WOFF2, cache, `@font-face` rules |
 | `src/main.rs` | Commands |
 | `src/build.rs` | `build` and `check` |
+| `src/session/` | What `build`, `check` and `serve` share: opening the site with what earlier runs found out, choosing the fonts that its stylesheet names, and saving what the next run can use |
 | `src/layout.rs` | Where the sources, the cache and the output are in the site's directory |
 | `src/output/` | Which directories the builder may write to and delete from (`mod.rs`), and writing only what differs (`sync.rs`) |
-| `src/cache.rs` | What is remembered between runs, such as the hashes of files |
+| `src/cache.rs` | The files that keep what is remembered between runs, such as the hashes of files |
 
 ### View Rendering
 

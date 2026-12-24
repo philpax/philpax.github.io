@@ -4,10 +4,11 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use super::{
-    FileHashes, FontCut, HashIndex, Output, Outputs, Settings, SiteReport, WantedFonts,
+    FileHashes, HashIndex, Output, Settings, SiteReport,
     files::{FileHash, KnownFiles},
     testing::{TestSite, settings},
 };
+use crate::session::outputs_with_exact_fonts;
 
 /// Makes 60 random changes for each of several seeds, 960 in all, and compares every output with
 /// a new engine's after each. Run it after a change to a query or to the engine. To try more, set
@@ -91,13 +92,12 @@ async fn change_at_random(seed: u64, changes: usize) {
 
 /// Every output, by its path, with what is wrong with the site.
 async fn everything(site: &TestSite) -> BTreeMap<String, String> {
-    let fonts = site.get(WantedFonts).await;
-    site.engine().edit(|edit| edit.set(FontCut, fonts));
+    let outputs = outputs_with_exact_fonts(site.engine()).await.unwrap();
     let mut all = BTreeMap::from([(
         "(report)".to_string(),
         format!("{:?}", site.get(SiteReport).await),
     )]);
-    for (path, output) in site.get(Outputs).await {
+    for (path, output) in BTreeMap::clone(&outputs) {
         let contents = match output {
             Output::Text(text) => format!("{:?}", site.get(text).await),
             Output::File(path) => format!("{path:?} {:?}", site.get(FileHash(path.clone())).await),
