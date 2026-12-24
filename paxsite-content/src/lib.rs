@@ -8,8 +8,6 @@ mod location;
 pub mod md;
 pub mod standard_site;
 mod tags;
-#[cfg(test)]
-mod test_dir;
 
 pub use config::{CONFIG, Config};
 pub use document::{

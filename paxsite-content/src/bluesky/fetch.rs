@@ -318,10 +318,10 @@ mod tests {
         thread,
     };
 
+    use paxsite_testing::TestDir;
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::test_dir::TestDir;
 
     const POST_URL: &str = "https://bsky.app/profile/example.test/post/3test";
     const AVATAR_URL: &str = "https://media.test/avatar";
@@ -523,7 +523,7 @@ mod tests {
     /// Two directories that embed a post each have an archive of it, and share the avatar.
     #[test]
     fn each_directory_has_its_own_archive() {
-        let content = TestDir::new();
+        let content = TestDir::new("bluesky");
         let content = content.path();
         for (name, embed, assets) in [
             ("one", image_embed(), &["image-0.webp", "image-1.webp"][..]),
@@ -557,7 +557,7 @@ mod tests {
 
     #[test]
     fn an_archive_without_its_media_is_an_error() {
-        let content = TestDir::new();
+        let content = TestDir::new("bluesky");
         let content = content.path();
         let files = archive(
             content,
@@ -581,7 +581,7 @@ mod tests {
     #[test]
     fn a_post_is_not_archived_without_all_of_its_media() {
         for failing in ["https://media.test/second.gif", AVATAR_URL] {
-            let content = TestDir::new();
+            let content = TestDir::new("bluesky");
             let content = content.path();
             let asked = RefCell::new(vec![]);
             let attempt = |failing: &str| {
@@ -667,7 +667,7 @@ mod tests {
             assert!(image_signature_extension(bytes).is_err());
         }
 
-        let dir = TestDir::new();
+        let dir = TestDir::new("bluesky");
         let (url, server) = serve_once(
             "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 6\r\nConnection: close\r\n\r\nGIF89a".into(),
         );
@@ -679,7 +679,7 @@ mod tests {
 
     #[test]
     fn image_fetch_saves_mime_extension_and_reuses_existing_asset_without_network() {
-        let dir = TestDir::new();
+        let dir = TestDir::new("bluesky");
         let (url, server) = serve_once(
             "HTTP/1.1 200 OK\r\nContent-Type: image/png; charset=binary\r\nContent-Length: 4\r\nConnection: close\r\n\r\ndata".into(),
         );
@@ -700,7 +700,7 @@ mod tests {
             "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 4\r\nConnection: close\r\n\r\noops",
             "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ndata",
         ] {
-            let dir = TestDir::new();
+            let dir = TestDir::new("bluesky");
             let (url, server) = serve_once(response.into());
             assert!(fetch(&url, dir.path()).is_err());
             server.join().unwrap();

@@ -15,3 +15,6 @@ serde_json = { workspace = true }
 reqwest = { workspace = true }
 sha2 = { workspace = true }
 comrak = { workspace = true }
+
+[dev-dependencies]
+paxsite-testing = { path = "../paxsite-testing" }

@@ -254,8 +254,9 @@ fn read_regular_file(path: &Path) -> anyhow::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use paxsite_testing::TestDir;
+
     use super::*;
-    use crate::test_dir::TestDir;
 
     const POST_URL: &str = "https://bsky.app/profile/example.test/post/3test";
     const AVATAR: &str = "/_bluesky/avatars/example.test-0123456789abcdef.jpg";
@@ -382,7 +383,7 @@ mod tests {
 
     #[test]
     fn shared_avatars_dedupe_by_content_and_keep_old_versions() {
-        let dir = TestDir::new();
+        let dir = TestDir::new("bluesky");
         let store = |bytes| store_avatar(dir.path(), "example.test", bytes, "webp").unwrap();
         let read = |url: &str| std::fs::read(dir.path().join(&url[1..])).unwrap();
         let original = store(b"original");
@@ -402,7 +403,7 @@ mod tests {
 
     #[test]
     fn cache_replacement_is_complete_and_failed_replacement_cleans_up() {
-        let dir = TestDir::new();
+        let dir = TestDir::new("bluesky");
         let count = || std::fs::read_dir(dir.path()).unwrap().count();
         let path = dir.path().join("post.json");
         std::fs::write(&path, "archived cache").unwrap();
