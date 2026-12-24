@@ -2,63 +2,98 @@
 //! images always use the dark theme (the second `light-dark()` value).
 
 use anyhow::Context as _;
+use serde::Serialize;
 
 /// A colour as gamma-encoded sRGB channels in 0..=1.
 pub type Rgb = [f64; 3];
 
-/// What a preview image draws with.
+/// What every preview is drawn with.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Theme {
+    pub palette: Palette,
+    pub header: Header,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Palette {
     pub canvas: Rgb,
     pub ink: Rgb,
     pub ink_muted: Rgb,
 }
 
-/// A section's colours and mark.
-pub struct Section {
+/// The header's measures in CSS pixels, from the `.site-brand` and nav box
+/// tokens (`layout.css`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Header {
+    /// Wordmark text size, line height and letter-spacing (ems).
+    pub brand_size: f32,
+    pub brand_line: f32,
+    pub brand_tracking: f32,
+    /// Nav box text size and line height.
+    pub nav_size: f32,
+    pub nav_line: f32,
+    /// `--s-2` and `--s-3`: box padding and wordmark gap.
+    pub s2: f32,
+    pub s3: f32,
+}
+
+/// The colours and the mark of a section.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Colours {
     /// Accent for the field and text.
     pub accent: Rgb,
     /// Solid colour behind the wordmark and section box.
     pub solid: Rgb,
-    /// The section's mark, as white SVG, if any.
-    pub icon_svg: Option<String>,
+    /// As white SVG, if the section has one.
+    pub mark: Option<String>,
 }
 
-impl Palette {
-    pub fn from_tokens(css: &str) -> anyhow::Result<Self> {
+impl Theme {
+    /// Reads the text of `tokens.css`.
+    pub fn parse(css: &str) -> anyhow::Result<Self> {
+        let rem = |name| measure(css, name).map(|v| (v * 16.0) as f32);
+        let lead = measure(css, "--lead-normal")? as f32;
+        let spacing = rem("--spacing")?;
+        let (brand_size, nav_size) = (rem("--text-lg")?, rem("--text-sm")?);
         Ok(Self {
-            canvas: colour(css, "--canvas-dark")?,
-            ink: colour(css, "--ink")?,
-            ink_muted: colour(css, "--ink-muted")?,
+            palette: Palette {
+                canvas: colour(css, "--canvas-dark")?,
+                ink: colour(css, "--ink")?,
+                ink_muted: colour(css, "--ink-muted")?,
+            },
+            header: Header {
+                brand_size,
+                brand_line: brand_size * lead,
+                brand_tracking: measure(css, "--tracking-display")? as f32,
+                nav_size,
+                nav_line: nav_size * lead,
+                s2: spacing * 2.0,
+                s3: spacing * 3.0,
+            },
         })
     }
 }
 
-impl Section {
-    /// The section `name`: `post`, `update`, `note`, `tag` or `credits`.
-    pub fn from_tokens(css: &str, name: &str) -> anyhow::Result<Self> {
-        let icon_name = format!("--icon-{name}");
+impl Header {
+    /// Wordmark height: line plus vertical padding.
+    pub fn brand_height(&self) -> f32 {
+        self.brand_line + self.s2 * 2.0
+    }
+}
+
+impl Colours {
+    /// Those with `token` in their names, from the text of `tokens.css`.
+    pub fn parse(css: &str, token: &str) -> anyhow::Result<Self> {
+        let mark = format!("--icon-{token}");
         Ok(Self {
-            accent: colour(css, &format!("--c-{name}"))?,
-            solid: colour(css, &format!("--c-{name}-solid"))?,
-            icon_svg: value(css, &icon_name)
+            accent: colour(css, &format!("--c-{token}"))?,
+            solid: colour(css, &format!("--c-{token}-solid"))?,
+            mark: value(css, &mark)
                 .is_ok()
-                .then(|| icon(css, &icon_name))
+                .then(|| icon(css, &mark))
                 .transpose()?,
         })
     }
-}
-
-/// A length or number token, in the unit it is written in (`1.25rem` is
-/// 1.25; `-0.021em` is -0.021).
-pub fn measure(css: &str, name: &str) -> anyhow::Result<f64> {
-    let value = value(css, name)?;
-    let number = value
-        .strip_suffix("rem")
-        .or_else(|| value.strip_suffix("em"))
-        .unwrap_or(value);
-    number
-        .parse()
-        .with_context(|| format!("{name} is not a plain length: {value}"))
 }
 
 /// A colour as `#rrggbb`.
@@ -68,6 +103,19 @@ pub fn hex(rgb: Rgb) -> String {
 }
 
 // --- Private implementation details ---
+
+/// A length or number token, in the unit it is written in (`1.25rem` is
+/// 1.25; `-0.021em` is -0.021).
+fn measure(css: &str, name: &str) -> anyhow::Result<f64> {
+    let value = value(css, name)?;
+    let number = value
+        .strip_suffix("rem")
+        .or_else(|| value.strip_suffix("em"))
+        .unwrap_or(value);
+    number
+        .parse()
+        .with_context(|| format!("{name} is not a plain length: {value}"))
+}
 
 /// A token's value: text between `name:` and the terminating `;`.
 fn value<'a>(css: &'a str, name: &str) -> anyhow::Result<&'a str> {
@@ -140,27 +188,8 @@ fn icon(css: &str, name: &str) -> anyhow::Result<String> {
         .strip_prefix("url(\"data:image/svg+xml,")
         .and_then(|v| v.strip_suffix("\")"))
         .with_context(|| format!("{name} is not an inline SVG"))?;
-    Ok(percent_decode(data).replace("#000", "#fff"))
-}
-
-fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && let Some(byte) = s
-                .get(i + 1..i + 3)
-                .and_then(|h| u8::from_str_radix(h, 16).ok())
-        {
-            out.push(byte);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
+    let svg = percent_encoding::percent_decode_str(data).decode_utf8_lossy();
+    Ok(svg.replace("#000", "#fff"))
 }
 
 /// OKLCH (lightness 0..=1, chroma, hue in degrees) to gamma-encoded sRGB,

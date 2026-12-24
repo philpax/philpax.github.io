@@ -3,27 +3,17 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
-use paxsite_content::{DocumentType, HERO_IMAGE, Location, credits_path};
+use paxsite_content::{DocumentType, Location};
 use paxsite_engine::{Cx, Query};
 
 use super::{
-    Dir,
-    documents::files_beside,
-    files::{Dates, Text, sources},
-    level,
-    links::NeedsPreview,
-    listings::{DocumentPaths, TagIndex},
-    summaries::{DocumentSummary, TagsFile},
+    documents::files_beside, files::sources, level, links::NeedsPreview, listings::DocumentPaths,
 };
 use crate::{
     icon::{self, Icon},
-    og_image::{self, Card, Og, Style},
     previews::Preview,
-    route::Route,
-    styles,
 };
 
 /// The previews of every large image, by the path of the file from the root of the output.
@@ -74,100 +64,10 @@ impl Query for Icons {
     }
 }
 
-/// The images that stand for pages where they are shared, by the path of the file from the
-/// root of the output.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct OgImages;
-
-impl Query for OgImages {
-    type Output = BTreeMap<PathBuf, Og>;
-    const LEVEL: u32 = level::LIST + 2;
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let mut cards = Vec::new();
-
-        let paths = cx.get(DocumentPaths).await;
-        let paths = paths.iter().filter(|path| {
-            Location::of(path).is_some_and(|at| at.document_type != DocumentType::Page)
-        });
-        let summaries = cx.all(paths.cloned().map(DocumentSummary).collect()).await;
-        for summary in &summaries {
-            let directory = summary.source_path.parent().unwrap_or(Path::new(""));
-            let beside = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
-            let hero = match beside.contains_key(HERO_IMAGE) {
-                true => sources(&cx, vec![directory.join(HERO_IMAGE)]).await.pop(),
-                false => None,
-            };
-            let last_modified = match summary.last_modified {
-                Some(last_modified) => last_modified,
-                None => cx.get(Dates(summary.source_path.clone())).await.last_commit,
-            };
-            let card = Card::document(summary, Some(last_modified), hero);
-            cards.push((Route::of(&summary.location), card));
-        }
-
-        let credits = cx.get(DocumentSummary(credits_path())).await;
-        cards.extend(Card::pages(&credits.title));
-
-        let tags = cx.get(TagsFile).await;
-        for tag in cx.get(TagIndex).await.keys() {
-            let description = tags.config.descriptions.get(tag);
-            let card = Card::tag(tag, description.map(String::as_str));
-            cards.push((Route::Tag(tag.clone()), card));
-        }
-
-        let tokens = cx.get(Text(styles::tokens_path())).await;
-        let style = Arc::new(Style {
-            author: paxsite_content::CONFIG.author.to_string(),
-            // Without them, the stylesheet is an error, and so is drawing any of these.
-            tokens: tokens.as_ref().clone().unwrap_or_default(),
-            icon: sources(&cx, vec![icon::SOURCE.into()]).await.remove(0),
-            fonts: sources(&cx, og_image::font_paths()).await,
-        });
-        cards
-            .into_iter()
-            .map(|(route, card)| {
-                let url = route.preview_url();
-                let path = url.trim_start_matches('/').into();
-                (path, Og::new(&url, card, Arc::clone(&style)))
-            })
-            .collect()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::site::testing::TestSite;
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn only_images_that_show_something_new_are_drawn_again() {
-        const POST: &str = "content/blog/first-post/index.md";
-        let site = TestSite::fixture();
-        let changed = async |change: &dyn Fn()| -> Vec<String> {
-            let before = site.get(OgImages).await;
-            change();
-            let after = site.get(OgImages).await;
-            assert!(before.keys().eq(after.keys()));
-            let changed = after.into_iter().filter(|(path, og)| before[path] != *og);
-            changed
-                .map(|(path, _)| path.display().to_string())
-                .collect()
-        };
-        let text = site.io().text(POST);
-        let edited = text.clone() + "\n\nMore.\n";
-        assert_eq!(changed(&|| site.save(POST, &edited)).await, [""; 0]);
-        let retitled = text.replacen("The first post", "The very first post", 1);
-        assert_eq!(
-            changed(&|| site.save(POST, &retitled)).await,
-            ["og-images/blog/first-post.png"]
-        );
-        let all = site.get(OgImages).await.len();
-        assert_eq!(
-            changed(&|| site.save(icon::SOURCE, "another")).await.len(),
-            all
-        );
-    }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn each_note_of_a_folder_has_the_previews_of_its_images() {

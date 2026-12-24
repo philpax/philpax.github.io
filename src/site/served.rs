@@ -9,8 +9,8 @@ use std::{
 use paxsite_engine::{Cx, Query, artifact_hash};
 
 use super::{
-    FileHashes, Gardens, Output, Outputs, Page, Pages, Script, SiteReport, Stylesheet, Unreadable,
-    WantedFonts,
+    FileHashes, Gardens, OgImages, Output, Outputs, Page, Pages, Script, SiteReport, Stylesheet,
+    Unreadable, WantedFonts,
     documents::Raw,
     files::{FileHash, KnownFiles},
     level,
@@ -182,13 +182,14 @@ impl Query for WholeSite {
 }
 
 /// Whether there can be outputs missing, because something that decides which there are can't be
-/// read: a directory, a document, whose tags and embeds are then not known, the tags or a garden.
+/// read: a directory, a document, whose tags and embeds are then not known, the tags, a garden or
+/// the colours of the preview images.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct IsIncomplete;
 
 impl Query for IsIncomplete {
     type Output = bool;
-    const LEVEL: u32 = level::LIST + 1;
+    const LEVEL: u32 = level::LIST + 3;
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let paths = cx.get(DocumentPaths).await;
@@ -197,6 +198,7 @@ impl Query for IsIncomplete {
             || documents.iter().any(|document| document.is_err())
             || cx.get(TagsFile).await.error.is_some()
             || !cx.get(Gardens).await.errors.is_empty()
+            || cx.get(OgImages).await.is_err()
     }
 }
 

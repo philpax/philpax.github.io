@@ -110,7 +110,7 @@ impl Query for Outputs {
             let artifact = Artifact::Preview(preview.clone());
             add(path.clone(), Output::Artifact(artifact));
         }
-        for (path, og) in cx.get(OgImages).await.iter() {
+        for (path, og) in cx.get(OgImages).await.iter().flatten() {
             let artifact = Artifact::Og(og.clone());
             add(path.clone(), Output::Artifact(artifact));
         }

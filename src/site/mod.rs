@@ -4,6 +4,7 @@
 //! covered by an input that changes when the answer would.
 
 mod bundles;
+mod cards;
 mod checks;
 mod documents;
 mod feeds;
@@ -49,12 +50,13 @@ use crate::{
 };
 
 pub use bundles::{Script, Sheet};
+pub use cards::OgImages;
 pub use checks::SiteReport;
 pub use feeds::Feed;
 pub use files::{FileHash, KnownFiles};
 pub use fonts::{FontCut, Stylesheet, WantedFonts};
 pub use gardens::Gardens;
-pub use images::{Icons, OgImages, Previews};
+pub use images::{Icons, Previews};
 pub use inputs::{
     Dir, EntryKind, FileStamp, FileState, HashIndex, Head, HeadCommit, ROOTS, Settings,
     SiteSettings, Stamp, Unreadable, concerns_sources,

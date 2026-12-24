@@ -11,7 +11,8 @@ use paxsite_content::{
 use paxsite_engine::{Cx, Query};
 
 use super::{
-    Dir, Feed, Gardens, Output, Outputs, Pages, Script, Settings, Sheet, Stamp, Unreadable,
+    Dir, Feed, Gardens, OgImages, Output, Outputs, Pages, Script, Settings, Sheet, Stamp,
+    Unreadable,
     documents::{Anchors, Links},
     files::FileHash,
     level,
@@ -105,7 +106,7 @@ pub struct SiteDiagnostics;
 
 impl Query for SiteDiagnostics {
     type Output = Vec<Diagnostic>;
-    const LEVEL: u32 = level::LIST + 2;
+    const LEVEL: u32 = level::LIST + 3;
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let mut found = Vec::new();
@@ -160,6 +161,7 @@ impl Query for SiteDiagnostics {
         if let Err(error) = &*cx.get(Music).await {
             found.push(Diagnostic::error(music_path(), error));
         }
+        found.extend(cx.get(OgImages).await.as_ref().as_ref().err().cloned());
         let sheet = cx.get(Sheet).await;
         found.extend(sheet.as_ref().as_ref().err().cloned());
         found.extend(cx.get(Script).await.as_ref().as_ref().err().cloned());
