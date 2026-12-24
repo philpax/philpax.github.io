@@ -4426,6 +4426,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arborium",
+ "arborium-theme",
  "axum",
  "base64 0.22.1",
  "chrono",

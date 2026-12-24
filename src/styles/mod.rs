@@ -10,7 +10,7 @@ use lightningcss::{
     stylesheet::{MinifyOptions, ParserOptions, PrinterOptions, StyleSheet},
 };
 
-use crate::{diagnostics::Diagnostic, layout::STYLES, syntax::SyntaxHighlighter};
+use crate::{diagnostics::Diagnostic, layout::STYLES, syntax};
 
 /// The sheet's design tokens, from the site root. The preview images are drawn with them too.
 pub fn tokens_path() -> PathBuf {
@@ -26,10 +26,10 @@ pub const FOLDERS: [&str; 2] = ["", "site/"];
 /// Bundles the document styles, `site/` (with its `@import`s) and the highlighter's token
 /// colours into one minified sheet. The `@font-face` rules come from `crate::fonts` and are
 /// prepended by the caller.
-pub fn bundle(sources: &Sources, syntax: &SyntaxHighlighter) -> Result<String, Diagnostic> {
+pub fn bundle(sources: &Sources) -> Result<String, Diagnostic> {
     let files = Files {
         sources,
-        syntax: syntax_css(syntax),
+        syntax: syntax::theme::css(),
     };
     // No browser targets, so newer syntax such as `light-dark()` and `@scope` is kept.
     let mut sheet = Bundler::new(&files, None, ParserOptions::default())
@@ -197,76 +197,6 @@ fn diagnostic(message: String, location: Option<ErrorLocation>) -> Diagnostic {
     }
 }
 
-/// The highlighter's colours. Light is the default; dark follows the system
-/// preference unless `<html>` pins `light`, or a `dark` class pins dark.
-///
-/// The theme's background and foreground become `--code-background` and
-/// `--code-color`. Its other custom properties (e.g. `--accent`) would repaint
-/// the site, so they are dropped.
-fn syntax_css(syntax: &SyntaxHighlighter) -> String {
-    const SCOPE: &str = ".site";
-    let light = theme_rules(&syntax.light_theme_css(SCOPE));
-    let dark_system = theme_rules(&syntax.dark_theme_css(&format!(":root:not(.light) {SCOPE}")));
-    let dark_pinned = theme_rules(&syntax.dark_theme_css(&format!(":root.dark {SCOPE}")));
-    // Light rules apply in both themes, so tokens only the light theme colours
-    // need resetting in dark.
-    let dark_system = reset_missing_tokens(&dark_system, &light);
-    let dark_pinned = reset_missing_tokens(&dark_pinned, &light);
-    format!(
-        "/* Syntax highlighting. */\n{light}\n@media (prefers-color-scheme: dark) {{\n{dark_system}}}\n{dark_pinned}"
-    )
-}
-
-/// Appends rules for `tokens` to `theme`'s block.
-fn add_tokens(theme: &str, tokens: &[(&str, &str)]) -> String {
-    let rules: String = tokens
-        .iter()
-        .map(|(name, colour)| format!("  {name} {{ color: {colour}; }}\n"))
-        .collect();
-    let end = theme.rfind('}').expect("a theme's rules end its block");
-    format!("{}{rules}{}", &theme[..end], &theme[end..])
-}
-
-/// Token elements a theme colours: `a-k` for `  a-k { color: … }`.
-fn token_names(css: &str) -> std::collections::BTreeSet<&str> {
-    css.lines()
-        .filter_map(|line| line.trim_start().split_once(" {"))
-        .map(|(name, _)| name)
-        .filter(|name| name.starts_with("a-"))
-        .collect()
-}
-
-/// Resets each token that `other` colours but `theme` doesn't to the block's
-/// text colour.
-fn reset_missing_tokens(theme: &str, other: &str) -> String {
-    let own = token_names(theme);
-    let resets = token_names(other)
-        .into_iter()
-        .filter(|name| !own.contains(name))
-        .map(|name| (name, "inherit"))
-        .collect::<Vec<_>>();
-    add_tokens(theme, &resets)
-}
-
-/// Renames the block's background and foreground to the sheet's custom
-/// properties and drops its others.
-fn theme_rules(css: &str) -> String {
-    css.lines()
-        .filter(|line| !line.trim_start().starts_with("--"))
-        .map(|line| {
-            let indent = &line[..line.len() - line.trim_start().len()];
-            let line = line.trim_start();
-            if let Some(value) = line.strip_prefix("background:") {
-                format!("{indent}--code-background:{value}\n")
-            } else if let Some(value) = line.strip_prefix("color:") {
-                format!("{indent}--code-color:{value}\n")
-            } else {
-                format!("{indent}{line}\n")
-            }
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,11 +212,7 @@ mod tests {
 
     #[test]
     fn files_are_bundled_in_order() {
-        let css = bundle(
-            &sources("@import './a.css'; .b { color: blue; }"),
-            &SyntaxHighlighter::default(),
-        )
-        .unwrap();
+        let css = bundle(&sources("@import './a.css'; .b { color: blue; }")).unwrap();
         let at = |text: &str| {
             css.find(text)
                 .unwrap_or_else(|| panic!("no {text} in {css}"))
@@ -299,14 +225,13 @@ mod tests {
 
     #[test]
     fn errors_name_the_file_and_line() {
-        let syntax = SyntaxHighlighter::default();
-        let error = bundle(&sources("\n@import './gone.css';"), &syntax).unwrap_err();
+        let error = bundle(&sources("\n@import './gone.css';")).unwrap_err();
         assert_eq!(
             error.to_string(),
             "error: assets/styles/site/site.css: line 2, column 1: \
              no such file: assets/styles/site/gone.css"
         );
-        let error = bundle(&sources("\n\n.x { color: red; } }"), &syntax).unwrap_err();
+        let error = bundle(&sources("\n\n.x { color: red; } }")).unwrap_err();
         assert_eq!(
             error.source.as_deref(),
             Some(Path::new("assets/styles/site/site.css"))
@@ -319,7 +244,7 @@ mod tests {
     fn a_missing_first_file_is_not_placed_in_one_that_is_generated() {
         let mut sources = sources("");
         sources.remove("document.css");
-        let error = bundle(&sources, &SyntaxHighlighter::default()).unwrap_err();
+        let error = bundle(&sources).unwrap_err();
         assert_eq!(
             error.to_string(),
             "error: assets/styles: no such file: assets/styles/document.css"
@@ -331,39 +256,31 @@ mod tests {
     fn of_several_errors_the_first_is_given() {
         let mut sources = sources("@import './a.css';\n@import './gone.css';");
         sources.insert("site/a.css".into(), "\n.a { color: red; } }".into());
-        let syntax = SyntaxHighlighter::default();
         for _ in 0..50 {
-            let error = bundle(&sources, &syntax).unwrap_err().to_string();
+            let error = bundle(&sources).unwrap_err().to_string();
             assert!(error.contains("site/a.css: line 2, "), "{error}");
         }
     }
 
     #[test]
     fn media_queries_that_cannot_be_read_are_errors() {
-        let syntax = SyntaxHighlighter::default();
         for query in ["(width >)", "screen and"] {
             let nested = format!(".x {{\n  @media {query} {{ color: red; }}\n}}");
-            let error = bundle(&sources(&nested), &syntax).unwrap_err();
+            let error = bundle(&sources(&nested)).unwrap_err();
             assert_eq!(
                 error.to_string(),
                 "error: assets/styles/site/site.css: line 2, column 3: \
                  this media query can't be read"
             );
         }
-        assert!(
-            bundle(
-                &sources("@media (width > 1px) { a { color: red; } }"),
-                &syntax
-            )
-            .is_ok()
-        );
+        assert!(bundle(&sources("@media (width > 1px) { a { color: red; } }"),).is_ok());
     }
 
     #[test]
     fn minified_sheet_keeps_modern_rules() {
         let sources = site_sources();
         let source: String = sources.values().map(String::as_str).collect();
-        let css = bundle(&sources, &SyntaxHighlighter::default()).unwrap();
+        let css = bundle(&sources).unwrap();
         // Each of them, and not only one of each kind.
         for rule in ["@scope", "@container", "@property", "@media", "@supports"] {
             let count = |css: &str| css.matches(rule).count();
@@ -381,7 +298,7 @@ mod tests {
     /// then drop the whole declaration.
     #[test]
     fn scroll_timelines_stay_out_of_the_shorthand() {
-        let css = bundle(&site_sources(), &SyntaxHighlighter::default()).unwrap();
+        let css = bundle(&site_sources()).unwrap();
         let shorthands: Vec<_> = css
             .split(['{', '}', ';'])
             .filter(|declaration| declaration.starts_with("animation:"))
@@ -398,27 +315,8 @@ mod tests {
             crate::fonts::css_content_strings(css).chars().collect()
         };
         let source: String = sources.values().map(String::as_str).collect();
-        let css = bundle(&sources, &SyntaxHighlighter::default()).unwrap();
+        let css = bundle(&sources).unwrap();
         assert!(!characters(&source).is_empty());
         assert_eq!(characters(&css), characters(&source));
-    }
-
-    #[test]
-    fn tokens_only_one_theme_colours_are_reset_in_the_other() {
-        let dark = ".d {\n  a-k { color: #fff; }\n}\n";
-        let light = ".l {\n  a-k { color: #000; }\n  a-p { color: #111; }\n}\n";
-        assert_eq!(
-            reset_missing_tokens(dark, light),
-            ".d {\n  a-k { color: #fff; }\n  a-p { color: inherit; }\n}\n"
-        );
-    }
-
-    #[test]
-    fn theme_rules_keep_tokens_and_rename_the_block_colours() {
-        let css = ".x {\n  background: #fff;\n  --bg: #fff;\n  color: #000;\n  --accent: #f00;\n  a-k { color: #123; }\n}\n";
-        assert_eq!(
-            theme_rules(css),
-            ".x {\n  --code-background: #fff;\n  --code-color: #000;\n  a-k { color: #123; }\n}\n"
-        );
     }
 }

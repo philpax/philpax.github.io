@@ -25,6 +25,7 @@ arborium = { version = "2.18", default-features = false, features = [
     "lang-toml",
     "lang-powershell"
 ] }
+arborium-theme = "2.18"
 image = { version = "0.25.1", features = [
     "png",
     "ico",
@@ -83,6 +84,7 @@ rss = { version = "2.0.7", features = ["atom"] }
 serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true }
 arborium = { workspace = true }
+arborium-theme = { workspace = true }
 toml = { workspace = true }
 paxsite-content = { path = "paxsite-content" }
 paxsite-engine = { path = "paxsite-engine" }

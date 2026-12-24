@@ -1,6 +1,8 @@
 use std::sync::{Arc, LazyLock};
 
-use arborium::{Config, GrammarStore, Highlighter, HtmlFormat, theme::builtin};
+use arborium::{Config, GrammarStore, Highlighter, HtmlFormat};
+
+pub mod theme;
 
 /// Where a piece of code appears. Only block code reports unknown languages;
 /// inline code is usually untagged prose, so a colon in it is not a request.
@@ -34,14 +36,6 @@ impl Default for SyntaxHighlighter {
     }
 }
 impl SyntaxHighlighter {
-    pub fn dark_theme_css(&self, selector: &str) -> String {
-        builtin::github_dark().to_css(selector)
-    }
-
-    pub fn light_theme_css(&self, selector: &str) -> String {
-        builtin::github_light().to_css(selector)
-    }
-
     fn normalize_language(language: Option<&str>) -> &str {
         match language {
             Some(lang) => arborium::detect_language(lang).unwrap_or(lang),

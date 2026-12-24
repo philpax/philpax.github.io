@@ -10,7 +10,6 @@ use crate::{
     js,
     layout::{SCRIPTS, STYLES},
     styles,
-    syntax::highlighter,
 };
 
 /// The stylesheet without its fonts' rules, or what is wrong with it.
@@ -36,7 +35,7 @@ impl Query for Sheet {
             })
             .collect();
         let sources = read(&cx, STYLES, names).await?;
-        styles::bundle(&sources.into_iter().collect(), highlighter())
+        styles::bundle(&sources.into_iter().collect())
     }
 }
 
