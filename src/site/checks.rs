@@ -5,9 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use paxsite_content::{
-    INDEX_FILENAME, Location, Stream, about_path, credits_path, notes_dir, tags_path,
-};
+use paxsite_content::{INDEX_FILENAME, Location, SitePage, Stream, notes_dir, tags_path};
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{
@@ -155,7 +153,7 @@ impl Query for SiteDiagnostics {
             }
         }
         let sources = fonts::source_paths().chain([icon::SOURCE.into()]);
-        for page in [about_path(), credits_path()].into_iter().chain(sources) {
+        for page in SitePage::ALL.map(SitePage::path).into_iter().chain(sources) {
             if cx.input(Stamp(page.clone())).is_none() {
                 found.push(Diagnostic::error(page, "there is no such file"));
             }

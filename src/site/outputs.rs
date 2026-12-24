@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use paxsite_content::{CONTENT_DIR, DocumentType, Location, Stream, about_path, standard_site};
+use paxsite_content::{CONTENT_DIR, Location, Stream, standard_site};
 use paxsite_engine::{Artifact, Cx, Level, Query};
 
 use super::{
@@ -18,7 +18,7 @@ use super::{
 use crate::{
     fonts, icon,
     resolved::{Embed, Reference},
-    route::Asset,
+    route::{Asset, Route},
 };
 
 /// Every file of the site, by its path from the root of the output. Nothing else says what
@@ -190,13 +190,10 @@ async fn document_files<Q: Query>(cx: &Cx<Q>) -> Vec<(PathBuf, PathBuf)> {
         let Some(location) = Location::of(path) else {
             continue;
         };
-        let output = match *path == about_path() {
-            // It is a part of the front page.
-            true => PathBuf::new(),
-            false => location.route_path().dir_path(Path::new("")),
-        };
+        let page = Route::of(&location).output();
+        let output = page.parent().unwrap_or(Path::new(""));
         // Beside the pages about the site and its credits is everything else.
-        if location.document_type != DocumentType::Page {
+        if !location.is_site_page() {
             for file in files_beside(cx, path) {
                 files.push((output.join(file.file_name().unwrap_or_default()), file));
             }

@@ -41,7 +41,7 @@ impl Source {
                 }
                 parse_note(text, location).context("invalid note frontmatter")?
             }
-            DocumentType::Post(_) | DocumentType::Page => {
+            DocumentType::Post(_) | DocumentType::Page(_) => {
                 let split = frontmatter::split(text)?;
                 let (metadata, content) =
                     split.context("invalid markdown file: missing front matter")?;

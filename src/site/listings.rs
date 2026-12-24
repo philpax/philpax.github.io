@@ -7,8 +7,8 @@ use std::{
 };
 
 use paxsite_content::{
-    DocumentId, DocumentType, INDEX_FILENAME, Location, MD_EXTENSION, Source, Stream, Tag,
-    about_path, bluesky::ARCHIVE_DIRECTORY, credits_path, notes_dir,
+    DocumentId, DocumentType, INDEX_FILENAME, Location, MD_EXTENSION, SitePage, Source, Stream,
+    Tag, bluesky::ARCHIVE_DIRECTORY, notes_dir,
 };
 use paxsite_engine::{Cx, Level, Query};
 
@@ -203,7 +203,7 @@ impl Query for DocumentPaths {
         for collection in cx.all(Stream::ALL.map(Collection)).await {
             paths.extend(collection.iter().cloned());
         }
-        let pages = [about_path(), credits_path()].into_iter();
+        let pages = SitePage::ALL.map(SitePage::path).into_iter();
         paths.extend(pages.filter(|page| cx.input(Stamp(page.clone())).is_some()));
         let notes = cx.get(NotePaths).await;
         let notes = notes.notes().into_iter();
@@ -247,9 +247,8 @@ impl Query for TagIndex {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let paths = cx.get(DocumentPaths).await;
-        let documents = (paths.iter()).filter(|path| {
-            Location::of(path).is_some_and(|at| at.document_type != DocumentType::Page)
-        });
+        let documents =
+            (paths.iter()).filter(|path| Location::of(path).is_some_and(|at| !at.is_site_page()));
         let summaries = documents.cloned().map(DocumentSummary);
         let mut index = BTreeMap::<Tag, Vec<PathBuf>>::new();
         for summary in cx.all(summaries).await {

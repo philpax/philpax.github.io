@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use chrono::{DateTime, Utc};
 use paxsite_content::{
-    DocumentMetadata, DocumentType, Location, ProjectStatus, Tag,
+    DocumentMetadata, DocumentType, Location, ProjectStatus, SitePage, Tag,
     md::{Node, Root},
 };
 use paxsite_music::MusicLibrary;
@@ -230,7 +230,7 @@ pub struct FrontPage {
 impl FrontPage {
     pub fn needs(&self) -> Needs {
         let mut needs = needs_of_list(self.posts.iter());
-        needs.add(&self.about.root, &paxsite_content::about_path());
+        needs.add(&self.about.root, &SitePage::About.path());
         needs
     }
 }

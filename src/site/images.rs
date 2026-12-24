@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use paxsite_content::{DocumentType, Location};
+use paxsite_content::Location;
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{
@@ -31,7 +31,7 @@ impl Query for Previews {
         let mut images = Vec::new();
         for path in cx.get(DocumentPaths).await.iter() {
             let location = Location::of(path).expect("each is a document");
-            if location.document_type != DocumentType::Page {
+            if !location.is_site_page() {
                 let directory = location.route_path().dir_path(Path::new(""));
                 let files = files_beside(&cx, path).into_iter();
                 images.extend(files.map(|image| (directory.clone(), image)));

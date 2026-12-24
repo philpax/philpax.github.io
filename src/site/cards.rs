@@ -7,9 +7,7 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use paxsite_content::{
-    CONFIG, DocumentType, HERO_IMAGE, Location, Stream, credits_path, markdown_to_plaintext,
-};
+use paxsite_content::{CONFIG, HERO_IMAGE, Location, SitePage, Stream, markdown_to_plaintext};
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{
@@ -58,7 +56,8 @@ impl Query for OgImages {
             fonts: sources(&cx, og_image::font_paths()).await,
         });
 
-        let mut cards = page_cards(&cx.get(DocumentSummary(credits_path())).await.title);
+        let credits = cx.get(DocumentSummary(SitePage::Credits.path())).await;
+        let mut cards = page_cards(&credits.title);
         cards.extend(document_cards(&cx).await);
         let tags = cx.get(TagsFile).await;
         for tag in cx.get(TagIndex).await.keys() {
@@ -138,7 +137,7 @@ async fn document_cards<Q: Query>(cx: &Cx<Q>) -> Vec<(Route, Card)> {
     let paths = cx.get(DocumentPaths).await;
     let paths = paths
         .iter()
-        .filter(|path| Location::of(path).is_some_and(|at| at.document_type != DocumentType::Page));
+        .filter(|path| Location::of(path).is_some_and(|at| !at.is_site_page()));
     let summaries = cx.all(paths.cloned().map(DocumentSummary)).await;
     let mut cards = Vec::new();
     for summary in &summaries {

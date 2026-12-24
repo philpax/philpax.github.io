@@ -18,15 +18,6 @@ pub const MD_EXTENSION: &str = "md";
 pub const HERO_IMAGE: &str = "hero.jpg";
 pub const HERO_TEXT: &str = "hero.txt";
 
-/// The page that introduces the site, on the front page.
-pub fn about_path() -> PathBuf {
-    Path::new(CONTENT_DIR).join(ABOUT_FILENAME)
-}
-
-pub fn credits_path() -> PathBuf {
-    Path::new(CONTENT_DIR).join(CREDITS_FILENAME)
-}
-
 /// The tags' descriptions and old names.
 pub fn tags_path() -> PathBuf {
     Path::new(CONTENT_DIR).join(TAGS_FILENAME)
@@ -70,9 +61,8 @@ impl Stream {
 pub enum DocumentType {
     Post(Stream),
     Note,
-    /// A page of its own, outside the streams and the notes: `about`, `credits`. Served at
-    /// `/<id>/` rather than under a directory.
-    Page,
+    /// One of the pages about the site, which are in no directory.
+    Page(SitePage),
 }
 
 impl DocumentType {
@@ -82,7 +72,38 @@ impl DocumentType {
         match self {
             Self::Post(stream) => Some(stream.dir_name()),
             Self::Note => Some(NOTES_DIR),
-            Self::Page => None,
+            Self::Page(_) => None,
+        }
+    }
+}
+
+/// A page about the site itself, outside the streams and the notes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SitePage {
+    /// Introduces the site, as a part of the front page.
+    About,
+    Credits,
+}
+
+impl SitePage {
+    pub const ALL: [Self; 2] = [Self::About, Self::Credits];
+
+    /// Its file, from the site root.
+    pub fn path(self) -> PathBuf {
+        Path::new(CONTENT_DIR).join(self.filename())
+    }
+
+    fn filename(self) -> &'static str {
+        match self {
+            Self::About => "about.md",
+            Self::Credits => "credits.md",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::About => "About",
+            Self::Credits => "Credits",
         }
     }
 }
@@ -101,12 +122,12 @@ impl Location {
     /// there can't be a document there.
     pub fn of(source_path: &Path) -> Option<Self> {
         let relative = source_path.strip_prefix(CONTENT_DIR).ok()?;
-        for (file, name) in [(ABOUT_FILENAME, "About"), (CREDITS_FILENAME, "Credits")] {
-            if relative == Path::new(file) {
+        for page in SitePage::ALL {
+            if relative == Path::new(page.filename()) {
                 return Some(Self {
-                    document_type: DocumentType::Page,
-                    id: vec![name.to_lowercase()],
-                    display_path: vec![name.to_string()],
+                    document_type: DocumentType::Page(page),
+                    id: vec![slugify(page.title())],
+                    display_path: vec![page.title().to_string()],
                 });
             }
         }
@@ -143,6 +164,12 @@ impl Location {
                 false => names,
             },
         })
+    }
+
+    /// Whether this is one of the pages about the site. What is done for every post and note, such
+    /// as listing it by its tags, is not done for those.
+    pub fn is_site_page(&self) -> bool {
+        matches!(self.document_type, DocumentType::Page(_))
     }
 
     /// The document's place in the output: its id in the directory of its type, if that has one.
@@ -227,8 +254,6 @@ const NOTES_DIR: &str = "notes";
 const HOME_NAME: &str = "Home";
 /// The notes section's own page (`notes/index.md`) is titled after the section.
 const NOTES_ROOT_TITLE: &str = "Notes";
-const ABOUT_FILENAME: &str = "about.md";
-const CREDITS_FILENAME: &str = "credits.md";
 const TAGS_FILENAME: &str = "tags.toml";
 
 /// The inverse of [`display_name_to_filename`], without the extension.
@@ -282,6 +307,10 @@ mod tests {
             Some((url.to_string(), path.to_string(), title.to_string()))
         };
         assert_eq!(of("content/about.md"), some("/about/", "About", "About"));
+        assert_eq!(
+            of("content/credits.md"),
+            some("/credits/", "Credits", "Credits")
+        );
         assert_eq!(
             of("content/blog/a-b/index.md"),
             some("/blog/a-b/", "a-b", "a-b")
@@ -404,6 +433,7 @@ mod tests {
         );
         assert_eq!(url(DocumentType::Note, &[]), "/notes/");
         // A page has no section, so its id is the whole path.
-        assert_eq!(url(DocumentType::Page, &["credits"]), "/credits/");
+        let credits = DocumentType::Page(SitePage::Credits);
+        assert_eq!(url(credits, &["credits"]), "/credits/");
     }
 }

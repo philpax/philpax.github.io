@@ -19,8 +19,8 @@ pub use document::{
 pub use frontmatter::FrontMatter;
 pub use location::{
     CONTENT_DIR, DocumentId, DocumentType, HERO_IMAGE, HERO_TEXT, INDEX_FILENAME, Location,
-    MD_EXTENSION, Stream, about_path, credits_path, display_name_to_filename, is_document_asset,
-    normalize_path, note_folder, note_path, notes_dir, tags_path,
+    MD_EXTENSION, SitePage, Stream, display_name_to_filename, is_document_asset, normalize_path,
+    note_folder, note_path, notes_dir, tags_path,
 };
 pub use md::{inner_text, markdown_to_plaintext, parse_markdown};
 pub use paxhtml::util::slugify;

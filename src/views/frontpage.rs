@@ -1,5 +1,5 @@
 use paxhtml::{Attribute, Document, Element, bumpalo::Bump, html};
-use paxsite_content::{CONFIG, Stream};
+use paxsite_content::{CONFIG, SitePage, Stream};
 
 use super::{
     ViewContext,
@@ -38,7 +38,7 @@ pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> Document<'a> {
                 <section class="page-column" ariaLabel="Introduction">
                     <Heading level={1} id={"page-title".to_string()}>"I've seen things you people wouldn't believe..."</Heading>
                     <div class="prose">
-                        {MarkdownConverter::new(context, paxsite_content::about_path()).convert_blocks(&page.about.root)}
+                        {MarkdownConverter::new(context, SitePage::About.path()).convert_blocks(&page.about.root)}
                     </div>
                 </section>
 

@@ -31,7 +31,7 @@ impl Section {
         match document_type {
             DocumentType::Post(stream) => Some(Self::Stream(stream)),
             DocumentType::Note => Some(Self::Notes),
-            DocumentType::Page => None,
+            DocumentType::Page(_) => None,
         }
     }
 

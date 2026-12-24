@@ -8,9 +8,7 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use paxhtml::bumpalo::Bump;
-use paxsite_content::{
-    DocumentType, HERO_IMAGE, HERO_TEXT, Location, Stream, Tag, about_path, credits_path,
-};
+use paxsite_content::{DocumentType, HERO_IMAGE, HERO_TEXT, Location, SitePage, Stream, Tag};
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{
@@ -100,8 +98,7 @@ impl Query for Pages {
             add(Route::Tag(tag.clone()).output(), Page::Tag(tag.clone()));
         }
         // The pages about the site and its credits are above.
-        let documents =
-            (summaries.iter()).filter(|summary| summary.document_type() != DocumentType::Page);
+        let documents = (summaries.iter()).filter(|summary| !summary.location.is_site_page());
         for summary in documents.clone() {
             let page = Page::Document(summary.source_path.clone());
             add(Route::of(&summary.location).output(), page);
@@ -203,7 +200,7 @@ impl Query for Page {
                 Err(error) => failed(Diagnostic::error(path, error)),
             },
             Page::Credits => {
-                let path = credits_path();
+                let path = SitePage::Credits.path();
                 let page = document_page(&cx, path.clone(), None).await;
                 let resolved = resolve(&cx, page.needs()).await;
                 let errors = unreadable(&cx, path).await;
@@ -252,7 +249,7 @@ async fn front<Q: Query>(cx: &Cx<Q>) -> Rendered {
     // At once: reading the music library takes longer than most pages do.
     let (listening, about, posts, updates, notes) = futures_util::join!(
         cx.get(MostListened),
-        cx.get(DocumentBody(about_path())),
+        cx.get(DocumentBody(SitePage::About.path())),
         newest(Stream::Blog, 3),
         newest(Stream::Updates, 5),
         async { listed(cx, &cx.get(RecentNotes).await).await }
@@ -265,7 +262,7 @@ async fn front<Q: Query>(cx: &Cx<Q>) -> Rendered {
         listening,
     };
     let resolved = resolve(cx, page.needs()).await;
-    let errors = unreadable(cx, about_path()).await;
+    let errors = unreadable(cx, SitePage::About.path()).await;
     render(cx, &resolved, errors, |context| {
         views::frontpage::index(context, &page)
     })
@@ -293,7 +290,7 @@ async fn document<Q: Query>(cx: &Cx<Q>, path: PathBuf) -> Rendered {
                 views::notes::note(context, &page, &rail)
             })
         }
-        DocumentType::Post(_) | DocumentType::Page => render(cx, &resolved, errors, |context| {
+        DocumentType::Post(_) | DocumentType::Page(_) => render(cx, &resolved, errors, |context| {
             views::stream::post(context, &page)
         }),
     }

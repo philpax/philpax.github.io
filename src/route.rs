@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use paxhtml::RoutePath;
-use paxsite_content::{CONFIG, DocumentType, Location, Stream, Tag};
+use paxsite_content::{CONFIG, DocumentType, Location, SitePage, Stream, Tag};
 
 use crate::section::Section;
 
@@ -30,8 +30,8 @@ impl Route {
         match location.document_type {
             DocumentType::Note if location.id.is_empty() => Self::Notes,
             DocumentType::Post(_) | DocumentType::Note => Self::Document(location.clone()),
-            DocumentType::Page if location.id == ["about"] => Self::Front,
-            DocumentType::Page => Self::Credits,
+            DocumentType::Page(SitePage::About) => Self::Front,
+            DocumentType::Page(SitePage::Credits) => Self::Credits,
         }
     }
 

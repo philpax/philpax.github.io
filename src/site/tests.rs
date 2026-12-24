@@ -10,7 +10,7 @@ use std::{
     time::Instant,
 };
 
-use paxsite_content::{Stream, about_path, credits_path};
+use paxsite_content::{SitePage, Stream};
 use paxsite_engine::Limits;
 
 use super::{
@@ -382,7 +382,7 @@ async fn time_edits_on_real_content() {
     engine.get(SiteReport).await.unwrap();
     let mut documents: Vec<PathBuf> = paths
         .iter()
-        .filter(|path| **path != about_path() && **path != credits_path())
+        .filter(|path| !SitePage::ALL.iter().any(|page| page.path() == **path))
         .cloned()
         .collect();
     for path in &documents {
