@@ -184,7 +184,8 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
   - `bump` in code examples refers to a `bumpalo::Bump` arena allocator that `paxhtml` uses for efficient memory management
   - Views receive a `ViewContext` which contains a reference to the bump allocator
 - `page::page()` wraps what a page shows in the header, the footer and the metadata, which follow from its `PageInfo` and so from its `Route`. `page::narrow()` is the same for a page in one narrow column
-- `document::page()` renders a post or an update in the wide document frame; `document::article()` is the document itself, which the notes put beside their rail
+- `document::render()` gives a post, an update or a note, and its contents apart from it. `stream::post()` and `notes::note()` arrange them on their pages
+- `ViewContext::document()` renders all of a document's Markdown, and `ViewContext::line()` a title or a description
 - `Option<paxhtml::Element>` resolves to `Element::Empty` when `None`, so use monadic operators instead of if-else:
   ```rust
   // Prefer this:

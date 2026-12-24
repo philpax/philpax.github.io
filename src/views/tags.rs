@@ -5,7 +5,7 @@ use super::{
     ViewContext,
     components::{TagLabel, TagLabelProps, TagLink, TagLinkProps},
     data::{Listed, TagPage, TagsPage},
-    listings::{index_row, inline_markdown, page_head, section_head, summary_list},
+    listings::{index_row, page_head, section_head, summary_list},
     page::{PageInfo, narrow},
 };
 use crate::{
@@ -58,8 +58,8 @@ pub fn index<'a>(context: ViewContext<'a>, TagsPage(tags): &TagsPage) -> Documen
 pub fn tag<'a>(context: ViewContext<'a>, page: &TagPage) -> Document<'a> {
     let bump = context.bump;
     let tag = &page.tag;
-    let description = (page.description.as_ref())
-        .map(|description| inline_markdown(context, description, &tags_path()));
+    let description =
+        (page.description.as_ref()).map(|description| context.line(description, &tags_path()));
     let content = html! { in bump;
         <>
             {page_head(bump, html! { in bump; <TagLabel tag={tag.clone()} /> }, description)}

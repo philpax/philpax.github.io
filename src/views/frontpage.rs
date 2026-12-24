@@ -8,8 +8,7 @@ use super::{
     page::{self, PageInfo},
 };
 use crate::{
-    components::{A, AProps, Heading, HeadingProps},
-    markdown::{self, Mode, Origin},
+    components::{A, AProps, Heading, HeadingProps, link_or_text},
     route::{Asset, Route},
     section::Section,
 };
@@ -17,13 +16,7 @@ use crate::{
 pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> Document<'a> {
     let bump = context.bump;
     let listening = &page.listening;
-    let introduction = markdown::render(
-        bump,
-        context.markdown,
-        &page.about.root,
-        Origin::own_page(&SitePage::About.path()),
-        Mode::Blocks,
-    );
+    let introduction = context.document(&page.about.root, &SitePage::About.path());
     // Elsewhere buttons: `(image in static/88x31, site)`.
     let list_88x31 = [
         ("philpax.png", "https://philpax.me"),
@@ -170,13 +163,6 @@ fn listening_list<'a>(bump: &'a Bump, albums: &[ListenedAlbum]) -> Element<'a> {
                 }
             })}
         </ol>
-    }
-}
-
-fn link_or_text<'a>(bump: &'a Bump, href: Option<&str>, text: &str) -> Element<'a> {
-    match href {
-        Some(href) => html! { in bump; <A href={href.to_string()}>{text.to_string()}</A> },
-        None => html! { in bump; {text.to_string()} },
     }
 }
 

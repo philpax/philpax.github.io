@@ -6,9 +6,8 @@ use crate::{
     components::{A, AProps, Heading, HeadingProps},
     views::{
         ViewContext,
-        components::status_class,
+        components::{gap, status_class},
         data::Summary,
-        listings::{gap, inline_markdown},
     },
 };
 
@@ -22,7 +21,7 @@ pub fn notes_index<'a>(context: ViewContext<'a>, entries: &[Arc<Summary>]) -> El
         <nav class="notes-index embed" ariaLabel="Notes in this folder">
             <ul class="stack" style={gap("4")}>
                 #{entries.iter().map(|document| {
-                    let title = inline_markdown(context, &document.title_markdown, &document.source_path);
+                    let title = context.line(&document.title_markdown, &document.source_path);
                     html! { in bump;
                         <li class="notes-index-entry">
                             <Heading level={3} id={crate::util::slugify(&document.title)} contains_link={true}>

@@ -5,13 +5,12 @@ use paxhtml::{Element, bumpalo::Bump, html};
 
 use super::{
     ViewContext,
-    components::{document_meta, notes_index},
+    components::{document_meta, gap, notes_index},
     data::{DocumentPage, Folders},
-    listings::{gap, inline_markdown},
 };
 use crate::{
-    components::{A, AProps, Heading, HeadingProps},
-    markdown::{self, Mode, Origin, OutlineEntry},
+    components::{A, AProps, Heading, HeadingProps, link_or_text},
+    markdown::{self, Origin, OutlineEntry},
     route::Route,
     section::Section,
 };
@@ -29,13 +28,7 @@ pub struct Rendered<'a> {
 
 pub fn render<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Rendered<'a> {
     let bump = context.bump;
-    let text = markdown::render(
-        bump,
-        context.markdown,
-        &document.body.root,
-        Origin::own_page(&document.summary.source_path),
-        Mode::Blocks,
-    );
+    let text = context.document(&document.body.root, &document.summary.source_path);
     let contents = contents(context, document);
     let disclosure = contents.clone().map(|contents| {
         html! { in bump;
@@ -65,10 +58,11 @@ pub fn render<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Rendered
 fn head<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Element<'a> {
     let bump = context.bump;
     let summary = &document.summary;
-    let title = inline_markdown(context, &summary.title_markdown, &summary.source_path);
-    let short = summary.short.as_ref().map(
-        |short| html! { in bump; <p>{inline_markdown(context, short, &summary.source_path)}</p> },
-    );
+    let title = context.line(&summary.title_markdown, &summary.source_path);
+    let short = summary
+        .short
+        .as_ref()
+        .map(|short| html! { in bump; <p>{context.line(short, &summary.source_path)}</p> });
     let hero = document.hero_alt.as_deref().map(|alt| {
         let url = summary
             .location
@@ -147,12 +141,7 @@ fn breadcrumb<'a>(bump: &'a Bump, folders: &Folders) -> Element<'a> {
             <ol>
                 <li><A href={Route::Section(Section::Notes).url()}>{Section::Notes.name()}</A></li>
                 #{folders.iter().map(|(name, route)| html! { in bump;
-                    <li>
-                        {match route {
-                            Some(route) => html! { in bump; <A href={route.clone()}>{name.as_str()}</A> },
-                            None => html! { in bump; {name.as_str()} },
-                        }}
-                    </li>
+                    <li>{link_or_text(bump, route.as_deref(), name)}</li>
                 })}
             </ol>
         </nav>

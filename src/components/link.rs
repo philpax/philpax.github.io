@@ -65,6 +65,16 @@ pub fn A<'bump>(bump: &'bump Bump, props: AProps<'bump>) -> paxhtml::Element<'bu
     }
 }
 
+/// `text`, as a link if there is somewhere for it to lead.
+pub fn link_or_text<'a>(bump: &'a Bump, href: Option<&str>, text: &str) -> paxhtml::Element<'a> {
+    match href {
+        Some(href) => paxhtml::html! { in bump; <A href={href.to_string()}>{text}</A> },
+        None => paxhtml::html! { in bump; {text} },
+    }
+}
+
+// --- Private implementation details ---
+
 fn is_external(href: &str) -> bool {
     href.starts_with("http:") || href.starts_with("https:")
 }

@@ -1,20 +1,16 @@
 //! Pieces shared by the indexes, tag pages and front page: page heads, index rows,
 //! summaries and dated one-line rows.
 
-use std::path::Path;
-
 use chrono::Datelike;
 use paxhtml::{Element, bumpalo::Bump, html};
-use paxsite_content::md::Node;
 
 use super::{
     ViewContext,
-    components::{document_time, draft_label, folder_path, summary_meta},
+    components::{document_time, draft_label, folder_path, gap, summary_meta},
     data::{Listed, Summary},
 };
 use crate::{
     components::{A, AProps, Heading, HeadingProps},
-    markdown::{self, Mode, Origin},
     section::Section,
 };
 
@@ -100,10 +96,10 @@ pub fn summary<'a>(context: ViewContext<'a>, document: &Listed) -> Element<'a> {
     let bump = context.bump;
     let summary = &document.summary;
     let Summary { source_path, .. } = &**summary;
-    let title = inline_markdown(context, &summary.title_markdown, source_path);
+    let title = context.line(&summary.title_markdown, source_path);
     let short = match summary.is_note() {
         true => (summary.excerpt.as_deref()).map(|excerpt| html! { in bump; {excerpt} }),
-        false => (summary.short.as_ref()).map(|short| inline_markdown(context, short, source_path)),
+        false => (summary.short.as_ref()).map(|short| context.line(short, source_path)),
     };
     html! { in bump;
         <article class="summary">
@@ -135,27 +131,6 @@ pub fn dated_list<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Element
             })}
         </ul>
     }
-}
-
-/// A `.stack`'s gap, from the spacing scale.
-pub fn gap(step: &str) -> String {
-    format!("--stack: var(--s-{step})")
-}
-
-/// A line of Markdown from `source_path`, rendered inline without a paragraph: titles,
-/// summaries, tag descriptions.
-pub fn inline_markdown<'a>(
-    context: ViewContext<'a>,
-    markdown: &Node,
-    source_path: &Path,
-) -> Element<'a> {
-    markdown::render(
-        context.bump,
-        context.markdown,
-        markdown,
-        Origin::any_page(source_path),
-        Mode::Inline,
-    )
 }
 
 #[cfg(test)]

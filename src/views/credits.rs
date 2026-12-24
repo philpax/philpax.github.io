@@ -4,29 +4,19 @@ use paxsite_content::CONFIG;
 use super::{
     ViewContext,
     data::DocumentPage,
-    listings::{inline_markdown, page_head},
+    listings::page_head,
     page::{PageInfo, narrow},
 };
-use crate::{
-    markdown::{self, Mode, Origin},
-    route::Route,
-    section::Section,
-};
+use crate::{route::Route, section::Section};
 
 pub fn index<'a>(context: ViewContext<'a>, credits: &DocumentPage) -> Document<'a> {
     let bump = context.bump;
     let summary = &credits.summary;
-    let title = inline_markdown(context, &summary.title_markdown, &summary.source_path);
+    let title = context.line(&summary.title_markdown, &summary.source_path);
     let lede = Section::Credits
         .lede()
         .map(|lede| html! { in bump; {lede} });
-    let text = markdown::render(
-        bump,
-        context.markdown,
-        &credits.body.root,
-        Origin::own_page(&summary.source_path),
-        Mode::Blocks,
-    );
+    let text = context.document(&credits.body.root, &summary.source_path);
     let info = PageInfo::new(Route::Section(Section::Credits), None, CONFIG.description);
     let content = html! { in bump;
         <>
