@@ -1,4 +1,5 @@
-//! AT Protocol publishing for standard.site records, built on `jacquard`.
+//! The site's standard.site records on its AT Protocol account, through `jacquard`. Nothing else
+//! has to know of that.
 //!
 //! Uses a **localhost public OAuth client** (no private key, no hosted client
 //! metadata) scoped to just the standard.site collections, so a compromised
@@ -14,20 +15,30 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-
 use jacquard::{
-    api::com_atproto::repo::{
-        delete_record::DeleteRecord, get_record::GetRecord, list_records::ListRecords,
-        put_record::PutRecord,
+    api::{
+        com_atproto::repo::{
+            delete_record::DeleteRecord,
+            get_record::{GetRecord, GetRecordError, GetRecordResponse},
+            list_records::ListRecords,
+            put_record::PutRecord,
+        },
+        site_standard::{document::Document, publication},
     },
     client::{Agent, FileAuthStore},
-    common::types::{
-        did::Did,
-        ident::AtIdentifier,
-        nsid::Nsid,
-        recordkey::{RecordKey, Rkey},
-        tid::Tid,
-        value::{Data, from_data, to_data},
+    common::{
+        bos::DefaultStr as Str,
+        types::{
+            datetime::Datetime,
+            did::Did,
+            ident::AtIdentifier,
+            nsid::Nsid,
+            recordkey::{RecordKey, Rkey},
+            string::UriValue,
+            tid::Tid,
+            value::{Data, from_data, to_data},
+        },
+        xrpc::{Response, XrpcError},
     },
     oauth::{
         atproto::AtprotoClientMetadata,
@@ -39,225 +50,243 @@ use jacquard::{
     },
     prelude::{JacquardResolver, XrpcClient},
 };
-// The jacquard types the rest of the CLI needs to build records, surfaced through
-// this module so record construction goes through a single import path.
-pub use jacquard::{
-    api::site_standard::{document::Document, publication::Publication},
-    common::{
-        bos::DefaultStr as Str,
-        types::{datetime::Datetime, string::UriValue},
-    },
-};
-use paxsite_content::standard_site::{DOCUMENT_NSID, PUBLICATION_NSID, PUBLICATION_RKEY};
+use paxsite_content::standard_site::{DOCUMENT_NSID, PUBLICATION_NSID, PUBLICATION_RKEY, Record};
+use serde::{Deserialize, Serialize};
 
-// The OAuth client/session/agent types, specialised to our on-disk auth store,
-// named explicitly so [`Publisher`] needn't be generic.
-type Client = OAuthClient<JacquardResolver<reqwest::Client>, FileAuthStore>;
-type Session = OAuthSession<JacquardResolver<reqwest::Client>, FileAuthStore>;
-type SessionAgent = Agent<Session>;
+/// What the record of a publication says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Publication {
+    pub url: String,
+    pub name: String,
+    pub description: Option<String>,
+}
 
-/// An authenticated publishing session — an OAuth agent plus the logged-in DID.
-pub struct Publisher {
-    agent: SessionAgent,
+/// An account that is logged in to.
+pub(crate) struct Publisher {
+    agent: Agent<Session>,
     did: Did<Str>,
 }
 
-/// Logs in (restoring a cached session if one is still valid, otherwise running
-/// the loopback browser flow) and returns a ready-to-use [`Publisher`].
-///
-/// `handle` may be a handle, DID, or PDS URL — it is only consulted when a fresh
-/// login is required. `store_path` is the session cache file.
-pub async fn login(store_path: &Path, handle: &str) -> Result<Publisher> {
-    // `atproto` (required) plus write access limited to the two standard.site
-    // collections — the entire blast radius of the grant.
-    let oauth = OAuthClient::new(
-        FileAuthStore::new(store_path),
-        ClientData {
-            keyset: None,
-            config: AtprotoClientMetadata::new_localhost(
-                None,
-                Some(
-                    Scopes::<Str>::new(Str::from(format!(
-                        "atproto repo:{PUBLICATION_NSID} repo:{DOCUMENT_NSID}"
-                    )))
-                    .context("invalid scope string")?,
-                ),
-            ),
-        },
-        reqwest::Client::new(),
-    );
-    let session = restore_or_login(&oauth, store_path, handle).await?;
-    let (did, _) = session.session_info().await;
-    Ok(Publisher {
-        agent: Agent::from(session),
-        did,
-    })
-}
-
-/// Restores the cached session if the sidecar beside `store_path` still points at
-/// a valid one; otherwise runs the interactive loopback login and caches the
-/// result for next time. `handle` is only consulted for a fresh login.
-async fn restore_or_login(oauth: &Client, store_path: &Path, handle: &str) -> Result<Session> {
-    /// The DID + session id cached beside the auth store so a session can be
-    /// restored without re-prompting.
-    #[derive(serde::Serialize, serde::Deserialize)]
-    struct Sidecar {
-        did: String,
-        session_id: String,
-    }
-
-    // The sidecar records the DID + session id next to the auth store, letting us
-    // restore on the next run without re-prompting.
-    let mut sidecar_path = store_path.as_os_str().to_os_string();
-    sidecar_path.push(".ref");
-    let sidecar_path = PathBuf::from(sidecar_path);
-
-    async fn load_session(oauth: &Client, sidecar_path: &Path) -> Result<Session> {
-        let sidecar: Sidecar = serde_json::from_str(&std::fs::read_to_string(sidecar_path)?)?;
-        Ok(oauth
-            .restore(&Did::new(sidecar.did.as_str())?, &sidecar.session_id)
-            .await?)
-    }
-
-    // Any failure here — missing or corrupt sidecar, expired session — simply
-    // falls through to a fresh login.
-    if let Ok(session) = load_session(oauth, &sidecar_path).await {
-        return Ok(session);
-    }
-
-    let session = oauth
-        .login_with_local_server(
-            handle,
-            AuthorizeOptions::default(),
-            LoopbackConfig::default(),
-        )
-        .await
-        .context("OAuth login failed")?;
-    let (did, session_id) = session.session_info().await;
-    std::fs::write(
-        &sidecar_path,
-        serde_json::to_string(&Sidecar {
-            did: did.as_str().to_string(),
-            session_id: session_id.to_string(),
-        })?,
-    )?;
-    Ok(session)
-}
-
-// ── Implementation ────────────────────────────────────────────────────────────
-
 impl Publisher {
-    /// Fetches the current publication record, or `None` if it doesn't exist yet
-    /// (or can't be read). Used to show a before/after when updating it.
-    pub async fn get_publication(&self) -> Result<Option<Publication<Str>>> {
-        let req = GetRecord::new()
-            .collection(Nsid::<Str>::new(Str::from(PUBLICATION_NSID))?)
-            .repo(self.repo())
-            .rkey(RecordKey::<Rkey>::from_str(PUBLICATION_RKEY)?)
-            .build();
-        // A missing record (or any read error) is reported as "no snapshot".
-        Ok(if let Ok(resp) = self.agent.send(req).await {
-            Some(from_data(&resp.into_output()?.value)?)
-        } else {
-            None
+    /// Logs in to the account `did`. The session is kept at `store_path`, and the browser is only
+    /// needed if there is none that still works.
+    pub async fn log_in(store_path: &Path, did: &str) -> Result<Self> {
+        // `atproto` (required) plus write access limited to the two standard.site
+        // collections — the entire blast radius of the grant.
+        let scopes = format!("atproto repo:{PUBLICATION_NSID} repo:{DOCUMENT_NSID}");
+        let scopes = Scopes::<Str>::new(Str::from(scopes)).context("invalid scope string")?;
+        let oauth = OAuthClient::new(
+            FileAuthStore::new(store_path),
+            ClientData {
+                keyset: None,
+                config: AtprotoClientMetadata::new_localhost(None, Some(scopes)),
+            },
+            reqwest::Client::new(),
+        );
+        let session = restore_or_log_in(&oauth, store_path, did).await?;
+        let (did, _) = session.session_info().await;
+        Ok(Self {
+            agent: Agent::from(session),
+            did,
         })
     }
 
-    /// Lists every `site.standard.publication` record in the account as
-    /// `(rkey, record)` pairs. Used to find publications sitting at a rkey other
-    /// than the current one.
-    pub async fn list_publications(&self) -> Result<Vec<(String, Publication<Str>)>> {
-        let mut out = Vec::new();
+    /// The site's publication as it is now, or `None` if it has no record yet.
+    pub async fn get_publication(&self) -> Result<Option<Publication>> {
+        let request = GetRecord::new()
+            .collection(nsid(PUBLICATION_NSID)?)
+            .repo(self.repo())
+            .rkey(record_key(PUBLICATION_RKEY)?)
+            .build();
+        read_publication(self.agent.send(request).await?)
+    }
+
+    /// Every publication of the account, with the rkey of its record.
+    pub async fn list_publications(&self) -> Result<Vec<(String, Publication)>> {
+        let mut publications = Vec::new();
         let mut cursor: Option<Str> = None;
         loop {
-            let req = ListRecords::new()
-                .collection(Nsid::<Str>::new(Str::from(PUBLICATION_NSID))?)
+            let request = ListRecords::new()
+                .collection(nsid(PUBLICATION_NSID)?)
                 .repo(self.repo())
                 .maybe_cursor(cursor.clone())
                 .build();
-            let resp = self.agent.send(req).await?.into_output()?;
-            for record in resp.records {
-                let rkey = record
-                    .uri
-                    .to_string()
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or_default()
-                    .to_string();
-                out.push((rkey, from_data(&record.value)?));
+            let page = self.agent.send(request).await?.into_output()?;
+            for record in page.records {
+                let rkey = rkey_of(record.uri.as_str())?.to_string();
+                publications.push((rkey, Publication::read(&record.value)?));
             }
             // A cursor that doesn't advance would loop forever.
-            match resp.cursor {
+            match page.cursor {
                 Some(next) if Some(&next) != cursor.as_ref() => cursor = Some(next),
-                _ => break,
+                _ => return Ok(publications),
             }
         }
-        Ok(out)
     }
 
     /// Deletes the publication record at `rkey`.
     pub async fn delete_publication(&self, rkey: &str) -> Result<()> {
-        let req = DeleteRecord::new()
-            .collection(Nsid::<Str>::new(Str::from(PUBLICATION_NSID))?)
+        let request = DeleteRecord::new()
+            .collection(nsid(PUBLICATION_NSID)?)
             .repo(self.repo())
-            .rkey(RecordKey::<Rkey>::from_str(rkey).context("invalid rkey")?)
+            .rkey(record_key(rkey)?)
             .build();
-        self.agent.send(req).await?.into_output()?;
+        self.agent.send(request).await?.into_output()?;
         Ok(())
     }
 
-    /// Creates or updates the publication singleton record, returning its AT-URI.
-    pub async fn upsert_publication(&self, record: &Publication<Str>) -> Result<String> {
-        // The publication is a singleton at a fixed rkey, a TID because the
-        // lexicon's record key type requires one.
-        self.put_record(PUBLICATION_NSID, PUBLICATION_RKEY, to_data(record)?)
+    /// Writes the site's publication, whether or not it has a record yet, and gives its AT-URI.
+    pub async fn upsert_publication(&self, publication: &Publication) -> Result<String> {
+        let record = publication::Publication::<Str>::new()
+            .url(uri(&publication.url)?)
+            .name(publication.name.as_str())
+            .maybe_description(publication.description.as_deref().map(Str::from))
+            .build();
+        self.put_record(PUBLICATION_NSID, PUBLICATION_RKEY, to_data(&record)?)
             .await
     }
 
-    /// Creates a document record (when `existing_uri` is `None`) or updates the
-    /// one at `existing_uri`, returning its AT-URI.
+    /// Writes the record of a post, over the one at `existing_uri` if it has one already, and
+    /// gives its AT-URI.
     pub async fn upsert_document(
         &self,
         existing_uri: Option<&str>,
-        record: &Document<Str>,
+        record: &Record<'_>,
     ) -> Result<String> {
-        // putRecord upserts, so one path covers both: reuse the existing record's
-        // key (the final segment of its AT-URI) on update, mint a fresh TID on
-        // first publish.
         let rkey = match existing_uri {
-            Some(uri) => uri
-                .rsplit('/')
-                .next()
-                .filter(|s| !s.is_empty())
-                .with_context(|| format!("malformed AT-URI: {uri}"))?
-                .to_string(),
+            Some(uri) => rkey_of(uri)?.to_string(),
             None => Tid::now_0().as_str().to_string(),
         };
-        self.put_record(DOCUMENT_NSID, &rkey, to_data(record)?)
+        self.put_record(DOCUMENT_NSID, &rkey, to_data(&document(record)?)?)
             .await
     }
+}
 
-    /// Create-or-update the record at `nsid/rkey` via `putRecord` (which upserts),
-    /// returning its AT-URI.
-    async fn put_record(&self, nsid: &str, rkey: &str, data: Data<Str>) -> Result<String> {
-        let req = PutRecord::new()
-            .collection(Nsid::<Str>::new(Str::from(nsid))?)
-            .repo(self.repo())
-            .rkey(RecordKey::<Rkey>::from_str(rkey).context("invalid rkey")?)
-            .record(data)
-            .build();
-        let out = self.agent.send(req).await?.into_output()?;
-        Ok(out.uri.as_str().to_string())
+// --- Private implementation details ---
+
+type Client = OAuthClient<JacquardResolver<reqwest::Client>, FileAuthStore>;
+type Session = OAuthSession<JacquardResolver<reqwest::Client>, FileAuthStore>;
+
+/// Which session in the store is the one to restore, in a file beside it.
+#[derive(Serialize, Deserialize)]
+struct Sidecar {
+    did: String,
+    session_id: String,
+}
+
+async fn restore_or_log_in(oauth: &Client, store_path: &Path, did: &str) -> Result<Session> {
+    let mut sidecar_path = store_path.as_os_str().to_os_string();
+    sidecar_path.push(".ref");
+    let sidecar_path = PathBuf::from(sidecar_path);
+
+    // Whatever is wrong with the last session, from a missing file to one that has expired, a new
+    // one is the remedy.
+    if let Ok(session) = restore(oauth, &sidecar_path).await {
+        return Ok(session);
     }
 
-    /// The logged-in account as an XRPC `repo` identifier.
+    let session = oauth
+        .login_with_local_server(did, AuthorizeOptions::default(), LoopbackConfig::default())
+        .await
+        .context("OAuth login failed")?;
+    let (did, session_id) = session.session_info().await;
+    let sidecar = Sidecar {
+        did: did.as_str().to_string(),
+        session_id: session_id.to_string(),
+    };
+    std::fs::write(&sidecar_path, serde_json::to_string(&sidecar)?)?;
+    Ok(session)
+}
+
+async fn restore(oauth: &Client, sidecar_path: &Path) -> Result<Session> {
+    let sidecar: Sidecar = serde_json::from_str(&std::fs::read_to_string(sidecar_path)?)?;
+    let did = Did::new(sidecar.did.as_str())?;
+    Ok(oauth.restore(&did, &sidecar.session_id).await?)
+}
+
+impl Publisher {
+    /// Writes the record at `nsid/rkey`, whether or not there is one, and gives its AT-URI.
+    async fn put_record(&self, collection: &str, rkey: &str, data: Data<Str>) -> Result<String> {
+        let request = PutRecord::new()
+            .collection(nsid(collection)?)
+            .repo(self.repo())
+            .rkey(record_key(rkey)?)
+            .record(data)
+            .build();
+        let output = self.agent.send(request).await?.into_output()?;
+        Ok(output.uri.as_str().to_string())
+    }
+
     fn repo(&self) -> AtIdentifier<Str> {
         AtIdentifier::from(self.did.clone())
     }
 }
 
+impl Publication {
+    fn read(record: &Data<Str>) -> Result<Self> {
+        let record: publication::Publication<Str> = from_data(record)?;
+        Ok(Self {
+            url: record.url.as_str().to_string(),
+            name: record.name.to_string(),
+            description: record.description.map(|text| text.to_string()),
+        })
+    }
+}
+
+/// The publication in the answer to a request for its record. `None` only if the answer is that
+/// there is no such record.
+fn read_publication(response: Response<GetRecordResponse>) -> Result<Option<Publication>> {
+    match response.into_output() {
+        Ok(output) => Publication::read(&output.value).map(Some),
+        Err(XrpcError::Xrpc(GetRecordError::RecordNotFound(_))) => Ok(None),
+        Err(error) => Err(error).context("failed to read the publication"),
+    }
+}
+
+/// The record of a post in the form that the PDS takes.
+fn document(record: &Record) -> Result<Document<Str>> {
+    let tags: Vec<Str> = record
+        .tags
+        .iter()
+        .map(|tag| Str::from(tag.as_str()))
+        .collect();
+    let text = record.text();
+    let published_at = record.published_at.context("the post has no date")?;
+    Ok(Document::new()
+        .site(uri(&record.site)?)
+        .title(record.title)
+        .published_at(Datetime::from(published_at.fixed_offset()))
+        .path(Str::from(record.location.url_path()))
+        .maybe_description(record.description.map(Str::from))
+        .maybe_tags((!tags.is_empty()).then_some(tags))
+        .maybe_text_content((!text.is_empty()).then(|| Str::from(text)))
+        .build())
+}
+
+fn uri(uri: &str) -> Result<UriValue<Str>> {
+    UriValue::<Str>::new_owned(uri).map_err(|e| anyhow::anyhow!("invalid uri {uri:?}: {e}"))
+}
+
+fn nsid(nsid: &str) -> Result<Nsid<Str>> {
+    Ok(Nsid::new(Str::from(nsid))?)
+}
+
+fn record_key(rkey: &str) -> Result<RecordKey<Rkey<Str>>> {
+    RecordKey::from_str(rkey).context("invalid rkey")
+}
+
+/// The key of a record, which its AT-URI ends in.
+fn rkey_of(uri: &str) -> Result<&str> {
+    let (_, rkey) = uri.rsplit_once('/').unwrap_or_default();
+    anyhow::ensure!(!rkey.is_empty(), "malformed AT-URI: {uri}");
+    Ok(rkey)
+}
+
 #[cfg(test)]
 mod tests {
+    use paxsite_content::{Location, Source, standard_site::publication_uri};
+    use serde_json::json;
+
     use super::*;
 
     /// The publication rkey is a hand-written constant and a PDS rejects any key
@@ -266,5 +295,75 @@ mod tests {
     #[test]
     fn publication_rkey_is_a_valid_tid() {
         Tid::new(PUBLICATION_RKEY).expect("publication rkey must be a valid TID");
+    }
+
+    #[test]
+    fn only_a_missing_publication_counts_as_none() {
+        let read = |status: u16, body: serde_json::Value| {
+            let status = reqwest::StatusCode::from_u16(status).unwrap();
+            read_publication(Response::new(body.to_string().into_bytes().into(), status))
+        };
+        let found = json!({
+            "uri": "at://did:plc:test/site.standard.publication/3myqz2xqtxv22",
+            "value": {"url": "https://a.test", "name": "A", "description": "B"},
+        });
+        let publication = Publication {
+            url: "https://a.test".into(),
+            name: "A".into(),
+            description: Some("B".into()),
+        };
+        assert_eq!(read(200, found).unwrap(), Some(publication));
+
+        let missing = json!({"error": "RecordNotFound", "message": "Could not locate record"});
+        assert_eq!(read(400, missing).unwrap(), None);
+        for (status, error) in [
+            (400, "InvalidRequest"),
+            (400, "ExpiredToken"),
+            (401, "Other"),
+        ] {
+            let answer = json!({"error": error, "message": "No"});
+            assert!(read(status, answer).is_err(), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_post_is_published_with_all_that_its_record_has() {
+        let publish = |text: &str| {
+            let location = Location::of(Path::new("content/updates/a-post/index.md")).unwrap();
+            let Source::Document(post) = Source::parse(text, &location).unwrap() else {
+                panic!("it redirects");
+            };
+            document(&Record::of(&location, &post))
+                .map(|record| serde_json::to_value(record).unwrap())
+        };
+        assert_eq!(
+            publish(
+                "+++\ntitle = \"A post\"\nshort = \"Short\"\ndatetime = 2025-02-02T00:00:00Z\n\
+                 [taxonomies]\ntags = [\"a\", \"b\"]\n+++\n\nOne *two*.\n\n<!-- more -->\n\nThree."
+            )
+            .unwrap(),
+            json!({
+                "$type": "site.standard.document",
+                "site": publication_uri(),
+                "title": "A post",
+                "publishedAt": "2025-02-02T00:00:00.000000Z",
+                "path": "/updates/a-post/",
+                "description": "Short",
+                "tags": ["a", "b"],
+                "textContent": "One two.\nThree.",
+            })
+        );
+        assert_eq!(
+            publish("+++\ntitle = \"A\"\ndatetime = 2025-02-02T00:00:00Z\n+++\n").unwrap(),
+            json!({
+                "$type": "site.standard.document",
+                "site": publication_uri(),
+                "title": "A",
+                "publishedAt": "2025-02-02T00:00:00.000000Z",
+                "path": "/updates/a-post/",
+            })
+        );
+        // Any other date than the post's own would be made up.
+        assert!(publish("+++\ntitle = \"A\"\n+++\n").is_err());
     }
 }

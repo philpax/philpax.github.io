@@ -10,7 +10,7 @@ use paxsite_content::{
 };
 
 use crate::{
-    atproto::{self, Datetime, Document as PdsDocument, Publication, Publisher, Str, UriValue},
+    atproto::{Publication, Publisher},
     content::{Content, Document, read_tags},
     util::edit_frontmatter,
 };
@@ -51,7 +51,7 @@ async fn publish_doc(root: &Path, doc: &Document) -> anyhow::Result<()> {
 /// the config does.
 async fn open_publication(root: &Path) -> anyhow::Result<Publisher> {
     let publisher = log_in(root).await?;
-    publisher.upsert_publication(&publication_record()?).await?;
+    publisher.upsert_publication(&publication()).await?;
     Ok(publisher)
 }
 
@@ -65,7 +65,7 @@ async fn publish_document(
     let record = Record::of(&doc.location, &doc.parsed);
     let existing = doc.parsed.metadata.standard_site.as_ref();
     let uri = publisher
-        .upsert_document(existing.map(|s| s.uri.as_str()), &pds_document(&record)?)
+        .upsert_document(existing.map(|s| s.uri.as_str()), &record)
         .await
         .with_context(|| format!("failed to publish {}", doc.location.id.join("/")))?;
 
@@ -79,21 +79,16 @@ async fn publish_document(
 
 async fn log_in(root: &Path) -> anyhow::Result<Publisher> {
     let store_path = root.join(".standard-site-session.json");
-    atproto::login(&store_path, CONFIG.atproto_did).await
+    Publisher::log_in(&store_path, CONFIG.atproto_did).await
 }
 
-/// The publication record derived from the current site config.
-fn publication_record() -> anyhow::Result<Publication<Str>> {
-    Ok(Publication::new()
-        .url(uri(CONFIG.base_url)?)
-        .name(CONFIG.name)
-        .description(Str::from(CONFIG.description))
-        .build())
-}
-
-/// Parses a string into a validated AT Protocol URI value.
-fn uri(s: &str) -> anyhow::Result<UriValue<Str>> {
-    UriValue::<Str>::new_owned(s).map_err(|e| anyhow::anyhow!("invalid uri {s:?}: {e}"))
+/// The site's publication, as the config describes it.
+fn publication() -> Publication {
+    Publication {
+        url: CONFIG.base_url.to_string(),
+        name: CONFIG.name.to_string(),
+        description: Some(CONFIG.description.to_string()),
+    }
 }
 
 /// Pushes the publication record (name/description/url from [`CONFIG`]) to the
@@ -104,33 +99,29 @@ pub(crate) async fn update_publication(root: &Path) -> anyhow::Result<()> {
 
     let before = publisher.get_publication().await?;
     match &before {
-        Some(p) => {
+        Some(before) => {
             println!("Current publication:");
-            println!("  name:        {}", p.name);
-            println!("  description: {}", p.description.as_deref().unwrap_or(""));
-            println!("  url:         {}", p.url.as_ref());
+            print_publication(before);
         }
         None => println!("No existing publication record (it will be created)."),
     }
 
-    let new = publication_record()?;
+    let new = publication();
     let uri = publisher.upsert_publication(&new).await?;
-
-    let changed = before
-        .as_ref()
-        .is_none_or(|b| b.name != new.name || b.description != new.description || b.url != new.url);
-    if changed {
-        println!("\nUpdated publication ({uri}):");
-        println!("  name:        {}", new.name);
-        println!(
-            "  description: {}",
-            new.description.as_deref().unwrap_or("")
-        );
-        println!("  url:         {}", new.url.as_ref());
-    } else {
+    if before.as_ref() == Some(&new) {
         println!("\nPublication already up to date ({uri}).");
+    } else {
+        println!("\nUpdated publication ({uri}):");
+        print_publication(&new);
     }
     Ok(())
+}
+
+fn print_publication(publication: &Publication) {
+    println!("  name:        {}", publication.name);
+    let description = publication.description.as_deref();
+    println!("  description: {}", description.unwrap_or_default());
+    println!("  url:         {}", publication.url);
 }
 
 /// Deletes publication records for this site that sit at a rkey other than the
@@ -153,19 +144,15 @@ pub(crate) async fn clean_up_publications(root: &Path) -> anyhow::Result<()> {
         } else {
             ""
         };
-        println!(
-            "  {rkey}: {} — {}{suffix}",
-            record.url.as_str(),
-            record.name
-        );
+        println!("  {rkey}: {} — {}{suffix}", record.url, record.name);
     }
 
     // Older records for this site are the ones to retire; a publication
     // belonging to another site is not our business.
-    let stale: Vec<(String, String)> = publications
+    let stale: Vec<&str> = publications
         .iter()
-        .filter(|(rkey, record)| rkey != PUBLICATION_RKEY && same_site(record.url.as_str()))
-        .map(|(rkey, record)| (rkey.clone(), record.url.as_str().to_string()))
+        .filter(|(rkey, record)| rkey != PUBLICATION_RKEY && same_site(&record.url))
+        .map(|(rkey, _)| rkey.as_str())
         .collect();
 
     if stale.is_empty() {
@@ -178,7 +165,7 @@ pub(crate) async fn clean_up_publications(root: &Path) -> anyhow::Result<()> {
         stale.len(),
         CONFIG.base_url
     );
-    for (rkey, _) in &stale {
+    for rkey in &stale {
         println!("  {rkey}");
     }
     let confirmed = Confirm::new("Delete these publication records?")
@@ -189,9 +176,9 @@ pub(crate) async fn clean_up_publications(root: &Path) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    for (rkey, _) in stale {
+    for rkey in stale {
         publisher
-            .delete_publication(&rkey)
+            .delete_publication(rkey)
             .await
             .with_context(|| format!("failed to delete publication {rkey}"))?;
         println!("Deleted {rkey}");
@@ -204,27 +191,6 @@ pub(crate) async fn clean_up_publications(root: &Path) -> anyhow::Result<()> {
 /// publisher conforms).
 fn same_site(url: &str) -> bool {
     url.trim_end_matches('/') == CONFIG.base_url.trim_end_matches('/')
-}
-
-/// The record of a post in the form that the PDS takes.
-fn pds_document(record: &Record) -> anyhow::Result<PdsDocument<Str>> {
-    let tags: Vec<Str> = record
-        .tags
-        .iter()
-        .map(|tag| Str::from(tag.as_str()))
-        .collect();
-    let text = record.text();
-    let published_at = record.published_at.unwrap_or_else(chrono::Utc::now);
-    Ok(PdsDocument::new()
-        .site(uri(&record.site)?)
-        .title(record.title)
-        .published_at(Datetime::from(published_at.fixed_offset()))
-        // Canonical site-relative path, shared with the SSG (no desync).
-        .path(Str::from(record.location.url_path().as_str()))
-        .maybe_description(record.description.map(Str::from))
-        .maybe_tags((!tags.is_empty()).then_some(tags))
-        .maybe_text_content((!text.is_empty()).then(|| Str::from(text.as_str())))
-        .build())
 }
 
 /// Publishes a single chosen non-draft blog/update post to standard.site.
