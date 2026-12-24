@@ -4,12 +4,12 @@ use std::{path::PathBuf, sync::Arc};
 
 use chrono::{DateTime, Utc};
 use paxsite_content::{
-    DocumentMetadata, DocumentType, Location, ProjectStatus, SitePage, Tag,
-    md::{Node, Root},
+    DocumentMetadata, DocumentType, Location, ProjectStatus, SitePage, Tag, inner_text,
+    md::{Node, Root, plain_text},
 };
 use paxsite_music::MusicLibrary;
 
-use crate::markdown::{Needs, inner_text, plain_text};
+use crate::markdown::Needs;
 
 /// What other pages show of a document. It has no word count, which only the document's own
 /// page shows, so that most edits to a document's body leave it as it was.

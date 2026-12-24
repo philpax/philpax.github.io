@@ -6,14 +6,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use paxsite_content::{Location, Source, is_document_asset, md::Node};
+use paxsite_content::{
+    Location, Source, is_document_asset,
+    md::{Component, Node},
+};
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{Dir, EntryKind, files::Text};
-use crate::{
-    markdown::{Needs, collect_heading_anchors, collect_links},
-    views::data::Body,
-};
+use crate::{markdown, views::data::Body};
 
 /// What a document's file says, or why it can't be read.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -74,7 +74,7 @@ impl Query for Anchors {
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         cx.get(Raw(self.0.clone())).await.as_ref().as_ref().ok()?;
         let body = cx.get(DocumentBody(self.0)).await;
-        Some(collect_heading_anchors(&body.root).into_iter().collect())
+        Some(markdown::anchors(&body.root).collect())
     }
 }
 
@@ -87,7 +87,12 @@ impl Query for Links {
     const LEVEL: Level = Level::above(&[DocumentBody::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        collect_links(&cx.get(DocumentBody(self.0)).await.root)
+        let body = cx.get(DocumentBody(self.0)).await;
+        let links = body.root.descendants().filter_map(|node| match node {
+            Node::Link(link) => Some(link.url.clone()),
+            _ => None,
+        });
+        links.collect()
     }
 }
 
@@ -100,8 +105,13 @@ impl Query for Embeds {
     const LEVEL: Level = Level::above(&[DocumentBody::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let needs = needs(&cx.get(DocumentBody(self.0.clone())).await.root, &self.0);
-        needs.embeds.into_iter().map(|embed| embed.url).collect()
+        let body = cx.get(DocumentBody(self.0)).await;
+        let posts = components(&body.root).filter_map(|component| match component {
+            Component::BlueskyPost { url } => Some(url.clone()),
+            _ => None,
+        });
+        // Each of them once.
+        BTreeSet::from_iter(posts).into_iter().collect()
     }
 }
 
@@ -114,7 +124,8 @@ impl Query for UsesMusicLibrary {
     const LEVEL: Level = Level::above(&[DocumentBody::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        needs(&cx.get(DocumentBody(self.0.clone())).await.root, &self.0).music_library
+        let body = cx.get(DocumentBody(self.0)).await;
+        components(&body.root).any(|component| *component == Component::MusicLibrary)
     }
 }
 
@@ -132,10 +143,11 @@ pub fn files_beside<Q: Query>(cx: &Cx<Q>, document: &Path) -> Vec<PathBuf> {
 
 // --- Private implementation details ---
 
-fn needs(root: &Node, source_path: &Path) -> Needs {
-    let mut needs = Needs::default();
-    needs.add(root, source_path);
-    needs
+fn components(root: &Node) -> impl Iterator<Item = &Component> {
+    root.descendants().filter_map(|node| match node {
+        Node::Component(component) => Some(component),
+        _ => None,
+    })
 }
 
 #[cfg(test)]

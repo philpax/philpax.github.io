@@ -22,7 +22,7 @@ use super::{
 use crate::{
     diagnostics::{Diagnostic, Severity},
     fonts, gardens, icon,
-    markdown::{Reference, is_document_link},
+    markdown::{Reference, Url},
     route::Route,
 };
 
@@ -219,33 +219,28 @@ impl Query for DocumentUrls {
 
 /// What is wrong with the link to `url` in the document at `path`, if anything is.
 async fn link_error<Q: Query>(cx: &Cx<Q>, path: &Path, url: &str) -> Option<String> {
-    let (page, fragment) = match url.split_once('#') {
-        Some((page, fragment)) => (page, Some(fragment)),
-        None => (url, None),
-    };
-    let fragment = fragment.filter(|fragment| !fragment.is_empty());
-    let target = if is_document_link(url) {
-        let file = linked_file(&Reference {
-            directory: path.parent().unwrap_or(Path::new("")).to_path_buf(),
-            url: url.to_string(),
-        });
-        if cx.get(LinkTarget(file.clone())).await.is_none() {
-            return Some(format!("broken .md link '{url}'"));
+    let (target, fragment) = match Url::of(url) {
+        Url::Document { fragment, .. } => {
+            let file = linked_file(&Reference {
+                directory: path.parent().unwrap_or(Path::new("")).to_path_buf(),
+                url: url.to_string(),
+            });
+            if cx.get(LinkTarget(file.clone())).await.is_none() {
+                return Some(format!("broken .md link '{url}'"));
+            }
+            (file, fragment?)
         }
-        fragment?;
-        file
-    } else if page.is_empty() {
-        fragment?;
-        path.to_path_buf()
-    } else if page.starts_with('/') {
-        fragment?;
-        // Anything else that is served has no headings that are known.
-        cx.get(DocumentUrls).await.get(page)?.clone()
-    } else {
-        return None;
+        Url::Fragment(fragment) => (path.to_path_buf(), fragment),
+        Url::Site { path, fragment } => {
+            let fragment = fragment?;
+            // Anything else that is served has no headings that are known.
+            (cx.get(DocumentUrls).await.get(path)?.clone(), fragment)
+        }
+        Url::External | Url::File { .. } => return None,
     };
-
-    let fragment = fragment?;
+    if fragment.is_empty() {
+        return None;
+    }
     let anchors = cx.get(Anchors(target.clone())).await;
     if Option::as_ref(&anchors)?.contains(fragment) {
         return None;

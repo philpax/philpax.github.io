@@ -4,7 +4,7 @@
 use chrono::{DateTime, Utc};
 use paxhtml::bumpalo::Bump;
 
-use crate::{diagnostics::Diagnostics, markdown::Resolved};
+use crate::markdown;
 
 pub mod components;
 pub mod credits;
@@ -25,10 +25,8 @@ pub mod testing;
 #[derive(Copy, Clone)]
 pub struct ViewContext<'a> {
     pub bump: &'a Bump,
-    /// Takes what is found to be wrong with the page.
-    pub diagnostics: &'a Diagnostics,
-    /// Everything outside the page that its Markdown refers to.
-    pub resolved: &'a Resolved,
+    /// For the page's Markdown. A view reports what it finds itself there, too.
+    pub markdown: markdown::Context<'a>,
     /// When the site's sources were last committed.
     pub generation_date: DateTime<Utc>,
 }
@@ -36,7 +34,7 @@ pub struct ViewContext<'a> {
 impl ViewContext<'_> {
     /// Reports a document with no date to show or sort it by.
     pub fn missing_datetime(&self, document: &data::Summary) {
-        self.diagnostics
-            .error(&document.source_path, "no datetime in the frontmatter");
+        let diagnostics = self.markdown.diagnostics;
+        diagnostics.error(&document.source_path, "no datetime in the frontmatter");
     }
 }

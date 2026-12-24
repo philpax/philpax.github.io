@@ -37,9 +37,11 @@ pub fn small_preview_url(url: &str) -> String {
         .into_owned()
 }
 
-/// Whether an image's URL is the path of a file, which may have previews.
-pub fn is_local_image(url: &str) -> bool {
-    is_image_path(Path::new(url)) && !url.contains("://") && !url.starts_with("//")
+/// Whether a file is an image, by its name.
+pub fn is_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_lowercase().as_str()))
 }
 
 /// A smaller version of an image, in the same format.
@@ -100,13 +102,6 @@ impl Make for Preview {
 
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
 
-/// Returns whether the given path has an image extension.
-fn is_image_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_lowercase().as_str()))
-}
-
 /// Returns a suffixed path for an image (e.g. `foo.png` with `_preview` -> `foo_preview.png`).
 fn suffixed_path(path: &Path, suffix: &str) -> PathBuf {
     let stem = path.file_stem().unwrap().to_string_lossy();
@@ -132,15 +127,6 @@ mod tests {
         ] {
             assert_eq!(preview_url(url), preview);
             assert_eq!(small_preview_url(url), small);
-        }
-        assert!(is_local_image("a/PHOTO.JPG"));
-        for url in [
-            "clip.mp4",
-            "https://example.com/a.png",
-            "//example.com/a.png",
-            "",
-        ] {
-            assert!(!is_local_image(url), "{url}");
         }
     }
 

@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     components::{A, AProps, Heading, HeadingProps},
-    markdown::{HeadingHierarchy, MarkdownConverter, collect_pr_entries},
+    markdown::{self, Mode, Origin, OutlineEntry},
     section::Section,
 };
 
@@ -73,18 +73,17 @@ pub struct Body<'a> {
 }
 impl<'a> Body<'a> {
     pub fn new(context: ViewContext<'a>, document: &DocumentPage) -> Self {
-        let summary = &document.summary;
-        let root = &document.body.root;
-        let mut converter = MarkdownConverter::new(context, &summary.source_path);
-        if !summary.is_note() {
-            converter = converter
-                .with_document_base_url(summary.url_path())
-                .with_pr_entries(collect_pr_entries(root));
-        }
+        let text = markdown::render(
+            context.bump,
+            context.markdown,
+            &document.body.root,
+            Origin::own_page(&document.summary.source_path),
+            Mode::Blocks,
+        );
         Self {
             blocks: html! { in context.bump;
                 <>
-                    {converter.convert_blocks(root)}
+                    {text}
                     {notes_index(context, &document.children)}
                 </>
             },
@@ -136,17 +135,15 @@ pub fn head<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Element<'a
 fn toc<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Option<Element<'a>> {
     let bump = context.bump;
     let summary = &document.summary;
-    let headings = HeadingHierarchy::from_node(context, &document.body.root, &summary.source_path);
+    let origin = Origin::own_page(&summary.source_path);
+    let headings = markdown::outline(bump, context.markdown, &document.body.root, origin);
     let minimum = match summary.is_note() {
         true => 1,
         false => 2,
     };
     (count(&headings) >= minimum).then(|| {
         // Lowercase to match the headings when they're all lowercase.
-        let introduction = if headings
-            .iter()
-            .all(|h| h.heading_text.to_lowercase() == h.heading_text)
-        {
+        let introduction = if headings.iter().all(|h| h.text.to_lowercase() == h.text) {
             "introduction"
         } else {
             "Introduction"
@@ -160,21 +157,21 @@ fn toc<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Option<Element<
     })
 }
 
-fn count(headings: &[HeadingHierarchy]) -> usize {
+fn count(headings: &[OutlineEntry]) -> usize {
     headings.iter().map(|h| 1 + count(&h.children)).sum()
 }
 
 fn toc_list<'a>(
     bump: &'a Bump,
     first: Option<Element<'a>>,
-    headings: &[HeadingHierarchy<'a>],
+    headings: &[OutlineEntry<'a>],
 ) -> Element<'a> {
     html! { in bump;
         <ol class="stack" style={gap("1")}>
             {first}
             #{headings.iter().map(|h| html! { in bump;
                 <li>
-                    <a href={format!("#{}", crate::util::slugify(&h.heading_text))}>{h.heading.clone()}</a>
+                    <a href={format!("#{}", h.id)}>{h.element.clone()}</a>
                     {(!h.children.is_empty()).then(|| toc_list(bump, None, &h.children))}
                 </li>
             })}
@@ -198,5 +195,51 @@ fn breadcrumb<'a>(bump: &'a Bump, folders: &Folders) -> Element<'a> {
                 })}
             </ol>
         </nav>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::views::{
+        data::Summary,
+        testing::{document_page, note, render},
+    };
+
+    #[test]
+    fn note_body_automatically_appends_child_excerpts_after_all_prose() {
+        let child = Summary {
+            excerpt: Some("A < B & C.".into()),
+            ..note(&["Projects", "blackbird"])
+        };
+        let mut index = document_page(
+            note(&["Projects", "index"]),
+            "Intro.",
+            Some("# Final heading\n\nThe final parent paragraph."),
+        );
+        index.children = vec![Arc::new(child.clone())];
+        let body = |page: &DocumentPage| {
+            let (html, errors) =
+                render(|context| Body::new(context, page).into_prose(context.bump));
+            assert_eq!(errors, [""; 0]);
+            html
+        };
+
+        let html = body(&index);
+        assert!(html.contains("class=\"document-body prose\""));
+        assert_eq!(html.matches("class=\"notes-index-entry\"").count(), 1);
+        assert!(!html.contains("class=\"metadata"));
+        assert!(html.contains("href=\"/notes/projects/blackbird/\""));
+        assert!(html.contains("<p>A &lt; B &amp; C.</p>"));
+        let index_start = html.find("<nav class=\"notes-index embed\"").unwrap();
+        assert!(html.find("The final parent paragraph.").unwrap() < index_start);
+        assert!(html[..index_start].trim_end().ends_with("</section>"));
+        assert_eq!(html.matches("class=\"notes-index embed\"").count(), 1);
+
+        let html = body(&document_page(child, "Not a folder.", Some("Body.")));
+        assert!(!html.contains("notes-index"));
+        assert!(html.contains("Body."));
     }
 }

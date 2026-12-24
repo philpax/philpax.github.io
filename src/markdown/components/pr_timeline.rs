@@ -2,43 +2,13 @@ use chrono::NaiveDate;
 use paxhtml::{bumpalo::Bump, html};
 use paxsite_content::md::{Component, Node, PrMeta, plain_text};
 
-use super::{pr_anchor, timeline_anchor};
+use super::pr_meta::{pr_anchor, timeline_anchor};
 use crate::components::{display_date, month_day};
 
-/// A pull request that a document mentions.
-pub struct PrEntry {
-    id: String,
-    title: String,
-    /// The top-level heading that it is under.
-    project: String,
-    meta: PrMeta,
-}
-
-/// Every pull request that is mentioned under `root`, in order.
-pub fn collect_pr_entries(root: &Node) -> Vec<PrEntry> {
-    let mut entries = Vec::new();
-    let mut project = String::new();
-    for node in root.descendants() {
-        match node {
-            Node::Heading(heading) if heading.depth == 1 => project = plain_text(node),
-            Node::Component(Component::PullRequest { id, children, meta }) => {
-                let link = children.first();
-                entries.push(PrEntry {
-                    id: id.clone(),
-                    title: link.map(plain_text).unwrap_or_default(),
-                    project: project.clone(),
-                    meta: meta.clone(),
-                });
-            }
-            _ => {}
-        }
-    }
-    entries
-}
-
-/// A timeline of every pull request the document mentions: a bar per PR over its span,
+/// A timeline of every pull request the document at `root` mentions: a bar per PR over its span,
 /// with dates, diff, project and title. Rows and prose mentions link to each other.
-pub fn pr_timeline<'bump>(bump: &'bump Bump, entries: &[PrEntry]) -> paxhtml::Element<'bump> {
+pub fn pr_timeline<'bump>(bump: &'bump Bump, root: &Node) -> paxhtml::Element<'bump> {
+    let entries = entries(root);
     if entries.is_empty() {
         return paxhtml::Element::Empty;
     }
@@ -78,6 +48,37 @@ pub fn pr_timeline<'bump>(bump: &'bump Bump, entries: &[PrEntry]) -> paxhtml::El
 }
 
 // --- Private implementation details ---
+
+/// A pull request that a document mentions.
+struct PrEntry {
+    id: String,
+    title: String,
+    /// The top-level heading that it is under.
+    project: String,
+    meta: PrMeta,
+}
+
+/// Every pull request that is mentioned under `root`, in order.
+fn entries(root: &Node) -> Vec<PrEntry> {
+    let mut entries = Vec::new();
+    let mut project = String::new();
+    for node in root.descendants() {
+        match node {
+            Node::Heading(heading) if heading.depth == 1 => project = plain_text(node),
+            Node::Component(Component::PullRequest { id, children, meta }) => {
+                let link = children.first();
+                entries.push(PrEntry {
+                    id: id.clone(),
+                    title: link.map(plain_text).unwrap_or_default(),
+                    project: project.clone(),
+                    meta: meta.clone(),
+                });
+            }
+            _ => {}
+        }
+    }
+    entries
+}
 
 fn pr_row<'bump>(
     bump: &'bump Bump,

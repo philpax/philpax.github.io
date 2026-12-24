@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     components::{A, AProps, Heading, HeadingProps},
-    markdown::MarkdownConverter,
+    markdown::{self, Mode, Origin},
     route::{Asset, Route},
     section::Section,
 };
@@ -18,6 +18,13 @@ pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> Document<'a> {
     let bump = context.bump;
     let listening = &page.listening;
     let [blog, updates, notes, _] = Section::NAV;
+    let introduction = markdown::render(
+        bump,
+        context.markdown,
+        &page.about.root,
+        Origin::own_page(&SitePage::About.path()),
+        Mode::Blocks,
+    );
     // Elsewhere buttons: `(image in static/88x31, site)`.
     let list_88x31 = [
         ("philpax.png", "https://philpax.me"),
@@ -37,9 +44,7 @@ pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> Document<'a> {
             <div class="frame-narrow home-page stack">
                 <section class="page-column" ariaLabel="Introduction">
                     <Heading level={1} id={"page-title".to_string()}>"I've seen things you people wouldn't believe..."</Heading>
-                    <div class="prose">
-                        {MarkdownConverter::new(context, SitePage::About.path()).convert_blocks(&page.about.root)}
-                    </div>
+                    <div class="prose">{introduction}</div>
                 </section>
 
                 {block(bump, Block {

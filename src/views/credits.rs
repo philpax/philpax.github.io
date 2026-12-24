@@ -7,7 +7,11 @@ use super::{
     listings::{inline_markdown, page_head},
     page::{PageInfo, narrow},
 };
-use crate::{markdown::MarkdownConverter, route::Route, section::Section};
+use crate::{
+    markdown::{self, Mode, Origin},
+    route::Route,
+    section::Section,
+};
 
 pub fn index<'a>(context: ViewContext<'a>, credits: &DocumentPage) -> Document<'a> {
     let bump = context.bump;
@@ -16,13 +20,18 @@ pub fn index<'a>(context: ViewContext<'a>, credits: &DocumentPage) -> Document<'
     let lede = Section::Credits
         .lede()
         .map(|lede| html! { in bump; {lede} });
+    let text = markdown::render(
+        bump,
+        context.markdown,
+        &credits.body.root,
+        Origin::own_page(&summary.source_path),
+        Mode::Blocks,
+    );
     let info = PageInfo::new(Route::Credits, None, CONFIG.description);
     let content = html! { in bump;
         <>
             {page_head(bump, html! { in bump; <span>{title}</span> }, lede)}
-            <article class="prose">
-                {MarkdownConverter::new(context, &summary.source_path).convert_blocks(&credits.body.root)}
-            </article>
+            <article class="prose">{text}</article>
         </>
     };
     narrow(context, info, content)

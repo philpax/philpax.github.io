@@ -1,7 +1,10 @@
 use paxhtml::bumpalo::Bump;
 use paxsite_content::bluesky::{self, BlueskyPostData, Facet, FacetFeature};
 
-use crate::components::{A, AProps};
+use crate::{
+    components::{A, AProps},
+    markdown::Origin,
+};
 
 /// Stands in for the post at `url` until it has been fetched.
 pub fn bluesky_placeholder<'bump>(bump: &'bump Bump, url: &str) -> paxhtml::Element<'bump> {
@@ -12,10 +15,15 @@ pub fn bluesky_placeholder<'bump>(bump: &'bump Bump, url: &str) -> paxhtml::Elem
     }
 }
 
-/// An archived Bluesky post with local images, remote video and a link to the original.
-pub fn bluesky_post<'bump>(bump: &'bump Bump, post: &BlueskyPostData) -> paxhtml::Element<'bump> {
+/// An archived Bluesky post with local images, remote video and a link to the original. `origin`
+/// is that of the document whose directory has the archive.
+pub fn bluesky_post<'bump>(
+    bump: &'bump Bump,
+    post: &BlueskyPostData,
+    origin: Origin,
+) -> paxhtml::Element<'bump> {
     let avatar = post.author_avatar_filename.as_ref().map(|filename| {
-        paxhtml::html! { in bump; <img src={filename.as_str()} alt="" /> }
+        paxhtml::html! { in bump; <img src={origin.resolve(filename)} alt="" /> }
     });
     let name = Some(post.author_display_name.as_str())
         .filter(|name| !name.is_empty())
@@ -39,9 +47,9 @@ pub fn bluesky_post<'bump>(bump: &'bump Bump, post: &BlueskyPostData) -> paxhtml
             {(!post.images.is_empty()).then(|| paxhtml::html! { in bump;
                 <div class="social-card-images">
                     #{post.images.iter().enumerate().map(|(index, image)| paxhtml::html! { in bump;
-                        <a href={image.filename.as_str()}
+                        <a href={origin.resolve(&image.filename)}
                             {image.alt.trim().is_empty().then(|| paxhtml::Attribute::new(bump, "aria-label", &format!("View image {}", index + 1)))}>
-                            <img src={image.filename.as_str()} alt={image.alt.as_str()} loading="lazy"
+                            <img src={origin.resolve(&image.filename)} alt={image.alt.as_str()} loading="lazy"
                                 {image.width.map(|width| paxhtml::Attribute::new(bump, "width", &width.to_string()))}
                                 {image.height.map(|height| paxhtml::Attribute::new(bump, "height", &height.to_string()))} />
                         </a>
@@ -53,7 +61,7 @@ pub fn bluesky_post<'bump>(bump: &'bump Bump, post: &BlueskyPostData) -> paxhtml
                     <video controls playsinline preload="none" dataHls={video.playlist.as_str()}
                         tabindex="0"
                         ariaLabel={if video.alt.is_empty() { "Bluesky video" } else { video.alt.as_str() }}
-                        {video.thumbnail.as_ref().map(|image| paxhtml::Attribute::new(bump, "poster", image.filename.as_str()))}
+                        {video.thumbnail.as_ref().map(|image| paxhtml::Attribute::new(bump, "poster", &origin.resolve(&image.filename)))}
                         {video.width.map(|width| paxhtml::Attribute::new(bump, "width", &width.to_string()))}
                         {video.height.map(|height| paxhtml::Attribute::new(bump, "height", &height.to_string()))}>
                         "Video playback is not supported by this browser."
@@ -133,6 +141,8 @@ fn render_rich_text<'bump>(
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use paxsite_content::bluesky::{BlueskyImage, BlueskyVideo};
 
@@ -155,9 +165,15 @@ mod tests {
         .unwrap()
     }
 
+    const NOTE: &str = "content/notes/A.md";
+
     fn render(post: &BlueskyPostData) -> String {
+        render_from(post, Origin::own_page(Path::new(NOTE)))
+    }
+
+    fn render_from(post: &BlueskyPostData, origin: Origin) -> String {
         let bump = Bump::new();
-        paxhtml::Document::new(&bump, [bluesky_post(&bump, post)])
+        paxhtml::Document::new(&bump, [bluesky_post(&bump, post, origin)])
             .write_to_string()
             .unwrap()
     }
@@ -208,6 +224,30 @@ mod tests {
         assert!(html.contains("href=\"https://bsky.app/profile/example.test/post/123\""));
         assert!(html.contains("2026-01-01T00:00:00Z</time>"));
         assert!(!html.contains("src=\"https://video.bsky.app"));
+    }
+
+    #[test]
+    fn media_have_full_urls_in_a_feed() {
+        let mut post = post();
+        post.author_avatar_filename = Some("/_bluesky/avatars/a.png".into());
+        post.images.push(image());
+        post.video = Some(BlueskyVideo {
+            playlist: "https://video.bsky.app/playlist.m3u8".into(),
+            thumbnail: Some(image()),
+            alt: String::new(),
+            width: None,
+            height: None,
+        });
+        let html = render_from(&post, Origin::feed(Path::new(NOTE)));
+        let image = "https://philpax.me/notes/a/_bluesky/123/image-0.webp";
+        for expected in [
+            "src=\"https://philpax.me/_bluesky/avatars/a.png\"".to_string(),
+            format!("href=\"{image}\""),
+            format!("src=\"{image}\""),
+            format!("poster=\"{image}\""),
+        ] {
+            assert!(html.contains(&expected), "no {expected} in {html}");
+        }
     }
 
     #[test]

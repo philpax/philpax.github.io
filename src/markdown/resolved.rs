@@ -14,8 +14,8 @@ use paxsite_content::{
 };
 use paxsite_music::MusicLibrary;
 
-use super::is_document_link;
-use crate::{previews::is_local_image, syntax::highlighter};
+use super::Url;
+use crate::syntax::highlighter;
 
 /// A URL as a document in `directory` writes it. Several documents can be rendered on one
 /// page, and the same URL means something else in each directory.
@@ -61,10 +61,10 @@ impl Needs {
             url: url.to_string(),
         };
         match node {
-            Node::Link(link) if is_document_link(&link.url) => {
+            Node::Link(link) if matches!(Url::of(&link.url), Url::Document { .. }) => {
                 self.links.insert(reference(&link.url));
             }
-            Node::Image(image) if is_local_image(&image.url) => {
+            Node::Image(image) if Url::of(&image.url).is_local_image() => {
                 self.images.insert(reference(&image.url));
             }
             Node::Code(code) => self.add_code(code.language(), &code.value),
@@ -76,7 +76,7 @@ impl Needs {
                 Component::BlueskyPost { url } => {
                     self.embeds.insert(reference(url));
                 }
-                Component::CityPoster { image, .. } if is_local_image(image) => {
+                Component::CityPoster { image, .. } if Url::of(image).is_local_image() => {
                     self.images.insert(reference(image));
                 }
                 Component::MusicLibrary => self.music_library = true,

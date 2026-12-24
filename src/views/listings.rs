@@ -5,6 +5,7 @@ use std::path::Path;
 
 use chrono::Datelike;
 use paxhtml::{Element, bumpalo::Bump, html};
+use paxsite_content::md::Node;
 
 use super::{
     ViewContext,
@@ -14,7 +15,7 @@ use super::{
 };
 use crate::{
     components::{A, AProps, Heading, HeadingProps},
-    markdown::{MarkdownConverter, Node},
+    markdown::{self, Mode, Origin},
     section::Section,
 };
 
@@ -154,9 +155,13 @@ pub fn inline_markdown<'a>(
     markdown: &Node,
     source_path: &Path,
 ) -> Element<'a> {
-    MarkdownConverter::new(context, source_path)
-        .without_blocking_elements()
-        .convert(markdown, None)
+    markdown::render(
+        context.bump,
+        context.markdown,
+        markdown,
+        Origin::any_page(source_path),
+        Mode::Inline,
+    )
 }
 
 #[cfg(test)]

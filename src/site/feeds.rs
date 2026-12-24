@@ -12,6 +12,7 @@ use super::{
 };
 use crate::{
     diagnostics::{Diagnostic, Diagnostics},
+    markdown,
     views::feed::{self, Item},
 };
 
@@ -45,7 +46,11 @@ impl Query for Feed {
 
         let resolved = resolve(&cx, feed::needs(&items)).await;
         let found = Diagnostics::default();
-        let xml = feed::feed(self.0, &items, &resolved, generation_date(&cx), &found);
+        let context = markdown::Context {
+            diagnostics: &found,
+            resolved: &resolved,
+        };
+        let xml = feed::feed(self.0, &items, context, generation_date(&cx));
         let diagnostics = found.take();
         let publishable = !diagnostics.iter().any(Diagnostic::is_error);
         Rendered {

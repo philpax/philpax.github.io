@@ -282,7 +282,7 @@ Custom components are written as PascalCase HTML tags in markdown. `paxsite-cont
 - `<MusicLibrary />` — Interactive music library display
 - `<PrMeta date="2025-11-06" add=128 sub=1 />` — Inline pill row with date and diff stats (always noyear)
 - `<PrMeta start="2025-11-08" end="2025-11-12" add=3130 sub=876 closed />` — Date range variant with optional `closed` badge
-- `<PrTimeline />` — Renders a Gantt-style timeline of every PR mentioned in the post (entries collected from the document's PR headings/`<PrMeta>`s)
+- `<PrTimeline />` — Renders a Gantt-style timeline of every PR mentioned in the document: a link to one on GitHub with a `<PrMeta>` after it
 - `<MonthDayDate date="2025-11-06" noyear />` — Formatted date
 - `<MonthDayDateRange start="2025-11-06" end="2025-12-14" noyear />` — Date range
 - `<BlueskyPost post="https://bsky.app/profile/handle/post/rkey" />` — Archived Bluesky post embed (data fetched into `_bluesky/<rkey>/post.json` beside the Markdown source on first build)
@@ -290,7 +290,7 @@ Custom components are written as PascalCase HTML tags in markdown. `paxsite-cont
 **Paired (block) components:**
 - `<CityPoster image="path">...content...</CityPoster>` — Two-column layout with image and text
 
-Their HTML is in `src/markdown/components/`. `MarkdownConverter::convert_blocks` renders a document in `<section>`s that follow the outline: each heading and what follows it, up to the next heading at its level or above, is a section. The caller puts the result in a `.prose` element (a document's `.document-body`, the front page's introduction, the credits). The block components (`<PrTimeline />`, `<BlueskyPost />`, `<MusicLibrary />`, `<CityPoster>`) render where they're written, with an `.embed` class on their root; the prose rules are written in `@scope (.prose) to (.embed)`, so they never reach into a component, and `.embed` puts the chrome's text styles back. Footnotes are rendered in place, beside their markers (`.fn`, `.fn-mark`, `.fn-note`).
+Their HTML is in `src/markdown/components/`. `markdown::render` takes the Markdown, its `Origin` (the file it is from and where it is shown, which decide what its URLs become) and a `Mode`. `Mode::Blocks` renders a document in `<section>`s that follow the outline: each heading and what follows it, up to the next heading at its level or above, is a section. The caller puts the result in a `.prose` element (a document's `.document-body`, the front page's introduction, the credits). The block components (`<PrTimeline />`, `<BlueskyPost />`, `<MusicLibrary />`, `<CityPoster>`) render where they're written, with an `.embed` class on their root; the prose rules are written in `@scope (.prose) to (.embed)`, so they never reach into a component, and `.embed` puts the chrome's text styles back. In a title, a description or a footnote (`Mode::Inline`) they are errors. Footnotes are rendered in place, beside their markers (`.fn`, `.fn-mark`, `.fn-note`).
 
 ### Bluesky Post Embeds
 

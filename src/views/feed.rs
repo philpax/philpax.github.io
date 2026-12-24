@@ -6,10 +6,9 @@ use chrono::{DateTime, Utc};
 use paxhtml::bumpalo::Bump;
 use paxsite_content::{CONFIG, Stream, md::Node};
 
-use super::{ViewContext, data::Summary};
+use super::data::Summary;
 use crate::{
-    diagnostics::Diagnostics,
-    markdown::{MarkdownConverter, Needs, Resolved},
+    markdown::{self, Mode, Needs, Origin},
     route::{Asset, absolute},
 };
 
@@ -33,9 +32,8 @@ pub fn needs(items: &[Item]) -> Needs {
 pub fn feed(
     stream: Stream,
     items: &[Item],
-    resolved: &Resolved,
+    context: markdown::Context,
     generation_date: DateTime<Utc>,
-    diagnostics: &Diagnostics,
 ) -> String {
     let (name, description) = match stream {
         Stream::Blog => ("blog", CONFIG.description),
@@ -56,16 +54,7 @@ pub fn feed(
             ..Default::default()
         })
         .build();
-    let items = items.iter().map(|item| {
-        let bump = Bump::new();
-        let context = ViewContext {
-            bump: &bump,
-            diagnostics,
-            resolved,
-            generation_date,
-        };
-        build_item(context, item)
-    });
+    let items = items.iter().map(|item| build_item(context, item));
     let channel = rss::ChannelBuilder::default()
         .title(format!("{} [{name}]", CONFIG.name))
         .link(CONFIG.base_url)
@@ -85,14 +74,13 @@ pub fn feed(
 
 // --- Private implementation details ---
 
-fn build_item(context: ViewContext, item: &Item) -> rss::Item {
+fn build_item(context: markdown::Context, item: &Item) -> rss::Item {
     let summary = &item.summary;
     let url = absolute(&summary.url_path());
-    let description = MarkdownConverter::new(context, &summary.source_path)
-        .with_document_base_url(url.clone())
-        .with_website_base_url(CONFIG.base_url)
-        .convert(&item.description, None);
-    let description = paxhtml::Document::new(context.bump, [description])
+    let bump = Bump::new();
+    let origin = Origin::feed(&summary.source_path);
+    let description = markdown::render(&bump, context, &item.description, origin, Mode::Blocks);
+    let description = paxhtml::Document::new(&bump, [description])
         .write_to_string()
         .expect("writing to memory succeeds");
 

@@ -25,7 +25,7 @@ use super::{
 };
 use crate::{
     diagnostics::{Diagnostic, Diagnostics},
-    markdown::Resolved,
+    markdown::{self, Resolved},
     route::Route,
     views::{
         self, ViewContext,
@@ -363,8 +363,10 @@ fn render<Q: Query>(
     let found = Diagnostics::default();
     let document = view(ViewContext {
         bump: &bump,
-        diagnostics: &found,
-        resolved,
+        markdown: markdown::Context {
+            diagnostics: &found,
+            resolved,
+        },
         generation_date: generation_date(cx),
     });
     let html = document

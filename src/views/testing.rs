@@ -10,7 +10,10 @@ use super::{
     ViewContext,
     data::{Body, DocumentPage, Summary},
 };
-use crate::{diagnostics::Diagnostics, markdown::Resolved};
+use crate::{
+    diagnostics::Diagnostics,
+    markdown::{self, Resolved},
+};
 
 /// The HTML of an element whose Markdown refers to nothing, and the errors in it.
 pub fn render(view: impl for<'a> FnOnce(ViewContext<'a>) -> Element<'a>) -> (String, Vec<String>) {
@@ -82,8 +85,10 @@ fn render_any(
     let diagnostics = Diagnostics::default();
     let context = ViewContext {
         bump: &bump,
-        diagnostics: &diagnostics,
-        resolved,
+        markdown: markdown::Context {
+            diagnostics: &diagnostics,
+            resolved,
+        },
         generation_date: chrono::DateTime::UNIX_EPOCH,
     };
     let html = view(context).write_to_string().unwrap();

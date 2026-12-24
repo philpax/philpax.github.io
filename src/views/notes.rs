@@ -22,7 +22,7 @@ pub fn note<'a>(context: ViewContext<'a>, note: &DocumentPage, tree: &[Branch]) 
     let bump = context.bump;
     let summary = &note.summary;
     if !note.body.has_separator {
-        context.diagnostics.error(
+        context.markdown.diagnostics.error(
             &summary.source_path,
             format!(
                 "no {} to end the note's description",
