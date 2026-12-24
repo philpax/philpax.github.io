@@ -1,6 +1,6 @@
 # Incremental build pipeline (issue #28)
 
-Status: finished. Everything in it is done, except that rendering does not quite scale as AC.19 asks (see the end of Results), which the operator accepted. Written against `main` at `cc76f40f7e4720f4f1d67fc4b96cdd7cfb9dea28`; line numbers refer to that commit. This copy is the plan. A commit that departs from it updates it.
+Status: finished. Written against `main` at `cc76f40f7e4720f4f1d67fc4b96cdd7cfb9dea28`; line numbers refer to that commit. This copy is the plan. A commit that departs from it updates it.
 
 ## Goal
 
@@ -440,4 +440,4 @@ Measured results are recorded here as the work proceeds.
 - Reload latency, on 16 cores with 32 threads and little else running, over three rounds of 50 edits each: the largest document takes 3.8 to 4.4ms from save to reload in the median, against a target of 5ms, so AC.9 is met. An edit that comes while the site is still being checked takes 3.1 to 4.1ms. The Music note takes 98 to 107ms, and up to 108ms during the check; as planned, that is reported and not worked on. With every core busy with something else, the medians for the largest document were 5 to 16ms.
 - Scaling: rendering every page but the Music note takes about 61ms with one worker. It was at most 6 times as fast with more. A trace of every task showed that the engine kept all cores busy until most pages were done, and that one core then worked for another 4ms on the music library, which the front page needs for the most listened albums. The front page asked for that last; it now asks for everything at once.
   - Since then it is about 8 times as fast with 16 workers, and 6.5 times with all 32, measured while the machine had some other work. The second half of AC.19 asks for 8 times with all cores. The operator accepted this as close enough.
-  - What is left is reading the library: 8ms on one core, however many there are. A smaller file for the front page alone, written by `music-export`, would remove it.
+  - What was left was reading the library: 8ms on one core, however many there are. Its file has since changed from JSON to a line of text for each track, which takes half as long to read, and working out the library's links takes half as long too. Rendering is now 8.7 to 9 times as fast with all 32 as with one, so the second half of AC.19 is met, and the front page waits no longer than it would without a library.

@@ -12,7 +12,7 @@ use super::{
     documents::{DocumentBody, Raw, Source, UsesMusicLibrary},
     files::{Dates, Text},
     level,
-    music::music_path,
+    music::MusicDate,
 };
 use crate::views::data::Summary;
 
@@ -45,8 +45,8 @@ impl Query for DocumentSummary {
         }
         // The library is most of the note that shows it.
         if is_note && *cx.get(UsesMusicLibrary(path.clone())).await {
-            let library = cx.get(Dates(music_path())).await;
-            metadata.last_modified = metadata.last_modified.max(Some(library.last_commit));
+            let library = *cx.get(MusicDate).await;
+            metadata.last_modified = metadata.last_modified.max(library);
         }
         if metadata.taxonomies.is_some() {
             let tags = cx.get(TagsFile).await;

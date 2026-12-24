@@ -2,6 +2,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
+use chrono::{DateTime, Utc};
 use paxsite_engine::{Cx, Query};
 use paxsite_music::MusicLibrary;
 
@@ -23,8 +24,27 @@ impl Query for Music {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let text = cx.get(Text(music_path())).await;
-        let library = serde_json::from_str(text.as_ref().as_ref()?).map_err(|e| e.to_string())?;
+        let library: MusicLibrary = text
+            .as_ref()
+            .as_ref()?
+            .parse()
+            .map_err(|error: paxsite_music::ParseError| error.to_string())?;
         Ok(Arc::new(library))
+    }
+}
+
+/// When the library was exported, without reading the rest. The dates of its file say when that
+/// was last written, which can be for another reason.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MusicDate;
+
+impl Query for MusicDate {
+    type Output = Option<DateTime<Utc>>;
+    const LEVEL: u32 = level::RAW;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let text = cx.get(Text(music_path())).await;
+        paxsite_music::exported_at(text.as_ref().as_ref().ok()?).ok()
     }
 }
 

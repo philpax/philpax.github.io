@@ -79,13 +79,13 @@ fn album<'a>(
                 </div>
             </div>
             <div>
-                #{album.tracks.iter().map(|t| track(bump, album, t))}
+                #{album.tracks.iter().map(|t| track(bump, t))}
             </div>
         </section>
     }
 }
 
-fn track<'a>(bump: &'a Bump, album: &Album, track: &Track) -> paxhtml::Element<'a> {
+fn track<'a>(bump: &'a Bump, track: &Track) -> paxhtml::Element<'a> {
     let number = match (track.disc_number, track.track) {
         (Some(disc_number), Some(track_number)) => format!("{disc_number}.{track_number}"),
         (Some(disc_number), None) => format!("{disc_number}.?"),
@@ -93,17 +93,13 @@ fn track<'a>(bump: &'a Bump, album: &Album, track: &Track) -> paxhtml::Element<'
         (None, None) => "?".to_string(),
     };
 
-    let artist = track
-        .artist
-        .as_ref()
-        .filter(|artist| **artist != album.artist)
-        .map(|artist| {
-            html! { in bump;
-                <span class="artist" style={format!("color: {}", string_to_colour(artist))}>
-                    {artist.as_str()}
-                </span>
-            }
-        });
+    let artist = track.artist.as_ref().map(|artist| {
+        html! { in bump;
+            <span class="artist" style={format!("color: {}", string_to_colour(artist))}>
+                {artist.as_str()}
+            </span>
+        }
+    });
 
     let play_count = track.play_count.map(|count| {
         html! { in bump; <span class="play-count">{count.to_string()}</span> }

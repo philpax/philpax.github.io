@@ -1,15 +1,11 @@
-{
-  "exported_at": "2025-01-20T00:00:00Z",
-  "albums": [
-    {
-      "artist": "Ada & the Engines", "album": "First Steps", "year": 2001, "duration": 200, "starred": true,
-      "recent_plays": 7, "cover": "first.jpg",
-      "tracks": [
-        { "title": "Opening <1>", "track": 1, "duration": 120, "disc_number": 1, "play_count": 9, "starred": true },
-        { "title": "Closing", "artist": "Guest", "track": 2, "duration": 80 }
-      ]
-    },
-    { "artist": "Brook", "album": "Lottery", "duration": 3700, "recent_plays": 3, "tracks": [{ "title": "Lottery", "duration": 3700, "play_count": 1 }] },
-    { "artist": "Brook", "album": "Unplayed", "year": 2010, "duration": 60, "tracks": [{ "title": "Quiet", "track": 1, "duration": 60 }] }
-  ]
-}
+exported	2025-01-10T09:00:00Z
+
+album	Ada & the Engines	First Steps	2001	3:20	recent=7	starred	cover=first.jpg
+	1-1	Opening <1>	2:00	plays=9	starred	year=-
+	2	Closing	1:20	by=Guest	year=-
+
+album	Brook	Lottery	-	61:40	recent=3
+	-	Lottery	61:40	plays=1
+
+album	Brook	Unplayed	2010	1:00
+	1	Quiet	1:00	year=-

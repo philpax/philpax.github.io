@@ -1,9 +1,13 @@
 //! The music library written by `music-export` to `assets/baked/music.txt` and
 //! read by the `<MusicLibrary />` component and the front page.
+
+mod text;
+
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+
+pub use text::{ParseError, exported_at};
 
 /// Days before the export counted by [`Album::recent_plays`].
 pub const RECENT_PLAYS_DAYS: i64 = 30;
@@ -15,7 +19,7 @@ pub const COVERS_DIR: &str = "music-covers";
 /// Albums shown on the front page; only these get covers.
 pub const MOST_LISTENED: usize = 5;
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MusicLibrary {
     /// When the export was made.
     pub exported_at: DateTime<Utc>,
@@ -24,44 +28,34 @@ pub struct MusicLibrary {
 }
 
 /// An album (a Blackbird group): the tracks of one album by one artist.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Album {
     pub artist: String,
     pub album: String,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
     pub year: Option<i32>,
     /// Total duration in seconds.
     pub duration: u32,
     pub tracks: Vec<Track>,
-    #[serde(skip_serializing_if = "is_false", default)]
     pub starred: bool,
     /// Scrobbles in the [`RECENT_PLAYS_DAYS`] days before
     /// [`MusicLibrary::exported_at`].
-    #[serde(skip_serializing_if = "is_zero", default)]
     pub recent_plays: u64,
     /// File in [`COVERS_DIR`]. Only front page albums have one.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
     pub cover: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Track {
     pub title: String,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    /// Only if it isn't the album's.
     pub artist: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
     pub track: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
     pub year: Option<i32>,
     /// Duration in seconds.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
     pub duration: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
     pub disc_number: Option<u32>,
     /// Lifetime plays, from the server.
-    #[serde(skip_serializing_if = "is_optional_zero", default)]
     pub play_count: Option<u64>,
-    #[serde(skip_serializing_if = "is_false", default)]
     pub starred: bool,
 }
 
@@ -179,18 +173,6 @@ fn slug(name: &str) -> String {
     slug
 }
 
-fn is_optional_zero(n: &Option<u64>) -> bool {
-    n.is_none_or(|n| n == 0)
-}
-
-fn is_zero(n: &u64) -> bool {
-    *n == 0
-}
-
-fn is_false(b: &bool) -> bool {
-    !b
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,22 +262,5 @@ mod tests {
         assert_eq!(slug("Ärger & ÉCLAT (Live)"), "ärger-éclat-live");
         assert_eq!(slug("ΔΕΛΤΑ  2"), "δελτα-2");
         assert_eq!(slug("..."), "untitled");
-    }
-
-    #[test]
-    fn round_trips_and_omits_defaults() {
-        let library = MusicLibrary {
-            exported_at: DateTime::parse_from_rfc3339("2026-09-28T12:00:00Z")
-                .unwrap()
-                .to_utc(),
-            albums: vec![album("a", 0, &[0])],
-        };
-        let json = serde_json::to_string(&library).unwrap();
-        assert_eq!(
-            json,
-            r#"{"exported_at":"2026-09-28T12:00:00Z","albums":[{"artist":"Artist","album":"a","duration":0,"tracks":[{"title":"Track"}]}]}"#
-        );
-        let reparsed: MusicLibrary = serde_json::from_str(&json).unwrap();
-        assert_eq!(serde_json::to_string(&reparsed).unwrap(), json);
     }
 }

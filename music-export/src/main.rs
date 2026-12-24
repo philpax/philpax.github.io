@@ -90,7 +90,9 @@ async fn main() -> anyhow::Result<()> {
                     let track = &fetched.track_map[id];
                     Track {
                         title: track.title.to_string(),
-                        artist: track.artist.as_ref().map(|a| a.to_string()),
+                        artist: (track.artist.as_ref())
+                            .filter(|artist| **artist != group.artist)
+                            .map(|artist| artist.to_string()),
                         track: track.track,
                         year: track.year,
                         duration: track.duration,
@@ -134,9 +136,7 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
-    let mut json = serde_json::to_string_pretty(&library)?;
-    json.push('\n');
-    std::fs::write(&output_path, json)
+    std::fs::write(&output_path, library.to_string())
         .with_context(|| format!("Failed to write to {}", output_path.display()))?;
     println!("Wrote {}", output_path.display());
 

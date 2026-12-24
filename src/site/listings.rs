@@ -523,8 +523,12 @@ mod tests {
         let before = site.get(music.clone()).await;
         site.save("content/notes/Projects/New.md", "New.");
         assert_eq!(site.get(music.clone()).await, before);
-        site.io().commit(5);
-        site.rescan_head();
+        // What counts is the export, and not when its file was last written.
+        let library = site.io().text("assets/baked/music.txt");
+        site.save("assets/baked/music.txt", library.clone() + "\n");
+        assert_eq!(site.get(music.clone()).await, before);
+        let newer = library.replace("2025-01-10T", "2025-03-10T");
+        site.save("assets/baked/music.txt", newer);
         let after = site.get(music).await;
         assert!(after.last_modified > before.last_modified);
         assert_eq!(after.datetime, before.datetime);

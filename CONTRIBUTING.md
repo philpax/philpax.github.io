@@ -319,7 +319,9 @@ Component implementations live in `src/views/components/`. `MarkdownConverter::c
 cargo run -p music-export
 ```
 
-(pass a path to write somewhere else). It reads the server URL and credentials from Blackbird's config (`~/.config/blackbird/config.toml`, the `[server]` section), fetches the library over the Subsonic API, and counts each album's scrobbles in the 30 days before the export through Navidrome's native API, which needs Navidrome 0.64 or later. It also saves the covers of the albums the front page shows to `assets/baked/static/music-covers/` (also committed), and removes covers that have dropped off. The format is defined in `paxsite-music`.
+(pass a path to write somewhere else). It reads the server URL and credentials from Blackbird's config (`~/.config/blackbird/config.toml`, the `[server]` section), fetches the library over the Subsonic API, and counts each album's scrobbles in the 30 days before the export through Navidrome's native API, which needs Navidrome 0.64 or later. It also saves the covers of the albums the front page shows to `assets/baked/static/music-covers/` (also committed), and removes covers that have dropped off. 
+
+The format is defined in `paxsite-music/src/text.rs`: a line for each album, with a line for each of its tracks below it, and tabs between the fields. `git diff` then shows a change to a track with its title, and names the album above it. Exports up to December 2026 were JSON, in `assets/baked/music.json`. The file was converted without a new export, so the first export after that shows only what changed in the library.
 
 ## standard.site Publishing
 
