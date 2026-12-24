@@ -233,14 +233,24 @@ async fn index<Q: Query>(cx: &Cx<Q>, document_type: DocumentType) -> Rendered {
 }
 
 async fn front<Q: Query>(cx: &Cx<Q>) -> Rendered {
-    let posts = cx.get(Collection(DocumentType::Blog)).await;
-    let updates = cx.get(Collection(DocumentType::Update)).await;
+    let newest = async |kind, count: usize| {
+        let all = cx.get(Collection(kind)).await;
+        listed(cx, &all[..all.len().min(count)]).await
+    };
+    // At once: reading the music library takes longer than most pages do.
+    let (listening, about, posts, updates, notes) = futures_util::join!(
+        cx.get(MostListened),
+        cx.get(DocumentBody(about_path())),
+        newest(DocumentType::Blog, 3),
+        newest(DocumentType::Update, 5),
+        async { listed(cx, &cx.get(RecentNotes).await).await }
+    );
     let page = FrontPage {
-        about: cx.get(DocumentBody(about_path())).await,
-        posts: listed(cx, &posts[..posts.len().min(3)]).await,
-        updates: listed(cx, &updates[..updates.len().min(5)]).await,
-        notes: listed(cx, &cx.get(RecentNotes).await).await,
-        listening: cx.get(MostListened).await,
+        about,
+        posts,
+        updates,
+        notes,
+        listening,
     };
     let resolved = resolve(cx, page.needs()).await;
     let errors = unreadable(cx, about_path()).await;
