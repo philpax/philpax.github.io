@@ -51,9 +51,15 @@ impl Stream {
         Path::new(CONTENT_DIR).join(self.dir_name())
     }
 
-    /// The file of the post called `slug`, from the site root.
-    pub fn post_path(self, slug: &str) -> PathBuf {
-        self.content_dir().join(slug).join(INDEX_FILENAME)
+    /// The file for a post with a title, from the site root. Fails if the title gives no address.
+    pub fn post_path(self, title: &str) -> anyhow::Result<PathBuf> {
+        let folder = self.content_dir().join(slugify(title));
+        let path = folder.join(INDEX_FILENAME);
+        anyhow::ensure!(
+            Location::of(&path).is_some(),
+            "a post can't be called {title:?}"
+        );
+        Ok(path)
     }
 }
 

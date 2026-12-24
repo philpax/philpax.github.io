@@ -1,12 +1,83 @@
-//! What is asked of a post, whether it is new or edited.
+//! What is asked of the user in more than one place.
+
+use std::fmt::Display;
 
 use anyhow::Context;
-use chrono::{DateTime, NaiveDateTime, Utc};
-use inquire::{MultiSelect, Text, validator::Validation};
-use paxsite_content::{Tag, TagConfig, tags_path};
+use chrono::{DateTime, NaiveDateTime, NaiveTime, Utc};
+use inquire::{MultiSelect, Select, Text, validator::Validation};
+use paxsite_content::{DocumentMetadata, FrontMatter, Tag, TagConfig, tags_path};
+
+/// Asks for one of some things, each of which has a label. Two can have the same.
+pub(crate) fn select<T>(message: &str, options: Vec<(impl Display, T)>) -> anyhow::Result<T> {
+    let (labels, mut values): (Vec<_>, Vec<_>) = options.into_iter().unzip();
+    let selected = Select::new(message, labels).raw_prompt()?;
+    Ok(values.swap_remove(selected.index))
+}
+
+/// What is asked of a post, whether it is new or edited.
+pub(crate) struct PostAnswers {
+    pub title: String,
+    /// Empty if the post has none.
+    pub short: String,
+    /// `None` if the post has none, and then it isn't asked for.
+    pub datetime: Option<DateTime<Utc>>,
+    pub tags: Vec<Tag>,
+}
+
+impl PostAnswers {
+    /// Asks about a post. One that isn't new has answers already, from its metadata now.
+    pub fn ask(config: &TagConfig, current: Option<&DocumentMetadata>) -> anyhow::Result<Self> {
+        let title = Text::new("Title:");
+        let short = Text::new("Short description:");
+        let (title, short, datetime) = match current {
+            Some(current) => (
+                title.with_default(&current.title),
+                short.with_default(current.short.as_deref().unwrap_or("")),
+                current.datetime,
+            ),
+            None => {
+                let today = Utc::now().date_naive().and_time(NaiveTime::MIN);
+                (title, short, Some(today.and_utc()))
+            }
+        };
+        Ok(Self {
+            title: title.prompt()?,
+            short: short.prompt()?,
+            datetime: datetime.map(ask_datetime).transpose()?,
+            tags: ask_tags(config, current_tags(current))?,
+        })
+    }
+
+    /// Puts the answers into the frontmatter of a post. What is still the same as in its metadata
+    /// now, if it isn't new, stays as it is written.
+    pub fn write(
+        &self,
+        post: &mut FrontMatter,
+        current: Option<&DocumentMetadata>,
+    ) -> anyhow::Result<()> {
+        post.set_title(&self.title);
+        post.set_short(Some(self.short.as_str()).filter(|short| !short.is_empty()));
+        let datetime = current.and_then(|current| current.datetime);
+        if let Some(datetime) = self.datetime.filter(|_| self.datetime != datetime) {
+            post.set_datetime(datetime);
+        }
+        // The file can have old names for them.
+        if current.is_none() || self.tags != current_tags(current) {
+            post.set_tags(&self.tags)?;
+        }
+        Ok(())
+    }
+}
+
+// --- Private implementation details ---
+
+fn current_tags(current: Option<&DocumentMetadata>) -> &[Tag] {
+    let taxonomies = current.and_then(|current| current.taxonomies.as_ref());
+    taxonomies.map_or(&[], |taxonomies| &taxonomies.tags)
+}
 
 /// Asks for a date and time. Gives `default` as it is if that is accepted.
-pub(crate) fn datetime(default: DateTime<Utc>) -> anyhow::Result<DateTime<Utc>> {
+fn ask_datetime(default: DateTime<Utc>) -> anyhow::Result<DateTime<Utc>> {
     let shown = default.format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let text = Text::new("Date (YYYY-MM-DDTHH:MM:SSZ):")
         .with_default(&shown)
@@ -19,7 +90,7 @@ pub(crate) fn datetime(default: DateTime<Utc>) -> anyhow::Result<DateTime<Utc>> 
 
 /// Asks for tags, of those that `config` describes and new ones. Those that the post has now
 /// are in `current`, and keep their order.
-pub(crate) fn tags(config: &TagConfig, current: &[Tag]) -> anyhow::Result<Vec<Tag>> {
+fn ask_tags(config: &TagConfig, current: &[Tag]) -> anyhow::Result<Vec<Tag>> {
     let is_described = |tag: &Tag| config.descriptions.contains_key(tag);
     let others = current.iter().filter(|tag| !is_described(tag));
     let options: Vec<Tag> = config.descriptions.keys().chain(others).cloned().collect();
@@ -50,8 +121,6 @@ pub(crate) fn tags(config: &TagConfig, current: &[Tag]) -> anyhow::Result<Vec<Ta
     }
     Ok(tags)
 }
-
-// --- Private implementation details ---
 
 fn parse_datetime(text: &str) -> anyhow::Result<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(text)
@@ -84,7 +153,62 @@ fn combine(config: &TagConfig, current: &[Tag], selected: Vec<Tag>, new: Vec<Tag
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use paxsite_content::{Location, Source};
+
     use super::*;
+
+    /// With everything that is written otherwise than the tool would.
+    const POST: &str = "+++\ntitle = 'A post' # Not final\nmood = \"good\"\n\
+                        datetime = 2025-02-02T00:00:00.25Z\n\
+                        [taxonomies]\ntags=[\"songs\", \"ai\"]\n+++\n\nText.\n";
+
+    /// The file of a post once some of its answers are changed.
+    fn answered(change: impl FnOnce(&mut PostAnswers)) -> String {
+        let location = Location::of(Path::new("content/blog/a-post/index.md")).unwrap();
+        let Source::Document(post) = Source::parse(POST, &location).unwrap() else {
+            panic!("it redirects");
+        };
+        let mut metadata = post.metadata;
+        // The CLI reads documents with their tags' own names.
+        metadata.taxonomies.as_mut().unwrap().tags = vec!["music".into(), "ai".into()];
+        let mut answers = PostAnswers {
+            title: metadata.title.clone(),
+            short: String::new(),
+            datetime: metadata.datetime,
+            tags: current_tags(Some(&metadata)).to_vec(),
+        };
+        change(&mut answers);
+        let mut file = FrontMatter::parse(POST).unwrap();
+        answers.write(&mut file, Some(&metadata)).unwrap();
+        file.to_string()
+    }
+
+    #[test]
+    fn answers_that_stay_the_same_change_nothing() {
+        assert_eq!(answered(|_| {}), POST);
+    }
+
+    #[test]
+    fn an_answer_changes_only_what_it_is_about() {
+        let expected = |from: &str, to: &str| {
+            assert!(POST.contains(from), "{from}");
+            POST.replace(from, to)
+        };
+        assert_eq!(
+            answered(|answers| answers.title = "Another".into()),
+            expected("'A post'", "\"Another\"")
+        );
+        assert_eq!(
+            answered(|answers| answers.datetime = DateTime::from_timestamp(0, 0)),
+            expected("2025-02-02T00:00:00.25Z", "1970-01-01T00:00:00Z")
+        );
+        assert_eq!(
+            answered(|answers| answers.tags = vec!["ai".into(), "new".into()]),
+            expected("[\"songs\", \"ai\"]", "[\"ai\", \"new\"]")
+        );
+    }
 
     #[test]
     fn datetimes_can_leave_out_the_zone() {

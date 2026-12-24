@@ -1,11 +1,4 @@
-use create::create_content;
-use edit::edit_content;
-use inquire::Select;
-use publish::{
-    backfill_standard_site, check_standard_site, clean_up_publications, publish_content,
-    publish_one_standard_site, update_publication,
-};
-use util::find_project_root;
+use std::process::ExitCode;
 
 mod atproto;
 mod content;
@@ -19,48 +12,49 @@ mod test_site;
 mod util;
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let root = find_project_root()?;
+async fn main() -> anyhow::Result<ExitCode> {
+    let root = util::find_project_root()?;
 
-    // Non-interactive subcommand used by the pre-push hook: verifies every
-    // non-draft blog/update post has an up-to-date standard.site record, exiting
-    // non-zero (without prompting) if any are missing or stale.
+    // The pre-push hook's, so it asks nothing.
     if std::env::args().nth(1).as_deref() == Some("check-standard-site") {
-        return check_standard_site(&root);
+        return Ok(match publish::check_standard_site(&root)? {
+            true => ExitCode::SUCCESS,
+            false => ExitCode::FAILURE,
+        });
     }
 
-    const CREATE: &str = "Create new content";
-    const EDIT: &str = "Edit existing content";
-    const PUBLISH: &str = "Publish a draft";
-    const PUBLISH_ONE: &str = "Publish one post to standard.site";
-    const BACKFILL: &str = "Backfill standard.site records";
-    const UPDATE_PUBLICATION: &str = "Update standard.site publication";
-    const CLEAN_UP_PUBLICATIONS: &str = "Delete outdated standard.site publications";
-
-    let action = Select::new(
-        "What would you like to do?",
-        vec![
-            CREATE,
-            EDIT,
-            PUBLISH,
-            PUBLISH_ONE,
-            BACKFILL,
-            UPDATE_PUBLICATION,
-            CLEAN_UP_PUBLICATIONS,
-        ],
-    )
-    .prompt()?;
-
-    match action {
-        CREATE => create_content(&root)?,
-        EDIT => edit_content(&root)?,
-        PUBLISH => publish_content(&root).await?,
-        PUBLISH_ONE => publish_one_standard_site(&root).await?,
-        BACKFILL => backfill_standard_site(&root).await?,
-        UPDATE_PUBLICATION => update_publication(&root).await?,
-        CLEAN_UP_PUBLICATIONS => clean_up_publications(&root).await?,
-        _ => unreachable!(),
+    enum Action {
+        Create,
+        Edit,
+        Publish,
+        PublishOne,
+        Backfill,
+        UpdatePublication,
+        CleanUpPublications,
     }
-
-    Ok(())
+    let actions = vec![
+        ("Create new content", Action::Create),
+        ("Edit existing content", Action::Edit),
+        ("Publish a draft", Action::Publish),
+        ("Publish one post to standard.site", Action::PublishOne),
+        (publish::BACKFILL, Action::Backfill),
+        (
+            "Update standard.site publication",
+            Action::UpdatePublication,
+        ),
+        (
+            "Delete outdated standard.site publications",
+            Action::CleanUpPublications,
+        ),
+    ];
+    match prompts::select("What would you like to do?", actions)? {
+        Action::Create => create::create_content(&root)?,
+        Action::Edit => edit::edit_content(&root)?,
+        Action::Publish => publish::publish_content(&root).await?,
+        Action::PublishOne => publish::publish_one_standard_site(&root).await?,
+        Action::Backfill => publish::backfill_standard_site(&root).await?,
+        Action::UpdatePublication => publish::update_publication(&root).await?,
+        Action::CleanUpPublications => publish::clean_up_publications(&root).await?,
+    }
+    Ok(ExitCode::SUCCESS)
 }

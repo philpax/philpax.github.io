@@ -3,10 +3,10 @@
 
 use std::{collections::BTreeSet, path::Path};
 
-use inquire::{Select, Text};
-use paxsite_content::{INDEX_FILENAME, note_folder};
+use inquire::Text;
+use paxsite_content::{INDEX_FILENAME, MORE_SEPARATOR, note_folder};
 
-use crate::content::Content;
+use crate::{content::Content, prompts, util::create_file};
 
 /// Interactively navigates the folders of notes from `initial`, allowing the user to select an
 /// existing folder or create new ones.
@@ -14,47 +14,44 @@ pub(crate) fn select_note_folder(
     content: &Content,
     initial: &[String],
 ) -> anyhow::Result<Vec<String>> {
-    const PLACE_HERE: &str = ">> Place note here <<";
-    const CREATE_NEW: &str = ">> Create new folder <<";
-    const GO_BACK: &str = ">> Go back <<";
+    enum Step {
+        PlaceHere,
+        Enter(String),
+        CreateNew,
+        GoBack,
+    }
 
     let mut folder = initial.to_vec();
     loop {
-        let mut options = vec![PLACE_HERE.to_string()];
-        options.extend(
-            subfolders(content, &folder)
-                .iter()
-                .map(|name| format!("{name}/")),
-        );
-        options.push(CREATE_NEW.to_string());
+        let mut options = vec![(">> Place note here <<".to_string(), Step::PlaceHere)];
+        let inside = subfolders(content, &folder).into_iter();
+        options.extend(inside.map(|name| (format!("{name}/"), Step::Enter(name.to_string()))));
+        options.push((">> Create new folder <<".to_string(), Step::CreateNew));
         if !folder.is_empty() {
-            options.push(GO_BACK.to_string());
+            options.push((">> Go back <<".to_string(), Step::GoBack));
         }
 
         let prompt = match folder.is_empty() {
             true => "Folder:".to_string(),
             false => format!("Folder ({}):", folder.join("/")),
         };
-        let selection = Select::new(&prompt, options).prompt()?;
-
-        if selection == PLACE_HERE {
-            return Ok(folder);
-        } else if selection == CREATE_NEW {
-            let name = Text::new("New folder name:").prompt()?;
-            if name.is_empty() {
-                continue;
+        match prompts::select(&prompt, options)? {
+            Step::PlaceHere => return Ok(folder),
+            Step::Enter(name) => folder.push(name),
+            Step::CreateNew => {
+                let name = Text::new("New folder name:").prompt()?;
+                if name.is_empty() {
+                    continue;
+                }
+                folder.push(name);
+                if let Err(error) = note_folder(&folder) {
+                    println!("{error}");
+                    folder.pop();
+                }
             }
-            // The new folder is empty, so the user can place the note in it or create further
-            // subfolders.
-            folder.push(name);
-            if let Err(error) = note_folder(&folder) {
-                println!("{error}");
+            Step::GoBack => {
                 folder.pop();
             }
-        } else if selection == GO_BACK {
-            folder.pop();
-        } else {
-            folder.push(selection.trim_end_matches('/').to_string());
         }
     }
 }
@@ -63,13 +60,12 @@ pub(crate) fn select_note_folder(
 /// Creates one with a default template for any folder that's missing it.
 pub(crate) fn ensure_note_folder_indices(root: &Path, folder: &[String]) -> anyhow::Result<()> {
     for depth in 1..=folder.len() {
-        let directory = root.join(note_folder(&folder[..depth])?);
-        let index = directory.join(INDEX_FILENAME);
+        let index = root
+            .join(note_folder(&folder[..depth])?)
+            .join(INDEX_FILENAME);
         if !index.exists() {
-            let content = format!("{} notes.\n\n<!-- more -->\n", folder[depth - 1]);
-            std::fs::create_dir_all(&directory)?;
-            std::fs::write(&index, content)?;
-            println!("Created {}", index.display());
+            let text = format!("{} notes.\n\n{MORE_SEPARATOR}\n", folder[depth - 1]);
+            create_file(&index, &text)?;
         }
     }
     Ok(())

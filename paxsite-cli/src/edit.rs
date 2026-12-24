@@ -3,74 +3,53 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use inquire::{Select, Text};
+use inquire::Text;
 use paxsite_content::{note_folder, note_path, notes_dir};
 
 use crate::{
     content::{Content, Document},
     notes::{ensure_note_folder_indices, select_note_folder},
-    prompts,
+    prompts::{self, PostAnswers},
     util::{edit_frontmatter, open_in_editor},
 };
 
 pub(crate) fn edit_content(root: &Path) -> anyhow::Result<()> {
-    const OPEN: &str = "Open in editor";
-    const METADATA: &str = "Edit metadata";
-    const RENAME: &str = "Rename/move";
-
     let content = Content::read(root)?;
     if content.documents.is_empty() {
         println!("No content found.");
         return Ok(());
     }
 
-    let labels = content.documents.iter().map(Document::label).collect();
-    // Two can have the same label.
-    let selected = Select::new("Select content to edit:", labels).raw_prompt()?;
-    let document = &content.documents[selected.index];
+    let documents = content.documents.iter();
+    let documents = documents.map(|document| (document.label(), document));
+    let document = prompts::select("Select content to edit:", documents.collect())?;
 
-    let mut actions = vec![OPEN];
+    enum Action {
+        Open,
+        EditMetadata,
+        Rename,
+    }
+    let mut actions = vec![("Open in editor", Action::Open)];
     if !document.is_note() {
-        actions.push(METADATA);
+        actions.push(("Edit metadata", Action::EditMetadata));
     } else if !document.location.id.is_empty() {
         // The page of all notes has nowhere else to go.
-        actions.push(RENAME);
+        actions.push(("Rename/move", Action::Rename));
     }
-
-    match Select::new("What would you like to do?", actions).prompt()? {
-        OPEN => open_in_editor(&root.join(&document.path)),
-        METADATA => edit_metadata(root, &content, document)?,
-        RENAME => rename_note(root, &content, document)?,
-        _ => unreachable!(),
+    match prompts::select("What would you like to do?", actions)? {
+        Action::Open => open_in_editor(&root.join(&document.path)),
+        Action::EditMetadata => edit_metadata(root, &content, document),
+        Action::Rename => rename_note(root, &content, document),
     }
-
-    Ok(())
 }
+
+// --- Private implementation details ---
 
 fn edit_metadata(root: &Path, content: &Content, post: &Document) -> anyhow::Result<()> {
     let metadata = &post.parsed.metadata;
-    let title = Text::new("Title:").with_default(&metadata.title).prompt()?;
-    let short = Text::new("Short description:")
-        .with_default(metadata.short.as_deref().unwrap_or(""))
-        .prompt()?;
-    let datetime = metadata.datetime.map(prompts::datetime).transpose()?;
-    let current_tags = match &metadata.taxonomies {
-        Some(taxonomies) => &taxonomies.tags[..],
-        None => &[],
-    };
-    let tags = prompts::tags(&content.tags, current_tags)?;
-
+    let answers = PostAnswers::ask(&content.tags, Some(metadata))?;
     edit_frontmatter(&root.join(&post.path), |post| {
-        post.set_title(&title);
-        post.set_short(Some(short.as_str()).filter(|short| !short.is_empty()));
-        if let Some(datetime) = datetime.filter(|_| datetime != metadata.datetime) {
-            post.set_datetime(datetime);
-        }
-        // The file can have old names for them.
-        if tags != current_tags {
-            post.set_tags(&tags)?;
-        }
-        Ok(())
+        answers.write(post, Some(metadata))
     })?;
     println!("Updated {}", post.path.display());
 
