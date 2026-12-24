@@ -28,7 +28,7 @@ pub(crate) async fn publish_content(root: &Path) -> anyhow::Result<()> {
 
     let display_items: Vec<String> = drafts
         .iter()
-        .map(|d| format!("[{}] {}", d.document_type.dir_name(), d.metadata.title))
+        .map(|d| format!("[{}] {}", type_label(d), d.metadata.title))
         .collect();
 
     let selection = Select::new("Select a draft to publish:", display_items.clone()).prompt()?;
@@ -311,11 +311,7 @@ pub(crate) async fn publish_one_standard_site(root: &Path) -> anyhow::Result<()>
             } else {
                 " (up to date)"
             };
-            format!(
-                "[{}] {}{status}",
-                d.document_type.dir_name(),
-                d.metadata.title
-            )
+            format!("[{}] {}{status}", type_label(d), d.metadata.title)
         })
         .collect();
     let selection = Select::new("Select a post to publish:", display.clone()).prompt()?;
@@ -345,7 +341,7 @@ pub(crate) async fn backfill_standard_site(root: &Path) -> anyhow::Result<()> {
 
     println!("Publishing {} document(s)...", stale.len());
     for doc in stale {
-        println!("[{}] {}", doc.document_type.dir_name(), doc.metadata.title);
+        println!("[{}] {}", type_label(doc), doc.metadata.title);
         session.publish_document(doc).await?;
     }
     Ok(())
@@ -377,14 +373,14 @@ pub(crate) fn check_standard_site() -> anyhow::Result<()> {
         } else {
             "content changed since last publish"
         };
-        eprintln!(
-            "  - [{}] {} ({reason})",
-            doc.document_type.dir_name(),
-            doc.id.join("/")
-        );
+        eprintln!("  - [{}] {} ({reason})", type_label(doc), doc.id.join("/"));
     }
     eprintln!("Run `paxsite-cli` → \"Backfill standard.site records\" (or publish) to fix.");
     std::process::exit(1);
+}
+
+fn type_label(document: &Document) -> &'static str {
+    document.document_type.dir_name().unwrap_or("pages")
 }
 
 /// Iterator over non-draft blog and update documents.

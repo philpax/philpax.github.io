@@ -86,7 +86,7 @@ fn validate_tag_name(tag: &str) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{DocumentTaxonomies, DocumentType};
+    use crate::{DocumentTaxonomies, DocumentType, Stream};
 
     #[test]
     fn flat_descriptions_remain_supported() {
@@ -130,7 +130,11 @@ mod tests {
             "jc3vr = \"VR mod\"\nother = \"Other\"\n[aliases]\njc3vrs = \"jc3vr\"\n",
         )
         .unwrap();
-        for kind in [DocumentType::Blog, DocumentType::Update, DocumentType::Note] {
+        for kind in [
+            DocumentType::Post(Stream::Blog),
+            DocumentType::Post(Stream::Updates),
+            DocumentType::Note,
+        ] {
             let mut document = Document::empty();
             document.document_type = kind;
             document.metadata.taxonomies = Some(DocumentTaxonomies {

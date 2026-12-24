@@ -10,7 +10,7 @@ use std::{
     time::Instant,
 };
 
-use paxsite_content::{DocumentType, FileDates, about_path, credits_path};
+use paxsite_content::{FileDates, Stream, about_path, credits_path};
 use paxsite_engine::Limits;
 
 use super::{
@@ -45,7 +45,7 @@ impl TestSite {
             names.insert(format!("{page:?}"), name);
             self.get(page).await;
         }
-        for feed in [DocumentType::Blog, DocumentType::Update].map(Feed) {
+        for feed in Stream::ALL.map(Feed) {
             names.insert(format!("{feed:?}"), format!("{feed:?}"));
             self.get(feed).await;
         }

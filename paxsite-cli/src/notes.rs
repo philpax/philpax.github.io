@@ -5,7 +5,7 @@ use std::path::Path;
 
 use inquire::{Select, Text};
 use paxsite_content::{
-    DocumentNode, DocumentType, INDEX_FILENAME, display_name_to_filename, filename_to_display_name,
+    DocumentNode, INDEX_FILENAME, display_name_to_filename, filename_to_display_name, notes_dir,
 };
 
 /// Interactively navigates the notes folder tree, allowing the user to
@@ -95,7 +95,7 @@ pub(crate) fn ensure_note_folder_indices(root: &Path, folder_path: &str) -> anyh
         return Ok(());
     }
 
-    let notes_dir = root.join(DocumentType::Note.content_dir());
+    let notes_dir = root.join(notes_dir());
     let mut current = notes_dir.clone();
 
     for part in folder_path.split('/') {
@@ -127,7 +127,7 @@ mod tests {
                 .unwrap()
                 .as_nanos(),
         ));
-        let notes = root.join(DocumentType::Note.content_dir());
+        let notes = root.join(notes_dir());
         let existing = notes.join("Projects").join(INDEX_FILENAME);
         let original = "Existing introduction.\n\n<!-- more -->\n\nExisting body.\n";
         std::fs::create_dir_all(existing.parent().unwrap()).unwrap();

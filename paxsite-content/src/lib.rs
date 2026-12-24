@@ -68,6 +68,7 @@ pub const MORE_SEPARATOR: &str = "<!-- more -->";
 pub const HERO_IMAGE: &str = "hero.jpg";
 pub const HERO_TEXT: &str = "hero.txt";
 
+const NOTES_DIR: &str = "notes";
 const HOME_NAME: &str = "Home";
 /// The notes section's own page (`notes/index.md`) is titled after the section.
 const NOTES_ROOT_TITLE: &str = "Notes";
@@ -94,49 +95,53 @@ pub fn tags_path() -> PathBuf {
 
 // ── Core types ──────────────────────────────────────────────────────────────
 
+/// A dated series of posts, with an index and a feed of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum DocumentType {
+pub enum Stream {
     Blog,
-    Update,
-    Note,
-    /// A page of its own, outside the blog, updates and notes sections: `about`,
-    /// `credits`. Served at `/<id>/` rather than under a section directory.
-    Page,
+    Updates,
 }
-impl DocumentType {
-    /// Returns the directory name for this document type: its section in the
-    /// content directory, and under `/og-images/` for generated previews (a page
-    /// has no section, so its previews sit under `pages/`).
+impl Stream {
+    pub const ALL: [Self; 2] = [Self::Blog, Self::Updates];
+
+    /// The name of its directory, both among the content and on the site.
     pub fn dir_name(self) -> &'static str {
         match self {
-            DocumentType::Blog => "blog",
-            DocumentType::Update => "updates",
-            DocumentType::Note => "notes",
-            DocumentType::Page => "pages",
+            Self::Blog => "blog",
+            Self::Updates => "updates",
         }
     }
 
-    /// The section directory this type is served under, or `None` for a page,
-    /// which sits at the root.
-    pub fn route_segment(self) -> Option<&'static str> {
-        match self {
-            DocumentType::Page => None,
-            DocumentType::Blog | DocumentType::Update | DocumentType::Note => Some(self.dir_name()),
-        }
-    }
-
-    /// Returns the path to the content directory for this document type,
-    /// relative to the project root.
+    /// Where its posts are, from the site root.
     pub fn content_dir(self) -> PathBuf {
         Path::new(CONTENT_DIR).join(self.dir_name())
     }
 }
-impl std::fmt::Display for DocumentType {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum DocumentType {
+    Post(Stream),
+    Note,
+    /// A page of its own, outside the streams and the notes: `about`, `credits`. Served at
+    /// `/<id>/` rather than under a directory.
+    Page,
+}
+impl DocumentType {
+    /// The directory that holds all of this type, among the content and on the site. A page
+    /// has none.
+    pub fn dir_name(self) -> Option<&'static str> {
+        match self {
+            Self::Post(stream) => Some(stream.dir_name()),
+            Self::Note => Some(NOTES_DIR),
+            Self::Page => None,
+        }
     }
 }
 
+/// Where the notes are, from the site root.
+pub fn notes_dir() -> PathBuf {
+    Path::new(CONTENT_DIR).join(NOTES_DIR)
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentMetadata {
     pub title: String,
@@ -266,21 +271,21 @@ impl Location {
                 });
             }
         }
-        for document_type in [DocumentType::Blog, DocumentType::Update] {
-            if let Ok(post) = relative.strip_prefix(document_type.dir_name()) {
+        for stream in Stream::ALL {
+            if let Ok(post) = relative.strip_prefix(stream.dir_name()) {
                 let (folder, file) = (post.parent()?, post.file_name()?);
                 if file != INDEX_FILENAME || folder.components().count() != 1 {
                     return None;
                 }
                 let slug = folder.to_string_lossy().into_owned();
                 return Some(Self {
-                    document_type,
+                    document_type: DocumentType::Post(stream),
                     id: vec![slug.clone()],
                     display_path: vec![slug],
                 });
             }
         }
-        let note = relative.strip_prefix(DocumentType::Note.dir_name()).ok()?;
+        let note = relative.strip_prefix(NOTES_DIR).ok()?;
         if note.extension()? != MD_EXTENSION
             || note.iter().any(|part| part == bluesky::ARCHIVE_DIRECTORY)
         {
@@ -291,7 +296,7 @@ impl Location {
             true => source_path.parent()?,
             false => source_path,
         };
-        let display_path = path_to_display_name(&DocumentType::Note.content_dir(), named);
+        let display_path = path_to_display_name(&notes_dir(), named);
         Some(Self {
             document_type: DocumentType::Note,
             id: notes_display_path_to_id(&display_path),
@@ -322,7 +327,8 @@ impl Location {
             true => NOTES_ROOT_OG_IMAGE.to_string(),
             false => self.id.join("-"),
         };
-        format!("/og-images/{}/{name}.png", self.document_type.dir_name())
+        let directory = self.document_type.dir_name().unwrap_or("pages");
+        format!("/og-images/{directory}/{name}.png")
     }
 
     /// The title of a note, whose file doesn't give one. For any other document, the best
@@ -405,24 +411,12 @@ pub struct Document {
     /// Raw markdown text after the more separator, if present.
     pub rest_of_content_raw: Option<String>,
 }
-impl std::fmt::Display for Document {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}:", self.document_type.to_string().to_lowercase())?;
-        for (idx, id) in self.id.iter().enumerate() {
-            if idx > 0 {
-                write!(f, "/")?;
-            }
-            write!(f, "{id}")?;
-        }
-        Ok(())
-    }
-}
 impl Document {
     pub fn empty() -> Self {
         Self {
             id: vec![],
             display_path: vec![],
-            document_type: DocumentType::Blog,
+            document_type: DocumentType::Post(Stream::Blog),
             source_path: PathBuf::new(),
             metadata: DocumentMetadata::titled(""),
             description_raw: String::new(),
@@ -550,7 +544,7 @@ pub fn document_url_path(doc_type: DocumentType, id: &DocumentId) -> String {
 /// followed by its id's own segments.
 fn route_segments(doc_type: DocumentType, id: &DocumentId) -> impl Iterator<Item = &str> {
     doc_type
-        .route_segment()
+        .dir_name()
         .into_iter()
         .chain(id.iter().map(String::as_str))
 }
@@ -654,9 +648,10 @@ impl<D> DocumentCollection<D> {
     }
 }
 impl DocumentCollection<Document> {
-    pub fn read(collection_path: &Path, document_type: DocumentType) -> anyhow::Result<Self> {
+    pub fn read(stream: Stream) -> anyhow::Result<Self> {
+        let document_type = DocumentType::Post(stream);
         let mut documents = vec![];
-        for path in sorted_entries(collection_path)? {
+        for path in sorted_entries(&stream.content_dir())? {
             if !path.is_dir() {
                 continue;
             }
@@ -722,13 +717,9 @@ impl Content {
             tag_config.canonicalize_document(&mut document);
             document
         };
-        let blog = DocumentCollection::read(&DocumentType::Blog.content_dir(), DocumentType::Blog)?
-            .map_documents(canonicalize);
-        let updates =
-            DocumentCollection::read(&DocumentType::Update.content_dir(), DocumentType::Update)?
-                .map_documents(canonicalize);
-        let notes =
-            NotesCollection::read(&DocumentType::Note.content_dir())?.map_documents(canonicalize);
+        let blog = DocumentCollection::read(Stream::Blog)?.map_documents(canonicalize);
+        let updates = DocumentCollection::read(Stream::Updates)?.map_documents(canonicalize);
+        let notes = NotesCollection::read(&notes_dir())?.map_documents(canonicalize);
 
         Ok(Content {
             blog,
@@ -764,7 +755,7 @@ impl Content {
 
         for doc in &self.blog.documents {
             items.push(ContentItem {
-                document_type: DocumentType::Blog,
+                document_type: DocumentType::Post(Stream::Blog),
                 display_path: vec![doc.metadata.title.clone()],
                 source_path: doc.source_path.clone(),
             });
@@ -772,7 +763,7 @@ impl Content {
 
         for doc in &self.updates.documents {
             items.push(ContentItem {
-                document_type: DocumentType::Update,
+                document_type: DocumentType::Post(Stream::Updates),
                 display_path: vec![doc.metadata.title.clone()],
                 source_path: doc.source_path.clone(),
             });
@@ -810,21 +801,19 @@ pub fn display_path_to_id(display_path: &[String]) -> DocumentId {
     display_path.iter().map(|s| slugify(s)).collect()
 }
 
-/// Returns the path for a blog or update post's index file.
-pub fn blog_or_update_path(base: &Path, doc_type: DocumentType, slug: &str) -> PathBuf {
-    base.join(doc_type.content_dir())
+/// Returns the path for a post's index file.
+pub fn post_path(base: &Path, stream: Stream, slug: &str) -> PathBuf {
+    base.join(stream.content_dir())
         .join(slug)
         .join(INDEX_FILENAME)
 }
 
 /// Returns the path for a note file.
 pub fn note_path(base: &Path, folder: &str, title: &str) -> PathBuf {
-    base.join(DocumentType::Note.content_dir())
-        .join(folder)
-        .join(format!(
-            "{}.{MD_EXTENSION}",
-            display_name_to_filename(title)
-        ))
+    base.join(notes_dir()).join(folder).join(format!(
+        "{}.{MD_EXTENSION}",
+        display_name_to_filename(title)
+    ))
 }
 
 /// Normalizes a path by resolving `..` and `.` components.
@@ -1185,7 +1174,7 @@ mod tests {
         assert!(!documents.is_empty());
         for document in documents {
             let relative = document.source_path.strip_prefix(&notes).unwrap();
-            let from_root = DocumentType::Note.content_dir().join(relative);
+            let from_root = notes_dir().join(relative);
             assert_eq!(Location::of(&from_root), Some(document.location()));
         }
     }
@@ -1475,7 +1464,12 @@ mod tests {
 
     /// A post, an update and a note with these tags.
     fn one_of_each(tags: &[&str]) -> [Document; 3] {
-        [DocumentType::Blog, DocumentType::Update, DocumentType::Note].map(|kind| {
+        [
+            DocumentType::Post(Stream::Blog),
+            DocumentType::Post(Stream::Updates),
+            DocumentType::Note,
+        ]
+        .map(|kind| {
             let mut document = Document::empty();
             document.document_type = kind;
             document.metadata.taxonomies = Some(DocumentTaxonomies {
@@ -1523,11 +1517,17 @@ mod tests {
     #[test]
     fn test_document_url_path() {
         assert_eq!(
-            document_url_path(DocumentType::Blog, &vec!["hello-world".to_string()]),
+            document_url_path(
+                DocumentType::Post(Stream::Blog),
+                &vec!["hello-world".to_string()]
+            ),
             "/blog/hello-world/"
         );
         assert_eq!(
-            document_url_path(DocumentType::Update, &vec!["my-update".to_string()]),
+            document_url_path(
+                DocumentType::Post(Stream::Updates),
+                &vec!["my-update".to_string()]
+            ),
             "/updates/my-update/"
         );
         assert_eq!(

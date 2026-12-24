@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
 use image::ImageFormat;
-use paxsite_content::DocumentType;
+use paxsite_content::{DocumentType, Stream};
 use paxsite_engine::Make;
 use serde::Serialize;
 
@@ -128,8 +128,10 @@ impl Card {
         hero: Option<Source>,
     ) -> Self {
         let (look, section) = match summary.document_type() {
-            DocumentType::Blog | DocumentType::Page => (Look::Post, CurrentPage::Blog),
-            DocumentType::Update => (Look::Update, CurrentPage::Updates),
+            DocumentType::Post(Stream::Blog) | DocumentType::Page => {
+                (Look::Post, CurrentPage::Blog)
+            }
+            DocumentType::Post(Stream::Updates) => (Look::Update, CurrentPage::Updates),
             DocumentType::Note => (Look::Note, CurrentPage::Notes),
         };
         Self {

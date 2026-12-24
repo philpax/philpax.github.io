@@ -5,8 +5,8 @@ use std::path::Path;
 use anyhow::Context;
 use inquire::{Select, Text};
 use paxsite_content::{
-    DocumentTaxonomies, DocumentType, Tag, display_name_to_filename, note_path, read_frontmatter,
-    write_frontmatter,
+    DocumentTaxonomies, DocumentType, Tag, display_name_to_filename, note_path, notes_dir,
+    read_frontmatter, write_frontmatter,
 };
 
 use crate::{
@@ -29,7 +29,7 @@ pub(crate) fn edit_content(root: &Path) -> anyhow::Result<()> {
     let display_items: Vec<String> = items
         .iter()
         .map(|item| {
-            let type_label = item.document_type.dir_name();
+            let type_label = item.document_type.dir_name().unwrap_or("pages");
             let path = item.display_path.join(" · ");
             format!("[{type_label}] {path}")
         })
@@ -43,7 +43,9 @@ pub(crate) fn edit_content(root: &Path) -> anyhow::Result<()> {
         DocumentType::Note => {
             Select::new("What would you like to do?", vec![OPEN, RENAME]).prompt()?
         }
-        _ => Select::new("What would you like to do?", vec![OPEN, METADATA]).prompt()?,
+        DocumentType::Post(_) | DocumentType::Page => {
+            Select::new("What would you like to do?", vec![OPEN, METADATA]).prompt()?
+        }
     };
 
     match action {
@@ -179,7 +181,7 @@ fn rename_note(
 
     // Clean up empty parent directories
     let mut parent = item.source_path.parent();
-    let notes_dir = root.join(DocumentType::Note.content_dir());
+    let notes_dir = root.join(notes_dir());
     while let Some(dir) = parent {
         if dir == notes_dir {
             break;

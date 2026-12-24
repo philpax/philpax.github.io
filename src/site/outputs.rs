@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use paxsite_content::{CONFIG, CONTENT_DIR, DocumentType, Location, about_path};
+use paxsite_content::{CONFIG, CONTENT_DIR, DocumentType, Location, Stream, about_path};
 use paxsite_engine::{Cx, Engine, Made, Query};
 
 use super::{
@@ -92,8 +92,8 @@ impl Query for Outputs {
             add(path.clone(), Output::Page(page.clone()));
         }
         for (route, output) in [
-            (Route::BlogRss, Output::Feed(Feed(DocumentType::Blog))),
-            (Route::UpdatesRss, Output::Feed(Feed(DocumentType::Update))),
+            (Route::BlogRss, Output::Feed(Feed(Stream::Blog))),
+            (Route::UpdatesRss, Output::Feed(Feed(Stream::Updates))),
             (Route::Styles, Output::Stylesheet),
             (Route::Scripts, Output::Script),
         ] {

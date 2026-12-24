@@ -9,7 +9,7 @@ use std::{
 use chrono::{DateTime, Utc};
 use paxhtml::bumpalo::Bump;
 use paxsite_content::{
-    DocumentType, HERO_IMAGE, HERO_TEXT, Location, Tag, about_path, credits_path,
+    DocumentType, HERO_IMAGE, HERO_TEXT, Location, Stream, Tag, about_path, credits_path,
 };
 use paxsite_engine::{Cx, Query};
 
@@ -151,8 +151,8 @@ impl Query for Page {
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         match self {
             Page::Front => front(&cx).await,
-            Page::Blog => index(&cx, DocumentType::Blog).await,
-            Page::Updates => index(&cx, DocumentType::Update).await,
+            Page::Blog => index(&cx, Stream::Blog).await,
+            Page::Updates => index(&cx, Stream::Updates).await,
             Page::Tags => {
                 let index = cx.get(TagIndex).await;
                 let tags: Vec<_> = (index.iter())
@@ -222,27 +222,27 @@ pub fn generation_date<Q: Query>(cx: &Cx<Q>) -> DateTime<Utc> {
 
 // --- Private implementation details ---
 
-/// The list of posts or updates.
-async fn index<Q: Query>(cx: &Cx<Q>, document_type: DocumentType) -> Rendered {
-    let documents = listed(cx, &cx.get(Collection(document_type)).await).await;
+/// The list of a stream's posts.
+async fn index<Q: Query>(cx: &Cx<Q>, stream: Stream) -> Rendered {
+    let documents = listed(cx, &cx.get(Collection(stream)).await).await;
     let resolved = resolve(cx, needs_of_list(&documents)).await;
-    render(cx, &resolved, vec![], |context| match document_type {
-        DocumentType::Update => views::updates::index(context, &documents),
-        _ => views::blog::index(context, &documents),
+    render(cx, &resolved, vec![], |context| match stream {
+        Stream::Blog => views::blog::index(context, &documents),
+        Stream::Updates => views::updates::index(context, &documents),
     })
 }
 
 async fn front<Q: Query>(cx: &Cx<Q>) -> Rendered {
-    let newest = async |kind, count: usize| {
-        let all = cx.get(Collection(kind)).await;
+    let newest = async |stream, count: usize| {
+        let all = cx.get(Collection(stream)).await;
         listed(cx, &all[..all.len().min(count)]).await
     };
     // At once: reading the music library takes longer than most pages do.
     let (listening, about, posts, updates, notes) = futures_util::join!(
         cx.get(MostListened),
         cx.get(DocumentBody(about_path())),
-        newest(DocumentType::Blog, 3),
-        newest(DocumentType::Update, 5),
+        newest(Stream::Blog, 3),
+        newest(Stream::Updates, 5),
         async { listed(cx, &cx.get(RecentNotes).await).await }
     );
     let page = FrontPage {
@@ -281,12 +281,14 @@ async fn document<Q: Query>(cx: &Cx<Q>, path: PathBuf) -> Rendered {
                 views::notes::note(context, &page, &rail)
             })
         }
-        DocumentType::Update => render(cx, &resolved, errors, |context| {
+        DocumentType::Post(Stream::Updates) => render(cx, &resolved, errors, |context| {
             views::updates::post(context, &page)
         }),
-        _ => render(cx, &resolved, errors, |context| {
-            views::blog::post(context, &page)
-        }),
+        DocumentType::Post(Stream::Blog) | DocumentType::Page => {
+            render(cx, &resolved, errors, |context| {
+                views::blog::post(context, &page)
+            })
+        }
     }
 }
 

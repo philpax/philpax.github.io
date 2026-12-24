@@ -6,7 +6,7 @@ use std::{
 };
 
 use paxsite_content::{
-    DocumentType, INDEX_FILENAME, Location, about_path, credits_path, tags_path,
+    INDEX_FILENAME, Location, Stream, about_path, credits_path, notes_dir, tags_path,
 };
 use paxsite_engine::{Cx, Query};
 
@@ -40,7 +40,7 @@ impl Query for SiteReport {
         let mut found = Vec::clone(&*cx.get(SiteDiagnostics).await);
 
         let pages = cx.get(Pages).await;
-        let feeds = [DocumentType::Blog, DocumentType::Update].map(Feed);
+        let feeds = Stream::ALL.map(Feed);
         let pages = cx.try_all(pages.values().cloned().collect()).await;
         for page in pages.into_iter().chain(cx.try_all(feeds.into()).await) {
             match page {
@@ -114,16 +114,16 @@ impl Query for SiteDiagnostics {
         }
         // An empty part of the site is not an error, but losing one by accident is: the next
         // build would delete all of its pages.
-        let content = [DocumentType::Blog, DocumentType::Update, DocumentType::Note]
-            .map(|document_type| document_type.content_dir());
-        for directory in content.into_iter().chain(STATIC.map(PathBuf::from)) {
+        let content = Stream::ALL.map(Stream::content_dir).into_iter();
+        let content = content.chain([notes_dir()]);
+        for directory in content.chain(STATIC.map(PathBuf::from)) {
             if cx.input(Dir(directory.clone())).is_none() {
                 found.push(Diagnostic::error(directory, "there is no such directory"));
             }
         }
-        for folder in [DocumentType::Blog, DocumentType::Update]
+        for folder in Stream::ALL
             .into_iter()
-            .flat_map(|document_type| post_folders(&cx, document_type))
+            .flat_map(|stream| post_folders(&cx, stream))
         {
             if cx.input(Stamp(folder.join(INDEX_FILENAME))).is_none() {
                 let error = format!("there is no {INDEX_FILENAME} in it");

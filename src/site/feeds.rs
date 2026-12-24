@@ -1,6 +1,6 @@
 //! The RSS feeds.
 
-use paxsite_content::DocumentType;
+use paxsite_content::Stream;
 use paxsite_engine::{Cx, Query};
 
 use super::{
@@ -18,9 +18,9 @@ use crate::{
     views::ViewContextBase,
 };
 
-/// The feed of the posts or of the updates. It never has drafts.
+/// The feed of a stream. It never has drafts.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Feed(pub DocumentType);
+pub struct Feed(pub Stream);
 
 impl Query for Feed {
     type Output = Rendered;
@@ -58,9 +58,9 @@ impl Query for Feed {
 
 // --- Private implementation details ---
 
-fn channel(document_type: DocumentType) -> Channel {
-    match document_type {
-        DocumentType::Update => Channel {
+fn channel(stream: Stream) -> Channel {
+    match stream {
+        Stream::Updates => Channel {
             route: Route::UpdatesRss,
             title_suffix: "updates",
             description: concat!(
@@ -69,7 +69,7 @@ fn channel(document_type: DocumentType) -> Channel {
                 "cursed with more projects than time."
             ),
         },
-        _ => Channel {
+        Stream::Blog => Channel {
             route: Route::BlogRss,
             title_suffix: "blog",
             description: paxsite_content::CONFIG.description,
@@ -97,7 +97,7 @@ mod tests {
         // Otherwise each edit gives it a new date.
         site.io().commit(1);
         site.rescan_head();
-        let feed = async || site.get(Feed(DocumentType::Blog)).await.text.unwrap();
+        let feed = async || site.get(Feed(Stream::Blog)).await.text.unwrap();
         assert!(feed().await.contains("Before."));
         site.ran();
 
@@ -111,7 +111,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn drafts_are_left_out() {
         let site = TestSite::of(&[(POST, &post("draft = true", "Text.", ""))]);
-        let feed = site.get(Feed(DocumentType::Blog)).await.text.unwrap();
+        let feed = site.get(Feed(Stream::Blog)).await.text.unwrap();
         assert!(!feed.contains("<item>"), "{feed}");
     }
 }

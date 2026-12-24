@@ -1,5 +1,5 @@
 use paxhtml::{Element, bumpalo::Bump, html};
-use paxsite_content::{DocumentType, ProjectStatus};
+use paxsite_content::{DocumentType, ProjectStatus, Stream};
 
 use super::{A, AProps, TagList, TagListProps, display_date};
 use crate::views::{
@@ -18,8 +18,8 @@ pub fn document_meta<'a>(
 ) -> Element<'a> {
     let bump = context.bump;
     let kind = word_count.and(match document.document_type() {
-        DocumentType::Blog => Some("Post"),
-        DocumentType::Update => Some("Update"),
+        DocumentType::Post(Stream::Blog) => Some("Post"),
+        DocumentType::Post(Stream::Updates) => Some("Update"),
         DocumentType::Note | DocumentType::Page => None,
     });
     let tags = document.tags.clone().unwrap_or_default();
@@ -146,6 +146,9 @@ mod tests {
         (html.split_whitespace().collect(), errors)
     }
 
+    const BLOG: DocumentType = DocumentType::Post(Stream::Blog);
+    const UPDATE: DocumentType = DocumentType::Post(Stream::Updates);
+
     /// On its own page and in a list.
     const LAYOUTS: [Option<usize>; 2] = [Some(1234), None];
 
@@ -160,7 +163,7 @@ mod tests {
 
     #[test]
     fn a_missing_date_is_an_error() {
-        let mut post = document(DocumentType::Blog);
+        let mut post = document(BLOG);
         post.datetime = None;
         let (html, errors) = render_with_errors(&post, Some(1234), &vec![]);
         assert_eq!(
@@ -172,7 +175,7 @@ mod tests {
 
     #[test]
     fn document_and_summary_rows_separate_nonempty_segments() {
-        for kind in [DocumentType::Blog, DocumentType::Update, DocumentType::Note] {
+        for kind in [BLOG, UPDATE, DocumentType::Note] {
             let mut document = document(kind);
             for words in LAYOUTS {
                 let html = render(&document, words, &vec![]);
@@ -185,14 +188,8 @@ mod tests {
                 assert_eq!(html.matches("aria-hidden=\"true\"").count(), expected);
                 assert!(!html.contains("metadata-tags"));
                 assert_eq!(html.contains("1,234words"), full);
-                assert_eq!(
-                    html.contains("<span>Post</span>"),
-                    full && kind == DocumentType::Blog
-                );
-                assert_eq!(
-                    html.contains("<span>Update</span>"),
-                    full && kind == DocumentType::Update
-                );
+                assert_eq!(html.contains("<span>Post</span>"), full && kind == BLOG);
+                assert_eq!(html.contains("<span>Update</span>"), full && kind == UPDATE);
                 let day = if kind == DocumentType::Note {
                     "02"
                 } else {

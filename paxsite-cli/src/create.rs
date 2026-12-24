@@ -5,8 +5,8 @@ use std::path::Path;
 use anyhow::Context;
 use inquire::{Select, Text};
 use paxsite_content::{
-    DocumentMetadata, DocumentTaxonomies, DocumentType, Tag, blog_or_update_path,
-    generate_frontmatter, note_path, title_to_slug,
+    DocumentMetadata, DocumentTaxonomies, Stream, Tag, generate_frontmatter, note_path, post_path,
+    title_to_slug,
 };
 
 use crate::{
@@ -23,8 +23,8 @@ pub(crate) fn create_content(root: &Path) -> anyhow::Result<()> {
         Select::new("What would you like to create?", vec![BLOG, UPDATE, NOTE]).prompt()?;
 
     match content_type {
-        BLOG => create_blog_or_update(root, DocumentType::Blog)?,
-        UPDATE => create_blog_or_update(root, DocumentType::Update)?,
+        BLOG => create_post(root, Stream::Blog)?,
+        UPDATE => create_post(root, Stream::Updates)?,
         NOTE => create_note(root)?,
         _ => unreachable!(),
     }
@@ -32,7 +32,7 @@ pub(crate) fn create_content(root: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn create_blog_or_update(root: &Path, doc_type: DocumentType) -> anyhow::Result<()> {
+fn create_post(root: &Path, stream: Stream) -> anyhow::Result<()> {
     let title = Text::new("Title:").prompt()?;
     let short = Text::new("Short description:").prompt()?;
 
@@ -84,7 +84,7 @@ fn create_blog_or_update(root: &Path, doc_type: DocumentType) -> anyhow::Result<
     };
 
     let slug = title_to_slug(&title);
-    let path = blog_or_update_path(root, doc_type, &slug);
+    let path = post_path(root, stream, &slug);
 
     if path.exists() {
         anyhow::bail!("File already exists: {}", path.display());

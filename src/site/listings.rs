@@ -8,8 +8,8 @@ use std::{
 
 use paxsite_content::{
     DocumentFolderNode, DocumentId, DocumentLeafNode, DocumentNode, DocumentType, INDEX_FILENAME,
-    Location, MD_EXTENSION, RedirectNode, Tag, about_path, bluesky::ARCHIVE_DIRECTORY,
-    credits_path,
+    Location, MD_EXTENSION, RedirectNode, Stream, Tag, about_path, bluesky::ARCHIVE_DIRECTORY,
+    credits_path, notes_dir,
 };
 use paxsite_engine::{Cx, Query};
 
@@ -25,9 +25,9 @@ use crate::{
     views::data::{Branch, Folders, Listed},
 };
 
-/// The posts or the updates, newest first. Without drafts, unless the site has them.
+/// The posts of a stream, newest first. Without drafts, unless the site has them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Collection(pub DocumentType);
+pub struct Collection(pub Stream);
 
 impl Query for Collection {
     type Output = Vec<PathBuf>;
@@ -50,9 +50,9 @@ impl Query for Collection {
     }
 }
 
-/// The folders that should each hold a post or an update.
-pub fn post_folders<Q: Query>(cx: &Cx<Q>, document_type: DocumentType) -> Vec<PathBuf> {
-    let collection = document_type.content_dir();
+/// The folders that should each hold a post of the stream.
+pub fn post_folders<Q: Query>(cx: &Cx<Q>, stream: Stream) -> Vec<PathBuf> {
+    let collection = stream.content_dir();
     let entries = cx.input(Dir(collection.clone())).unwrap_or_default();
     entries
         .iter()
@@ -83,7 +83,7 @@ impl Query for NotePaths {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let mut files = Vec::new();
-        note_files(&cx, &DocumentType::Note.content_dir(), &mut files);
+        note_files(&cx, &notes_dir(), &mut files);
         let redirects = cx
             .all(files.iter().cloned().map(IsRedirect).collect())
             .await;
@@ -92,7 +92,7 @@ impl Query for NotePaths {
             .zip(redirects)
             .filter_map(|(file, is_redirect)| is_redirect.then_some(file))
             .collect();
-        note_folder(&cx, &DocumentType::Note.content_dir(), &redirects)
+        note_folder(&cx, &notes_dir(), &redirects)
     }
 }
 
@@ -218,7 +218,7 @@ impl Query for DocumentPaths {
     const LEVEL: u32 = level::LIST;
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let collections = [DocumentType::Blog, DocumentType::Update].map(Collection);
+        let collections = Stream::ALL.map(Collection);
         let mut paths = Vec::new();
         for collection in cx.all(collections.to_vec()).await {
             paths.extend(collection.iter().cloned());
@@ -432,7 +432,7 @@ mod tests {
             ("content/blog/broken/index.md", "+++\nnonsense\n+++\n"),
         ]);
         let slugs = async |site: &TestSite| -> Vec<String> {
-            let posts = site.get(Collection(DocumentType::Blog)).await;
+            let posts = site.get(Collection(Stream::Blog)).await;
             let folders = posts.iter().map(|post| post.parent().unwrap());
             folders
                 .map(|folder| folder.file_name().unwrap().to_str().unwrap().into())

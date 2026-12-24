@@ -1,4 +1,4 @@
-use paxsite_content::{DocumentType, Tag, tags_path};
+use paxsite_content::{DocumentType, Stream, Tag, tags_path};
 
 use super::{
     data::{Listed, TagPage},
@@ -129,8 +129,8 @@ fn tag_groups<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Element<'a>
     html! { in bump;
         <div class="index-groups">
             #{[
-                (DocumentType::Blog, "Posts"),
-                (DocumentType::Update, "Updates"),
+                (DocumentType::Post(Stream::Blog), "Posts"),
+                (DocumentType::Post(Stream::Updates), "Updates"),
                 (DocumentType::Note, "Notes"),
             ].into_iter().filter_map(|(kind, label)| {
                 let mut group: Vec<_> = documents.iter()
@@ -164,6 +164,9 @@ mod tests {
         data::Summary,
         testing::{self, document_page, render, render_document},
     };
+
+    const BLOG: DocumentType = DocumentType::Post(Stream::Blog);
+    const UPDATE: DocumentType = DocumentType::Post(Stream::Updates);
 
     /// Published in January 2025 on one day, and changed on another.
     fn document(kind: DocumentType, title: &str, day: u32, modified_day: u32) -> Listed {
@@ -235,8 +238,8 @@ mod tests {
     fn tag_page_separates_document_types_with_identical_ids() {
         let html = render_tag(vec![
             document(DocumentType::Note, "The note", 1, 4),
-            document(DocumentType::Blog, "The post", 2, 2),
-            document(DocumentType::Update, "The update", 3, 3),
+            document(BLOG, "The post", 2, 2),
+            document(UPDATE, "The update", 3, 3),
         ]);
         assert!(html.contains("<link rel=\"canonical\" href=\"https://philpax.me/tags/shared/\">"));
         let html = html.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -280,10 +283,10 @@ mod tests {
     #[test]
     fn tag_groups_sort_posts_by_publication_and_notes_by_modification() {
         let documents = [
-            document(DocumentType::Blog, "Old post", 1, 5),
+            document(BLOG, "Old post", 1, 5),
             document(DocumentType::Note, "Old note", 3, 3),
             document(DocumentType::Note, "New note", 1, 4),
-            document(DocumentType::Blog, "New post", 2, 2),
+            document(BLOG, "New post", 2, 2),
         ];
         let (html, _) = render(|context| tag_groups(context, &documents));
         assert!(html.find("New post").unwrap() < html.find("Old post").unwrap());
