@@ -64,7 +64,7 @@ pub use inputs::{
 #[cfg(test)]
 pub use io::Readable;
 pub use io::{Disk, Io, SiteIo};
-pub use outputs::{Artifact, FileHashes, Output, Outputs};
+pub use outputs::{FileHashes, Output, Outputs};
 pub use pages::{Page, Pages, Rendered};
 pub use served::{FilesVersion, IsIncomplete, Served, ServedPage, SiteState, WholeSite};
 #[cfg(test)]

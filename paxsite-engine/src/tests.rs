@@ -92,6 +92,7 @@ impl Logged {
 }
 
 /// Holds a thread, not just a task, until it is let go: cancelling can't end this early.
+#[derive(Debug)]
 struct Hold {
     reached: Mutex<mpsc::Sender<()>>,
     release: Mutex<mpsc::Receiver<()>>,

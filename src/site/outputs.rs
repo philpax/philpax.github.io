@@ -3,11 +3,10 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 use paxsite_content::{CONFIG, CONTENT_DIR, DocumentType, Location, Stream, about_path};
-use paxsite_engine::{Cx, Engine, Level, Made, Query};
+use paxsite_engine::{Artifact, Cx, Level, Query};
 
 use super::{
     Feed, FontCut, Gardens, Icons, OgImages, Page, Pages, Previews, SiteIo, Stamp,
@@ -17,11 +16,7 @@ use super::{
     listings::DocumentPaths,
 };
 use crate::{
-    fonts::{self, Font},
-    gardens::Garden,
-    icon::{self, Icon},
-    og_image::Og,
-    previews::Preview,
+    fonts, icon,
     resolved::{Embed, Reference},
     route::Asset,
 };
@@ -49,28 +44,6 @@ pub enum Output {
     Artifact(Artifact),
     /// A copy of a file, given from the site root.
     File(PathBuf),
-}
-
-/// Slow work, of any kind.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Artifact {
-    Font(Font),
-    Preview(Preview),
-    Og(Og),
-    Icon(Icon),
-    Garden(Garden),
-}
-
-impl Artifact {
-    pub async fn make(self, engine: &Engine) -> anyhow::Result<Made> {
-        match self {
-            Artifact::Font(make) => engine.make(Arc::new(make)).await,
-            Artifact::Preview(make) => engine.make(Arc::new(make)).await,
-            Artifact::Og(make) => engine.make(Arc::new(make)).await,
-            Artifact::Icon(make) => engine.make(Arc::new(make)).await,
-            Artifact::Garden(make) => engine.make(Arc::new(make)).await,
-        }
-    }
 }
 
 impl Query for Outputs {
@@ -111,15 +84,15 @@ impl Query for Outputs {
         }
 
         for font in cx.input(FontCut).unwrap_or_default().iter() {
-            let artifact = Artifact::Font(font.clone());
+            let artifact = Artifact::new(font.clone());
             add(font.output(), Output::Artifact(artifact));
         }
         for (path, preview) in cx.get(Previews).await.iter() {
-            let artifact = Artifact::Preview(preview.clone());
+            let artifact = Artifact::new(preview.clone());
             add(path.clone(), Output::Artifact(artifact));
         }
         for (path, og) in cx.get(OgImages).await.iter().flatten() {
-            let artifact = Artifact::Og(og.clone());
+            let artifact = Artifact::new(og.clone());
             add(path.clone(), Output::Artifact(artifact));
         }
 
@@ -136,11 +109,11 @@ impl Query for Outputs {
             add(path.to_path_buf(), Output::File(file.clone()));
         }
         for (path, icon) in cx.get(Icons).await.iter() {
-            let artifact = Artifact::Icon(icon.clone());
+            let artifact = Artifact::new(icon.clone());
             add(path.clone(), Output::Artifact(artifact));
         }
         for (path, garden) in cx.get(Gardens).await.gardens.iter() {
-            let artifact = Artifact::Garden(garden.clone());
+            let artifact = Artifact::new(garden.clone());
             add(path.clone(), Output::Artifact(artifact));
         }
         outputs

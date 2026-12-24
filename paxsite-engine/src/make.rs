@@ -1,7 +1,9 @@
 //! Slow work whose results are kept on disk.
 
 use std::{
+    any::Any,
     collections::HashMap,
+    fmt::Debug,
     io::Write as _,
     path::{Path, PathBuf},
     sync::{
@@ -22,7 +24,7 @@ use tokio::sync::{Semaphore, watch};
 /// [`Make::make`] checks.
 ///
 /// The value is identified by its JSON, so it must not hold a map without an order.
-pub trait Make: Serialize + Send + Sync + 'static {
+pub trait Make: Serialize + PartialEq + Debug + Send + Sync + 'static {
     /// Names the kind of work, and the directory its results are kept in.
     const KIND: &'static str;
     /// The extension of the files, which their names end in.
@@ -37,7 +39,33 @@ pub trait Make: Serialize + Send + Sync + 'static {
     fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>>;
 }
 
-/// A file from a [`Make`]. It must not be changed.
+/// A file that can be made, by a [`Make`] of any kind. Two are equal if their values are.
+#[derive(Debug, Clone)]
+pub struct Artifact(Arc<dyn AnyMake>);
+
+impl Artifact {
+    pub fn new(make: impl Make) -> Self {
+        Self(Arc::new(make))
+    }
+
+    /// See [`Make::KIND`].
+    pub fn kind(&self) -> &'static str {
+        self.0.kind()
+    }
+
+    /// See [`artifact_hash`].
+    pub fn hash(&self) -> anyhow::Result<String> {
+        self.0.hash()
+    }
+}
+
+impl PartialEq for Artifact {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.is_equal(&*other.0)
+    }
+}
+
+/// The file of an [`Artifact`]. It must not be changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Made {
     pub path: PathBuf,
@@ -77,11 +105,11 @@ impl Makes {
         }
     }
 
-    pub async fn make<M: Make>(&self, make: Arc<M>) -> anyhow::Result<Made> {
-        let hash = artifact_hash(&*make)?;
-        let file = format!("{hash}.{}", M::EXTENSION);
-        let path = self.artifacts.join(M::KIND).join(file);
-        let mut result = self.begin(make, &path);
+    pub async fn make(&self, artifact: Artifact) -> anyhow::Result<Made> {
+        let hash = artifact.hash()?;
+        let file = format!("{hash}.{}", artifact.0.extension());
+        let path = self.artifacts.join(artifact.kind()).join(file);
+        let mut result = self.begin(artifact, &path);
         let result = match result.wait_for(Option::is_some).await {
             Ok(result) => result.clone().expect("it was waited for"),
             Err(_) => Err("the work was stopped".into()),
@@ -115,7 +143,7 @@ impl Makes {
     }
 
     /// Joins the run that is making `path`, or starts one.
-    fn begin<M: Make>(&self, make: Arc<M>, path: &Path) -> watch::Receiver<Finished> {
+    fn begin(&self, artifact: Artifact, path: &Path) -> watch::Receiver<Finished> {
         let (task, receiver) = {
             let mut running = self.running.lock();
             if let Some(receiver) = running.get(path) {
@@ -132,12 +160,43 @@ impl Makes {
             (task, receiver)
         };
         // A task of its own, so that it finishes whoever stops waiting.
-        tokio::spawn(task.run(make, self.root.clone(), Arc::clone(&self.limit)));
+        tokio::spawn(task.run(artifact, self.root.clone(), Arc::clone(&self.limit)));
         receiver
     }
 }
 
 // --- Private implementation details ---
+
+/// A [`Make`] whose type doesn't matter.
+trait AnyMake: Any + Debug + Send + Sync {
+    fn kind(&self) -> &'static str;
+    fn extension(&self) -> &'static str;
+    fn hash(&self) -> anyhow::Result<String>;
+    fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>>;
+    fn is_equal(&self, other: &dyn AnyMake) -> bool;
+}
+
+impl<M: Make> AnyMake for M {
+    fn kind(&self) -> &'static str {
+        M::KIND
+    }
+
+    fn extension(&self) -> &'static str {
+        M::EXTENSION
+    }
+
+    fn hash(&self) -> anyhow::Result<String> {
+        artifact_hash(self)
+    }
+
+    fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>> {
+        Make::make(self, root)
+    }
+
+    fn is_equal(&self, other: &dyn AnyMake) -> bool {
+        (other as &dyn Any).downcast_ref() == Some(self)
+    }
+}
 
 /// What is being made, by the file it goes to.
 type Running = HashMap<PathBuf, watch::Receiver<Finished>>;
@@ -155,8 +214,8 @@ struct Task {
 }
 
 impl Task {
-    async fn run<M: Make>(mut self, make: Arc<M>, root: PathBuf, limit: Arc<Semaphore>) {
-        self.result = make_file(make, self.path.clone(), root, limit)
+    async fn run(mut self, artifact: Artifact, root: PathBuf, limit: Arc<Semaphore>) {
+        self.result = make_file(artifact, self.path.clone(), root, limit)
             .await
             .map_err(|error| format!("{error:#}").into());
     }
@@ -170,8 +229,8 @@ impl Drop for Task {
     }
 }
 
-async fn make_file<M: Make>(
-    make: Arc<M>,
+async fn make_file(
+    artifact: Artifact,
     path: PathBuf,
     root: PathBuf,
     limit: Arc<Semaphore>,
@@ -183,7 +242,7 @@ async fn make_file<M: Make>(
     let permit = limit.acquire_owned().await?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        write_whole(&path, &make.make(&root)?)
+        write_whole(&path, &artifact.0.make(&root)?)
     })
     .await?
 }

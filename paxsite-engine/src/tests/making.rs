@@ -12,7 +12,7 @@ use std::{
 use serde::Serialize;
 
 use super::{Hold, Number, hold};
-use crate::{Engine, Limits, Make, artifact_hash};
+use crate::{Artifact, Engine, Limits, Make, artifact_hash};
 
 struct TestDir(PathBuf);
 
@@ -51,13 +51,20 @@ fn age(path: &Path) {
 }
 
 /// Makes its text in capitals, and counts how often.
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 struct Shout {
     text: String,
     #[serde(skip)]
     runs: Arc<AtomicUsize>,
     #[serde(skip)]
     hold: Option<Hold>,
+}
+
+/// What identifies it, and not who counts.
+impl PartialEq for Shout {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+    }
 }
 
 impl Make for Shout {
@@ -79,8 +86,8 @@ impl Make for Shout {
     }
 }
 
-fn shout(text: &str, runs: &Arc<AtomicUsize>) -> Arc<Shout> {
-    Arc::new(Shout {
+fn shout(text: &str, runs: &Arc<AtomicUsize>) -> Artifact {
+    Artifact::new(Shout {
         text: text.to_string(),
         runs: Arc::clone(runs),
         hold: None,
@@ -93,7 +100,7 @@ async fn saved_result_is_reused() {
     let runs = Arc::default();
     let made = dir.engine().make(shout("hello", &runs)).await.unwrap();
     assert_eq!(std::fs::read_to_string(&made.path).unwrap(), "HELLO");
-    assert_eq!(made.hash, artifact_hash(&*shout("hello", &runs)).unwrap());
+    assert_eq!(made.hash, shout("hello", &runs).hash().unwrap());
     // Another engine, as after a restart.
     let again = dir.engine().make(shout("hello", &runs)).await.unwrap();
     assert_eq!(again, made);
@@ -103,7 +110,7 @@ async fn saved_result_is_reused() {
 #[test]
 fn each_input_changes_the_key() {
     /// The same as [`Shout`], but for its kind and version.
-    #[derive(Serialize)]
+    #[derive(Serialize, PartialEq, Debug)]
     struct Other<const KIND: bool> {
         text: &'static str,
     }
@@ -119,15 +126,42 @@ fn each_input_changes_the_key() {
     }
     let runs = Arc::default();
     let hashes = [
-        artifact_hash(&*shout("hello", &runs)).unwrap(),
-        artifact_hash(&*shout("hello!", &runs)).unwrap(),
+        shout("hello", &runs).hash().unwrap(),
+        shout("hello!", &runs).hash().unwrap(),
         artifact_hash(&Other::<true> { text: "hello" }).unwrap(),
         artifact_hash(&Other::<false> { text: "hello" }).unwrap(),
     ];
     for (i, hash) in hashes.iter().enumerate() {
         assert!(!hashes[..i].contains(hash));
     }
-    assert_eq!(hashes[0], artifact_hash(&*shout("hello", &runs)).unwrap());
+    assert_eq!(hashes[0], shout("hello", &runs).hash().unwrap());
+}
+
+#[test]
+fn artifacts_are_equal_if_their_kinds_and_values_are() {
+    #[derive(Serialize, PartialEq, Debug)]
+    struct Whisper {
+        text: String,
+    }
+    impl Make for Whisper {
+        const KIND: &'static str = "whisper";
+        const EXTENSION: &'static str = "txt";
+        fn version() -> String {
+            "1".to_string()
+        }
+        fn make(&self, _root: &Path) -> anyhow::Result<Vec<u8>> {
+            unreachable!("it is only compared")
+        }
+    }
+    let whisper = |text: &str| Artifact::new(Whisper { text: text.into() });
+    let hello = whisper("hello");
+    assert_eq!(hello, whisper("hello"));
+    assert_eq!(hello, hello.clone());
+    assert_ne!(hello, whisper("hello!"));
+    assert_ne!(hello, shout("hello", &Arc::default()));
+    assert_eq!(hello.kind(), "whisper");
+    let debug = format!("{hello:?}");
+    assert!(debug.contains("Whisper { text: \"hello\" }"), "{debug}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -166,7 +200,7 @@ async fn edit_does_not_wait_for_slow_work() {
     let dir = TestDir::new();
     let engine = dir.engine();
     let (hold, holder) = hold();
-    let make = Arc::new(Shout {
+    let make = Artifact::new(Shout {
         text: "slow".to_string(),
         runs: Arc::default(),
         hold: Some(hold),
@@ -189,7 +223,7 @@ async fn slow_work_survives_an_edit() {
     let engine = dir.engine();
     let (hold, holder) = hold();
     let runs = Arc::default();
-    let make = Arc::new(Shout {
+    let make = Artifact::new(Shout {
         text: "slow".to_string(),
         runs: Arc::clone(&runs),
         hold: Some(hold),

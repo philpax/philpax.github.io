@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use paxsite_engine::{Cx, Level, Query, artifact_hash};
+use paxsite_engine::{Cx, Level, Query};
 
 use super::{
     FileHashes, Gardens, OgImages, Output, Outputs, Page, Pages, Script, SiteReport, Stylesheet,
@@ -15,7 +15,6 @@ use super::{
     files::{FileHash, KnownFiles},
     links::BlueskyPost,
     listings::{AllEmbeds, DocumentPaths},
-    outputs::Artifact,
     pages::Rendered,
     summaries::TagsFile,
 };
@@ -257,14 +256,7 @@ impl Query for FileVersion {
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         match cx.get(Outputs).await.get(&self.0)? {
             Output::File(path) => Option::clone(&*cx.get(FileHash(path.clone())).await),
-            Output::Artifact(artifact) => match artifact {
-                Artifact::Font(make) => artifact_hash(make),
-                Artifact::Preview(make) => artifact_hash(make),
-                Artifact::Og(make) => artifact_hash(make),
-                Artifact::Icon(make) => artifact_hash(make),
-                Artifact::Garden(make) => artifact_hash(make),
-            }
-            .ok(),
+            Output::Artifact(artifact) => artifact.hash().ok(),
             _ => None,
         }
     }

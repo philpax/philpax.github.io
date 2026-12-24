@@ -9,7 +9,7 @@ use std::{
 
 use futures_util::future::join_all;
 use paxsite_content::Location;
-use paxsite_engine::Made;
+use paxsite_engine::{Artifact, Made};
 
 use super::{Server, live::News};
 use crate::{
@@ -18,8 +18,8 @@ use crate::{
     resolved::Reference,
     route::Asset,
     site::{
-        Artifact, FilesVersion, IsIncomplete, Output, Outputs, Rendered, Script, Served,
-        ServedPage, SiteState, Stylesheet,
+        FilesVersion, IsIncomplete, Output, Outputs, Rendered, Script, Served, ServedPage,
+        SiteState, Stylesheet,
     },
 };
 
@@ -109,7 +109,7 @@ impl Server {
     /// Makes what is served at `path`, and remembers whether that failed.
     pub async fn make(&self, path: &Path, artifact: &Artifact) -> anyhow::Result<Made> {
         let engine = self.site.engine();
-        let made = artifact.clone().make(engine).await;
+        let made = engine.make(artifact.clone()).await;
         let is_wanted = async || {
             let outputs = engine.get(Outputs).await.unwrap_or_default();
             outputs.get(path) == Some(&Output::Artifact(artifact.clone()))

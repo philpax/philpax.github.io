@@ -189,7 +189,7 @@ async fn contents(engine: &Engine, output: Output) -> anyhow::Result<Contents> {
         Output::Text(text) => Some(text),
         Output::Artifact(artifact) => {
             return Ok(Contents::File {
-                path: artifact.make(engine).await?.path,
+                path: engine.make(artifact).await?.path,
                 hash: None,
             });
         }

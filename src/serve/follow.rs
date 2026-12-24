@@ -12,7 +12,7 @@ use std::{
 
 use futures_util::future::join_all;
 use paxsite_content::Location;
-use paxsite_engine::Revision;
+use paxsite_engine::{Artifact, Make as _, Revision};
 use tokio::{
     task::{JoinHandle, spawn_blocking},
     time::sleep,
@@ -27,8 +27,10 @@ use crate::{
     cache,
     diagnostics::Diagnostic,
     fonts::{self, Font},
+    gardens::Garden,
+    icon::Icon,
     resolved::Reference,
-    site::{Artifact, FontCut, Output, Scanner, SiteState, Stylesheet, WholeSite},
+    site::{FontCut, Output, Scanner, SiteState, Stylesheet, WholeSite},
     util::pluralize,
 };
 
@@ -166,11 +168,12 @@ impl Server {
         self.remember_site(&site).await;
 
         // Every page shows these, and a garden takes a while to grow. What fails is told there.
+        let on_every_page = [Icon::KIND, Garden::KIND];
         let artifacts = site
             .outputs
             .iter()
             .filter_map(|(path, output)| match output {
-                Output::Artifact(artifact @ (Artifact::Icon(_) | Artifact::Garden(_))) => {
+                Output::Artifact(artifact) if on_every_page.contains(&artifact.kind()) => {
                     Some(self.make(path, artifact))
                 }
                 _ => None,
@@ -196,7 +199,7 @@ impl Server {
         let has_errors = site.diagnostics.iter().any(Diagnostic::is_error);
         let fonts = fonts::recut(&current, &site.fonts, has_errors);
         let wanted = fonts.iter().flatten();
-        let made = wanted.map(|font| engine.make(Arc::new(font.clone())));
+        let made = wanted.map(|font| engine.make(Artifact::new(font.clone())));
         let made: Result<Vec<_>, _> = join_all(made).await.into_iter().collect();
         let error = made.err().map(|error| format!("{error:#}"));
         let has_failed = error.is_some();

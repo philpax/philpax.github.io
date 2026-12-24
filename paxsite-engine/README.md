@@ -4,7 +4,7 @@ Runs a program as a graph of async queries over versioned inputs, and runs again
 
 - An **input** is a value the program is given, such as the time a file changed. `Engine::edit` sets inputs.
 - A **query** computes a value from inputs and other queries, such as the HTML of a page. `Engine::get` asks for one.
-- A **make** is slow work whose result is kept as a file, such as a resized image. `Engine::make` asks for one.
+- A **make** is slow work whose result is kept as a file, such as a resized image. `Engine::make` asks for that file. An `Artifact` holds a make of any kind, for code that treats them all alike.
 
 ## What it guarantees
 

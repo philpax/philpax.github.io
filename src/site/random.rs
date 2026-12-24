@@ -3,13 +3,10 @@
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
-use paxsite_engine::artifact_hash;
-
 use super::{
     FileHashes, FontCut, HashIndex, Output, Outputs, Script, Settings, SiteReport, Stylesheet,
     WantedFonts,
     files::{FileHash, KnownFiles},
-    outputs::Artifact,
     testing::{TestSite, settings},
 };
 
@@ -111,14 +108,7 @@ async fn everything(site: &TestSite) -> BTreeMap<String, String> {
             Output::Script => format!("{:?}", site.get(Script).await),
             Output::Text(text) => text,
             Output::File(path) => format!("{path:?} {:?}", site.get(FileHash(path.clone())).await),
-            Output::Artifact(artifact) => match artifact {
-                Artifact::Font(make) => artifact_hash(&make),
-                Artifact::Preview(make) => artifact_hash(&make),
-                Artifact::Og(make) => artifact_hash(&make),
-                Artifact::Icon(make) => artifact_hash(&make),
-                Artifact::Garden(make) => artifact_hash(&make),
-            }
-            .unwrap(),
+            Output::Artifact(artifact) => artifact.hash().unwrap(),
         };
         all.insert(path.display().to_string(), contents);
     }

@@ -66,7 +66,7 @@ use tokio::sync::Semaphore;
 
 pub use cx::Cx;
 pub use inputs::{Edit, Input, Revision};
-pub use make::{Made, Make, artifact_hash};
+pub use make::{Artifact, Made, Make, artifact_hash};
 pub use node::Panicked;
 
 use inputs::Snapshot;
@@ -297,11 +297,11 @@ impl Engine {
         blocking(&self.shared.blocking, f).await
     }
 
-    /// The file `make` produces, made now if it isn't in the cache. It belongs to no
-    /// revision: edits neither stop it nor wait for it, and it finishes even if this future
-    /// is dropped. Requests for the same thing at the same time share one run.
-    pub async fn make<M: Make>(&self, make: Arc<M>) -> anyhow::Result<Made> {
-        self.shared.makes.make(make).await
+    /// The artifact's file, made now if it isn't in the cache. It belongs to no revision: edits
+    /// neither stop it nor wait for it, and it finishes even if this future is dropped. Requests
+    /// for the same one at the same time share one run.
+    pub async fn make(&self, artifact: Artifact) -> anyhow::Result<Made> {
+        self.shared.makes.make(artifact).await
     }
 
     /// Deletes made files that no run has asked for in `max_age`. Returns how many.

@@ -60,14 +60,12 @@ pub fn hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
-    use paxsite_engine::{Engine, Limits, Make};
+    use paxsite_engine::{Artifact, Engine, Limits, Make};
 
     use super::*;
     use crate::test_dir::TestDir;
 
-    #[derive(Serialize)]
+    #[derive(Debug, PartialEq, Serialize)]
     struct Copy(Source);
 
     impl Make for Copy {
@@ -89,13 +87,13 @@ mod tests {
         let root = directory.path().to_path_buf();
         let engine = Engine::new((), root.clone(), root.join("cache"), Limits::all_cores());
         std::fs::write(root.join("a"), "before").unwrap();
-        let copy = Arc::new(Copy(Source {
+        let copy = Artifact::new(Copy(Source {
             path: "a".into(),
             hash: sha256(b"before"),
         }));
 
         std::fs::write(root.join("a"), "after").unwrap();
-        let error = engine.make(Arc::clone(&copy)).await.unwrap_err();
+        let error = engine.make(copy.clone()).await.unwrap_err();
         assert!(format!("{error:#}").contains("changed"), "{error:#}");
         std::fs::write(root.join("a"), "before").unwrap();
         let made = engine.make(copy).await.unwrap();
