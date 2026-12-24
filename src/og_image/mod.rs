@@ -150,7 +150,6 @@ impl Og {
             Card::Title(Title { hero, .. }) => hero.as_ref(),
             Card::Wordmark => None,
         };
-        // A hero carries its own background; the field is drawn on the canvas alone.
         let background = match hero {
             Some(hero) => hero::background(&hero.read(root)?, palette)
                 .with_context(|| format!("failed to soften the hero image {:?}", hero.path))?,

@@ -13,7 +13,6 @@ pub fn render(
     colour: [f64; 3],
 ) -> Vec<u8> {
     let noise = Noise { seed };
-    // One sample past each edge, so every pixel has neighbours for the slope.
     let columns = width as usize + 1;
     let heights: Vec<f64> = (0..=height)
         .flat_map(|y| (0..=width).map(move |x| (x, y)))

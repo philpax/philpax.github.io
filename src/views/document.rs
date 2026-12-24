@@ -97,7 +97,6 @@ fn contents<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Option<Ele
         false => 2,
     };
     (count(&headings) >= minimum).then(|| {
-        // Lowercase to match the headings when they're all lowercase.
         let introduction = if headings.iter().all(|h| h.text.to_lowercase() == h.text) {
             "introduction"
         } else {

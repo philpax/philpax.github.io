@@ -81,7 +81,6 @@ impl Layout<'_> {
         let palette = &self.theme.palette;
         let (ink, muted) = (hex(palette.ink), hex(palette.ink_muted));
         let max_width = WIDTH - PADDING * 2.0;
-        // At the largest size that fits, and cut short if none does.
         let prefix = title.prefix.unwrap_or_default();
         let text = format!("{prefix}{}", title.text);
         let display = &self.fonts.display;
@@ -122,7 +121,6 @@ impl Layout<'_> {
         );
 
         let title = lines.iter().enumerate().map(|(i, line)| {
-            // Prefix on the first line in muted ink.
             let line = match line.strip_prefix(prefix) {
                 Some(rest) if i == 0 && !prefix.is_empty() => format!(
                     r#"<tspan fill="{muted}">{}</tspan>{}"#,
@@ -158,7 +156,6 @@ impl Layout<'_> {
     fn section_box(&self, label: &str, mark: &str, solid: &str) -> String {
         let header = &self.theme.header;
         let ui = &self.fonts.ui;
-        // The header row, scaled so that the wordmark is `BOX_HEIGHT` tall.
         let k = BOX_HEIGHT / brand_height(header);
         let size = header.nav_size * k;
         let (pad_x, pad_y) = (header.s3 * k, header.s2 * k);

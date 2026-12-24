@@ -36,7 +36,6 @@ pub fn bluesky_post<'bump>(
             <header>
                 <A href={bluesky::profile_url(&post.author_handle)} class={"social-card-author".to_string()}>
                     {avatar}
-                    // Name over handle.
                     <p class="stack">
                         <b>{name}</b>
                         <span>{format!("@{}", post.author_handle)}</span>

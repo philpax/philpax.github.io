@@ -44,7 +44,6 @@ impl<'a, 'd> Converter<'a, 'd> {
             footnotes: Footnotes::default(),
             anchors: Anchors::default(),
         };
-        // Only a document has headings with anchors.
         if mode == Mode::Blocks {
             converter.anchors = Anchors::of(root);
         }
@@ -115,7 +114,6 @@ impl<'a, 'd> Converter<'a, 'd> {
                 }
             }
             Node::ListItem(li) => {
-                // A single-paragraph item is rendered tight: contents go straight into the item.
                 let has_one_paragraph = li
                     .children
                     .iter()
@@ -129,7 +127,6 @@ impl<'a, 'd> Converter<'a, 'd> {
                 let children: Vec<_> = children.collect();
                 b.li([])(b.fragment(children))
             }
-            // Language defaults to `text`.
             Node::Code(c) => {
                 let language = c.language();
                 let highlighted = self.highlight(language, &c.value, CodeKind::Block);
@@ -233,7 +230,6 @@ impl<'a, 'd> Converter<'a, 'd> {
         let intro_end = rest.first().map_or(nodes.len(), |&(index, _)| index);
         let mut children = vec![self.convert_many(&nodes[..intro_end])];
         while let Some((&(start, depth), later)) = rest.split_first() {
-            // A section runs to the next heading at its level or above; deeper ones nest.
             let next = later.iter().position(|&(_, d)| d <= depth);
             let end = next.map_or(nodes.len(), |n| later[n].0);
             let section = self.sections(&nodes[start..end], true);
@@ -268,7 +264,6 @@ impl<'a, 'd> Converter<'a, 'd> {
             ])(Element::Empty);
         }
 
-        // Local images show their preview, linking to the original.
         let shown_url = match self.has_preview(&image.url) {
             true => self.origin.resolve(&previews::preview_url(&image.url)),
             false => url.clone(),

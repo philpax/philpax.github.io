@@ -130,7 +130,6 @@ fn level<'a>(bump: &'a Bump, branches: &[Branch], current: &DocumentId) -> Eleme
                             }
                         })}
                         <div class="rail-row-wrap">
-                            // Two controls: the chevron opens the branch, the row opens the page.
                             {folder.then(|| html! { in bump;
                                 <label r#for={id.clone()} class="rail-chevron">
                                     <span class="sr-only">{branch.label.clone()}</span>

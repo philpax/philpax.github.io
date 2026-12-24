@@ -7,7 +7,7 @@ use serde::Serialize;
 /// A colour as gamma-encoded sRGB channels in 0..=1.
 pub type Rgb = [f64; 3];
 
-/// What every preview is drawn with.
+/// What every preview takes from the tokens.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Theme {
     pub palette: Palette,
@@ -125,7 +125,6 @@ fn colour(css: &str, name: &str) -> anyhow::Result<Rgb> {
         .with_context(|| format!("{name} is not in oklch()"))?
         + "oklch(".len();
     let inner = &value[start..];
-    // The oklch's closing parenthesis: the first not closing a var().
     let mut depth = 0;
     let end = inner
         .char_indices()

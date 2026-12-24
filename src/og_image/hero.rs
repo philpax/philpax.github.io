@@ -17,7 +17,6 @@ use super::{
 pub fn background(image: &[u8], palette: &Palette) -> Result<Vec<u8>> {
     let image = image::load_from_memory(image)?;
 
-    // Centre crop to the preview's aspect, then scale to exactly its size.
     let (width, height) = (image.width(), image.height());
     let target = IMAGE_WIDTH as f64 / IMAGE_HEIGHT as f64;
     let (crop_width, crop_height) = match width as f64 / height as f64 > target {
@@ -42,10 +41,8 @@ pub fn background(image: &[u8], palette: &Palette) -> Result<Vec<u8>> {
             let srgb = [pixel[0], pixel[1], pixel[2]].map(|c| c as f64 / 255.0);
             let luma = LUMA.iter().zip(srgb).map(|(w, c)| w * c).sum::<f64>();
             let [r, g, b] = std::array::from_fn(|i| {
-                // Source over the canvas, so any transparency reads as the canvas.
                 let canvas = palette.canvas[i];
                 let base = canvas * (1.0 - alpha) + srgb[i] * alpha;
-                // Towards grey, then dimmed, then pulled towards the canvas.
                 let muted = base + (luma - base) * DESATURATION;
                 let mixed = muted * DIM * (1.0 - MIX) + canvas * MIX;
                 (mixed.clamp(0.0, 1.0) * 255.0).round() as u8

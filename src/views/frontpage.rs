@@ -138,7 +138,6 @@ fn listening_list<'a>(bump: &'a Bump, albums: &[ListenedAlbum]) -> Element<'a> {
                     Some(src) => html! { in bump;
                         <img class="listening-cover" src={src.clone()} alt="" loading="lazy" />
                     },
-                    // The album's initials, on the colour of one section after another.
                     None => html! { in bump;
                         <span class="listening-cover" ariaHidden="true" style={format!("--cover: var(--c-{}-solid)", Section::ALL[i % Section::ALL.len()].token())}>
                             {initials(&album.album)}

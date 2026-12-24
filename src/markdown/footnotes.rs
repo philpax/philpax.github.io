@@ -31,8 +31,7 @@ impl<'d> Footnotes<'d> {
 }
 
 impl<'a, 'd> Converter<'a, 'd> {
-    /// Renders the note itself beside its marker. It opens via `:target` without script,
-    /// and floats into the margin where there's room.
+    /// Renders the note itself beside its marker.
     pub fn convert_footnote_reference(&mut self, identifier: &'d str) -> Element<'a> {
         if self.mode == Mode::Contents {
             return Element::Empty;
@@ -84,9 +83,7 @@ impl<'a, 'd> Converter<'a, 'd> {
 
 // --- Private implementation details ---
 
-/// Scan a string for `[^ident]` footnote-reference patterns. Identifiers are
-/// non-empty and may not contain whitespace; everything else (including `Code`
-/// / `InlineCode` values) lives in non-`Text` nodes and is naturally skipped.
+/// The identifiers of the `[^ident]`s in some text. They are not empty and have no whitespace.
 fn scan_footnote_refs(text: &str) -> Vec<&str> {
     let mut refs = Vec::new();
     let bytes = text.as_bytes();

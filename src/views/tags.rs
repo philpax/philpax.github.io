@@ -15,9 +15,9 @@ use crate::{
     section::Section,
 };
 
+/// Every tag with the number of documents that have it, most used first.
 pub fn index<'a>(context: ViewContext<'a>, TagsPage(tags): &TagsPage) -> Document<'a> {
     let bump = context.bump;
-    // Most used first, then alphabetical.
     let mut tags = tags.clone();
     tags.sort_by(|(a, a_count), (b, b_count)| b_count.cmp(a_count).then_with(|| a.cmp(b)));
     let max = tags.iter().map(|(_, count)| *count).max().unwrap_or(1);
