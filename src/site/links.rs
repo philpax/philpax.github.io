@@ -20,7 +20,6 @@ use crate::{
     resolved::{Code, Embed, Highlighted, Needs, Reference, Resolved},
     route::Route,
     syntax::highlighter,
-    views::components::PrMeta,
 };
 
 /// The URL of the page that shows the document at a path. `None` if there is no such page:
@@ -167,26 +166,12 @@ impl Query for Highlight {
     }
 }
 
-/// Reads a `<PrMeta>` tag. A post can have dozens, and parsing them would take a quarter of the
-/// time it does to render one.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct PrMetaTag(pub String);
-
-impl Query for PrMetaTag {
-    type Output = Option<PrMeta>;
-
-    async fn run(self, _cx: Cx<Self>) -> Self::Output {
-        PrMeta::parse(&self.0)
-    }
-}
-
 /// What [`resolve`] reads, for the queries that call it.
 pub const RESOLVE_LEVEL: Level = Level::above(&[
     LinkTarget::LEVEL,
     NeedsPreview::LEVEL,
     BlueskyPost::LEVEL,
     Highlight::LEVEL,
-    PrMetaTag::LEVEL,
     Music::LEVEL,
 ]);
 
@@ -223,10 +208,6 @@ pub async fn resolve<Q: Query>(cx: &Cx<Q>, needs: Needs) -> Resolved {
     for (code, html) in code.iter().zip(highlighted.await) {
         resolved.insert_code(code.clone(), html);
     }
-
-    let tags: Vec<_> = needs.pr_metas.into_iter().collect();
-    let metas = cx.all(tags.iter().cloned().map(PrMetaTag)).await;
-    resolved.pr_metas = tags.into_iter().zip(metas).collect();
 
     if needs.music_library {
         resolved.music_library = Some(cx.get(Music).await.as_ref().clone().ok());

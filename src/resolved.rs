@@ -8,14 +8,13 @@ use std::{
     sync::Arc,
 };
 
-use paxhtml::bumpalo::Bump;
-use paxsite_content::{bluesky::BlueskyPostData, md::Node};
+use paxsite_content::{
+    bluesky::BlueskyPostData,
+    md::{Component, Node},
+};
 use paxsite_music::MusicLibrary;
 
-use crate::{
-    markdown::is_document_link, previews::is_local_image, syntax::highlighter,
-    views::components::PrMeta,
-};
+use crate::{markdown::is_document_link, previews::is_local_image, syntax::highlighter};
 
 /// A URL as a document in `directory` writes it. Several documents can be rendered on one
 /// page, and the same URL means something else in each directory.
@@ -42,8 +41,6 @@ pub struct Needs {
     /// Bluesky posts, by their URL. Each directory keeps its own archive of one.
     pub embeds: BTreeSet<Reference>,
     pub code: BTreeSet<Code>,
-    /// `<PrMeta>` tags.
-    pub pr_metas: BTreeSet<String>,
     pub music_library: bool,
 }
 
@@ -51,10 +48,13 @@ impl Needs {
     /// Adds everything that `node`, from the file at `source_path`, refers to.
     pub fn add(&mut self, node: &Node, source_path: &Path) {
         let directory = source_path.parent().unwrap_or(Path::new(""));
-        self.walk(node, directory);
+        for node in node.descendants() {
+            self.add_node(node, directory);
+        }
     }
 
-    fn walk(&mut self, node: &Node, directory: &Path) {
+    /// Adds what `node` refers to by itself.
+    fn add_node(&mut self, node: &Node, directory: &Path) {
         let reference = |url: &str| Reference {
             directory: directory.to_path_buf(),
             url: url.to_string(),
@@ -71,23 +71,24 @@ impl Needs {
                 let (language, source) = highlighter().parse_inline_code(&code.value);
                 self.add_code(language, source);
             }
-            Node::Html(html) if PrMeta::opens(&html.value) => {
-                self.pr_metas.insert(html.value.clone());
-            }
-            Node::Html(html) => match component(&html.value) {
-                Some(Component::BlueskyPost { url }) => {
-                    self.embeds.insert(reference(&url));
+            Node::Component(component) => match component {
+                Component::BlueskyPost { url } => {
+                    self.embeds.insert(reference(url));
                 }
-                Some(Component::CityPoster { image }) if is_local_image(&image) => {
-                    self.images.insert(reference(&image));
+                Component::CityPoster { image, .. } if is_local_image(image) => {
+                    self.images.insert(reference(image));
                 }
-                Some(Component::MusicLibrary) => self.music_library = true,
-                Some(Component::CityPoster { .. }) | None => {}
+                Component::MusicLibrary => self.music_library = true,
+                Component::CityPoster { .. }
+                | Component::PrTimeline
+                | Component::PrMeta(_)
+                | Component::PullRequest { .. }
+                | Component::MonthDayDate { .. }
+                | Component::MonthDayDateRange { .. }
+                | Component::Unknown { .. }
+                | Component::Invalid { .. } => {}
             },
             _ => {}
-        }
-        for child in node.children() {
-            self.walk(child, directory);
         }
     }
 
@@ -111,8 +112,6 @@ pub struct Resolved {
     pub embeds: References<Arc<Embed>>,
     /// HTML by grammar and then by source.
     pub code: HashMap<String, HashMap<String, Arc<Highlighted>>>,
-    /// By the HTML of the tag.
-    pub pr_metas: HashMap<String, Arc<Option<PrMeta>>>,
     /// `Some(None)` if there is no library to show, which is an error of the whole site.
     pub music_library: Option<Option<Arc<MusicLibrary>>>,
 }
@@ -160,47 +159,8 @@ impl Resolved {
             .insert(code.source, html);
     }
 
-    /// What a `<PrMeta>` tag says, or `None` if its HTML is wrong.
-    pub fn pr_meta(&self, html: &str) -> Arc<Option<PrMeta>> {
-        let known = self.pr_metas.get(html).cloned();
-        known.unwrap_or_else(|| Arc::new(PrMeta::parse(html)))
-    }
-
     pub fn highlighted(&self, grammar: &str, source: &str) -> Option<&Highlighted> {
         self.code.get(grammar)?.get(source).map(Arc::as_ref)
-    }
-}
-
-/// A component that shows something from outside its document.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Component {
-    BlueskyPost { url: String },
-    CityPoster { image: String },
-    MusicLibrary,
-}
-
-/// The component that an HTML node opens, if its tag has what it requires.
-pub fn component(html: &str) -> Option<Component> {
-    let html = html.trim();
-    // Most HTML is none of these, and parsing it takes longer than this.
-    if !["<BlueskyPost", "<CityPoster", "<MusicLibrary"]
-        .iter()
-        .any(|tag| html.starts_with(tag))
-    {
-        return None;
-    }
-    let bump = Bump::new();
-    let element = paxhtml::parse_element_with_children(&bump, html, []).ok()?;
-    let attribute = |name: &str| Some(element.attr(name)?.value_as_str()?.to_string());
-    match element.tag()? {
-        "BlueskyPost" => Some(Component::BlueskyPost {
-            url: attribute("post")?,
-        }),
-        "CityPoster" => Some(Component::CityPoster {
-            image: attribute("image")?,
-        }),
-        "MusicLibrary" => Some(Component::MusicLibrary),
-        _ => None,
     }
 }
 

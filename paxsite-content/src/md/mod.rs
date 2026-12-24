@@ -2,10 +2,14 @@
 //! derived from it. These live in the content layer so that both the site generator and the
 //! CLI derive plain text the same way (no desync).
 
+mod component;
+
 use comrak::{
     Arena,
     nodes::{AstNode, ListType, NodeValue},
 };
+
+pub use component::{Component, PrMeta};
 
 /// A Markdown syntax tree, holding only what the site renders.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -25,7 +29,9 @@ pub enum Node {
     InlineCode(InlineCode),
     Image(Image),
     Link(Link),
+    /// HTML that isn't a component's.
     Html(Html),
+    Component(Component),
     FootnoteReference(FootnoteReference),
     FootnoteDefinition(FootnoteDefinition),
     Table(Table),
@@ -85,6 +91,7 @@ impl Node {
             Node::Table(n) => &n.children,
             Node::TableRow(n) => &n.children,
             Node::TableCell(n) => &n.children,
+            Node::Component(n) => n.children(),
             Node::Text(_)
             | Node::Code(_)
             | Node::Break
@@ -94,6 +101,16 @@ impl Node {
             | Node::FootnoteReference(_)
             | Node::ThematicBreak => &[],
         }
+    }
+
+    /// This node and everything inside it, in source order.
+    pub fn descendants(&self) -> impl Iterator<Item = &Node> {
+        let mut next = vec![self];
+        std::iter::from_fn(move || {
+            let node = next.pop()?;
+            next.extend(node.children().iter().rev());
+            Some(node)
+        })
     }
 }
 
@@ -128,16 +145,19 @@ pub fn parse_markdown(md: &str) -> Node {
 /// `site.standard.document` `textContent`. Code blocks (which carry no child
 /// text nodes) and the structural nodes naturally collapse to their text.
 pub fn markdown_to_plaintext(md: &str) -> String {
-    inner_text(&parse_markdown(md), None).trim().to_string()
+    plain_text(&parse_markdown(md))
+}
+
+/// The plain text of a syntax tree: blocks are separated by newlines, and headings by a blank
+/// line before them.
+pub fn plain_text(node: &Node) -> String {
+    inner_text(node, None).trim().to_string()
 }
 
 /// The first sentence of the opening top-level paragraph, or the whole paragraph
 /// if it has no full stop. The result is plain text with normalized whitespace.
 pub fn note_excerpt(description: &Node) -> Option<String> {
-    let paragraph = description
-        .children()
-        .iter()
-        .find(|node| matches!(node, Node::Paragraph(_)))?;
+    let paragraph = opening_paragraph(description.children())?;
     let text = inner_text(paragraph, None);
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.is_empty() {
@@ -167,6 +187,15 @@ pub fn inner_text(node: &Node, ignore_node: Option<fn(&Node) -> bool>) -> String
 
 // --- Private implementation details ---
 
+/// The first paragraph that isn't inside another block, though it can be a component's.
+fn opening_paragraph(nodes: &[Node]) -> Option<&Node> {
+    nodes.iter().find_map(|node| match node {
+        Node::Paragraph(_) => Some(node),
+        Node::Component(component) => opening_paragraph(component.children()),
+        _ => None,
+    })
+}
+
 fn write_inner_text(node: &Node, ignore_node: Option<fn(&Node) -> bool>, text: &mut String) {
     if ignore_node.is_some_and(|ignore_node| ignore_node(node)) {
         return;
@@ -193,8 +222,8 @@ fn write_inner_text(node: &Node, ignore_node: Option<fn(&Node) -> bool>, text: &
     }
 }
 
-/// A node's children, with adjacent text joined: the search for broken footnote references
-/// needs `[^x]` in one piece.
+/// A node's children, with their components, and with adjacent text joined: the search for broken
+/// footnote references needs `[^x]` in one piece.
 fn convert_children<'a>(node: &'a AstNode<'a>) -> Vec<Node> {
     let mut children = Vec::new();
     for child in node.children() {
@@ -206,7 +235,7 @@ fn convert_children<'a>(node: &'a AstNode<'a>) -> Vec<Node> {
             (None, _) => {}
         }
     }
-    children
+    component::with_components(children)
 }
 
 /// `None` for the syntax of extensions that aren't enabled.
@@ -351,6 +380,10 @@ mod tests {
                 Some("The introduction."),
             ),
             ("- A nested paragraph.", None),
+            (
+                "<CityPoster image=\"a.png\">\n\nA caption. More.\n\n</CityPoster>\n\nText.",
+                Some("A caption."),
+            ),
             ("# Heading only", None),
             ("", None),
         ] {

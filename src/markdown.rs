@@ -15,12 +15,12 @@ use crate::{
         ViewContext,
         components::{
             self, CodeBlock, CodeBlockProps, Footnote, FootnoteProps, Heading, HeadingProps,
-            InlineCode, InlineCodeProps, PrEntry, PrMeta, destination_class, pr_id_from_url,
-            tl_id_from_url,
+            InlineCode, InlineCodeProps, PrEntry, destination_class,
         },
     },
 };
 
+use paxsite_content::md::Component;
 pub use paxsite_content::md::Node;
 
 pub struct MarkdownConverter<'a> {
@@ -276,6 +276,7 @@ impl<'a> MarkdownConverter<'a> {
                     .chain(attrs.into_iter().flatten()))(children)
             }
             Node::Html(h) => self.convert_html(&h.value),
+            Node::Component(component) => self.convert_component(component, node),
             Node::FootnoteReference(r) => self.convert_footnote_reference(&r.identifier),
 
             Node::Table(t) => {
@@ -425,11 +426,6 @@ impl<'a> MarkdownConverter<'a> {
         paxhtml::Element::Empty
     }
 
-    /// `element`, or nothing if it could not be made.
-    fn or_error(&self, element: Result<paxhtml::Element<'a>, String>) -> paxhtml::Element<'a> {
-        element.unwrap_or_else(|message| self.error(message))
-    }
-
     /// Highlights code.
     fn highlight(
         &self,
@@ -479,76 +475,72 @@ impl<'a> MarkdownConverter<'a> {
         b.fragment(cells)
     }
 
-    /// Raw HTML: comments are dropped, components rendered, anything else passed through.
-    fn convert_html(&mut self, value: &str) -> paxhtml::Element<'a> {
+    /// Raw HTML is passed through.
+    fn convert_html(&self, html: &str) -> paxhtml::Element<'a> {
+        match paxhtml::parse_html(self.context.bump, html) {
+            Ok(element) => match component_inside(&element) {
+                Some(name) => self.error(format!("<{name}> can't be inside other HTML")),
+                None => element,
+            },
+            Err(e) => self.error(format!("failed to parse HTML {html:?}: {e}")),
+        }
+    }
+
+    fn convert_component(&mut self, component: &Component, node: &Node) -> paxhtml::Element<'a> {
         let bump = self.context.bump;
-
-        // HACK: Strip comments from Markdown HTML. This won't work if the comment is closed
-        // in the middle of the string and actual content follows, but it's good enough for now.
-        if value.starts_with("<!--") && value.ends_with("-->") {
-            return paxhtml::Element::Empty;
-        }
-
-        // Guard stray closing tags for custom elements (e.g. </CityPoster>)
-        // These are handled by try_convert_paired_element in convert_many
-        if value.trim().starts_with("</")
-            && value
-                .trim()
-                .chars()
-                .nth(2)
-                .is_some_and(|c| c.is_ascii_uppercase())
-        {
-            return paxhtml::Element::Empty;
-        }
-
-        let element = match paxhtml::parse_html(bump, value) {
-            Ok(element) => element,
-            Err(e) => return self.error(format!("failed to parse HTML {:?}: {e}", value.trim())),
-        };
-        let attr = |name: &str| {
-            element
-                .attr(name)
-                .and_then(|a| a.value_as_str())
-                .map(str::to_string)
-                .ok_or_else(|| {
-                    let tag = element.tag().unwrap_or_default();
-                    format!("<{tag}> requires a '{name}' attribute")
-                })
-        };
-        let no_year = element.attr("noyear").is_some();
-        match element.tag() {
-            Some("MusicLibrary") => match &self.context.resolved.music_library {
+        match component {
+            Component::MusicLibrary => match &self.context.resolved.music_library {
                 Some(Some(library)) => components::music_library(bump, library),
                 Some(None) => paxhtml::Element::Empty,
                 None => self.not_gathered("music library", ""),
             },
-            Some("MonthDayDate") => self.or_error(
-                attr("date").and_then(|date| components::month_day_date(bump, &date, no_year)),
-            ),
-            Some("MonthDayDateRange") => self.or_error(attr("start").and_then(|start| {
-                components::month_day_date_range(bump, &start, &attr("end")?, no_year)
-            })),
-            Some("BlueskyPost") => {
-                let url = match attr("post") {
-                    Ok(url) => url,
-                    Err(message) => return self.error(message),
-                };
-                let embed = self.context.resolved.embeds.get(self.directory(), &url);
+            Component::PrTimeline => components::pr_timeline(bump, &self.pr_entries),
+            Component::PrMeta(meta) => components::pr_meta(bump, meta, None),
+            Component::PullRequest { id, children, meta } => {
+                let mention = self.convert_many(children, Some(node));
+                let meta = components::pr_meta(bump, meta, Some(id));
+                components::pr_mention(bump, id, mention, meta)
+            }
+            Component::MonthDayDate { date, no_year } => {
+                components::month_day_date(bump, *date, *no_year)
+            }
+            Component::MonthDayDateRange {
+                start,
+                end,
+                no_year,
+            } => components::month_day_date_range(bump, *start, *end, *no_year),
+            Component::BlueskyPost { url } => {
+                let embed = self.context.resolved.embeds.get(self.directory(), url);
                 match embed.map(Arc::as_ref) {
                     Some(Embed::Archived(post)) => components::bluesky_post(bump, post),
                     Some(Embed::Missing) => {
                         self.warn(format!("the Bluesky post {url} has not been fetched yet"));
-                        components::bluesky_placeholder(bump, &url)
+                        components::bluesky_placeholder(bump, url)
                     }
                     Some(Embed::Invalid(error)) => {
                         self.error(format!("the Bluesky post {url}: {error}"))
                     }
-                    None => self.not_gathered("Bluesky post", &url),
+                    None => self.not_gathered("Bluesky post", url),
                 }
             }
-            Some("PrMeta") => self.or_error(components::pr_meta(bump, &PrMeta::of(&element), None)),
-            Some("PrTimeline") => components::pr_timeline(bump, &self.pr_entries),
-            _ => element,
+            Component::CityPoster { image, children } => {
+                let small_url = match self.has_preview(image) {
+                    true => previews::small_preview_url(image),
+                    false => image.to_string(),
+                };
+                let caption = self.convert_many(children, Some(node));
+                components::city_poster(
+                    bump,
+                    &self.resolve_relative_url(image),
+                    &self.resolve_relative_url(&small_url),
+                    caption,
+                )
+            }
+            Component::Unknown { name, .. } => {
+                self.warn(format!("unknown custom element <{name}>"));
+                paxhtml::Element::Empty
+            }
+            Component::Invalid { reason, .. } => self.error(reason),
         }
     }
 
@@ -603,148 +595,11 @@ impl<'a> MarkdownConverter<'a> {
     }
 
     fn convert_many(&mut self, nodes: &[Node], parent_node: Option<&Node>) -> paxhtml::Element<'a> {
-        let bump = self.context.bump;
-        let b = paxhtml::builder::Builder::new(bump);
-
-        let mut elements = Vec::new();
-        let mut i = 0;
-        while i < nodes.len() {
-            if let Some((element, end_idx)) = self.try_convert_pr_mention(nodes, i, parent_node) {
-                elements.push(element);
-                i = end_idx + 1;
-            } else if let Some((element, end_idx)) =
-                self.try_convert_paired_element(nodes, i, parent_node)
-            {
-                elements.push(self.handle_paired_element(element));
-                i = end_idx + 1;
-            } else {
-                elements.push(self.convert(&nodes[i], parent_node));
-                i += 1;
-            }
-        }
-
-        b.fragment(elements)
-    }
-
-    /// Wraps a `[title](github-pr-url) <PrMeta ... />` pair in a `.pr-mention` with a
-    /// stable id, so the timeline row and the mention can link to each other.
-    fn try_convert_pr_mention(
-        &mut self,
-        nodes: &[Node],
-        i: usize,
-        parent_node: Option<&Node>,
-    ) -> Option<(paxhtml::Element<'a>, usize)> {
-        let Node::Link(link) = &nodes[i] else {
-            return None;
-        };
-        let pr_id = pr_id_from_url(&link.url)?;
-
-        let mut j = i + 1;
-        let prmeta_idx = loop {
-            if j >= nodes.len() {
-                return None;
-            }
-            match &nodes[j] {
-                Node::Text(t) if t.value.chars().all(char::is_whitespace) => j += 1,
-                Node::FootnoteReference(_) => j += 1,
-                Node::Html(h) if PrMeta::opens(&h.value) => break j,
-                _ => return None,
-            }
-        };
-
-        let bump = self.context.bump;
-        let tl_id = tl_id_from_url(&link.url);
-        let mut children = Vec::with_capacity(prmeta_idx - i + 1);
-        for (idx, node) in nodes.iter().enumerate().take(prmeta_idx + 1).skip(i) {
-            if idx == prmeta_idx
-                && let Node::Html(h) = node
-                && let Some(meta) = &*self.context.resolved.pr_meta(&h.value)
-            {
-                children.push(self.or_error(components::pr_meta(bump, meta, tl_id.clone())));
-            } else {
-                children.push(self.convert(node, parent_node));
-            }
-        }
-
-        let span = paxhtml::html! { in bump;
-            <span class="pr-mention" id={pr_id}>
-                #{children}
-            </span>
-        };
-
-        Some((span, prmeta_idx))
-    }
-
-    /// Try to parse a paired custom element starting at position `i` (see
-    /// [`paired_element_bounds`]). The body between its tags is converted as one
-    /// `.prose` block, and the element returned with that block as its child.
-    fn try_convert_paired_element(
-        &mut self,
-        nodes: &[Node],
-        i: usize,
-        parent_node: Option<&Node>,
-    ) -> Option<(paxhtml::Element<'a>, usize)> {
-        let bump = self.context.bump;
-
-        let (trimmed, tag_name, end_idx) = paired_element_bounds(nodes, i)?;
-        let Some(end_idx) = end_idx else {
-            self.warn(format!("unclosed <{tag_name}> tag"));
-            return None;
-        };
-
-        let b = Builder::new(bump);
-        let body = self.convert_many(&nodes[i + 1..end_idx], parent_node);
-        let body = b.div([b.attr(("class", "prose"))])(body);
-
-        // Build the complete element with children
-        let element = paxhtml::parse_element_with_children(bump, trimmed, [body])
-            .map_err(|e| format!("failed to parse HTML {trimmed:?}: {e}"));
-        let element = self.or_error(element);
-
-        Some((element, end_idx))
-    }
-
-    /// Dispatch a parsed paired custom element to the appropriate component handler.
-    fn handle_paired_element(&self, element: paxhtml::Element<'a>) -> paxhtml::Element<'a> {
-        let bump = self.context.bump;
-
-        // Destructure to avoid borrow-after-move issues
-        let paxhtml::Element::Tag {
-            name,
-            attributes,
-            children,
-            ..
-        } = element
-        else {
-            return paxhtml::Element::Empty;
-        };
-
-        match name.as_str() {
-            "CityPoster" => {
-                let Some(image_attr) = attributes
-                    .iter()
-                    .find(|a| a.key.as_str() == "image")
-                    .and_then(|a| a.value_as_str())
-                else {
-                    return self.error("<CityPoster> requires an 'image' attribute");
-                };
-                let small_url = match self.has_preview(image_attr) {
-                    true => previews::small_preview_url(image_attr),
-                    false => image_attr.to_string(),
-                };
-                let body = paxhtml::Element::Fragment { children };
-                components::city_poster(
-                    bump,
-                    &self.resolve_relative_url(image_attr),
-                    &self.resolve_relative_url(&small_url),
-                    body,
-                )
-            }
-            _ => {
-                self.warn(format!("unknown custom element <{name}>"));
-                paxhtml::Element::Empty
-            }
-        }
+        let elements: Vec<_> = nodes
+            .iter()
+            .map(|node| self.convert(node, parent_node))
+            .collect();
+        Builder::new(self.context.bump).fragment(elements)
     }
 
     /// Gathers the definitions under `root` before it is rendered, since a note is rendered
@@ -792,55 +647,27 @@ impl<'a> MarkdownConverter<'a> {
     }
 }
 
-/// If `nodes[i]` opens a paired custom element (`<CityPoster …>`): its opening tag,
-/// its name, and the index of its closing tag (`None` if it's never closed).
-///
-/// Custom elements are identified by an opening `Node::Html` whose value starts with
-/// `<` followed by an uppercase letter. Void ones, like `<MusicLibrary />`, aren't
-/// paired.
-fn paired_element_bounds(nodes: &[Node], i: usize) -> Option<(&str, String, Option<usize>)> {
-    let Node::Html(open) = &nodes[i] else {
-        return None;
+/// The indices and depths of the headings among `nodes`.
+fn top_level_headings(nodes: &[Node]) -> Vec<(usize, u8)> {
+    let depth = |node: &Node| match node {
+        Node::Heading(heading) => Some(heading.depth),
+        _ => None,
     };
-    let trimmed = open.value.trim();
-    if !trimmed.starts_with('<')
-        || trimmed
-            .chars()
-            .nth(1)
-            .is_none_or(|c| !c.is_ascii_uppercase())
-    {
-        return None;
-    }
-    let (tag_name, _, void) = paxhtml::parse_opening_tag(trimmed).ok()?;
-    if void {
-        return None;
-    }
-    let closing_tag = format!("</{tag_name}>");
-    let end = nodes
-        .iter()
-        .enumerate()
-        .skip(i + 1)
-        .find(|(_, node)| matches!(node, Node::Html(close) if close.value.trim() == closing_tag))
-        .map(|(j, _)| j);
-    Some((trimmed, tag_name.to_string(), end))
+    let headings = nodes.iter().enumerate();
+    headings
+        .filter_map(|(index, node)| Some((index, depth(node)?)))
+        .collect()
 }
 
-/// The indices and depths of the headings among `nodes`, skipping over the insides
-/// of paired custom elements, which a section can't split.
-fn top_level_headings(nodes: &[Node]) -> Vec<(usize, u8)> {
-    let mut headings = vec![];
-    let mut i = 0;
-    while i < nodes.len() {
-        if let Some((_, _, Some(end))) = paired_element_bounds(nodes, i) {
-            i = end + 1;
-            continue;
-        }
-        if let Node::Heading(h) = &nodes[i] {
-            headings.push((i, h.depth));
-        }
-        i += 1;
-    }
-    headings
+/// The name of a component's tag in some HTML, which nothing has read.
+fn component_inside<'e>(element: &'e paxhtml::Element) -> Option<&'e str> {
+    let (name, children) = match element {
+        paxhtml::Element::Tag { name, children, .. } => (Some(name.as_str()), children),
+        paxhtml::Element::Fragment { children } => (None, children),
+        _ => return None,
+    };
+    name.filter(|name| name.starts_with(|c: char| c.is_ascii_uppercase()))
+        .or_else(|| children.iter().find_map(component_inside))
 }
 
 /// A heading's anchor: its slugified text. Also what the link checker validates
@@ -1030,7 +857,7 @@ mod tests {
         let root = parse_markdown(markdown);
         let (html, errors) = render(|context| {
             MarkdownConverter::new(context, "content/test.md")
-                .with_pr_entries(components::collect_pr_entries(context.resolved, &root))
+                .with_pr_entries(components::collect_pr_entries(&root))
                 .convert_blocks(&root)
         });
         let errors = errors
@@ -1134,7 +961,7 @@ mod tests {
             ),
             (
                 "See <MonthDayDateRange start=\"2025-01-01\" /> here.",
-                "<MonthDayDateRange> requires a 'end' attribute",
+                "<MonthDayDateRange> requires an 'end' attribute",
             ),
             (
                 "<BlueskyPost />",
@@ -1165,6 +992,10 @@ mod tests {
                 "<CityPoster> requires an 'image' attribute",
             ),
             ("<div class=", "failed to parse HTML"),
+            (
+                "<div><MusicLibrary /></div>",
+                "<MusicLibrary> can't be inside other HTML",
+            ),
         ] {
             let (errors, html) = convert_with_errors(&format!("Before.\n\n{markdown}\n\nAfter."));
             assert_eq!(errors.len(), 1, "{markdown}: {errors:?}");
