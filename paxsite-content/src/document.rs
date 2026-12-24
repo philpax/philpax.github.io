@@ -103,8 +103,8 @@ impl DocumentMetadata {
 pub struct StandardSite {
     /// AT-URI of the document record, e.g. `at://did:plc:.../site.standard.document/<rkey>`.
     pub uri: String,
-    /// Fingerprint of the document content at the time the record was last written
-    /// (see [`crate::standard_site::fingerprint`]). A mismatch means the record is stale.
+    /// The hash of the record at the time it was last written (see
+    /// [`crate::standard_site::Record::hash`]). A mismatch means the record is stale.
     pub hash: String,
 }
 

@@ -345,13 +345,15 @@ records, making them discoverable on the AT Protocol network while the content s
   `Invalid record key for site.standard.publication: Invalid TID string format`. The key is
   hardcoded rather than minted at publish time so the AT-URI stays derivable; it is a TID from the
   moment the record was created, and a TID is only an identifier.
-- **Records**: each published post gets a `site.standard.document` record on the PDS. The
-  document's AT-URI and a content fingerprint are written back into the post's frontmatter under
-  `[standard_site]`. Its `path` and the SSG's output route share one canonical derivation
+- **Records**: each published post gets a `site.standard.document` record on the PDS. What is in
+  it is described once, by `standard_site::Record`, from which both the record and its fingerprint
+  are made. The document's AT-URI and that fingerprint are written back into the post's
+  frontmatter under `[standard_site]`. Its `path` and the SSG's output route share one canonical derivation
   (`Location::route_path`), and `textContent` uses the shared `markdown_to_plaintext` — so neither
   can drift from the site. The fingerprint also covers the publication's AT-URI, so moving the
   publication repoints every document through a normal backfill instead of leaving stale `site`
-  references behind.
+  references behind. It leaves out `short` and the stream: publish a post again by hand after
+  changing only those. `Record::hash` says how to add them, which makes every record stale.
 - **Build output**: the SSG emits `/.well-known/site.standard.publication` (the derived AT-URI)
   and, for any post with a `[standard_site]` URI, a `<link rel="site.standard.document" href="at://…">`
   tag in its `<head>`. Posts without a record emit no link, so unpublished content is never advertised.
