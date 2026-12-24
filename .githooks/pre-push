@@ -1,6 +1,7 @@
 #!/bin/sh
 # Block pushes when any non-draft blog/update post is missing or has a stale
-# standard.site document record. No-op when standard-site.toml is absent.
+# standard.site document record. Passes if standard.site is disabled, which it is when
+# `atproto_did` in paxsite-content/src/config.rs is `None`.
 #
 # Enable with:  git config core.hooksPath .githooks
 exec cargo run --quiet -p paxsite-cli -- check-standard-site
