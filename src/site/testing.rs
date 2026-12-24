@@ -17,7 +17,7 @@ use paxsite_content::{
 use paxsite_engine::{Limits, Query, Revision};
 
 use super::{
-    FileState, HeadCommit, Io, ROOTS, Scanner, Site, SiteSettings, inputs::is_source, io::Readable,
+    FileState, HeadCommit, Io, Scanner, Site, SiteSettings, inputs::is_source, io::Readable,
 };
 use crate::{diagnostics::Diagnostic, git::FileDates, markdown::Reference};
 
@@ -165,17 +165,6 @@ impl Memory {
         memory.load(&repository.join("tests/fixture"), Path::new(""));
         for shared in FIXTURE_SHARES {
             memory.load(&repository.join(shared), Path::new(shared));
-        }
-        memory.commit(0);
-        memory
-    }
-
-    /// The site itself, with everything committed at once.
-    pub fn real() -> Self {
-        let memory = Self::default();
-        let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
-        for root in ROOTS {
-            memory.load(&repository.join(root), Path::new(root));
         }
         memory.commit(0);
         memory

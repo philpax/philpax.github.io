@@ -1,25 +1,14 @@
 //! How far changes spread. Each test makes one edit to the fixture site, asks for every page,
 //! and looks at which were rendered again.
-#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
-use std::{
-    collections::HashMap,
-    io::{Cursor, Result},
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    time::Instant,
-};
+use std::{collections::HashMap, path::Path};
 
-use paxsite_content::{SitePage, Stream};
-use paxsite_engine::Limits;
+use paxsite_content::Stream;
 
 use super::{
-    Disk, Feed, FileState, HeadCommit, Io, Page, Pages, Settings, Site, SiteReport,
-    io::Readable,
-    listings::DocumentPaths,
-    testing::{Memory, TestSite, settings},
+    Feed, Io as _, Page, Pages, Settings, SiteReport,
+    testing::{TestSite, settings},
 };
-use crate::{git::FileDates, markdown::Reference};
 
 const ENGINE: &str = "content/notes/Projects/Engine.md";
 const FIRST_POST: &str = "content/blog/first-post/index.md";
@@ -317,157 +306,4 @@ async fn build_fetches_missing_embeds() {
     assert_eq!(site.fetch_posts().await, []);
     let errors = site.errors().await;
     assert_eq!(errors.len(), 1, "{errors:#?}");
-}
-
-/// The site's own files, some of them edited, without writing to any.
-struct Edited {
-    disk: Disk,
-    edits: Mutex<HashMap<PathBuf, (Vec<u8>, FileState)>>,
-}
-
-impl Io for Edited {
-    fn list(&self, directory: &Path) -> Result<Vec<String>> {
-        self.disk.list(directory)
-    }
-
-    fn stamp(&self, file: &Path) -> Result<FileState> {
-        match self.edits.lock().unwrap().get(file) {
-            Some((_, state)) => Ok(*state),
-            None => self.disk.stamp(file),
-        }
-    }
-
-    fn open(&self, file: &Path) -> Result<Box<dyn Readable>> {
-        match self.edits.lock().unwrap().get(file) {
-            Some((contents, _)) => Ok(Box::new(Cursor::new(contents.clone()))),
-            None => self.disk.open(file),
-        }
-    }
-
-    fn head(&self) -> Option<HeadCommit> {
-        self.disk.head()
-    }
-
-    fn commit_dates(&self, file: &Path, commit: &str) -> Option<FileDates> {
-        self.disk.commit_dates(file, commit)
-    }
-
-    fn archive_post(&self, post: &Reference) -> anyhow::Result<Vec<PathBuf>> {
-        self.disk.archive_post(post)
-    }
-}
-
-/// How long an edit takes to reach the HTML of its page, for the pages that take longest.
-/// Run it alone and optimised:
-///
-/// ```sh
-/// cargo test --release -- --ignored --nocapture time_edits_on_real_content
-/// ```
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "a measurement, on the site's own content"]
-async fn time_edits_on_real_content() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let io = Arc::new(Edited {
-        disk: Disk { root: root.into() },
-        edits: Mutex::default(),
-    });
-    let shared = Arc::clone(&io) as Arc<dyn Io>;
-    let limits = Limits::all_cores();
-    let (site, scanner) = Site::scan(shared, root, settings(true), limits, |_| {});
-    let scanner = Mutex::new(scanner);
-    let engine = site.engine();
-
-    let cold = Instant::now();
-    let paths = engine.get(DocumentPaths).await.unwrap();
-    engine.get(SiteReport).await.unwrap();
-    let mut documents: Vec<PathBuf> = paths
-        .iter()
-        .filter(|path| !SitePage::ALL.iter().any(|page| page.path() == **path))
-        .cloned()
-        .collect();
-    for path in &documents {
-        engine.get(Page::Document(path.clone())).await.unwrap();
-    }
-    println!("every page, from nothing: {:?}", cold.elapsed());
-
-    let median_of = async |path: &Path, edits: usize| {
-        let text = io.disk.read(path).unwrap();
-        let mut times = Vec::new();
-        for n in 0..edits {
-            let edited = [&text, format!("\n\nEdit {n}.\n").as_bytes()].concat();
-            let state = FileState {
-                size: edited.len() as u64,
-                modified: chrono::Utc::now(),
-                changed: (0, 0),
-                number: 0,
-            };
-            io.edits
-                .lock()
-                .unwrap()
-                .insert(path.into(), (edited, state));
-            let start = Instant::now();
-            scanner.lock().unwrap().rescan([path.into()]);
-            let page = engine.get(Page::Document(path.into())).await.unwrap();
-            times.push(start.elapsed());
-            assert!(page.text.as_ref().unwrap().contains(&format!("Edit {n}.")));
-        }
-        times.sort();
-        times[times.len() / 2]
-    };
-    let mut medians = HashMap::new();
-    for path in &documents {
-        medians.insert(path.clone(), median_of(path, 5).await);
-    }
-    documents.sort_by_key(|path| std::cmp::Reverse(medians[path]));
-    for path in documents.iter().take(5) {
-        println!("{:?}: {}", median_of(path, 50).await, path.display());
-    }
-}
-
-/// How much sooner every page is there with all cores than with one. Each is parsed and rendered
-/// from files that are in memory. Run it alone and optimised:
-///
-/// ```sh
-/// cargo test --release -- --ignored --nocapture render_scales_with_cores
-/// ```
-#[test]
-#[ignore = "a measurement, on the site's own content"]
-fn render_scales_with_cores() {
-    let io = Arc::new(Memory::real());
-    let time = |workers: usize| {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(workers)
-            .enable_all()
-            .build()
-            .unwrap();
-        runtime.block_on(async {
-            let site = TestSite::with(Arc::clone(&io), settings(true));
-            let pages = site.get(Pages).await;
-            // It takes as long as many others together, and no other page can help it.
-            let music = Page::Document("content/notes/Media/Music.md".into());
-            let pages = pages.values().filter(|page| **page != music);
-
-            // One that has seen nothing yet.
-            let site = TestSite::with(Arc::clone(&io), settings(true));
-            let start = Instant::now();
-            let rendered = pages.map(|page| site.engine().get(page.clone()));
-            let rendered = futures_util::future::try_join_all(rendered).await.unwrap();
-            assert!(rendered.len() > 100);
-            start.elapsed()
-        })
-    };
-    // Something else can only make it slower.
-    let fastest = |workers: usize| (0..25).map(|_| time(workers)).min().unwrap();
-    let cores = std::thread::available_parallelism().unwrap().get();
-    // The first run also builds the highlighter's tables.
-    time(cores);
-    let mut workers = 1;
-    let one = fastest(1);
-    println!("1 worker: {one:?}");
-    while workers < cores {
-        workers = (workers * 2).min(cores);
-        let time = fastest(workers);
-        let ratio = one.as_secs_f64() / time.as_secs_f64();
-        println!("{workers} workers: {time:?}, {ratio:.1} times faster");
-    }
 }
