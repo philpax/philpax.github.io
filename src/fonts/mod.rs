@@ -14,6 +14,7 @@ mod subset;
 mod text;
 pub use axes::{Axis, static_instance};
 pub use text::Characters;
+use text::Role;
 #[cfg(test)]
 pub use text::css_content_strings;
 
@@ -75,7 +76,7 @@ pub fn covering(characters: &Characters, sources: Vec<Source>) -> Vec<Font> {
             face: face.name.to_string(),
             source,
             axes: face.axes.to_vec(),
-            characters: characters.get(face.role).iter().collect(),
+            characters: characters.of_role(face.role).collect(),
         })
         .collect()
 }
@@ -113,21 +114,6 @@ impl Face {
     fn path(&self) -> PathBuf {
         Path::new(SOURCE_DIR).join(self.source)
     }
-}
-
-/// Which of the sheet's faces a font is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Role {
-    /// `--f-ui`, the default: everything.
-    Ui,
-    /// `--f-display`: headings.
-    Display,
-    /// `--f-body`: prose and the other reading text.
-    Body,
-    /// `--f-mono`: code.
-    Mono,
-    /// `--f-wordmark`: the site's name.
-    Wordmark,
 }
 
 const WEIGHT: [u8; 4] = *b"wght";
@@ -223,8 +209,7 @@ mod tests {
     use super::*;
 
     fn tokens() -> String {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        std::fs::read_to_string(root.join(crate::layout::STYLES).join("site/tokens.css")).unwrap()
+        crate::styles::site_sources()["site/tokens.css"].clone()
     }
 
     #[test]
@@ -258,6 +243,31 @@ mod tests {
             for w in &weights {
                 assert!((min..=max).contains(w), "{} lacks weight {w}", face.name);
             }
+        }
+    }
+
+    /// A browser asks for the optical size that the text's size is in pixels.
+    #[test]
+    fn optical_sizes_are_those_of_the_type_scale() {
+        let tokens = tokens();
+        let pixels = |token: &str| -> f32 {
+            let (_, value) = tokens.split_once(&format!("{token}: ")).unwrap();
+            let (rem, _) = value.split_once("rem;").unwrap();
+            rem.parse::<f32>().unwrap() * 16.0
+        };
+        for face in FACES {
+            let range = face.axes.iter().find_map(|axis| match *axis {
+                Axis::Range(OPTICAL_SIZE, min, max) => Some((min, max)),
+                _ => None,
+            });
+            // The smallest and the largest size that the sheet sets the face in.
+            let sizes = match face.role {
+                Role::Body => Some(("--text-xs", "--text-lg")),
+                Role::Display => Some(("--text-lg", "--text-4xl")),
+                Role::Ui | Role::Mono | Role::Wordmark => None,
+            };
+            let sizes = sizes.map(|(least, most)| (pixels(least), pixels(most)));
+            assert_eq!(range, sizes, "{}", face.name);
         }
     }
 

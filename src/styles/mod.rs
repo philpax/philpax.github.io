@@ -62,6 +62,24 @@ pub fn bundle(sources: &Sources, syntax: &SyntaxHighlighter) -> Result<String, D
     Ok(printed.code)
 }
 
+/// The site's own sheet, for tests.
+#[cfg(test)]
+pub fn site_sources() -> Sources {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(STYLES);
+    let mut sources = Sources::new();
+    for folder in FOLDERS {
+        for entry in std::fs::read_dir(directory.join(folder)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|extension| extension == "css") {
+                let name = path.file_name().unwrap().to_str().unwrap();
+                let source = std::fs::read_to_string(&path).unwrap();
+                sources.insert(format!("{folder}{name}"), source);
+            }
+        }
+    }
+    sources
+}
+
 // --- Private implementation details ---
 
 /// The file the bundle starts from, which only imports the others.
@@ -252,23 +270,6 @@ fn theme_rules(css: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The site's own.
-    fn site_sources() -> Sources {
-        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(STYLES);
-        let mut sources = Sources::new();
-        for folder in FOLDERS {
-            for entry in std::fs::read_dir(directory.join(folder)).unwrap() {
-                let path = entry.unwrap().path();
-                if path.extension().is_some_and(|extension| extension == "css") {
-                    let name = path.file_name().unwrap().to_str().unwrap();
-                    let source = std::fs::read_to_string(&path).unwrap();
-                    sources.insert(format!("{folder}{name}"), source);
-                }
-            }
-        }
-        sources
-    }
 
     /// The smallest set of files that bundles, with `site` as `site/site.css`.
     fn sources(site: &str) -> Sources {
