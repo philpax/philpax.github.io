@@ -92,8 +92,29 @@ pub fn summary_list<'a, 'd>(
     }
 }
 
+/// Dated one-liners for updates and notes. A note's parent folders stack under its title.
+pub fn dated_list<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Element<'a> {
+    let bump = context.bump;
+    html! { in bump;
+        <ul class="stack" style={gap("2-5")}>
+            #{documents.iter().map(|Listed { summary, folders }| html! { in bump;
+                <li class="dated-row">
+                    {document_time(bump, summary)}
+                    <span class="dated-entry">
+                        <A href={summary.url_path()}>{summary.title.clone()}</A>
+                        {draft_label(bump, summary)}
+                        {folder_path(bump, folders)}
+                    </span>
+                </li>
+            })}
+        </ul>
+    }
+}
+
+// --- Private implementation details ---
+
 /// A document's title, date, tags, parent folders and short description.
-pub fn summary<'a>(context: ViewContext<'a>, document: &Listed) -> Element<'a> {
+fn summary<'a>(context: ViewContext<'a>, document: &Listed) -> Element<'a> {
     let bump = context.bump;
     let summary = &document.summary;
     let Summary { source_path, .. } = &**summary;
@@ -112,25 +133,6 @@ pub fn summary<'a>(context: ViewContext<'a>, document: &Listed) -> Element<'a> {
             {summary_meta(context, document)}
             {short.map(|short| html! { in bump; <p>{short}</p> })}
         </article>
-    }
-}
-
-/// Dated one-liners for updates and notes. A note's parent folders stack under its title.
-pub fn dated_list<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Element<'a> {
-    let bump = context.bump;
-    html! { in bump;
-        <ul class="stack" style={gap("2-5")}>
-            #{documents.iter().map(|Listed { summary, folders }| html! { in bump;
-                <li class="dated-row">
-                    {document_time(bump, summary)}
-                    <span class="dated-entry">
-                        <A href={summary.url_path()}>{summary.title.clone()}</A>
-                        {draft_label(bump, summary)}
-                        {folder_path(bump, folders)}
-                    </span>
-                </li>
-            })}
-        </ul>
     }
 }
 
