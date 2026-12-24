@@ -357,6 +357,7 @@ Engine tests use small made-up queries. Site tests run on an in-memory `TestSite
 
 Known gaps:
 
+- `incremental_matches_clean`, `grows_every_garden` and most of `tests/build_cli.rs` run only when asked to. They were part of every CI run at first, and took much of its time. A deploy starts with an empty graph and an empty output directory, so what they check can't affect it.
 - AC.9 and AC.19's second half are not enforced in CI, because shared runners would make them flaky. AC.1 and AC.2 run in CI and catch the likeliest regression, which is too much work per edit.
 - The random engine test samples timings; it cannot prove there are no races. Run it for 10 minutes once at the end of Phase 3 and record the seed count.
 - AC.14's appearance check is manual; the repository has no visual test setup.

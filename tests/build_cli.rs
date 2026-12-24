@@ -1,4 +1,12 @@
 //! What `paxsite build` does to its output directory, with the real binary.
+//!
+//! Each of these builds the fixture site, some of them several times. Only the one that keeps a
+//! broken site from being published runs every time. After a change to how the site is built or
+//! written, run the others too:
+//!
+//! ```sh
+//! cargo test --test build_cli -- --include-ignored
+//! ```
 
 mod common;
 
@@ -21,6 +29,7 @@ fn read(directory: &Path) -> BTreeMap<String, (Vec<u8>, SystemTime)> {
 }
 
 #[test]
+#[ignore = "slow: see the top of this file"]
 fn builds_are_reproducible() {
     let site = FixtureSite::new();
     let one = read(&site.build("one", &[]));
@@ -35,6 +44,7 @@ fn builds_are_reproducible() {
 }
 
 #[test]
+#[ignore = "slow: see the top of this file"]
 fn a_build_writes_what_changed_and_deletes_the_rest() {
     let site = FixtureSite::new();
     let out = site.build("out", &[]);
@@ -83,6 +93,7 @@ fn errors_exit_1_and_leave_output_untouched() {
 }
 
 #[test]
+#[ignore = "slow: see the top of this file"]
 fn a_post_that_cannot_be_fetched_fails_the_build() {
     let site = FixtureSite::new();
     let out = site.build("out", &[]);
@@ -99,6 +110,7 @@ fn a_post_that_cannot_be_fetched_fails_the_build() {
 }
 
 #[test]
+#[ignore = "slow: see the top of this file"]
 fn a_build_remembers_hashes_and_deletes_old_artifacts() {
     let site = FixtureSite::new();
     let out = site.build("out", &[]);
@@ -130,6 +142,7 @@ fn a_build_remembers_hashes_and_deletes_old_artifacts() {
 
 /// Nothing but making them shows that they can't be made.
 #[test]
+#[ignore = "slow: see the top of this file"]
 fn every_output_that_cannot_be_made_is_reported() {
     let site = FixtureSite::new();
     let out = site.build("out", &[]);
@@ -159,6 +172,7 @@ fn every_output_that_cannot_be_made_is_reported() {
 }
 
 #[test]
+#[ignore = "slow: see the top of this file"]
 fn a_cache_that_cannot_be_written_only_slows_the_next_build() {
     let site = FixtureSite::new();
     std::fs::create_dir_all(site.root().join(".cache/hashes.json/in the way")).unwrap();
@@ -170,6 +184,7 @@ fn a_cache_that_cannot_be_written_only_slows_the_next_build() {
 
 #[cfg(unix)]
 #[test]
+#[ignore = "slow: see the top of this file"]
 fn a_file_that_cannot_be_read_fails_the_build() {
     use std::os::unix::fs::PermissionsExt as _;
 

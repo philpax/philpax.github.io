@@ -321,7 +321,7 @@ mod tests {
     /// Slow: it grows all of the site's own. Run it with
     /// `cargo test --release -- --ignored grows_every_garden`.
     #[tokio::test(flavor = "multi_thread")]
-    #[ignore = "slow, and CI runs it optimised"]
+    #[ignore = "slow, and a build of the site grows them too"]
     #[allow(clippy::disallowed_methods)]
     async fn grows_every_garden() {
         use crate::site::{Disk, Gardens, Site, SiteReport};

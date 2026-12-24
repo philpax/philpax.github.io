@@ -214,7 +214,7 @@ To add something:
 - **An input**: only for what comes from outside. It is set in `inputs.rs` while scanning, and the watcher has to see it change.
 - **Slow work**, from a tenth of a second on: an `impl Make`, like `src/icon.rs`. Its result is kept in `.cache/artifacts/` by the hash of its value and its `version()`, which should cover the code that makes it. The files it reads go into the value as `Source`s.
 
-Two kinds of test guard the output. `tests/golden.rs` builds the small site in `tests/fixture/` and compares it with `tests/golden/`; run it with `PAXSITE_BLESS=1` after a change that is meant to alter pages, and look at the difference. `src/site/random.rs` changes that site at random and checks that every output is what a new graph gives. If you add a kind of page or component, add it to the fixture, so that both cover it.
+Two kinds of test guard the output. `tests/golden.rs` builds the small site in `tests/fixture/` and compares it with `tests/golden/`; run it with `PAXSITE_BLESS=1` after a change that is meant to alter pages, and look at the difference. `src/site/random.rs` changes that site at random and checks that every output is what a new graph gives. It is slow and doesn't run by itself, so after a change to a query or the engine, run it with `cargo test --release -- --ignored incremental_matches_clean`. A mistake that it would find shows as something stale in `cargo serve` or in a second build, but never on the live site, which is always built from nothing. If you add a kind of page or component, add it to the fixture, so that both cover it.
 
 ### `paxhtml` `html!` Macro Syntax
 
@@ -406,5 +406,6 @@ twice: `git config --local --unset core.hooksPath`.
 
 - **Clippy warnings are errors**: CI runs `cargo clippy --all-targets --all-features --all -- -D warnings`
 - **All workspace tests must pass**: CI runs `cargo test --workspace`, and the Bluesky player's with `node assets/scripts/bluesky.test.cjs`
-- **The site must build**: CI grows every garden and builds the site without drafts, in release mode
+- **The site must build**: CI builds it without drafts, in release mode, with every garden that the stylesheet names
+- Two sets of slow tests only run when asked to: `incremental_matches_clean` (see Build Graph) and most of `tests/build_cli.rs`, which has the command at its top
 - Always run `cargo clippy` and `cargo fmt` before committing

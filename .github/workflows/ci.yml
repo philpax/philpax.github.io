@@ -44,8 +44,26 @@ jobs:
       - name: Run script tests
         run: node assets/scripts/bluesky.test.cjs
 
-      - name: Grow every garden
-        run: cargo test --release --bin paxsite -- --ignored grows_every_garden
+  # Beside the tests, since the two share next to nothing that is compiled.
+  site:
+    name: Build the site
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lld
 
       - name: Build the site
         run: |

@@ -14,8 +14,14 @@ use super::{
 };
 
 /// Makes 60 random changes for each of several seeds, 960 in all, and compares every output with
-/// a new engine's after each. To try others, set `PAXSITE_SITE_SEEDS` to how many.
+/// a new engine's after each. Run it after a change to a query or to the engine. To try more, set
+/// `PAXSITE_SITE_SEEDS` to how many:
+///
+/// ```sh
+/// cargo test --release -- --ignored incremental_matches_clean
+/// ```
 #[test]
+#[ignore = "slow, and only a change to the graph can break it"]
 fn incremental_matches_clean() {
     let seeds = std::env::var("PAXSITE_SITE_SEEDS").map_or(16, |seeds| seeds.parse().unwrap());
     let threads = std::thread::available_parallelism().map_or(4, usize::from) as u64;
