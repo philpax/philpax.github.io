@@ -114,7 +114,7 @@ Document headings and listing summaries use `src/views/components/document_meta.
 
 **Notes** derive their title and dates from the filename and Git:
 - `title` = filename (without `.md` extension)
-- `datetime` = first Git commit date; `last_modified` = last Git commit date (an uncommitted file uses its modification time). Notes display `last_modified`.
+- `datetime` = first Git commit date; `last_modified` = last Git commit date (an uncommitted file uses its modification time, and it is an error if Git can't say). Notes display `last_modified`.
 - Hierarchical path becomes the display path (e.g., "Hardware · Laptop")
 
 Notes may start with optional TOML frontmatter for tags and a plain-text author credit. The supported top-level fields are `taxonomies` and `authored_by`; titles and dates remain derived. `authored_by = "Claude Opus 5.5"` displays as "by Claude Opus 5.5" in the metadata row, outside the body and excerpt. Existing notes without frontmatter need no changes.

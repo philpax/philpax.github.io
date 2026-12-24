@@ -12,7 +12,7 @@ use super::{
     Dir, Feed, Gardens, OgImages, Output, Outputs, Page, Pages, Script, Settings, Sheet, Stamp,
     Unreadable,
     documents::{Anchors, Links},
-    files::FileHash,
+    files::{FileHash, GitDates},
     links::{LinkTarget, MissingMedia, RedirectTarget, linked_file},
     listings::{AllEmbeds, DocumentPaths, NotePaths, TagIndex, post_folders},
     music::Music,
@@ -113,9 +113,10 @@ pub struct SiteDiagnostics;
 impl Query for SiteDiagnostics {
     type Output = Vec<Diagnostic>;
     const LEVEL: Level = Level::above(&[
+        DocumentPaths::LEVEL,
+        GitDates::LEVEL,
         NotePaths::LEVEL,
         RedirectTarget::LEVEL,
-        DocumentPaths::LEVEL,
         TagsFile::LEVEL,
         TagIndex::LEVEL,
         AllEmbeds::LEVEL,
@@ -158,13 +159,24 @@ impl Query for SiteDiagnostics {
             }
         }
 
+        let documents = cx.get(DocumentPaths).await;
+        let dates = cx.all(documents.iter().cloned().map(GitDates));
+        for (path, dates) in documents.iter().zip(dates.await) {
+            if let Err(error) = &*dates {
+                // Its page and its preview have the time of the file instead, which after a fresh
+                // checkout is the time of that.
+                let error = format!("its dates can't be found out: {error}");
+                found.push(Diagnostic::error(path, error));
+            }
+        }
+
         let redirects = cx.get(NotePaths).await.redirects();
         for path in &redirects {
             if let Err(error) = &*cx.get(RedirectTarget(path.clone())).await {
                 found.push(Diagnostic::error(path, error));
             }
         }
-        found.extend(shared_outputs(&cx.get(DocumentPaths).await, &redirects));
+        found.extend(shared_outputs(&documents, &redirects));
         found.extend(tag_problems(&cx).await);
 
         let embeds = cx.get(AllEmbeds).await;
@@ -349,6 +361,33 @@ mod tests {
     fn remove(site: &TestSite, path: &str) {
         site.io().remove(path);
         site.rescan([path.into()]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn dates_that_git_cannot_say_are_errors_until_it_can() {
+        let site = TestSite::fixture();
+        site.io().break_git(true);
+        // Nothing asks about an old commit again.
+        site.io().commit(5);
+        site.rescan_head();
+        let note = "content/notes/Projects/Engine.md";
+        let error =
+            |path: &str| format!("error: {path}: its dates can't be found out: Git is broken");
+        let found = report(&site).await;
+        let documents = site.get(DocumentPaths).await;
+        assert_eq!(found.len(), documents.len(), "{found:#?}");
+        assert!(found.contains(&error(note)), "{found:#?}");
+
+        // One that was never committed is no error, and one is asked about again once it is saved.
+        site.io().break_git(false);
+        site.save("content/notes/New.md", "New.\n\n<!-- more -->\n");
+        site.save(note, site.io().text(note));
+        let found = report(&site).await;
+        assert_eq!(found.len(), documents.len() - 1, "{found:#?}");
+        assert!(!found.contains(&error(note)), "{found:#?}");
+        site.io().commit(6);
+        site.rescan_head();
+        assert_eq!(report(&site).await, [""; 0]);
     }
 
     #[tokio::test(flavor = "multi_thread")]

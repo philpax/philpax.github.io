@@ -132,6 +132,7 @@ struct State {
     /// The dates as of each commit, by its id.
     commits: HashMap<String, HashMap<PathBuf, FileDates>>,
     head: Option<HeadCommit>,
+    is_git_broken: bool,
     /// The posts there are to fetch, as their archives, by URL.
     posts: HashMap<String, String>,
 }
@@ -245,6 +246,11 @@ impl Memory {
         state.posts.insert(url.to_string(), post.to_string());
     }
 
+    /// Makes every question about a file's commits fail, or none.
+    pub fn break_git(&self, broken: bool) {
+        self.0.lock().unwrap().is_git_broken = broken;
+    }
+
     /// Commits every file, `days` after the start of 2025.
     pub fn commit(&self, days: i64) {
         let time =
@@ -294,9 +300,11 @@ impl Io for Memory {
         self.0.lock().unwrap().head.clone()
     }
 
-    fn commit_dates(&self, file: &Path, commit: &str) -> Option<FileDates> {
+    fn commit_dates(&self, file: &Path, commit: &str) -> anyhow::Result<Option<FileDates>> {
         let state = self.0.lock().unwrap();
-        state.commits.get(commit)?.get(file).copied()
+        anyhow::ensure!(!state.is_git_broken, "Git is broken");
+        let commit = state.commits.get(commit);
+        Ok(commit.and_then(|dates| dates.get(file)).copied())
     }
 
     fn archive_post(&self, reference: &Reference) -> anyhow::Result<Vec<PathBuf>> {

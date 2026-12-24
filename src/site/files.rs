@@ -124,25 +124,31 @@ pub struct KnownFile {
 
 pub type KnownFiles = HashMap<PathBuf, KnownFile>;
 
-/// When a file was first and last committed, or `None` if it never was. An edit doesn't
-/// change that, so it only asks again for a new commit.
+/// When a file was first and last committed, or `None` if it never was, or why Git can't say. An
+/// edit doesn't change that, so it only asks again for a new commit.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct GitDates(pub PathBuf);
 
 impl Query for GitDates {
-    type Output = Option<FileDates>;
+    type Output = Result<Option<FileDates>, String>;
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         // Not whatever is checked out by now, which can be something else for a moment.
-        let commit = cx.input(Head)?;
-        let io = SiteIo::clone(cx.io());
-        cx.blocking(move || io.commit_dates(&self.0, &commit.id))
-            .await
+        let Some(commit) = cx.input(Head) else {
+            return Ok(None);
+        };
+        let (io, path) = (SiteIo::clone(cx.io()), self.0.clone());
+        let dates = cx.blocking(move || io.commit_dates(&path, &commit.id));
+        dates.await.map_err(|error| {
+            // Read only now, so that saving the file is enough to ask again.
+            cx.input(Stamp(self.0));
+            format!("{error:#}")
+        })
     }
 }
 
 /// When a file was first and last committed. For one that never was, both are when it was
-/// last modified.
+/// last modified, and also while Git can't say, which is an error of the site.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Dates(pub PathBuf);
 
@@ -151,7 +157,7 @@ impl Query for Dates {
     const LEVEL: Level = Level::above(&[GitDates::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        if let Some(dates) = &*cx.get(GitDates(self.0.clone())).await {
+        if let Ok(Some(dates)) = &*cx.get(GitDates(self.0.clone())).await {
             return *dates;
         }
         let modified = cx.input(Stamp(self.0)).map(|stamp| stamp.file.modified);
@@ -185,12 +191,12 @@ mod tests {
     async fn dates_are_those_of_the_commit_the_site_knows_of() {
         let site = TestSite::fixture();
         let note = PathBuf::from("content/notes/Projects/Engine.md");
-        let before = site.get(GitDates(note.clone())).await.unwrap();
+        let before = site.get(GitDates(note.clone())).await.unwrap().unwrap();
         let site = TestSite::with(Arc::clone(site.io()), settings(true));
         site.io().commit(9);
-        assert_eq!(site.get(GitDates(note.clone())).await, Some(before));
+        assert_eq!(site.get(GitDates(note.clone())).await, Ok(Some(before)));
         site.rescan_head();
-        let after = site.get(GitDates(note)).await.unwrap();
+        let after = site.get(GitDates(note)).await.unwrap().unwrap();
         assert_eq!(after.first_commit, before.first_commit);
         assert!(after.last_commit > before.last_commit);
     }

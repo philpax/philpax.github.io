@@ -320,7 +320,7 @@ impl Io for Fetcher {
     fn head(&self) -> Option<HeadCommit> {
         self.disk.head()
     }
-    fn commit_dates(&self, file: &Path, commit: &str) -> Option<FileDates> {
+    fn commit_dates(&self, file: &Path, commit: &str) -> anyhow::Result<Option<FileDates>> {
         self.disk.commit_dates(file, commit)
     }
     fn archive_post(&self, post: &Reference) -> anyhow::Result<Vec<PathBuf>> {

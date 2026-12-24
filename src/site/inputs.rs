@@ -734,8 +734,8 @@ mod tests {
             None
         }
 
-        fn commit_dates(&self, _: &Path, _: &str) -> Option<FileDates> {
-            None
+        fn commit_dates(&self, _: &Path, _: &str) -> anyhow::Result<Option<FileDates>> {
+            Ok(None)
         }
 
         fn archive_post(&self, _: &Reference) -> anyhow::Result<Vec<PathBuf>> {

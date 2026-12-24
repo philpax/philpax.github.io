@@ -32,7 +32,7 @@ pub trait Io: Send + Sync + 'static {
 
     /// When a file was first and last committed as of a commit, if it ever was. Slow: it starts
     /// a process.
-    fn commit_dates(&self, file: &Path, commit: &str) -> Option<FileDates>;
+    fn commit_dates(&self, file: &Path, commit: &str) -> anyhow::Result<Option<FileDates>>;
 
     /// Makes sure that a Bluesky post and its media are archived in the directory of the
     /// document that embeds it. If it wasn't, gives the files that now are its archive. Slow.
@@ -122,7 +122,7 @@ impl Io for Disk {
         git::head(&self.root)
     }
 
-    fn commit_dates(&self, file: &Path, commit: &str) -> Option<FileDates> {
+    fn commit_dates(&self, file: &Path, commit: &str) -> anyhow::Result<Option<FileDates>> {
         git::file_dates(&self.root, file, commit)
     }
 
