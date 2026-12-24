@@ -49,17 +49,16 @@ pub use bundles::{Script, Sheet};
 pub use cards::OgImages;
 pub use checks::SiteReport;
 pub use feeds::Feed;
-pub use files::{FileHash, KnownFiles};
+pub use files::{FileHash, HashIndex, KnownFiles};
 pub use fonts::{FontCut, Stylesheet, WantedFonts};
 pub use gardens::Gardens;
 pub use images::{Icons, Previews};
 pub use inputs::{
-    Dir, EntryKind, FileStamp, FileState, HashIndex, Head, Settings, SiteSettings, Stamp,
-    Unreadable, concerns_sources,
+    Dir, EntryKind, Head, Settings, SiteSettings, Stamp, Unreadable, concerns_sources,
 };
 #[cfg(test)]
 pub use io::Readable;
-pub use io::{Disk, Io, SiteIo};
+pub use io::{Disk, FileState, Io, SiteIo};
 pub use outputs::{FileHashes, Output, Outputs, Rendered, TextOutput};
 pub use pages::{Page, Pages};
 pub use served::{FilesVersion, IsIncomplete, Served, ServedPage, SiteState, WholeSite};

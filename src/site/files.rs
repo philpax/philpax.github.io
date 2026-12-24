@@ -7,11 +7,14 @@ use std::{
 };
 
 use chrono::DateTime;
-use paxsite_engine::{Cx, Level, Query, Source};
+use paxsite_engine::{Cx, Input, Level, Query, Source};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use super::{Dir, EntryKind, FileStamp, FileState, HashIndex, Head, SiteIo, Stamp};
+use super::{
+    inputs::{Dir, EntryKind, FileStamp, Head, Stamp},
+    io::{FileState, SiteIo},
+};
 use crate::{artifacts::hex, git::FileDates};
 
 /// The text of a file, or why there is none.
@@ -108,6 +111,15 @@ impl Query for ImageSize {
             .into_dimensions()
             .ok()
     }
+}
+
+/// What was found out about files in earlier runs, so that hundreds of megabytes of media need
+/// not be read again. Set once, after the first scan.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct HashIndex;
+
+impl Input for HashIndex {
+    type Value = KnownFiles;
 }
 
 /// What was found out about a file in an earlier run.

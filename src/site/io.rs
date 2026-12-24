@@ -7,12 +7,13 @@ use std::{
     sync::Arc,
 };
 
+use chrono::{DateTime, Utc};
 use paxsite_content::{
     CONTENT_DIR,
     bluesky::{self, PostUrl},
 };
+use serde::{Deserialize, Serialize};
 
-use super::inputs::FileState;
 use crate::{
     git::{self, FileDates, HeadCommit},
     markdown::Reference,
@@ -60,6 +61,18 @@ impl std::ops::Deref for SiteIo {
     fn deref(&self) -> &Self::Target {
         &*self.0
     }
+}
+
+/// What the file system says of a file, without opening it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileState {
+    pub size: u64,
+    pub modified: DateTime<Utc>,
+    /// When anything about the file last changed, in seconds and nanoseconds, and its number on
+    /// the disk. One file can be given the size and the time of another, but not these. Zero
+    /// where the system doesn't have them.
+    pub changed: (i64, i64),
+    pub number: u64,
 }
 
 /// The real world.

@@ -10,9 +10,8 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use paxsite_engine::{Edit, Engine, Input};
-use serde::{Deserialize, Serialize};
 
-use super::{files::KnownFiles, io::Io};
+use super::io::{FileState, Io};
 use crate::{gardens, git::HeadCommit, layout::ROOTS};
 
 /// The entries of a directory, given from the site root.
@@ -45,18 +44,6 @@ pub struct FileStamp {
     pub reports: u64,
 }
 
-/// What the file system says of a file, without opening it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FileState {
-    pub size: u64,
-    pub modified: DateTime<Utc>,
-    /// When anything about the file last changed, in seconds and nanoseconds, and its number on
-    /// the disk. One file can be given the size and the time of another, but not these. Zero
-    /// where the system doesn't have them.
-    pub changed: (i64, i64),
-    pub number: u64,
-}
-
 /// What is there and can't be read, with the reason: directories, and links that lead nowhere.
 /// Not set if there is none.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -87,15 +74,6 @@ pub struct SiteSettings {
     pub drafts: bool,
     /// The time to give as the site's if it isn't in a repository.
     pub started: DateTime<Utc>,
-}
-
-/// What was found out about files in earlier runs, so that hundreds of megabytes of media need
-/// not be read again. Set once, after the first scan.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct HashIndex;
-
-impl Input for HashIndex {
-    type Value = KnownFiles;
 }
 
 /// Whether a path is one that the site is made from. Editors leave files of their own beside
