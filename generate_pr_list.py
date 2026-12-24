@@ -61,27 +61,14 @@ def parse_date(date_str: str) -> datetime | None:
     return datetime.fromisoformat(date_str.replace("Z", "+00:00"))
 
 
-def format_date(dt: datetime) -> str:
-    """Format datetime as 'Month Day'."""
-    return dt.strftime("%B %-d")
-
-
-def format_date_range(created: datetime, closed: datetime | None, state: str) -> str:
-    """Format the date range for display, eliding shared components."""
-    created_str = format_date(created)
-
-    if state == "open":
-        return f"{created_str} - present"
-
-    if closed and closed.date() != created.date():
-        if created.month == closed.month:
-            # Same month: "November 8-12"
-            return f"{created.strftime('%B')} {created.day}-{closed.day}"
-        else:
-            # Different month: "November 9 - December 14"
-            return f"{created.strftime('%B')} {created.day} - {closed.strftime('%B')} {closed.day}"
-
-    return created_str
+def pr_meta(pr: dict) -> str:
+    """The tag that shows a PR's dates and diff stats (see src/views/components/pr_meta.rs)."""
+    created = parse_date(pr["createdAt"]).date()
+    ended = (parse_date(pr["closedAt"]) or parse_date(pr["createdAt"])).date()
+    dates = f'date="{created}"' if ended == created else f'start="{created}" end="{ended}"'
+    # A merged PR has a state of its own.
+    closed = " closed" if pr["state"].upper() == "CLOSED" else ""
+    return f'<PrMeta {dates} add={pr["additions"]} sub={pr["deletions"]}{closed} />'
 
 
 def fetch_all_pr_data(cached_data: dict[str, list[dict]] | None = None) -> dict[str, list[dict]]:
@@ -183,17 +170,7 @@ def generate_markdown(repos: dict[str, list[dict]]) -> str:
     for repo_name, prs in sorted_repos:
         lines.append(f"# [{repo_name}](https://github.com/{repo_name})")
         for pr in prs:
-            title = pr["title"]
-            url = pr["url"]
-            created = parse_date(pr["createdAt"])
-            closed = parse_date(pr["closedAt"])
-            state = pr["state"]
-            additions = pr["additions"]
-            deletions = pr["deletions"]
-
-            date_range = format_date_range(created, closed, state)
-            closed_marker = ", **closed**" if state.upper() == "CLOSED" else ""
-            lines.append(f"- [{title}]({url}) ({date_range}, <DiffStats add={additions} sub={deletions} />{closed_marker})")
+            lines.append(f"- [{pr['title']}]({pr['url']}) {pr_meta(pr)}")
         lines.append("")
 
     return "\n".join(lines)
