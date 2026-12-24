@@ -170,9 +170,9 @@ impl Server {
         });
         // The page can have changed on its way to the browser. Only now is it certain that the
         // next change is not missed.
-        let page = self.served(&path).await;
-        self.browsers.reload_others(&path, &page.version);
-        self.tell(&path, &page);
+        let shown = self.shown(&path).await;
+        self.browsers.reload_others(&path, &shown.version);
+        self.tell(&path, &shown.page);
         loop {
             tokio::select! {
                 news = news.recv() => match news {

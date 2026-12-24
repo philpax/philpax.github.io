@@ -145,31 +145,24 @@ impl Server {
     }
 
     /// The page at `path`, or the one that says there is none. In place of one with errors, or
-    /// one that is missing because of them, it is the last one without. That has the version of
-    /// the page as it is now, or the browser would reload it forever.
+    /// one that is missing because of them, it is the last one without.
     async fn page(&self, path: PathBuf) -> Response {
-        let page = self.served(&path).await;
-        let rendered = &page.rendered;
-        let (status, html) = match &rendered.text {
-            Some(html) if page.is_there => {
+        let shown = self.shown(&path).await;
+        let rendered = &shown.page.rendered;
+        let last_good = shown.last_good.and_then(|last| last.text.clone());
+        let (status, html) = match (&rendered.text, last_good) {
+            (Some(html), _) if shown.page.is_there => {
                 self.remember_page(&path, rendered);
                 (StatusCode::OK, html.clone())
             }
-            now => {
-                let last = self.last_good_page(&path, &page).await;
-                let last = last.and_then(|last| last.text.clone());
-                match (now, last) {
-                    (None, Some(last)) => (StatusCode::INTERNAL_SERVER_ERROR, last),
-                    (Some(_), Some(last)) => (StatusCode::OK, last),
-                    (Some(not_found), None) => (StatusCode::NOT_FOUND, not_found.clone()),
-                    (None, None) => {
-                        let errors = error_page(&rendered.diagnostics);
-                        (StatusCode::INTERNAL_SERVER_ERROR, errors)
-                    }
-                }
+            (Some(_), Some(last)) => (StatusCode::OK, last),
+            (Some(not_found), None) => (StatusCode::NOT_FOUND, not_found.clone()),
+            (None, last) => {
+                let html = last.unwrap_or_else(|| error_page(&rendered.diagnostics));
+                (StatusCode::INTERNAL_SERVER_ERROR, html)
             }
         };
-        let html = html + &self.script_tag(&page.version);
+        let html = html + &self.script_tag(&shown.version);
         (status, NO_STORE, Html(html)).into_response()
     }
 }

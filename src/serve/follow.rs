@@ -125,8 +125,8 @@ impl Server {
         let reloaded = AtomicUsize::new(0);
         join_all(self.browsers.paths().into_iter().map(async |path| {
             // Each is told as soon as its own page is there.
-            let page = self.served(&path).await;
-            let count = self.browsers.reload_others(&path, &page.version);
+            let shown = self.shown(&path).await;
+            let count = self.browsers.reload_others(&path, &shown.version);
             reloaded.fetch_add(count, Ordering::Relaxed);
         }))
         .await;

@@ -19,7 +19,7 @@ use tokio_tungstenite::{
 use super::*;
 use crate::{
     resolved::Reference,
-    site::{FileState, HeadCommit, Output, Readable},
+    site::{FileState, HeadCommit, Output, Readable, Rendered, SiteState, WholeSite},
     test_dir::TestDir,
 };
 
@@ -1446,4 +1446,62 @@ async fn a_page_from_before_a_restart_reloads() {
     let mut tab = server.connect(ENGINE_URL, html).await;
     tab.reloads().await;
     tab.stays().await;
+}
+
+/// What is served in place of a page with an error uses files too, and can itself be another.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_last_good_page_reloads_once_it_is_another() {
+    let server = TestServer::start().await;
+    let text = "content/blog/first-post/hero.txt";
+    let mut tab = server.open(POST_URL).await;
+    std::fs::remove_file(server.file(text)).unwrap();
+    tab.shows(&["hero.txt"], 0).await;
+
+    let image = "content/blog/first-post/small.png";
+    let mut bytes = std::fs::read(server.file(image)).unwrap();
+    bytes.push(0);
+    server.write(image, &bytes);
+    tab.reloads().await;
+    tab.shows(&["hero.txt"], 0).await;
+    // Its error was gone for a moment, and is back. The same files are on the page.
+    let page = Rendered {
+        text: Some(without_version(&tab.html) + "<p>Another version.</p>"),
+        ..Rendered::default()
+    };
+    let path = Path::new("blog/first-post/index.html");
+    (server.running.server).remember_page(path, &Arc::new(page));
+    server.replace(ENGINE, "There are some.", "There are three.");
+    tab.reloads().await;
+    assert!(tab.html.contains("Another version."));
+    tab.shows(&["hero.txt"], 0).await;
+    server.settles().await;
+    tab.stays().await;
+}
+
+/// The site without the page was complete for a moment.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missed_page_goes_once_the_site_is_known_to_do_without_it() {
+    let server = TestServer::start().await;
+    let mut tab = server.open(ENGINE_URL).await;
+    server.write("content/tags.toml", "nonsense");
+    tab.shows(&["content/tags.toml"], 0).await;
+    std::fs::remove_file(server.file(ENGINE)).unwrap();
+    tab.reloads().await;
+    assert!(tab.html.contains("There are some."));
+    let inside = &server.running.server;
+    let mut without = SiteState::clone(&inside.site.engine().get(WholeSite).await.unwrap());
+    without.is_complete = true;
+    // It also decides which files are served that are missed now, on every page.
+    let other = Path::new("index.html");
+    let before = inside.shown(other).await.version;
+    inside.remember_site(&without).await;
+    assert_ne!(inside.shown(other).await.version, before);
+    let before = inside.shown(other).await.version;
+    inside.remember_site(&without).await;
+    assert_eq!(inside.shown(other).await.version, before);
+    server.write(POST, server.read(POST) + "\n\nMore.\n");
+    while tab.html.contains("There are some.") {
+        tab.reloads().await;
+    }
+    assert_eq!(server.get(ENGINE_URL).await.status(), StatusCode::NOT_FOUND);
 }

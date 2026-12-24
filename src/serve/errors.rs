@@ -13,9 +13,14 @@ use paxsite_engine::Made;
 
 use super::{Server, live::News};
 use crate::{
+    Route,
+    artifacts::sha256,
     diagnostics::{Diagnostic, Severity},
     resolved::Reference,
-    site::{Artifact, IsIncomplete, Output, Outputs, Rendered, Served, ServedPage, SiteState},
+    site::{
+        Artifact, FilesVersion, IsIncomplete, Output, Outputs, Rendered, Script, Served,
+        ServedPage, SiteState, Stylesheet,
+    },
 };
 
 /// Everything that is known to be wrong.
@@ -39,13 +44,66 @@ pub struct LastGood {
     /// The stylesheet, the script and the feeds.
     texts: HashMap<PathBuf, String>,
     outputs: Arc<BTreeMap<PathBuf, Output>>,
+    /// How many different [`Self::outputs`] there have been.
+    generation: u64,
+}
+
+/// What a browser gets for a page.
+pub struct Shown {
+    pub page: Arc<ServedPage>,
+    /// What is served in its place, if that is another.
+    pub last_good: Option<Arc<Rendered>>,
+    /// Changes whenever anything that is served for it does.
+    pub version: String,
 }
 
 impl Server {
     /// The page at a path in the output. If a query panicked, that is an error of the page.
-    pub async fn served(&self, path: &Path) -> Arc<ServedPage> {
-        let page = self.site.engine().get(Served(path.to_path_buf())).await;
-        page.unwrap_or_else(|panicked| Arc::new(ServedPage::failed(general(panicked))))
+    pub async fn shown(&self, path: &Path) -> Shown {
+        let engine = self.site.engine();
+        // At once, since a browser is waiting to hear of the page.
+        let (page, is_incomplete, sheet, script) = futures_util::join!(
+            engine.get(Served(path.to_path_buf())),
+            self.is_incomplete(),
+            engine.get(Stylesheet),
+            engine.get(Script)
+        );
+        let page = page.unwrap_or_else(|panicked| Arc::new(ServedPage::failed(general(panicked))));
+
+        // What the graph has is all there is to say, unless something else is served.
+        let mut parts = vec![page.version.clone()];
+        let has_errors = page.rendered.text.is_none();
+        let is_missed = has_errors || (!page.is_there && is_incomplete);
+        let last_good = is_missed.then(|| self.good.lock().pages.get(path).cloned());
+        let last_good = last_good.flatten();
+        if let Some(html) = last_good.as_ref().and_then(|last| last.text.as_ref()) {
+            parts.push(sha256(html.as_bytes()));
+            parts.push(self.files_version(FilesVersion::of_page(html, path)).await);
+        }
+        for (route, bundle) in [(Route::Styles, sheet), (Route::Scripts, script)] {
+            if bundle.is_ok_and(|bundle| bundle.is_ok()) {
+                continue;
+            }
+            let path = route.route_path().file_path(Path::new(""));
+            let last = self.good.lock().texts.get(&path).cloned();
+            if let Some(last) = last {
+                parts.push(sha256(last.as_bytes()));
+                parts.push(self.files_version(FilesVersion::of_sheet(&last)).await);
+            }
+        }
+        if is_incomplete {
+            // Files that are missed are those of the last complete site.
+            parts.push(self.good.lock().generation.to_string());
+        }
+        let version = match &parts[..] {
+            [version] => version.clone(),
+            parts => sha256(parts.join(" ").as_bytes())[..16].to_string(),
+        };
+        Shown {
+            page,
+            last_good,
+            version,
+        }
     }
 
     /// Makes what is served at `path`, and remembers whether that failed.
@@ -76,8 +134,8 @@ impl Server {
     pub async fn tell_everyone(&self) {
         self.errors.lock().print();
         join_all(self.browsers.paths().into_iter().map(async |path| {
-            let page = self.served(&path).await;
-            self.tell(&path, &page);
+            let shown = self.shown(&path).await;
+            self.tell(&path, &shown.page);
         }))
         .await;
     }
@@ -110,7 +168,10 @@ impl Server {
             let mut good = self.good.lock();
             good.pages.retain(|path, _| site.outputs.contains_key(path));
             good.texts.retain(|path, _| site.outputs.contains_key(path));
-            good.outputs = Arc::clone(&site.outputs);
+            if good.outputs != site.outputs {
+                good.outputs = Arc::clone(&site.outputs);
+                good.generation += 1;
+            }
         }
     }
 
@@ -119,15 +180,6 @@ impl Server {
             let page = Arc::clone(page);
             self.good.lock().pages.insert(path.to_path_buf(), page);
         }
-    }
-
-    /// What was last at the path of a page that has errors, or that is missing because of an
-    /// error elsewhere.
-    pub async fn last_good_page(&self, path: &Path, page: &ServedPage) -> Option<Arc<Rendered>> {
-        let has_errors = page.rendered.text.is_none();
-        let is_missed = has_errors || self.is_incomplete().await;
-        let last = is_missed.then(|| self.good.lock().pages.get(path).cloned());
-        last.flatten()
     }
 
     /// `text`, or what it was before it had an error.
@@ -166,6 +218,14 @@ pub fn general(error: impl ToString) -> Diagnostic {
 // --- Private implementation details ---
 
 impl Server {
+    async fn files_version(&self, files: FilesVersion) -> String {
+        let version = self.site.engine().get(files).await;
+        version.map_or_else(
+            |panicked| panicked.to_string(),
+            |version| version.to_string(),
+        )
+    }
+
     async fn is_incomplete(&self) -> bool {
         // If even this panics, something is missing.
         let is_incomplete = self.site.engine().get(IsIncomplete).await;

@@ -41,7 +41,8 @@ pub struct ServedPage {
     /// The document it shows, if it shows one.
     pub source: Option<PathBuf>,
     /// Changes whenever the page looks or behaves differently: with its HTML, the stylesheet,
-    /// the script, and the local files that any of them uses.
+    /// the script, and the local files that any of them uses. If one of them has an error, that
+    /// doesn't say what is served in its place.
     pub version: String,
 }
 
@@ -91,16 +92,40 @@ impl Query for Served {
             None => version.add(&format!("{:?}", rendered.diagnostics)),
         }
         version.add(&bundles);
-        if !is_there {
-            // What was here last may be served for as long as this is so.
-            version.add(&cx.get(IsIncomplete).await.to_string());
-        }
         ServedPage {
             is_there,
             rendered,
             source,
             version: version.finish(),
         }
+    }
+}
+
+/// Identifies the contents of files in the output, for a page or a sheet that isn't the one in the
+/// graph any more.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FilesVersion(BTreeSet<PathBuf>);
+
+impl FilesVersion {
+    /// Of those that the page at `path` in the output uses.
+    pub fn of_page(html: &str, path: &Path) -> Self {
+        let directory = path.parent().unwrap_or(Path::new(""));
+        Self(local_files(html, &HTML_URLS, directory))
+    }
+
+    pub fn of_sheet(css: &str) -> Self {
+        Self(local_files(css, &CSS_URLS, Path::new("")))
+    }
+}
+
+impl Query for FilesVersion {
+    type Output = String;
+    const LEVEL: u32 = level::PAGE + 2;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let mut version = Version::default();
+        version.add_files(&cx, self.0).await;
+        version.finish()
     }
 }
 
