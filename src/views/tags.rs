@@ -230,7 +230,7 @@ mod tests {
     fn note_header_renders_native_tags() {
         let note = document(DocumentType::Note, "The note", 1, 4);
         let page = document_page((*note.summary).clone(), "", Some(""));
-        let (html, _) = render(|context| document::head(context, &page));
+        let (html, _) = render(|context| document::render(context, &page).article);
         assert!(html.contains("href=\"/tags/shared/\""));
         assert!(html.contains("class=\"tag-list\""));
     }

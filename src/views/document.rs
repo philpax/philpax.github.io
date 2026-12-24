@@ -1,5 +1,5 @@
-//! One renderer for posts, updates and notes. A note differs in its breadcrumb, has no
-//! kind in its meta row, and sits beside the notes rail instead of its own frame.
+//! One renderer for posts, updates and notes. What is beside them on their pages is up to
+//! `stream.rs` and `notes.rs`.
 
 use paxhtml::{Element, bumpalo::Bump, html};
 
@@ -19,86 +19,50 @@ use crate::{
 /// Heads a document's contents, in the aside, the disclosure and the notes rail.
 pub const CONTENTS: &str = "Contents";
 
-/// A post or update page: the article beside its contents, in the wide frame.
-pub fn page<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Element<'a> {
-    let bump = context.bump;
-    let body = Body::new(context, document);
-    let aside = body.toc.clone().map(|toc| {
-        html! { in bump;
-            <aside>
-                <Heading level={2} id={"contents".to_string()} class={"aside-heading".to_string()}>{CONTENTS}</Heading>
-                {toc}
-            </aside>
-        }
-    });
-    html! { in bump;
-        <div class="frame page-grid document-layout">
-            {article(context, document, body)}
-            {aside}
-        </div>
-    }
+/// A document, for its page to arrange.
+pub struct Rendered<'a> {
+    /// Its heading and its body. On narrow pages, its contents are between them.
+    pub article: Element<'a>,
+    /// Its contents, to put beside it, if it has enough headings.
+    pub contents: Option<Element<'a>>,
 }
 
-/// A document's heading and body, with a contents disclosure between them (narrow pages only).
-pub fn article<'a>(
-    context: ViewContext<'a>,
-    document: &DocumentPage,
-    mut body: Body<'a>,
-) -> Element<'a> {
+pub fn render<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Rendered<'a> {
     let bump = context.bump;
-    let toc = body.toc.take().map(|toc| {
+    let text = markdown::render(
+        bump,
+        context.markdown,
+        &document.body.root,
+        Origin::own_page(&document.summary.source_path),
+        Mode::Blocks,
+    );
+    let contents = contents(context, document);
+    let disclosure = contents.clone().map(|contents| {
         html! { in bump;
             <details class="document-toc">
                 <summary>{CONTENTS}</summary>
-                {toc}
+                {contents}
             </details>
         }
     });
-    html! { in bump;
+    let article = html! { in bump;
         <article class="document-content page-column">
             {head(context, document)}
-            {toc}
-            {body.into_prose(bump)}
+            {disclosure}
+            <div class="document-body prose">
+                {text}
+                {notes_index(context, &document.children)}
+            </div>
         </article>
-    }
+    };
+    Rendered { article, contents }
 }
 
-/// A document's rendered body and, if it has enough headings, its contents.
-pub struct Body<'a> {
-    // Private: the blocks only leave through `into_prose`, so no view can render them
-    // outside the prose container.
-    blocks: Element<'a>,
-    pub toc: Option<Element<'a>>,
-}
-impl<'a> Body<'a> {
-    pub fn new(context: ViewContext<'a>, document: &DocumentPage) -> Self {
-        let text = markdown::render(
-            context.bump,
-            context.markdown,
-            &document.body.root,
-            Origin::own_page(&document.summary.source_path),
-            Mode::Blocks,
-        );
-        Self {
-            blocks: html! { in context.bump;
-                <>
-                    {text}
-                    {notes_index(context, &document.children)}
-                </>
-            },
-            toc: toc(context, document),
-        }
-    }
-
-    /// The body in its prose container, which the prose rules are scoped to.
-    pub fn into_prose(self, bump: &'a Bump) -> Element<'a> {
-        html! { in bump; <div class="document-body prose">{self.blocks}</div> }
-    }
-}
+// --- Private implementation details ---
 
 /// The document heading: a note's breadcrumb, the title and summary, the meta row,
 /// and a post's hero image.
-pub fn head<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Element<'a> {
+fn head<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Element<'a> {
     let bump = context.bump;
     let summary = &document.summary;
     let title = inline_markdown(context, &summary.title_markdown, &summary.source_path);
@@ -127,11 +91,9 @@ pub fn head<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Element<'a
     }
 }
 
-// --- Private implementation details ---
-
 /// The contents: a link to the top of the document, then an outline of every heading.
 /// Posts need more than one heading; notes, which have no aside, need one.
-fn toc<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Option<Element<'a>> {
+fn contents<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Option<Element<'a>> {
     let bump = context.bump;
     let summary = &document.summary;
     let origin = Origin::own_page(&summary.source_path);
@@ -204,7 +166,7 @@ mod tests {
     use super::*;
     use crate::views::{
         data::Summary,
-        testing::{document_page, note, render},
+        testing::{self, document_page, note},
     };
 
     #[test]
@@ -220,14 +182,13 @@ mod tests {
         );
         index.children = vec![Arc::new(child.clone())];
         let body = |page: &DocumentPage| {
-            let (html, errors) =
-                render(|context| Body::new(context, page).into_prose(context.bump));
+            let (html, errors) = testing::render(|context| render(context, page).article);
             assert_eq!(errors, [""; 0]);
-            html
+            let start = html.find("<div class=\"document-body prose\"").unwrap();
+            html[start..].to_string()
         };
 
         let html = body(&index);
-        assert!(html.contains("class=\"document-body prose\""));
         assert_eq!(html.matches("class=\"notes-index-entry\"").count(), 1);
         assert!(!html.contains("class=\"metadata"));
         assert!(html.contains("href=\"/notes/projects/blackbird/\""));

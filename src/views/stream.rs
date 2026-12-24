@@ -6,11 +6,15 @@ use paxsite_content::{CONFIG, Stream};
 use super::{
     ViewContext,
     data::{DocumentPage, StreamPage},
-    document,
+    document::{self, CONTENTS, Rendered},
     listings::{section_head, year_groups},
     page::{PageInfo, narrow, page},
 };
-use crate::{route::Route, section::Section};
+use crate::{
+    components::{Heading, HeadingProps},
+    route::Route,
+    section::Section,
+};
 
 pub fn index<'a>(context: ViewContext<'a>, page: &StreamPage) -> Document<'a> {
     let StreamPage { stream, posts } = page;
@@ -32,6 +36,23 @@ pub fn index<'a>(context: ViewContext<'a>, page: &StreamPage) -> Document<'a> {
     narrow(context, info, content)
 }
 
+/// A post beside its contents.
 pub fn post<'a>(context: ViewContext<'a>, post: &DocumentPage) -> Document<'a> {
-    page(context, PageInfo::of(post), document::page(context, post))
+    let bump = context.bump;
+    let Rendered { article, contents } = document::render(context, post);
+    let aside = contents.map(|contents| {
+        html! { in bump;
+            <aside>
+                <Heading level={2} id={"contents".to_string()} class={"aside-heading".to_string()}>{CONTENTS}</Heading>
+                {contents}
+            </aside>
+        }
+    });
+    let content = html! { in bump;
+        <div class="frame page-grid document-layout">
+            {article}
+            {aside}
+        </div>
+    };
+    page(context, PageInfo::of(post), content)
 }

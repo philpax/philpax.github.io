@@ -9,7 +9,7 @@ use paxsite_content::DocumentId;
 use super::{
     ViewContext,
     data::{Branch, DocumentPage, NotePage},
-    document::{self, Body},
+    document::{self, CONTENTS, Rendered},
     page::{PageInfo, page},
 };
 use crate::{
@@ -32,8 +32,8 @@ pub fn note<'a>(context: ViewContext<'a>, NotePage { note, tree }: &NotePage) ->
         );
     }
 
-    let body = Body::new(context, note);
-    let rail = rail(context, note, tree, body.toc.clone());
+    let Rendered { article, contents } = document::render(context, note);
+    let rail = rail(context, note, tree, contents);
 
     page(
         context,
@@ -48,7 +48,7 @@ pub fn note<'a>(context: ViewContext<'a>, NotePage { note, tree }: &NotePage) ->
                     <span class="rail-icon" ariaHidden="true"></span>
                 </label>
                 {rail}
-                {document::article(context, note, body)}
+                {article}
             </div>
         },
     )
@@ -61,7 +61,7 @@ fn rail<'a>(
     context: ViewContext<'a>,
     current: &DocumentPage,
     tree: &[Branch],
-    toc: Option<Element<'a>>,
+    contents: Option<Element<'a>>,
 ) -> Element<'a> {
     let bump = context.bump;
     // Notes with child pages keep the tree open on narrow screens.
@@ -90,11 +90,11 @@ fn rail<'a>(
                 <p class="rail-empty" role="status" hidden>"nothing by that name"</p>
             </div>
 
-            {toc.map(|toc| html! { in bump;
+            {contents.map(|contents| html! { in bump;
                 <div class="notes-rail-toc">
                     // Not a heading: the rail precedes the page's h1.
-                    <p class="aside-heading">{document::CONTENTS}</p>
-                    {toc}
+                    <p class="aside-heading">{CONTENTS}</p>
+                    {contents}
                 </div>
             })}
         </nav>
