@@ -752,11 +752,13 @@ mod tests {
         assert_eq!(left.count(), 2);
     }
 
-    /// The directory is another build's as soon as this one has ended.
+    /// The directory is another build's as soon as this one has ended. What there was before is
+    /// still there: the site that would have taken its place isn't whole.
     #[tokio::test(flavor = "multi_thread")]
-    async fn nothing_is_written_after_a_failure() {
+    async fn nothing_is_written_after_a_failure_or_deleted() {
         let dir = site();
         let output = output(&dir);
+        write(&output, &[("old", "text")]).await;
         let mut files: BTreeMap<_, _> = (0..500)
             .map(|n| (format!("{n}").into(), Contents::Text("text".repeat(5000))))
             .collect();
@@ -773,7 +775,8 @@ mod tests {
         let after = names();
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert_eq!(names(), after);
-        assert_eq!(after.len(), 501);
+        assert!(after.contains(std::ffi::OsStr::new("old")));
+        assert_eq!(after.len(), 502);
     }
 
     #[cfg(unix)]

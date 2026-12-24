@@ -66,7 +66,7 @@ pub use outputs::{Artifact, FileHashes, Output, Outputs};
 pub use pages::{Page, Pages, Rendered};
 pub use served::{IsIncomplete, Served, ServedPage, SiteState, WholeSite};
 #[cfg(test)]
-pub use testing::FIXTURE_SHARES;
+pub use testing::{FIXTURE_SHARES, TestSite};
 
 /// The graph of a site, with the site's files as they were when it was last told to look.
 pub struct Site {

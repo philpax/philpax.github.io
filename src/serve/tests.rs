@@ -1244,6 +1244,31 @@ async fn an_error_of_fetching_goes_with_the_embed() {
     assert_eq!(fetcher.asked.load(Ordering::Relaxed), 2);
 }
 
+/// A page has to be known before it is compared, or an edit in between would pass it by.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_is_open_before_it_is_compared() {
+    let (server, fetcher) = Fetcher::serve().await;
+    let html = server.text(ENGINE_URL).await;
+    fetcher.is_reading.store(true, Ordering::Relaxed);
+    server.replace(ENGINE, "There are some.", "There are three.");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // Nobody can say yet whether this is the newest.
+    let mut tab = server.greet(ENGINE_URL, html).await;
+    let paths = || server.running.server.browsers.paths();
+    let waiting = Instant::now();
+    while paths().is_empty() {
+        assert!(
+            waiting.elapsed() < Duration::from_secs(5),
+            "it isn't known yet"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    fetcher.is_reading.store(false, Ordering::Relaxed);
+    assert_eq!(tab.news().await.unwrap()["type"], "open");
+    tab.reloads().await;
+    assert!(tab.html.contains("There are three."));
+}
+
 /// It was kept because of the tags, and the note itself has nothing to say about them.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_deleted_during_an_error_goes_once_it_is_mended() {
@@ -1293,6 +1318,51 @@ async fn the_last_good_version_is_the_last_one_there_was() {
     assert!(page.contains("There are three."));
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_of_an_unreadable_directory_are_kept() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let server = TestServer::start().await;
+    let directory = server.file("content/notes/Projects");
+    let allow = |mode| {
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let mut tab = server.open(ENGINE_URL).await;
+    allow(0o000);
+    let is_root = std::fs::read_dir(&directory).is_ok();
+    // Permissions aren't watched.
+    std::fs::rename(&directory, server.file("content/notes/Away")).unwrap();
+    std::fs::rename(server.file("content/notes/Away"), &directory).unwrap();
+    if !is_root {
+        tab.shows(&["content/notes/Projects"], 2).await;
+        let status = server.get(ENGINE_URL).await.status();
+        allow(0o755);
+        assert_eq!(status, StatusCode::OK);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fonts_that_cannot_be_cut_leave_the_last_ones() {
+    let server = TestServer::start().await;
+    let cut = || server.running.server.site.engine().input(&FontCut).unwrap();
+    let before = cut();
+    let font = "assets/source/fonts/figtree/Figtree[wght].ttf";
+    let good = std::fs::read(server.file(font)).unwrap();
+    let mut tab = server.open(ENGINE_URL).await;
+    server.write(font, "not a font");
+    while !tab.here.iter().any(|error| error.contains("failed to cut")) {
+        let news = timeout(Duration::from_secs(20), tab.message()).await;
+        if news.expect("nothing is said of it").unwrap()["type"] == "reload" {
+            tab = server.open(ENGINE_URL).await;
+        }
+    }
+    assert_eq!(cut(), before);
+    server.write(font, good);
+    tab.shows(&[], 0).await;
+    assert_eq!(cut(), before);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn fonts_keep_their_characters_and_names_during_errors() {
     let server = TestServer::start().await;
@@ -1334,6 +1404,25 @@ async fn fonts_keep_their_characters_and_names_during_errors() {
     while !cut().contains('Щ') {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// What an open page already shows isn't sent to it after every edit.
+#[tokio::test(flavor = "multi_thread")]
+async fn errors_are_told_once() {
+    let server = TestServer::start().await;
+    let mut tab = server.open(POST_URL).await;
+    server.write("content/tags.toml", "nonsense");
+    tab.shows(&["content/tags.toml"], 0).await;
+    server.settles().await;
+    while timeout(Duration::from_millis(200), tab.message())
+        .await
+        .is_ok()
+    {}
+    server.replace(ENGINE, "There are some.", "There are three.");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    server.settles().await;
+    let news = timeout(Duration::from_millis(400), tab.message()).await;
+    assert!(news.is_err(), "{news:?}");
 }
 
 /// Also one that never heard of the last server, and that looks the same.

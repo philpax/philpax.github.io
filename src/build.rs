@@ -204,3 +204,22 @@ async fn contents(engine: &Engine, output: Output) -> anyhow::Result<Contents> {
     // The report has come first, with every error there can be.
     text.map(Contents::Text).context("it has errors")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{artifacts::sha256, site::TestSite};
+
+    /// Or nobody would notice that it is another by the time it is copied.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn files_are_copied_with_the_hash_they_were_checked_by() {
+        let site = TestSite::fixture();
+        let image = Path::new("content/blog/first-post/small.png").to_path_buf();
+        let expected = sha256(&site.io().read(&image).unwrap());
+        let copy = contents(site.engine(), Output::File(image.clone())).await;
+        let Contents::File { path, hash } = copy.unwrap() else {
+            panic!("it isn't a file");
+        };
+        assert_eq!((path, hash), (image, Some(expected)));
+    }
+}
