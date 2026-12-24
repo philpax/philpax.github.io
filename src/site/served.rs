@@ -277,7 +277,7 @@ fn output_path(path: &str, directory: &Path) -> Option<PathBuf> {
         Some(path) => PathBuf::from(path),
         None => directory.join(&*path),
     };
-    let path = paxsite_content::normalize_path(&from_root);
+    let path = crate::util::normalize_path(&from_root);
     let mut parts = path.components();
     parts
         .all(|part| matches!(part, Component::Normal(_)))

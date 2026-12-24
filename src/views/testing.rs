@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use chrono::TimeZone as _;
 use paxhtml::{Element, bumpalo::Bump};
-use paxsite_content::{Location, display_name_to_filename, parse_markdown};
+use paxsite_content::{Location, parse_markdown};
 
 use super::{
     ViewContext,
@@ -43,7 +43,7 @@ pub fn post(slug: &str) -> Summary {
 
 /// A note in the folders before its name.
 pub fn note(path: &[&str]) -> Summary {
-    let file = display_name_to_filename(&path.join("/"));
+    let file = path.join("/").replace(' ', "_");
     summary(format!("content/notes/{file}.md").into())
 }
 

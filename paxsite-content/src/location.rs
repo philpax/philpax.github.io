@@ -2,7 +2,7 @@
 
 use std::{
     ffi::OsStr,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 use paxhtml::util::slugify;
@@ -235,26 +235,6 @@ pub fn is_document_asset(name: &str) -> bool {
     extension.is_none_or(|extension| extension != MD_EXTENSION)
 }
 
-/// Converts a display name to a filename by replacing spaces with underscores.
-pub fn display_name_to_filename(name: &str) -> String {
-    name.replace(' ', "_")
-}
-
-/// Normalizes a path by resolving `..` and `.` components.
-pub fn normalize_path(path: &Path) -> PathBuf {
-    let mut components = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::ParentDir => {
-                components.pop();
-            }
-            Component::CurDir => {}
-            c => components.push(c),
-        }
-    }
-    components.iter().collect()
-}
-
 // --- Private implementation details ---
 
 const NOTES_DIR: &str = "notes";
@@ -262,6 +242,10 @@ const HOME_NAME: &str = "Home";
 /// The notes section's own page (`notes/index.md`) is titled after the section.
 const NOTES_ROOT_TITLE: &str = "Notes";
 const TAGS_FILENAME: &str = "tags.toml";
+
+fn display_name_to_filename(name: &str) -> String {
+    name.replace(' ', "_")
+}
 
 /// The inverse of [`display_name_to_filename`], without the extension.
 fn filename_to_display_name(filename: &str) -> String {
@@ -397,22 +381,6 @@ mod tests {
         // This would be the page of the folder.
         assert!(note_path(&["AI".into(), "index".into()]).is_err());
         assert!(note_path(&[]).is_err());
-    }
-
-    #[test]
-    fn paths_are_normalized() {
-        assert_eq!(
-            normalize_path(Path::new("a/b/../c/d.md")),
-            PathBuf::from("a/c/d.md")
-        );
-        assert_eq!(
-            normalize_path(Path::new("a/./b/c.md")),
-            PathBuf::from("a/b/c.md")
-        );
-        assert_eq!(
-            normalize_path(Path::new("a/b/c/../../d.md")),
-            PathBuf::from("a/d.md")
-        );
     }
 
     #[test]
