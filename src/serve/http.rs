@@ -2,6 +2,7 @@
 //! the file system.
 
 use std::{
+    net::IpAddr,
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -11,10 +12,12 @@ use axum::{
     Router,
     body::Body,
     extract::{Request, State},
-    http::{HeaderValue, StatusCode, Uri, header},
+    http::{HeaderValue, StatusCode, Uri, header, uri::Authority},
+    middleware::{Next, from_fn_with_state},
     response::{Html, IntoResponse, Redirect, Response},
     routing::get,
 };
+use paxsite_engine::Made;
 use tower::ServiceExt as _;
 use tower_http::services::ServeFile;
 
@@ -29,6 +32,7 @@ pub fn router(server: Arc<Server>) -> Router {
         .route("/__live", get(live::connect))
         .route("/__live.js", get(async || script(live::SCRIPT)))
         .fallback(respond)
+        .layer(from_fn_with_state(Arc::clone(&server), check_host))
         .with_state(server)
 }
 
@@ -50,6 +54,21 @@ pub fn output_path(path: &str) -> Option<PathBuf> {
 
 // --- Private implementation details ---
 
+/// Refuses requests by a name that isn't this machine's, unless others are let in anyway. Any site
+/// can have its own name lead here, and would then be able to read drafts from the browser.
+async fn check_host(State(server): State<Arc<Server>>, request: Request, next: Next) -> Response {
+    let host = request.headers().get(header::HOST);
+    let host = host.and_then(|host| Authority::try_from(host.as_bytes()).ok());
+    let is_local = host.is_some_and(|host| {
+        let host = host.host().trim_matches(['[', ']']);
+        host == "localhost" || host.ends_with(".localhost") || host.parse::<IpAddr>().is_ok()
+    });
+    match is_local || server.is_public {
+        true => next.run(request).await,
+        false => (StatusCode::FORBIDDEN, "This name needs --public").into_response(),
+    }
+}
+
 async fn respond(State(server): State<Arc<Server>>, request: Request) -> Response {
     server.respond(request).await.unwrap_or_else(|error| {
         let error = format!("{error:#}");
@@ -65,6 +84,9 @@ fn script(source: &'static str) -> Response {
 
 /// For what is made anew by each edit.
 const NO_STORE: [(header::HeaderName, &str); 1] = [(header::CACHE_CONTROL, "no-store")];
+
+/// For files. Browsers may keep them, and ask each time whether theirs is still right.
+const NO_CACHE: HeaderValue = HeaderValue::from_static("no-cache");
 
 impl Server {
     async fn respond(&self, request: Request) -> anyhow::Result<Response> {
@@ -85,7 +107,7 @@ impl Server {
             Some(Output::Page(_)) | None => return Ok(self.page(path).await),
             Some(Output::Artifact(artifact)) => {
                 let made = self.make(&path, artifact).await?;
-                return Ok(file(&path, &made.path, request).await);
+                return Ok(artifact_file(&path, &made, request).await);
             }
             Some(Output::File(source)) => {
                 return Ok(file(&path, &self.root.join(source), request).await);
@@ -179,6 +201,23 @@ fn to_directory(uri: &Uri) -> Response {
     (NO_STORE, Redirect::temporary(&to)).into_response()
 }
 
+/// The file that slow work made, served as `path`. It is told apart by what it was made from. Its
+/// time doesn't say when it was made, but when it was last used.
+async fn artifact_file(path: &Path, made: &Made, request: Request) -> Response {
+    let tag = format!("\"{}\"", made.hash);
+    let tag = HeaderValue::try_from(tag).expect("a hash is a header's value");
+    let is_known = request.headers().get(header::IF_NONE_MATCH) == Some(&tag);
+    let mut response = match is_known {
+        true => StatusCode::NOT_MODIFIED.into_response(),
+        false => file(path, &made.path, request).await,
+    };
+    let headers = response.headers_mut();
+    headers.remove(header::LAST_MODIFIED);
+    headers.insert(header::ETAG, tag);
+    headers.insert(header::CACHE_CONTROL, NO_CACHE);
+    response
+}
+
 /// The file at `source`, served as `path`. Browsers have to ask each time whether theirs is
 /// still right, since an image can be replaced.
 async fn file(path: &Path, source: &Path, request: Request) -> Response {
@@ -193,7 +232,7 @@ async fn file(path: &Path, source: &Path, request: Request) -> Response {
             .insert(header::CONTENT_TYPE, content_type);
     }
     let headers = response.headers_mut();
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    headers.insert(header::CACHE_CONTROL, NO_CACHE);
     response
 }
 

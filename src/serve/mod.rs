@@ -73,6 +73,8 @@ struct Server {
     /// Another one each time the server starts.
     boot: String,
     verbose: bool,
+    /// See [`Options`].
+    is_public: bool,
     /// How many queries have run since the last change.
     queries: Arc<AtomicUsize>,
     errors: Mutex<Errors>,
@@ -129,6 +131,7 @@ async fn start(root: &Path, io: Arc<dyn Io>, options: Options) -> anyhow::Result
         browsers: Browsers::default(),
         boot: format!("{:x}", started.unwrap_or_default().as_nanos()),
         verbose: options.verbose,
+        is_public: options.public,
         queries,
         errors: Mutex::default(),
         good: Mutex::default(),

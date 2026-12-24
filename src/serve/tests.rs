@@ -19,7 +19,7 @@ use tokio_tungstenite::{
 use super::*;
 use crate::{
     resolved::Reference,
-    site::{FileState, HeadCommit, Readable},
+    site::{FileState, HeadCommit, Output, Readable},
     test_dir::TestDir,
 };
 
@@ -287,7 +287,11 @@ async fn every_output_is_served() {
     let requests = outputs.keys().map(async |path| {
         let response = server.get(&format!("/{}", path.display())).await;
         assert_eq!(response.status(), StatusCode::OK, "{path:?}");
-        assert!(response.headers().contains_key(header::CACHE_CONTROL));
+        // What can change with every edit is never kept.
+        let is_file = matches!(outputs[path], Output::File(_) | Output::Artifact(_));
+        let kept = response.headers()[header::CACHE_CONTROL].to_str().unwrap();
+        let expected = if is_file { "no-cache" } else { "no-store" };
+        assert_eq!(kept, expected, "{path:?}");
         assert!(!response.bytes().await.unwrap().is_empty(), "{path:?}");
     });
     futures_util::future::join_all(requests).await;
@@ -350,15 +354,19 @@ async fn files_have_their_types_and_can_be_asked_for_in_part() {
     assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
     assert_eq!(part.bytes().await.unwrap().len(), 2);
 
-    let image = "/blog/first-post/small.png";
-    let response = server.get(image).await;
-    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
-    let tag = response.headers()[header::ETAG].clone();
-    let again = server.request(image).header(header::IF_NONE_MATCH, tag);
-    assert_eq!(
-        again.send().await.unwrap().status(),
-        StatusCode::NOT_MODIFIED
-    );
+    // The second is made, and kept in a file that every request touches.
+    for image in [
+        "/blog/first-post/small.png",
+        "/blog/first-post/wide_small.png",
+    ] {
+        let response = server.get(image).await;
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
+        let tag = response.headers()[header::ETAG].clone();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let again = server.request(image).header(header::IF_NONE_MATCH, tag);
+        let status = again.send().await.unwrap().status();
+        assert_eq!(status, StatusCode::NOT_MODIFIED, "{image}");
+    }
 }
 
 const ENGINE: &str = "content/notes/Projects/Engine.md";
@@ -906,6 +914,41 @@ async fn other_sites_cannot_listen() {
     assert!(connect(format!("http://{address}")).await);
     assert!(!connect("https://example.com".to_string()).await);
     assert!(!connect("null".to_string()).await);
+}
+
+/// Their owners could make their own names lead here, and the browser would take it for theirs.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_names_of_this_machine_are_answered() {
+    let directory = TestServer::directory();
+    let root = directory.path();
+    for is_public in [false, true] {
+        let io = Arc::new(Disk { root: root.into() });
+        let options = Options {
+            public: is_public,
+            ..OPTIONS
+        };
+        let running = start(root, io, options).await.unwrap();
+        let port = running.address.port();
+        let status = async |host: &str| {
+            let request = reqwest::Client::new().get(format!("http://127.0.0.1:{port}/"));
+            let request = request.header(header::HOST, format!("{host}:{port}"));
+            request.send().await.unwrap().status()
+        };
+        for host in [
+            "localhost",
+            "paxsite.localhost",
+            "127.0.0.1",
+            "[::1]",
+            "192.168.1.2",
+        ] {
+            assert_eq!(status(host).await, StatusCode::OK, "{host}");
+        }
+        let others = match is_public {
+            true => StatusCode::OK,
+            false => StatusCode::FORBIDDEN,
+        };
+        assert_eq!(status("evil.example").await, others);
+    }
 }
 
 /// How long it takes from closing a saved file until a browser hears of it, with the site's own
