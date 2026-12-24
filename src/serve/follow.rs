@@ -19,7 +19,7 @@ use tokio::{
 };
 
 use super::{
-    Server,
+    OnSettled, Server,
     watcher::{Change, Changes},
 };
 use crate::{
@@ -32,15 +32,23 @@ use crate::{
     util::pluralize,
 };
 
+/// What only one task has, which follows the files. Nothing else edits the graph.
+pub struct Follower {
+    pub changes: Changes,
+    pub scanner: Scanner,
+    pub memory: Memory,
+    pub on_settled: OnSettled,
+}
+
 impl Server {
-    /// Brings everything up to date after each change, for as long as the server runs. Nothing
-    /// else edits the graph.
-    pub async fn follow(
-        &self,
-        mut changes: Changes,
-        mut scanner: Scanner,
-        mut memory: Memory,
-    ) -> anyhow::Result<()> {
+    /// Brings everything up to date after each change, for as long as the server runs.
+    pub async fn follow(&self, follower: Follower) -> anyhow::Result<()> {
+        let Follower {
+            mut changes,
+            mut scanner,
+            mut memory,
+            on_settled,
+        } = follower;
         let mut timing = None;
         let mut fetch: Option<Fetch> = None;
         // The posts that have been fetched or couldn't be, since a document beside them was saved.
@@ -67,7 +75,9 @@ impl Server {
                         None => errors.posts.remove(&post),
                     };
                 },
-                need = self.catch_up(timing.take(), may_fetch, &asked, &mut memory) => match need {
+                need = self.catch_up(
+                    timing.take(), may_fetch, &asked, &on_settled, &mut memory
+                ) => match need {
                     Need::Fonts(fonts) => fonts.put_to_use(self.site.engine()),
                     Need::Post(post, document) => {
                         asked.insert(post.clone());
@@ -103,6 +113,7 @@ impl Server {
         timing: Option<Timing>,
         may_fetch: bool,
         asked: &HashSet<Reference>,
+        on_settled: &OnSettled,
         memory: &mut Memory,
     ) -> Need {
         self.update_browsers(timing).await;
@@ -116,7 +127,7 @@ impl Server {
             if let Some(fonts) = self.cut_fonts(&site).await {
                 return Need::Fonts(fonts);
             }
-            self.settled.send_replace(Some(revision));
+            on_settled(revision);
             // Once there has been nothing new for a while.
             sleep(Duration::from_secs(1)).await;
             memory.tidy(&self.site, Arc::clone(&site.hashes)).await;

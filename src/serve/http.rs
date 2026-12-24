@@ -109,7 +109,7 @@ impl Server {
                 return Ok(artifact_file(&path, &made, request).await);
             }
             Some(Output::File(source)) => {
-                return Ok(file(&path, &self.root.join(source), request).await);
+                return Ok(file(&path, &self.site.root().join(source), request).await);
             }
             Some(Output::Text(text)) => self.text(text).await?,
         };

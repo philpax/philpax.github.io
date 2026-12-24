@@ -14,7 +14,7 @@ mod watcher;
 use std::{
     fmt::Debug,
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -25,9 +25,10 @@ use std::{
 use anyhow::Context as _;
 use parking_lot::Mutex;
 use paxsite_engine::Revision;
-use tokio::{net::TcpListener, sync::watch, task::JoinSet};
+use tokio::{net::TcpListener, task::JoinSet};
 
 use errors::{Errors, LastGood};
+use follow::Follower;
 use live::Browsers;
 use watcher::Changes;
 
@@ -48,12 +49,12 @@ pub struct Options {
 /// Serves the site in the current directory until the process ends.
 pub fn serve(options: Options) -> anyhow::Result<()> {
     tokio::runtime::Runtime::new()?.block_on(async {
+        let listener = listen(&options).await?;
         let root = Path::new(".").canonicalize()?;
-        let io = Arc::new(Disk { root: root.clone() });
-        let mut running = start(&root, io, options).await?;
-        println!("Serving at http://{}", running.address);
+        let (server, follower) = open(Arc::new(Disk { root }), &options, Hooks::default())?;
+        println!("Serving at http://{}", listener.local_addr()?);
         println!("Hit CTRL-C to stop");
-        match running.tasks.join_next().await {
+        match run(server, listener, follower).join_next().await {
             Some(ended) => ended?,
             None => Ok(()),
         }
@@ -64,8 +65,6 @@ pub fn serve(options: Options) -> anyhow::Result<()> {
 
 /// What every connection and task shares.
 struct Server {
-    /// The site's root.
-    root: PathBuf,
     site: Site,
     browsers: Browsers,
     /// When this server started, which tells its pages from those of another.
@@ -77,46 +76,60 @@ struct Server {
     queries: Arc<AtomicUsize>,
     errors: Mutex<Errors>,
     good: Mutex<LastGood>,
-    /// The newest revision with nothing left to do.
-    settled: watch::Sender<Option<Revision>>,
 }
 
-/// A server that has started. Dropping this stops it.
-struct Running {
-    address: SocketAddr,
-    #[cfg_attr(not(test), expect(dead_code, reason = "tests look inside"))]
-    server: Arc<Server>,
-    /// None of these ends unless something is wrong.
-    tasks: JoinSet<anyhow::Result<()>>,
+/// What to call while a server runs. The tests look on through these.
+struct Hooks {
+    on_query: OnQuery,
+    on_settled: OnSettled,
 }
 
-async fn start(root: &Path, io: Arc<dyn Io>, options: Options) -> anyhow::Result<Running> {
+/// Called with each query that runs, as a part of it.
+type OnQuery = Box<dyn Fn(&dyn Debug) + Send + Sync>;
+/// Called with each revision once there is nothing left to do for it.
+type OnSettled = Box<dyn Fn(Revision) + Send + Sync>;
+
+impl Default for Hooks {
+    fn default() -> Self {
+        Self {
+            on_query: Box::new(|_| {}),
+            on_settled: Box::new(|_| {}),
+        }
+    }
+}
+
+async fn listen(options: &Options) -> anyhow::Result<TcpListener> {
     let interface = match options.public {
         true => Ipv4Addr::UNSPECIFIED,
         false => Ipv4Addr::LOCALHOST,
     };
     let address = SocketAddr::new(IpAddr::V4(interface), options.port);
-    let listener = TcpListener::bind(address)
+    TcpListener::bind(address)
         .await
-        .with_context(|| format!("failed to listen at {address}"))?;
+        .with_context(|| format!("failed to listen at {address}"))
+}
 
+/// Opens the site that `io` leads to, whose root has no symlinks in it.
+fn open(
+    io: Arc<dyn Io>,
+    options: &Options,
+    hooks: Hooks,
+) -> anyhow::Result<(Arc<Server>, Follower)> {
     // Before the files are looked at, so that no change falls in between.
-    let changes = Changes::watch(root)?;
+    let changes = Changes::watch(io.root())?;
     let queries = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&queries);
-    let count = move |_query: &dyn Debug| {
+    let on_query = move |query: &dyn Debug| {
         count.fetch_add(1, Ordering::Relaxed);
-        #[cfg(test)]
-        tests::on_query(_query);
+        (hooks.on_query)(query);
     };
-    let started = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
     let Session {
         site,
         scanner,
         memory,
-    } = Session::open(io, options.drafts, Purpose::Serve, count);
-    let server = Arc::new(Server {
-        root: root.to_path_buf(),
+    } = Session::open(io, options.drafts, Purpose::Serve, on_query);
+    let started = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    let server = Server {
         site,
         browsers: Browsers::default(),
         start: format!("{:x}", started.unwrap_or_default().as_nanos()),
@@ -125,17 +138,26 @@ async fn start(root: &Path, io: Arc<dyn Io>, options: Options) -> anyhow::Result
         queries,
         errors: Mutex::default(),
         good: Mutex::default(),
-        settled: watch::Sender::new(None),
-    });
+    };
+    let follower = Follower {
+        changes,
+        scanner,
+        memory,
+        on_settled: hooks.on_settled,
+    };
+    Ok((Arc::new(server), follower))
+}
+
+/// Answers whoever `listener` hears, and follows the files. None of the tasks ends unless
+/// something is wrong, and dropping them stops the server.
+fn run(
+    server: Arc<Server>,
+    listener: TcpListener,
+    follower: Follower,
+) -> JoinSet<anyhow::Result<()>> {
     let mut tasks = JoinSet::new();
-    let address = listener.local_addr()?;
     let router = http::router(Arc::clone(&server));
     tasks.spawn(async move { Ok(axum::serve(listener, router).await?) });
-    let follower = Arc::clone(&server);
-    tasks.spawn(async move { follower.follow(changes, scanner, memory).await });
-    Ok(Running {
-        address,
-        server,
-        tasks,
-    })
+    tasks.spawn(async move { server.follow(follower).await });
+    tasks
 }

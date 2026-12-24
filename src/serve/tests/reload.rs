@@ -296,7 +296,7 @@ async fn a_page_from_before_a_restart_reloads() {
     let html = server.text(ENGINE_URL).await;
     let root = server.directory.path();
     let io = Arc::new(Disk { root: root.into() });
-    server.running = start(root, io, OPTIONS).await.unwrap();
+    server.running = Running::start(io, OPTIONS).await;
     server.settles().await;
     let now = server.text(ENGINE_URL).await;
     assert_eq!(without_version(&now), without_version(&html));

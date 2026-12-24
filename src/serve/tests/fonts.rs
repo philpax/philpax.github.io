@@ -20,7 +20,7 @@ async fn the_next_start_has_the_hashes_and_the_fonts() {
     assert!(hashes.len() > 10);
 
     let io = Arc::new(Disk { root: root.into() });
-    let next = start(root, io, OPTIONS).await.unwrap();
+    let next = Running::start(io, OPTIONS).await;
     // From the start, and not only once the site has been looked at.
     let engine = next.server.site.engine();
     let cut = engine.input(&FontCut).unwrap();

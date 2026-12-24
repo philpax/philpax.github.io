@@ -19,7 +19,7 @@ use futures_util::{SinkExt as _, StreamExt as _};
 use paxsite_content::bluesky::{PostUrl, archive_path};
 use paxsite_testing::{TestDir, copy_fixture, git};
 use reqwest::{StatusCode, redirect::Policy};
-use tokio::{net::TcpStream, time::timeout};
+use tokio::{net::TcpStream, sync::watch, time::timeout};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite};
 
 use super::*;
@@ -40,6 +40,34 @@ const ENGINE: &str = "content/notes/Projects/Engine.md";
 const ENGINE_URL: &str = "/notes/projects/engine/";
 const POST: &str = "content/blog/first-post/index.md";
 const POST_URL: &str = "/blog/first-post/";
+
+/// A server that has started. Dropping this stops it.
+struct Running {
+    address: SocketAddr,
+    server: Arc<Server>,
+    /// The newest revision with nothing left to do.
+    settled: watch::Receiver<Option<Revision>>,
+    _tasks: JoinSet<anyhow::Result<()>>,
+}
+
+impl Running {
+    async fn start(io: Arc<dyn Io>, options: Options) -> Self {
+        let (sender, settled) = watch::channel(None);
+        let hooks = Hooks {
+            on_query: Box::new(panic_at_note),
+            on_settled: Box::new(move |revision| _ = sender.send_replace(Some(revision))),
+        };
+        let listener = listen(&options).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (server, follower) = open(io, &options, hooks).unwrap();
+        Self {
+            address,
+            server: Arc::clone(&server),
+            settled,
+            _tasks: run(server, listener, follower),
+        }
+    }
+}
 
 /// A server for a site of its own.
 struct TestServer {
@@ -75,10 +103,9 @@ impl TestServer {
     }
 
     async fn with(directory: TestDir, io: Arc<dyn Io>) -> Self {
-        let root = directory.path();
         let client = reqwest::Client::builder().redirect(Policy::none());
         let server = Self {
-            running: start(root, io, OPTIONS).await.unwrap(),
+            running: Running::start(io, OPTIONS).await,
             client: client.build().unwrap(),
             directory,
         };
@@ -88,9 +115,8 @@ impl TestServer {
 
     /// Waits until there is nothing left to do for the changes that the server knows of.
     async fn settles(&self) {
-        let server = &self.running.server;
-        let newest = || Some(server.site.engine().revision());
-        let mut settled = server.settled.subscribe();
+        let newest = || Some(self.running.server.site.engine().revision());
+        let mut settled = self.running.settled.clone();
         let settled = settled.wait_for(|settled| *settled == newest());
         let settled = timeout(Duration::from_secs(60), settled).await;
         settled.expect("the server is still busy").unwrap();
@@ -249,8 +275,8 @@ fn without_version(html: &str) -> String {
 /// The name of a note whose page panics in these tests.
 const PANICS: &str = "content/notes/Panics.md";
 
-/// Called with each query that a server runs, as a part of it.
-pub fn on_query(query: &dyn Debug) {
+/// Stands in for a mistake in a query.
+fn panic_at_note(query: &dyn Debug) {
     if format!("{query:?}") == format!("Document({PANICS:?})") {
         panic!("this is a test");
     }

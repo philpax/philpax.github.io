@@ -138,7 +138,7 @@ async fn only_names_of_this_machine_are_answered() {
             public: is_public,
             ..OPTIONS
         };
-        let running = start(root, io, options).await.unwrap();
+        let running = Running::start(io, options).await;
         let port = running.address.port();
         let status = async |host: &str| {
             let request = reqwest::Client::new().get(format!("http://127.0.0.1:{port}/"));
