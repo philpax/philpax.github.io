@@ -23,8 +23,6 @@ mod serve;
 mod site;
 mod styles;
 mod syntax;
-#[cfg(test)]
-mod test_dir;
 mod util;
 mod views;
 

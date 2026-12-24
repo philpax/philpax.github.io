@@ -153,13 +153,13 @@ impl Disk {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use paxsite_testing::TestDir;
     use std::{
         os::unix::fs::symlink,
         time::{Duration, SystemTime},
     };
 
     use super::*;
-    use crate::test_dir::TestDir;
 
     fn disk(directory: &TestDir) -> Disk {
         Disk {

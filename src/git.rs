@@ -71,27 +71,9 @@ fn date(text: &str) -> Option<DateTime<Utc>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::test_dir::TestDir;
+    use paxsite_testing::{TestDir, git_at};
 
-    /// Runs Git in `root` at the given time.
-    fn git_at(root: &Path, date: &str, args: &[&str]) {
-        let status = Command::new("git")
-            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
-            .args([
-                "-c",
-                "core.hooksPath=/dev/null",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .current_dir(root)
-            .env("GIT_COMMITTER_DATE", date)
-            .env("GIT_CEILING_DIRECTORIES", root.parent().unwrap())
-            .status()
-            .unwrap();
-        assert!(status.success(), "{args:?}");
-    }
+    use super::*;
 
     #[test]
     fn head_is_the_newest_commit() {

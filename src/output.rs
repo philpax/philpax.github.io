@@ -415,8 +415,9 @@ fn resolve(path: &Path) -> anyhow::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use paxsite_testing::TestDir;
+
     use super::*;
-    use crate::test_dir::TestDir;
 
     /// The same as the file at `path` is now.
     fn file(path: &Path) -> Contents {

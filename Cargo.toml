@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = [".", "music-export", "paxsite-content", "paxsite-cli", "paxsite-engine", "paxsite-music"]
+members = [".", "music-export", "paxsite-content", "paxsite-cli", "paxsite-engine", "paxsite-music", "paxsite-testing"]
 
 [workspace.dependencies]
 anyhow = "1.0"
@@ -106,6 +106,7 @@ ttf2woff2 = { version = "0.13", default-features = false }
 clap = { version = "4.6.10", features = ["derive"] }
 
 [dev-dependencies]
+paxsite-testing = { path = "paxsite-testing" }
 tokio-tungstenite = "0.29"
 reqwest = { workspace = true }
 

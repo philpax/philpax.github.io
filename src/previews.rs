@@ -111,8 +111,9 @@ fn suffixed_path(path: &Path, suffix: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use paxsite_testing::TestDir;
+
     use super::*;
-    use crate::test_dir::TestDir;
 
     #[test]
     fn previews_are_beside_their_image() {

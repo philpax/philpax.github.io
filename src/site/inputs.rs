@@ -332,6 +332,7 @@ mod tests {
     use std::{io::Result, sync::Mutex};
 
     use paxsite_engine::Limits;
+    use paxsite_testing::TestDir;
 
     use super::*;
     use crate::{
@@ -342,7 +343,6 @@ mod tests {
             io::Readable,
             testing::{TestSite, settings},
         },
-        test_dir::TestDir,
     };
 
     fn names(site: &TestSite, directory: &str) -> Option<Vec<String>> {

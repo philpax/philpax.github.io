@@ -61,9 +61,9 @@ pub fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use paxsite_engine::{Artifact, Engine, Limits, Make};
+    use paxsite_testing::TestDir;
 
     use super::*;
-    use crate::test_dir::TestDir;
 
     #[derive(Debug, PartialEq, Serialize)]
     struct Copy(Source);

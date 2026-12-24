@@ -36,8 +36,9 @@ pub fn save(root: &Path, name: &str, value: &impl Serialize) -> anyhow::Result<(
 
 #[cfg(test)]
 mod tests {
+    use paxsite_testing::TestDir;
+
     use super::*;
-    use crate::test_dir::TestDir;
 
     #[test]
     fn what_was_saved_is_loaded_unless_it_is_broken() {

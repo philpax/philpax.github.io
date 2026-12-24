@@ -313,6 +313,7 @@ Their HTML is in `src/markdown/components/`. `markdown::render` takes the Markdo
 | `paxsite-content` | Content layer: document types, frontmatter and Markdown parsing, standard.site records, and the Bluesky API and archives |
 | `paxsite-engine` | The incremental query graph that the site is built on (see its [README](paxsite-engine/README.md)). It knows nothing about the site |
 | `paxsite-cli` | CLI tool for creating content and publishing to standard.site (the `atproto` module: OAuth localhost public client + record writes) |
+| `paxsite-testing` | What the tests of several crates need: temporary directories, Git repositories in them, and copies of the site in `tests/fixture/`. Only for tests |
 | `paxsite-music` | Music library types shared by the SSG and `music-export`, plus the front page's `most_listened` |
 | `music-export` | Exports the music library to `assets/baked/music.txt` (run manually; see below) |
 

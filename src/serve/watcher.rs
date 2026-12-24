@@ -334,9 +334,9 @@ fn delays(kind: &EventKind, path: &Path) -> Option<&'static [Duration]> {
 #[cfg(test)]
 mod tests {
     use notify::event::Flag;
+    use paxsite_testing::TestDir;
 
     use super::*;
-    use crate::test_dir::TestDir;
 
     /// A site with a note, and what is reported of it.
     fn site() -> (TestDir, PathBuf, Changes) {

@@ -1,7 +1,7 @@
 //! Slow work that is kept on disk.
 
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -9,36 +9,16 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use paxsite_testing::TestDir;
 use serde::Serialize;
 
 use super::{Hold, Number, hold};
 use crate::{Artifact, Engine, Limits, Make, artifact_hash};
 
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "paxsite-engine-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-
-    fn engine(&self) -> Engine {
-        let (root, cache) = (self.0.join("root"), self.0.join("cache"));
-        Engine::new((), root, cache, Limits::all_cores())
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// An engine that keeps what it makes in `dir`. Another one finds it there.
+fn engine(dir: &TestDir) -> Engine {
+    let (root, cache) = (dir.path().join("root"), dir.path().join("cache"));
+    Engine::new((), root, cache, Limits::all_cores())
 }
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -96,13 +76,13 @@ fn shout(text: &str, runs: &Arc<AtomicUsize>) -> Artifact {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn saved_result_is_reused() {
-    let dir = TestDir::new();
+    let dir = TestDir::new("making");
     let runs = Arc::default();
-    let made = dir.engine().make(shout("hello", &runs)).await.unwrap();
+    let made = engine(&dir).make(shout("hello", &runs)).await.unwrap();
     assert_eq!(std::fs::read_to_string(&made.path).unwrap(), "HELLO");
     assert_eq!(made.hash, shout("hello", &runs).hash().unwrap());
     // Another engine, as after a restart.
-    let again = dir.engine().make(shout("hello", &runs)).await.unwrap();
+    let again = engine(&dir).make(shout("hello", &runs)).await.unwrap();
     assert_eq!(again, made);
     assert_eq!(runs.load(Ordering::SeqCst), 1);
 }
@@ -166,8 +146,8 @@ fn artifacts_are_equal_if_their_kinds_and_values_are() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn simultaneous_requests_make_once() {
-    let dir = TestDir::new();
-    let engine = dir.engine();
+    let dir = TestDir::new("making");
+    let engine = engine(&dir);
     let runs = Arc::default();
     let requests: Vec<_> = (0..20)
         .map(|_| {
@@ -183,8 +163,8 @@ async fn simultaneous_requests_make_once() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn failure_is_retried() {
-    let dir = TestDir::new();
-    let engine = dir.engine();
+    let dir = TestDir::new("making");
+    let engine = engine(&dir);
     let runs = Arc::default();
     let error = engine.make(shout("fails once", &runs)).await.unwrap_err();
     assert_eq!(error.to_string(), "the first time");
@@ -197,8 +177,8 @@ async fn failure_is_retried() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn edit_does_not_wait_for_slow_work() {
-    let dir = TestDir::new();
-    let engine = dir.engine();
+    let dir = TestDir::new("making");
+    let engine = engine(&dir);
     let (hold, holder) = hold();
     let make = Artifact::new(Shout {
         text: "slow".to_string(),
@@ -219,8 +199,8 @@ async fn edit_does_not_wait_for_slow_work() {
 /// Neither an edit nor losing the caller stops it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn slow_work_survives_an_edit() {
-    let dir = TestDir::new();
-    let engine = dir.engine();
+    let dir = TestDir::new("making");
+    let engine = engine(&dir);
     let (hold, holder) = hold();
     let runs = Arc::default();
     let make = Artifact::new(Shout {
@@ -251,8 +231,8 @@ async fn slow_work_survives_an_edit() {
 /// again, or it is kept.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn prune_leaves_what_is_being_asked_for() {
-    let dir = TestDir::new();
-    let engine = dir.engine();
+    let dir = TestDir::new("making");
+    let engine = engine(&dir);
     let runs = Arc::default();
     let made = engine.make(shout("old", &runs)).await.unwrap();
     let done = Arc::new(AtomicUsize::new(0));
@@ -275,8 +255,8 @@ async fn prune_leaves_what_is_being_asked_for() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn prune_stays_in_its_directory() {
-    let dir = TestDir::new();
-    let engine = dir.engine();
+    let dir = TestDir::new("making");
+    let engine = engine(&dir);
     let runs = Arc::default();
 
     let old = engine.make(shout("old", &runs)).await.unwrap();
@@ -288,8 +268,8 @@ async fn prune_stays_in_its_directory() {
     engine.make(shout("used", &runs)).await.unwrap();
 
     // None of these are the engine's.
-    let cache = dir.0.join("cache");
-    let outside = dir.0.join("outside");
+    let cache = dir.path().join("cache");
+    let outside = dir.path().join("outside");
     std::fs::create_dir_all(cache.join("notes")).unwrap();
     std::fs::create_dir_all(cache.join("artifacts/shout/nested")).unwrap();
     std::fs::create_dir_all(&outside).unwrap();

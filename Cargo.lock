@@ -4444,6 +4444,7 @@ dependencies = [
  "paxsite-content",
  "paxsite-engine",
  "paxsite-music",
+ "paxsite-testing",
  "percent-encoding",
  "reqwest",
  "resvg",
@@ -4503,6 +4504,7 @@ dependencies = [
  "dashmap 6.2.1",
  "futures-util",
  "parking_lot",
+ "paxsite-testing",
  "serde",
  "serde_json",
  "sha2",
@@ -4516,6 +4518,10 @@ version = "0.1.0"
 dependencies = [
  "chrono",
 ]
+
+[[package]]
+name = "paxsite-testing"
+version = "0.1.0"
 
 [[package]]
 name = "pem-rfc7468"

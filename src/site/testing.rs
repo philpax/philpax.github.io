@@ -115,15 +115,6 @@ pub fn settings(drafts: bool) -> SiteSettings {
     }
 }
 
-/// What the fixture takes from the site itself, since it is large or has to be the same.
-pub const FIXTURE_SHARES: [&str; 5] = [
-    "assets/source/fonts",
-    "assets/source/icon.png",
-    "assets/source/eglantine/figures/abeille.png",
-    "assets/source/eglantine/src",
-    "assets/styles/site/tokens.css",
-];
-
 /// Files, and what a repository would say about them.
 #[derive(Default)]
 pub struct Memory(Mutex<State>);
@@ -161,10 +152,8 @@ impl Memory {
     /// The files of `tests/fixture/`, and what it takes from the site itself.
     pub fn fixture() -> Self {
         let memory = Self::default();
-        let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
-        memory.load(&repository.join("tests/fixture"), Path::new(""));
-        for shared in FIXTURE_SHARES {
-            memory.load(&repository.join(shared), Path::new(shared));
+        for (from, path) in paxsite_testing::fixture() {
+            memory.load(&from, path);
         }
         memory.commit(0);
         memory

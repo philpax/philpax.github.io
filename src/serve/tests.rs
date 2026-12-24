@@ -9,6 +9,7 @@ use std::{
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use paxsite_content::bluesky::{PostUrl, archive_path};
+use paxsite_testing::{TestDir, copy, copy_fixture, git};
 use reqwest::{StatusCode, header, redirect::Policy};
 use tokio::{net::TcpStream, time::timeout};
 use tokio_tungstenite::{
@@ -21,7 +22,6 @@ use crate::{
     git::FileDates,
     markdown::Reference,
     site::{FileState, HeadCommit, Output, Readable, Rendered, SiteState, WholeSite},
-    test_dir::TestDir,
 };
 
 const OPTIONS: Options = Options {
@@ -254,42 +254,6 @@ impl Tab<'_> {
         let news = timeout(Duration::from_millis(400), self.news()).await;
         assert!(news.is_err(), "{news:?}");
     }
-}
-
-fn copy(from: &Path, to: &Path) {
-    if from.is_dir() {
-        std::fs::create_dir_all(to).unwrap();
-        for entry in std::fs::read_dir(from).unwrap() {
-            let entry = entry.unwrap();
-            copy(&entry.path(), &to.join(entry.file_name()));
-        }
-    } else {
-        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-        std::fs::copy(from, to).unwrap();
-    }
-}
-
-fn copy_fixture(root: &Path) {
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
-    copy(&repository.join("tests/fixture"), root);
-    for shared in crate::site::FIXTURE_SHARES {
-        copy(&repository.join(shared), &root.join(shared));
-    }
-}
-
-fn git(root: &Path, arguments: &[&str]) {
-    let status = std::process::Command::new("git")
-        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
-        .args([
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(arguments)
-        .current_dir(root)
-        .status();
-    assert!(status.unwrap().success(), "git {arguments:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
