@@ -55,8 +55,8 @@ pub use fonts::{FontCut, Stylesheet, WantedFonts};
 pub use gardens::Gardens;
 pub use images::{Icons, Previews};
 pub use inputs::{
-    Dir, EntryKind, FileStamp, FileState, HashIndex, Head, HeadCommit, Settings, SiteSettings,
-    Stamp, Unreadable, concerns_sources,
+    Dir, EntryKind, FileStamp, FileState, HashIndex, Head, Settings, SiteSettings, Stamp,
+    Unreadable, concerns_sources,
 };
 #[cfg(test)]
 pub use io::Readable;

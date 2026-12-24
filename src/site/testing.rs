@@ -16,10 +16,12 @@ use paxsite_content::{
 };
 use paxsite_engine::{Limits, Query, Revision};
 
-use super::{
-    FileState, HeadCommit, Io, Scanner, Site, SiteSettings, inputs::is_source, io::Readable,
+use super::{FileState, Io, Scanner, Site, SiteSettings, inputs::is_source, io::Readable};
+use crate::{
+    diagnostics::Diagnostic,
+    git::{FileDates, HeadCommit},
+    markdown::Reference,
 };
-use crate::{diagnostics::Diagnostic, git::FileDates, markdown::Reference};
 
 /// A site whose files are in memory. Everything else about it is real.
 pub struct TestSite {

@@ -12,9 +12,9 @@ use paxsite_content::{
     bluesky::{self, PostUrl},
 };
 
-use super::inputs::{FileState, HeadCommit};
+use super::inputs::FileState;
 use crate::{
-    git::{self, FileDates},
+    git::{self, FileDates, HeadCommit},
     markdown::Reference,
 };
 

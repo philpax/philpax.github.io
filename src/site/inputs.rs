@@ -13,7 +13,7 @@ use paxsite_engine::{Edit, Engine, Input};
 use serde::{Deserialize, Serialize};
 
 use super::{files::KnownFiles, io::Io};
-use crate::{gardens, layout::ROOTS};
+use crate::{gardens, git::HeadCommit, layout::ROOTS};
 
 /// The entries of a directory, given from the site root.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -72,12 +72,6 @@ pub struct Head;
 
 impl Input for Head {
     type Value = HeadCommit;
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeadCommit {
-    pub id: String,
-    pub time: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

@@ -7,7 +7,11 @@ use std::{
 
 use chrono::{DateTime, Utc};
 
-use crate::site::HeadCommit;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadCommit {
+    pub id: String,
+    pub time: DateTime<Utc>,
+}
 
 /// When a file was committed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -24,9 +24,9 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite};
 
 use super::*;
 use crate::{
-    git::FileDates,
+    git::{FileDates, HeadCommit},
     markdown::Reference,
-    site::{FileState, HeadCommit, Readable},
+    site::{FileState, Readable},
 };
 
 const OPTIONS: Options = Options {
