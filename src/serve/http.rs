@@ -68,14 +68,11 @@ async fn check_host(State(server): State<Arc<Server>>, request: Request, next: N
 
 async fn respond(State(server): State<Arc<Server>>, request: Request) -> Response {
     let response = server.respond(request).await;
-    response.unwrap_or_else(|error| {
-        let error = format!("{error:#}");
-        eprintln!("error: {error}");
-        failure(error)
-    })
+    response.unwrap_or_else(|error| failure(format!("{error:#}")))
 }
 
-/// Says why there is no answer.
+/// Says why there is no answer. That isn't printed, or it would be for every request: it is among
+/// the site's [errors](super::errors::Errors).
 fn failure(error: String) -> Response {
     (StatusCode::INTERNAL_SERVER_ERROR, NO_STORE, error).into_response()
 }
