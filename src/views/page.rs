@@ -96,9 +96,8 @@ pub fn page<'a>(context: ViewContext<'a>, info: PageInfo, content: Element<'a>) 
                     {info.record.map(|uri| html! { in bump;
                         <link rel={standard_site::DOCUMENT_NSID} href={uri} />
                     })}
-                    // Applies the reader's chosen theme as a class on <html> before the sheet loads.
-                    <script>{r#"(function(){var t=localStorage.getItem('theme');if(t==='dark'||t==='light')document.documentElement.classList.add(t);})()"#}</script>
                     <link rel="stylesheet" href={Asset::Stylesheet.url()} />
+                    // Not deferred: it applies the reader's chosen theme before anything is drawn.
                     <script src={Asset::Script.url()}></script>
                 </head>
                 <body class="site" {data_section}>

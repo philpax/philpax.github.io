@@ -42,7 +42,7 @@ pub fn note<'a>(context: ViewContext<'a>, note: &DocumentPage, tree: &[Branch]) 
                 // Wide pages only: hides the rail and centres the note. The script
                 // after it restores the reader's last choice before the rail draws.
                 <input r#type="checkbox" id="rail-hide" class="rail-hide-box sr-only" autocomplete="off" ariaLabel="Hide the notes index" />
-                <script>{r#"try{if(localStorage.getItem('rail')==='hidden')document.getElementById('rail-hide').checked=true}catch(e){}"#}</script>
+                <script>"restoreRail()"</script>
                 <label r#for="rail-hide" class="rail-show" title="Show the notes index">
                     <span class="rail-icon" ariaHidden="true"></span>
                 </label>

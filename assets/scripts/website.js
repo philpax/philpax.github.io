@@ -1,6 +1,41 @@
+// The reader's choices, kept between pages. Storage may be unavailable; a choice
+// then lasts the page.
+function storedChoice(name) {
+  try {
+    return localStorage.getItem(name);
+  } catch (e) {
+    return null;
+  }
+}
+function storeChoice(name, value) {
+  try {
+    if (value === null) localStorage.removeItem(name);
+    else localStorage.setItem(name, value);
+  } catch (e) {
+    // See above.
+  }
+}
+
+// Restores the chosen theme as a class on <html>. The page loads this script in
+// its <head> and waits for it, so nothing has been drawn yet: with `defer` or
+// `async`, the other theme would show first.
+function restoreTheme() {
+  const theme = storedChoice("theme");
+  if (theme === "dark" || theme === "light") {
+    document.documentElement.classList.add(theme);
+  }
+}
+restoreTheme();
+
+// Restores whether the reader hid the notes rail. A note calls this between the
+// checkbox and the rail, so that the rail is never drawn first.
+function restoreRail() {
+  document.getElementById("rail-hide").checked = storedChoice("rail") === "hidden";
+}
+
 // Theme switch, added to the nav by script. Choosing a theme other than the
-// system's pins it as a class on <html> (restored by the head script) and
-// stores it; choosing the system's clears it. System changes don't override a pin.
+// system's pins it as a class on <html> and stores it; choosing the system's
+// clears it. System changes don't override a pin.
 // See https://verou.me/blog/2026/dark-mode-toggles/.
 function createThemeSwitcher() {
   const list = document.querySelector(".site > header nav ul");
@@ -44,12 +79,8 @@ function createThemeSwitcher() {
     const system = darkQuery.matches ? "dark" : "light";
     const root = document.documentElement.classList;
     root.remove("dark", "light");
-    if (next === system) {
-      localStorage.removeItem("theme");
-    } else {
-      root.add(next);
-      localStorage.setItem("theme", next);
-    }
+    if (next !== system) root.add(next);
+    storeChoice("theme", next === system ? null : next);
     render();
   });
 
@@ -216,20 +247,12 @@ function initNotesRail() {
 }
 
 // Remembers whether the reader hid the rail, so the next note opens the same
-// way; the inline script after the checkbox restores it.
+// way.
 function initRailHide() {
   const box = document.getElementById("rail-hide");
   if (!box) return;
   box.addEventListener("change", function () {
-    try {
-      if (box.checked) {
-        localStorage.setItem("rail", "hidden");
-      } else {
-        localStorage.removeItem("rail");
-      }
-    } catch (e) {
-      // Storage may be unavailable; the choice then lasts the page.
-    }
+    storeChoice("rail", box.checked ? "hidden" : null);
   });
 }
 
