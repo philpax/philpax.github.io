@@ -164,16 +164,6 @@ impl Location {
         (alternate != self.id).then_some(alternate)
     }
 
-    /// The URL of the document's preview image.
-    pub fn og_image_path(&self) -> String {
-        let name = match self.id.is_empty() {
-            true => NOTES_ROOT_OG_IMAGE.to_string(),
-            false => self.id.join("-"),
-        };
-        let directory = self.document_type.dir_name().unwrap_or("pages");
-        format!("/og-images/{directory}/{name}.png")
-    }
-
     /// The title of a note, whose file doesn't give one. For any other document, the best
     /// that can be done without reading it.
     pub fn title(&self) -> String {
@@ -237,8 +227,6 @@ const NOTES_DIR: &str = "notes";
 const HOME_NAME: &str = "Home";
 /// The notes section's own page (`notes/index.md`) is titled after the section.
 const NOTES_ROOT_TITLE: &str = "Notes";
-/// The root note's preview, which has no id to name it after.
-const NOTES_ROOT_OG_IMAGE: &str = "index";
 const ABOUT_FILENAME: &str = "about.md";
 const CREDITS_FILENAME: &str = "credits.md";
 const TAGS_FILENAME: &str = "tags.toml";
