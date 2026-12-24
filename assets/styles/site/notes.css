@@ -7,7 +7,6 @@
 .notes-layout {
   display: grid;
   align-items: start;
-  column-gap: var(--s-10);
 }
 .notes-index {
   max-width: var(--measure);

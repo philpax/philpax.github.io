@@ -98,7 +98,8 @@
   --accent-solid: var(--c-post-solid);
 
   /* The gardens in the margins (margins.css), at either side: the front page's,
-     until sections.css repoints them. Masks, drawn in the accent. */
+     until sections.css repoints them. White drawings, which a filter inks in the
+     accent. */
   --garden-start: url('/margins/ancolie.svg');
   --garden-end: url('/margins/lilas.svg');
 
@@ -130,8 +131,12 @@
      listings' labels; the margin, sidenotes. */
   --side-width: 15rem;
   --grid-gap: var(--s-10);
-  /* The grid and the frame's padding: 15 + 2.75 + 38.75 + 2.75 + 15 + 4rem. */
+  /* The grid and the frame's padding: 15 + 2.75 + 38.75 + 2.75 + 15 + 4.4 = 78.65rem.
+     Container queries can't read this or any other token, so what they compare with is
+     written out where they are. A test in src/styles/ does the sums again. */
   --frame-width: calc(2 * var(--side-width) + 2 * var(--grid-gap) + var(--measure) + 2 * var(--s-8));
+  /* The listings', the front page's and the credits'. */
+  --frame-narrow-width: 62rem;
 
   --motion: 120ms;
 
@@ -162,8 +167,11 @@
   --s-8: calc(var(--spacing) * 8);
   --s-10: calc(var(--spacing) * 10);
   --s-12: calc(var(--spacing) * 12);
-  /* The sticky header's height (from 48rem, where it is one row and sticks). */
-  --header-height: 5.3rem;
+  /* The wordmark's box: a line and its padding. */
+  --brand-height: calc(var(--text-lg) * var(--lead-normal) + 2 * var(--s-2));
+  /* The sticky header (from 48rem, where it is one row and sticks): the wordmark, the
+     padding around it and the border. */
+  --header-height: calc(var(--brand-height) + 2 * var(--s-4) + var(--rule-strong));
 
   /* Type: ratio ~1.2, whole pixels at a 16px root, 12px the floor. */
   --text-xs: 0.75rem;

@@ -319,4 +319,35 @@ mod tests {
         assert!(!characters(&source).is_empty());
         assert_eq!(characters(&css), characters(&source));
     }
+
+    /// Container queries can't read the tokens that these widths come from.
+    #[test]
+    fn widths_that_are_written_out_are_those_of_the_tokens() {
+        let sheet = site_sources();
+        let tokens = &sheet["site/tokens.css"];
+        // In rem. Lightning CSS does the sums once every token is replaced by what it stands for.
+        let sum = |expression: &str| {
+            let mut value = expression.to_string();
+            while let Some((before, rest)) = value.split_once("var(") {
+                let (name, after) = rest.split_once(')').unwrap();
+                let (_, token) = tokens.split_once(&format!("  {name}: ")).unwrap();
+                let (token, _) = token.split_once(';').unwrap();
+                value = format!("{before}({token}){after}");
+            }
+            let css = bundle(&sources(&format!(".sum {{ width: calc({value}); }}")));
+            let css = css.unwrap();
+            let (_, width) = css.split_once(".sum{width:").unwrap();
+            width.split_once('}').unwrap().0.to_string()
+        };
+        for (file, expression) in [
+            ("layout.css", "var(--frame-width)"),
+            ("margins.css", "var(--frame-width) + 12rem"),
+            ("margins.css", "var(--frame-narrow-width) + 12rem"),
+            ("footnotes.css", "var(--measure) + var(--sidenote-gutter)"),
+        ] {
+            let query = format!("(width >= {})", sum(expression));
+            let is_there = sheet[&format!("site/{file}")].contains(&query);
+            assert!(is_there, "{file} has no {query}, which is {expression}");
+        }
+    }
 }

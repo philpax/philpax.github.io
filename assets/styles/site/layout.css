@@ -30,8 +30,8 @@
   padding-block: var(--s-8);
 }
 
-/* The frame: the header, the footer and the documents' grid share its width
-   (78.25rem), so the wordmark stands over the side column and the nav ends
+/* The frame: the header, the footer and the documents' grid share its width,
+   so the wordmark stands over the side column and the nav ends
    over the margin. The narrow frame holds the listings, the front page and
    the credits. */
 .frame,
@@ -43,7 +43,7 @@
   max-width: var(--frame-width);
 }
 .frame-narrow {
-  max-width: 62rem;
+  max-width: var(--frame-narrow-width);
 }
 @container site (width >= 48rem) {
   .frame,
@@ -69,8 +69,8 @@
     grid-column: text-start / margin-end;
   }
 }
-/* Written out: container queries can't read the frame's width. */
-@container site (width >= 78.25rem) {
+/* From --frame-width. */
+@container site (width >= 78.65rem) {
   .page-grid {
     grid-template-columns:
       [side-start] var(--side-width)
@@ -182,7 +182,7 @@
 .site-brand > img {
   align-self: stretch;
   width: auto;
-  height: calc(var(--text-lg) * var(--lead-normal) + var(--s-4));
+  height: var(--brand-height);
   aspect-ratio: 1;
   margin: calc(-1 * var(--s-2)) 0;
   object-fit: cover;

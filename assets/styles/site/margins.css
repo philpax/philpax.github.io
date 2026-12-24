@@ -11,15 +11,15 @@
 }
 
 /* Only once each margin can show 6rem of garden: sooner beside the narrow
-   frame (62 + 12rem) than the documents' (78.25 + 12rem). Written out:
-   container queries can't read the frames' widths. */
+   frame (--frame-narrow-width + 12rem) than the documents' (--frame-width +
+   12rem). */
 @container site (width >= 74rem) {
   .site:has(> main > .frame-narrow) > .margin-gardens {
-    --frame: 62rem;
+    --frame: var(--frame-narrow-width);
     display: grid;
   }
 }
-@container site (width >= 90.25rem) {
+@container site (width >= 90.65rem) {
   .site:has(> main > .page-grid) > .margin-gardens {
     --frame: var(--frame-width);
     display: grid;

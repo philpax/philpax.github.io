@@ -72,9 +72,8 @@
   }
 }
 
-/* Sidenotes, measured on the prose's column: the measure plus the gutter
-   (38.75 + 2.75 + 15rem), the page grid's measure and margin, written out
-   because container queries can't read variables. */
+/* Sidenotes, measured on the prose's column: --measure plus --sidenote-gutter,
+   the page grid's measure and margin. */
 .prose {
   container: column / inline-size;
 }

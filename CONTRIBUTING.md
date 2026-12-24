@@ -53,7 +53,7 @@ The stylesheet is plain CSS in `assets/styles/`. `site/` is the site's sheet (`s
 
 ### Page Grid
 
-Posts, updates and notes lay out on one grid, `.page-grid` in `layout.css`, inside the frame the header and footer share: a side column, the measure and a margin column of the same width (`--side-width`, `--measure` and `--grid-gap` in `tokens.css`). A document goes in the measure and the margin unless placed, so every document's text starts in the same place and sidenotes have the margin; the side column holds a post's contents or the notes rail. Narrower than the whole grid, the margin column goes; narrower than 64rem, everything stacks. The listings, the front page and the credits keep the narrow frame (`.frame-narrow`) and their own layouts.
+Posts, updates and notes lay out on one grid, `.page-grid` in `layout.css`, inside the frame the header and footer share: a side column, the measure and a margin column of the same width (`--side-width`, `--measure` and `--grid-gap` in `tokens.css`). A document goes in the measure and the margin unless placed, so every document's text starts in the same place and sidenotes have the margin; the side column holds a post's contents or the notes rail. Narrower than the whole grid, the margin column goes; narrower than 64rem, everything stacks. Container queries can't read tokens, so the widths that follow from them are written out in the queries, and a test in `src/styles/mod.rs` fails with the right number when one no longer does. The listings, the front page and the credits keep the narrow frame (`.frame-narrow`) and their own layouts.
 
 ### Fonts
 
