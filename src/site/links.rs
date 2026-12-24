@@ -218,7 +218,8 @@ pub async fn resolve<Q: Query>(cx: &Cx<Q>, needs: Needs) -> Resolved {
 /// The file that a relative URL leads to, from the site root.
 pub fn linked_file(reference: &Reference) -> PathBuf {
     let path = reference.url.split('#').next().unwrap_or_default();
-    normalize_path(&reference.directory.join(Path::new(path)))
+    let path = percent_encoding::percent_decode_str(path).decode_utf8_lossy();
+    normalize_path(&reference.directory.join(&*path))
 }
 
 #[cfg(test)]
@@ -258,6 +259,21 @@ mod tests {
 
         site.save("content/notes/Projects/Engine.md", "+++\nnonsense\n+++\n");
         assert!(target("content/notes/Projects/Engine.md").await.is_some());
+    }
+
+    #[test]
+    fn a_link_can_escape_the_characters_of_a_path() {
+        let file = |url: &str| {
+            linked_file(&Reference {
+                directory: "content/notes/A".into(),
+                url: url.into(),
+            })
+        };
+        assert_eq!(
+            file("../Two%20words.md#a%20b"),
+            Path::new("content/notes/Two words.md")
+        );
+        assert_eq!(file("./b.png"), Path::new("content/notes/A/b.png"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
