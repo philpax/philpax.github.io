@@ -105,21 +105,21 @@ impl MusicLibrary {
             anchor
         };
         let mut artists = HashMap::new();
-        let albums = self
-            .albums
-            .iter()
-            .map(|album| {
-                if !artists.contains_key(&album.artist) {
-                    let anchor = unique(format!("artist-{}", slug(&album.artist)));
-                    artists.insert(album.artist.clone(), anchor);
-                }
-                unique(format!(
-                    "album-{}--{}",
-                    slug(&album.artist),
+        let mut albums = Vec::with_capacity(self.albums.len());
+        // An artist's albums come one after another.
+        for of_artist in self.albums.chunk_by(|a, b| a.artist == b.artist) {
+            let artist = &of_artist[0].artist;
+            let artist_slug = slug(artist);
+            if !artists.contains_key(artist) {
+                artists.insert(artist.clone(), unique(format!("artist-{artist_slug}")));
+            }
+            for album in of_artist {
+                albums.push(unique(format!(
+                    "album-{artist_slug}--{}",
                     slug(&album.album)
-                ))
-            })
-            .collect();
+                )));
+            }
+        }
         Anchors { albums, artists }
     }
 }
@@ -157,20 +157,26 @@ impl Anchors {
 /// Lowercased name keeping letters and digits (any script), with other runs
 /// collapsed to a single hyphen.
 fn slug(name: &str) -> String {
-    let mut slug = String::new();
-    for c in name.chars().flat_map(char::to_lowercase) {
+    let mut slug = String::with_capacity(name.len());
+    let mut push = |c: char| {
         if c.is_alphanumeric() {
             slug.push(c);
         } else if !slug.is_empty() && !slug.ends_with('-') {
             slug.push('-');
         }
+    };
+    for c in name.chars() {
+        // Most are, and the other way takes several times as long.
+        match c.is_ascii() {
+            true => push(c.to_ascii_lowercase()),
+            false => c.to_lowercase().for_each(&mut push),
+        }
     }
-    let trimmed = slug.trim_end_matches('-');
-    if trimmed.is_empty() {
-        "untitled".to_string()
-    } else {
-        trimmed.to_string()
+    slug.truncate(slug.trim_end_matches('-').len());
+    if slug.is_empty() {
+        slug.push_str("untitled");
     }
+    slug
 }
 
 fn is_optional_zero(n: &Option<u64>) -> bool {
@@ -267,6 +273,13 @@ mod tests {
         assert_eq!(anchors.artist("Artist"), Some("artist-artist"));
         assert_eq!(anchors.artist("!!!"), Some("artist-untitled"));
         assert_eq!(anchors.artist("Nobody"), None);
+    }
+
+    #[test]
+    fn slugs_keep_letters_of_any_script() {
+        assert_eq!(slug("Ärger & ÉCLAT (Live)"), "ärger-éclat-live");
+        assert_eq!(slug("ΔΕΛΤΑ  2"), "δελτα-2");
+        assert_eq!(slug("..."), "untitled");
     }
 
     #[test]
