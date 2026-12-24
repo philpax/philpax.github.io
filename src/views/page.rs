@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use paxhtml::{Attribute, Document, Element, bumpalo::Bump, html};
-use paxsite_content::{CONFIG, Stream};
+use paxsite_content::{CONFIG, Stream, standard_site};
 
 use super::{
     ViewContext,
@@ -98,7 +98,7 @@ pub fn page<'a>(context: ViewContext<'a>, info: PageInfo, content: Element<'a>) 
                     })}
                     <link rel="alternate" href={Asset::Feed(Stream::Blog).url()} r#type="application/rss+xml" title={CONFIG.name} />
                     {info.record.map(|uri| html! { in bump;
-                        <link rel="site.standard.document" href={uri} />
+                        <link rel={standard_site::DOCUMENT_NSID} href={uri} />
                     })}
                     // Applies the reader's chosen theme as a class on <html> before the sheet loads.
                     <script>{r#"(function(){var t=localStorage.getItem('theme');if(t==='dark'||t==='light')document.documentElement.classList.add(t);})()"#}</script>
