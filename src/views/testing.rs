@@ -44,20 +44,8 @@ pub fn note(path: &[&str]) -> Summary {
     summary(format!("content/notes/{file}.md").into())
 }
 
-/// The page of a document with the given Markdown, around the separator if there is a `rest`.
-pub fn document_page(summary: Summary, description: &str, rest: Option<&str>) -> DocumentPage {
-    DocumentPage {
-        summary: Arc::new(summary),
-        body: Arc::new(Body::parse(description, rest)),
-        hero_alt: None,
-        folders: Arc::default(),
-        children: vec![],
-    }
-}
-
-// --- Private implementation details ---
-
-fn summary(source_path: PathBuf) -> Summary {
+/// The document at a path, from the site root. Its file need not exist.
+pub fn summary(source_path: PathBuf) -> Summary {
     let location = Location::of(&source_path).expect("the path is a document's");
     let date = |day| chrono::Utc.with_ymd_and_hms(2025, 1, day, 0, 0, 0).single();
     let mut metadata = Document::empty().metadata;
@@ -71,6 +59,19 @@ fn summary(source_path: PathBuf) -> Summary {
         &paxsite_content::parse_markdown(""),
     )
 }
+
+/// The page of a document with the given Markdown, around the separator if there is a `rest`.
+pub fn document_page(summary: Summary, description: &str, rest: Option<&str>) -> DocumentPage {
+    DocumentPage {
+        summary: Arc::new(summary),
+        body: Arc::new(Body::parse(description, rest)),
+        hero_alt: None,
+        folders: Arc::default(),
+        children: vec![],
+    }
+}
+
+// --- Private implementation details ---
 
 fn render_any(
     resolved: &Resolved,

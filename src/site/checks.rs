@@ -16,7 +16,7 @@ use super::{
     documents::{Anchors, Links},
     files::FileHash,
     links::{LinkTarget, MissingMedia, RedirectTarget, linked_file},
-    listings::{AllEmbeds, DocumentPaths, NotePaths, TagIndex, post_folders, redirects},
+    listings::{AllEmbeds, DocumentPaths, NotePaths, TagIndex, post_folders},
     music::{Music, music_path},
     outputs::STATIC,
     summaries::TagsFile,
@@ -161,7 +161,7 @@ impl Query for SiteDiagnostics {
             }
         }
 
-        let redirects = redirects(&*cx.get(NotePaths).await);
+        let redirects = cx.get(NotePaths).await.redirects();
         for path in &redirects {
             if let Err(error) = &*cx.get(RedirectTarget(path.clone())).await {
                 found.push(Diagnostic::error(path, error));

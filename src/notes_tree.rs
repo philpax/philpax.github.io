@@ -1,62 +1,117 @@
 //! What the notes' folders say: the rail, a folder's index and a note's breadcrumb.
 
-use std::{collections::HashSet, sync::Arc};
-
-use paxsite_content::{
-    DocumentFolderNode, DocumentId, DocumentLeafNode, DocumentNode, DocumentType, Location,
-    document_url_path, slugify,
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::Arc,
 };
+
+use paxsite_content::{DocumentId, DocumentType, Location, slugify};
 
 use crate::views::data::{Branch, Folders, Summary};
 
-/// The notes as their folders hold them.
-pub type NotesTree = DocumentFolderNode<Arc<Summary>>;
-
-/// A note in a tree, whatever else is known about it.
-pub trait HasLocation {
-    fn location(&self) -> &Location;
+/// A folder of notes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folder {
+    pub name: String,
+    /// The folder's own page.
+    pub index: Option<Leaf>,
+    /// By name, or by path if another child has the name already.
+    pub children: BTreeMap<String, Child>,
 }
 
-impl HasLocation for Arc<Summary> {
-    fn location(&self) -> &Location {
-        &self.location
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Child {
+    Folder(Folder),
+    Leaf(Leaf),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Leaf {
+    Note(Note),
+    /// The path of a note that only redirects.
+    Redirect(PathBuf),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Note {
+    pub path: PathBuf,
+    pub location: Location,
+}
+
+impl Folder {
+    /// Every note in the folder and those in it, without redirects.
+    pub fn notes(&self) -> Vec<&Note> {
+        let mut notes: Vec<_> = self.page().into_iter().collect();
+        for child in self.children.values() {
+            match child {
+                Child::Folder(folder) => notes.extend(folder.notes()),
+                Child::Leaf(Leaf::Note(note)) => notes.push(note),
+                Child::Leaf(Leaf::Redirect(_)) => {}
+            }
+        }
+        notes
+    }
+
+    /// The paths of the notes that only redirect.
+    pub fn redirects(&self) -> Vec<PathBuf> {
+        let redirect = |leaf: &Leaf| match leaf {
+            Leaf::Redirect(path) => Some(path.clone()),
+            Leaf::Note(_) => None,
+        };
+        let mut paths: Vec<_> = self.index.iter().filter_map(redirect).collect();
+        for child in self.children.values() {
+            match child {
+                Child::Folder(folder) => paths.extend(folder.redirects()),
+                Child::Leaf(leaf) => paths.extend(redirect(leaf)),
+            }
+        }
+        paths
     }
 }
 
 /// A folder's children as rows of the rail: folders first, then notes, each by name. A folder
-/// holding only its own page is a note. `path` is the folder's own, as slugs.
-pub fn branches(folder: &NotesTree, path: &[String]) -> Vec<Branch> {
+/// holding only its own page is a note. `path` is the folder's own, as slugs, and `summaries`
+/// has every note by its path.
+pub fn branches(
+    folder: &Folder,
+    path: &[String],
+    summaries: &HashMap<&Path, Arc<Summary>>,
+) -> Vec<Branch> {
+    let leaf = |note: &Note| {
+        let summary = &summaries[note.path.as_path()];
+        Branch {
+            path: summary.location.id.clone(),
+            label: summary.title.clone(),
+            route: Some(summary.url_path()),
+            at: summary.date(),
+            children: vec![],
+        }
+    };
     let mut branches: Vec<Branch> = folder
         .children
         .values()
-        .filter_map(|node| match node {
-            DocumentNode::Folder(f) if f.is_leaf() => match f.index.as_ref()? {
-                DocumentLeafNode::Document(note) => Some(leaf(note)),
-                DocumentLeafNode::Redirect(_) => None,
-            },
-            DocumentNode::Folder(f) => {
-                if !f.has_visible_content() {
+        .filter_map(|child| match child {
+            Child::Folder(folder) if folder.is_leaf() => folder.page().map(leaf),
+            Child::Folder(folder) => {
+                let notes = folder.notes();
+                if notes.is_empty() {
                     return None;
                 }
-                let path = [path, &[slugify(&f.folder_name)]].concat();
-                let route = match &f.index {
-                    Some(DocumentLeafNode::Document(note)) => Some(note.url_path()),
-                    _ => None,
-                };
+                let path = [path, &[slugify(&folder.name)]].concat();
+                let dates = notes
+                    .iter()
+                    .filter_map(|note| summaries[note.path.as_path()].date());
                 Some(Branch {
-                    label: f.folder_name.clone(),
-                    route,
-                    at: f
-                        .all_documents()
-                        .iter()
-                        .filter_map(|note| note.date())
-                        .max(),
-                    children: branches(f, &path),
+                    label: folder.name.clone(),
+                    route: folder.page().map(|note| note.location.url_path()),
+                    at: dates.max(),
+                    children: branches(folder, &path, summaries),
                     path,
                 })
             }
-            DocumentNode::Leaf(DocumentLeafNode::Document(note)) => Some(leaf(note)),
-            DocumentNode::Leaf(DocumentLeafNode::Redirect(_)) => None,
+            Child::Leaf(Leaf::Note(note)) => Some(leaf(note)),
+            Child::Leaf(Leaf::Redirect(_)) => None,
         })
         .filter(|b| !b.label.trim().is_empty())
         .collect();
@@ -66,32 +121,22 @@ pub fn branches(folder: &NotesTree, path: &[String]) -> Vec<Branch> {
 
 /// The notes to list on the page of the note `id`, if it's a folder's: those immediately
 /// below it, subfolders first and then notes, each by title.
-pub fn child_notes<'a, D: HasLocation>(
-    tree: &'a DocumentFolderNode<D>,
-    id: &DocumentId,
-) -> Vec<&'a D> {
+pub fn child_notes<'a>(tree: &'a Folder, id: &DocumentId) -> Vec<&'a Note> {
     let Some(folder) = folder_of(tree, id) else {
         return vec![];
     };
-    let mut entries: Vec<(bool, &D)> = folder
+    let mut entries: Vec<(bool, &Note)> = folder
         .children
         .values()
-        .filter_map(|node| match node {
-            DocumentNode::Folder(folder) => match &folder.index {
-                Some(DocumentLeafNode::Document(note)) => Some((!folder.is_leaf(), note.as_ref())),
-                _ => None,
-            },
-            DocumentNode::Leaf(DocumentLeafNode::Document(note)) => Some((false, note.as_ref())),
-            DocumentNode::Leaf(DocumentLeafNode::Redirect(_)) => None,
+        .filter_map(|child| match child {
+            Child::Folder(folder) => Some((!folder.is_leaf(), folder.page()?)),
+            Child::Leaf(Leaf::Note(note)) => Some((false, note)),
+            Child::Leaf(Leaf::Redirect(_)) => None,
         })
         .collect();
     entries.sort_by_cached_key(|(folder, note)| {
-        let location = note.location();
-        (
-            !*folder,
-            location.title().to_lowercase(),
-            location.id.clone(),
-        )
+        let title = note.location.title().to_lowercase();
+        (!*folder, title, note.location.id.clone())
     });
     entries.into_iter().map(|(_, note)| note).collect()
 }
@@ -102,81 +147,80 @@ pub fn parent_folders(location: &Location, notes: &HashSet<DocumentId>) -> Folde
     if location.document_type != DocumentType::Note {
         return vec![];
     }
-    let depth = location.display_path.len().saturating_sub(1);
-    (0..depth)
-        .map(|i| {
-            let id = location.id[..=i].to_vec();
-            let route = notes
-                .contains(&id)
-                .then(|| document_url_path(DocumentType::Note, &id));
-            (location.display_path[i].clone(), route)
+    (1..location.display_path.len())
+        .map(|depth| {
+            let folder = Location {
+                document_type: DocumentType::Note,
+                id: location.id[..depth].to_vec(),
+                display_path: location.display_path[..depth].to_vec(),
+            };
+            let route = notes.contains(&folder.id).then(|| folder.url_path());
+            (folder.title(), route)
         })
         .collect()
 }
 
 // --- Private implementation details ---
 
-fn leaf(note: &Summary) -> Branch {
-    Branch {
-        path: note.location.id.clone(),
-        label: note.title.clone(),
-        route: Some(note.url_path()),
-        at: note.date(),
-        children: vec![],
+impl Folder {
+    /// The note that is the folder's own page.
+    fn page(&self) -> Option<&Note> {
+        match &self.index {
+            Some(Leaf::Note(note)) => Some(note),
+            Some(Leaf::Redirect(_)) | None => None,
+        }
+    }
+
+    /// Whether the folder has a page and nothing else, and so is a single note rather than a
+    /// folder to open.
+    fn is_leaf(&self) -> bool {
+        self.index.is_some() && self.children.is_empty()
     }
 }
 
 /// The folder whose own page is the note `id`.
-fn folder_of<'a, D: HasLocation>(
-    folder: &'a DocumentFolderNode<D>,
-    id: &DocumentId,
-) -> Option<&'a DocumentFolderNode<D>> {
-    if let Some(DocumentLeafNode::Document(note)) = &folder.index
-        && note.location().id == *id
-    {
+fn folder_of<'a>(folder: &'a Folder, id: &DocumentId) -> Option<&'a Folder> {
+    if folder.page().is_some_and(|note| note.location.id == *id) {
         return Some(folder);
     }
     folder.children.values().find_map(|child| match child {
-        DocumentNode::Folder(folder) => folder_of(folder, id),
-        DocumentNode::Leaf(_) => None,
+        Child::Folder(folder) => folder_of(folder, id),
+        Child::Leaf(_) => None,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
-    use paxsite_content::RedirectNode;
-
     use super::*;
     use crate::views::testing;
 
     /// A note at `path`, given as its folders and its name.
-    fn note(path: &[&str]) -> DocumentLeafNode<Arc<Summary>> {
-        DocumentLeafNode::Document(Box::new(Arc::new(testing::note(path))))
+    fn note(path: &[&str]) -> Leaf {
+        let note = testing::note(path);
+        Leaf::Note(Note {
+            path: note.source_path,
+            location: note.location,
+        })
     }
 
-    fn redirect() -> DocumentLeafNode<Arc<Summary>> {
-        DocumentLeafNode::Redirect(RedirectNode {
-            id: vec!["old".into()],
-            source_path: "redirect.md".into(),
-        })
+    fn redirect() -> Leaf {
+        Leaf::Redirect("redirect.md".into())
     }
 
     fn folder<const N: usize>(
         name: &str,
-        index: Option<DocumentLeafNode<Arc<Summary>>>,
-        children: [(&str, DocumentNode<Arc<Summary>>); N],
-    ) -> NotesTree {
-        NotesTree {
+        index: Option<Leaf>,
+        children: [(&str, Child); N],
+    ) -> Folder {
+        Folder {
+            name: name.into(),
             index,
-            folder_name: name.into(),
-            children: children.map(|(name, node)| (name.into(), node)).into(),
+            children: children.map(|(name, child)| (name.into(), child)).into(),
         }
     }
 
-    fn tree() -> NotesTree {
-        use DocumentNode::{Folder, Leaf};
+    fn tree() -> Folder {
+        use Child::{Folder, Leaf};
         let zeta = folder(
             "Zeta",
             Some(note(&["Projects", "Zeta", "index"])),
@@ -222,7 +266,7 @@ mod tests {
         let children = |path: &str| -> Vec<String> {
             child_notes(&tree(), &id(path))
                 .iter()
-                .map(|note| note.title.clone())
+                .map(|note| note.location.title())
                 .collect()
         };
         assert_eq!(children("projects"), ["Zeta", "Alpha", "beta"]);
@@ -243,16 +287,16 @@ mod tests {
         let unpaged = folder(
             "Unpaged",
             None,
-            [("A", DocumentNode::Leaf(note(&["Unpaged", "A"])))],
+            [("A", Child::Leaf(note(&["Unpaged", "A"])))],
         );
-        let tree = NotesTree {
-            index: Some(note(&["index"])),
-            folder_name: "Home".into(),
-            children: BTreeMap::from([
-                ("Old".into(), DocumentNode::Leaf(redirect())),
-                ("Unpaged".into(), DocumentNode::Folder(unpaged)),
-            ]),
-        };
+        let tree = folder(
+            "Home",
+            Some(note(&["index"])),
+            [
+                ("Old", Child::Leaf(redirect())),
+                ("Unpaged", Child::Folder(unpaged)),
+            ],
+        );
         assert!(child_notes(&tree, &vec![]).is_empty());
     }
 
@@ -267,7 +311,14 @@ mod tests {
                 })
                 .collect()
         }
-        let branches = branches(&tree(), &[]);
+        let tree = tree();
+        let summaries = (tree.notes().into_iter())
+            .map(|note| {
+                let summary = testing::summary(note.path.clone());
+                (note.path.as_path(), Arc::new(summary))
+            })
+            .collect();
+        let branches = branches(&tree, &[], &summaries);
         assert_eq!(
             outline(&branches),
             "Projects(No page*(Deep())Zeta(Hidden())Alpha()beta())"

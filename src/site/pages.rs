@@ -20,7 +20,7 @@ use super::{
     links::{RESOLVE_LEVEL, RedirectTarget, resolve},
     listings::{
         Collection, DocumentPaths, LISTED_LEVEL, NoteChildren, NoteFolders, NotePaths, RailTree,
-        RecentNotes, TagIndex, TagMembers, listed, redirects,
+        RecentNotes, TagIndex, TagMembers, listed,
     },
     music::MostListened,
     summaries::{CanonicalTag, DocumentSummary, TagDescription, TagsFile},
@@ -75,7 +75,7 @@ impl Query for Pages {
         let paths = cx.get(DocumentPaths).await;
         let tags = cx.get(TagIndex).await;
         let aliases = &cx.get(TagsFile).await.config.aliases;
-        let note_redirects = redirects(&*cx.get(NotePaths).await);
+        let note_redirects = cx.get(NotePaths).await.redirects();
         let summaries = cx.all(paths.iter().cloned().map(DocumentSummary)).await;
 
         // Where two share a path, the first is kept. A redirect must not take the place of

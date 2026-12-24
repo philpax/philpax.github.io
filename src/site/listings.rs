@@ -7,9 +7,8 @@ use std::{
 };
 
 use paxsite_content::{
-    DocumentFolderNode, DocumentId, DocumentLeafNode, DocumentNode, DocumentType, INDEX_FILENAME,
-    Location, MD_EXTENSION, RedirectNode, Stream, Tag, about_path, bluesky::ARCHIVE_DIRECTORY,
-    credits_path, notes_dir,
+    DocumentId, DocumentType, INDEX_FILENAME, Location, MD_EXTENSION, Stream, Tag, about_path,
+    bluesky::ARCHIVE_DIRECTORY, credits_path, notes_dir,
 };
 use paxsite_engine::{Cx, Level, Query};
 
@@ -19,7 +18,7 @@ use super::{
     summaries::DocumentSummary,
 };
 use crate::{
-    notes_tree::{HasLocation, branches, child_notes, parent_folders},
+    notes_tree::{Child, Folder, Leaf, Note, branches, child_notes, parent_folders},
     resolved::Reference,
     views::data::{Branch, Folders, Listed},
 };
@@ -63,20 +62,8 @@ pub fn post_folders<Q: Query>(cx: &Cx<Q>, stream: Stream) -> Vec<PathBuf> {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NotePaths;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NoteFile {
-    pub path: PathBuf,
-    pub location: Location,
-}
-
-impl HasLocation for NoteFile {
-    fn location(&self) -> &Location {
-        &self.location
-    }
-}
-
 impl Query for NotePaths {
-    type Output = DocumentFolderNode<NoteFile>;
+    type Output = Folder;
     const LEVEL: Level = Level::above(&[IsRedirect::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
@@ -115,7 +102,7 @@ impl Query for NoteIds {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let paths = cx.get(NotePaths).await;
-        let notes = paths.all_documents().into_iter();
+        let notes = paths.notes().into_iter();
         notes.map(|note| note.location.id.clone()).collect()
     }
 }
@@ -168,13 +155,11 @@ impl Query for RailTree {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let paths = cx.get(NotePaths).await;
-        let notes = paths.all_documents().into_iter();
-        let summaries = notes.map(|note| DocumentSummary(note.path.clone()));
-        // In the order that `all_documents` gives.
-        let mut summaries = cx.all(summaries).await.into_iter();
-        let tree = DocumentFolderNode::clone(&paths)
-            .map_documents(&mut |_| summaries.next().expect("one summary for each note"));
-        branches(&tree, &[])
+        let notes = paths.notes().into_iter();
+        let notes: Vec<_> = notes.map(|note| note.path.as_path()).collect();
+        let summaries = notes.iter().map(|path| DocumentSummary(path.to_path_buf()));
+        let summaries = cx.all(summaries).await;
+        branches(&paths, &[], &notes.into_iter().zip(summaries).collect())
     }
 }
 
@@ -190,7 +175,7 @@ impl Query for RecentNotes {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let paths = cx.get(NotePaths).await;
-        let notes = paths.all_documents().into_iter();
+        let notes = paths.notes().into_iter();
         let summaries = notes
             // The section's own page is the index, not a note.
             .filter(|note| !note.location.id.is_empty())
@@ -221,7 +206,7 @@ impl Query for DocumentPaths {
         let pages = [about_path(), credits_path()].into_iter();
         paths.extend(pages.filter(|page| cx.input(Stamp(page.clone())).is_some()));
         let notes = cx.get(NotePaths).await;
-        let notes = notes.all_documents().into_iter();
+        let notes = notes.notes().into_iter();
         paths.extend(notes.map(|note| note.path.clone()));
         paths
     }
@@ -295,22 +280,6 @@ impl Query for TagMembers {
     }
 }
 
-/// The notes that only redirect.
-pub fn redirects(folder: &DocumentFolderNode<NoteFile>) -> Vec<PathBuf> {
-    let leaf = |leaf: &DocumentLeafNode<NoteFile>| match leaf {
-        DocumentLeafNode::Redirect(redirect) => vec![redirect.source_path.clone()],
-        DocumentLeafNode::Document(_) => vec![],
-    };
-    let mut paths: Vec<_> = folder.index.iter().flat_map(leaf).collect();
-    for child in folder.children.values() {
-        paths.extend(match child {
-            DocumentNode::Folder(folder) => redirects(folder),
-            DocumentNode::Leaf(note) => leaf(note),
-        });
-    }
-    paths
-}
-
 /// What [`listed`] reads, for the queries that call it.
 pub const LISTED_LEVEL: Level = Level::above(&[DocumentSummary::LEVEL, NoteFolders::LEVEL]);
 
@@ -352,24 +321,17 @@ fn note_files<Q: Query>(cx: &Cx<Q>, folder: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-fn note_folder<Q: Query>(
-    cx: &Cx<Q>,
-    folder: &Path,
-    redirects: &HashSet<&PathBuf>,
-) -> DocumentFolderNode<NoteFile> {
+fn note_folder<Q: Query>(cx: &Cx<Q>, folder: &Path, redirects: &HashSet<&PathBuf>) -> Folder {
     let locate = |path: &Path| Location::of(path).expect("a Markdown file is a note");
     let name_of = |location: &Location| location.display_path.last().cloned().unwrap_or_default();
     let leaf = |path: &Path| {
-        let location = locate(path);
-        match redirects.contains(&path.to_path_buf()) {
-            true => DocumentLeafNode::Redirect(RedirectNode {
-                id: location.id,
-                source_path: path.to_path_buf(),
+        let path = path.to_path_buf();
+        match redirects.contains(&path) {
+            true => Leaf::Redirect(path),
+            false => Leaf::Note(Note {
+                location: locate(&path),
+                path,
             }),
-            false => DocumentLeafNode::Document(Box::new(NoteFile {
-                path: path.to_path_buf(),
-                location,
-            })),
         }
     };
 
@@ -382,10 +344,10 @@ fn note_folder<Q: Query>(
                 index = Some(leaf(&path));
                 continue;
             }
-            EntryKind::File => (name_of(&locate(&path)), DocumentNode::Leaf(leaf(&path))),
+            EntryKind::File => (name_of(&locate(&path)), Child::Leaf(leaf(&path))),
             EntryKind::Directory => {
                 let folder = note_folder(cx, &path, redirects);
-                (folder.folder_name.clone(), DocumentNode::Folder(folder))
+                (folder.name.clone(), Child::Folder(folder))
             }
         };
         // A folder and a note can share a name, and then a URL. Both are kept, so that this
@@ -396,10 +358,10 @@ fn note_folder<Q: Query>(
         };
         children.insert(name, node);
     }
-    DocumentFolderNode {
-        index,
+    Folder {
         // The index's place is its folder's, even if there is none.
-        folder_name: name_of(&locate(&index_path)),
+        name: name_of(&locate(&index_path)),
+        index,
         children,
     }
 }
@@ -448,7 +410,7 @@ mod tests {
     async fn notes_are_found_in_their_folders() {
         let site = TestSite::fixture();
         let paths = site.get(NotePaths).await;
-        let notes: Vec<_> = (paths.all_documents().iter())
+        let notes: Vec<_> = (paths.notes().iter())
             .map(|note| note.location.id.join("/"))
             .collect();
         assert_eq!(
@@ -499,7 +461,7 @@ mod tests {
             ("content/notes/X/Y.md", "Three."),
         ]);
         let paths = site.get(NotePaths).await;
-        assert_eq!(paths.all_documents().len(), 3);
+        assert_eq!(paths.notes().len(), 3);
     }
 
     #[tokio::test(flavor = "multi_thread")]
