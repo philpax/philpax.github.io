@@ -25,16 +25,8 @@ jobs:
           fetch-depth: 0
           submodules: true
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache dependencies
-        uses: Swatinem/rust-cache@v2
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y lld
+      - name: Set up Rust
+        uses: ./.github/actions/setup
 
       # Fonts, images and gardens, each named by a hash of what it was made from. Every run saves
       # its own, since a cache can't be changed, and starts from the newest one there is.
