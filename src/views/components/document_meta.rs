@@ -5,93 +5,53 @@ use super::{TagList, TagListProps};
 use crate::{
     components::{A, AProps, display_date},
     section::Section,
+    util::number_to_comma_separated_string,
     views::{
         ViewContext,
-        data::{Folders, Summary},
-        document::DRAFT,
+        data::{Folders, Listed, Summary},
     },
 };
 
-/// A document's facts and tags, with slashes between nonempty segments. A document's own
-/// page also gives its kind and its word count; a list has neither.
+/// The facts and tags under the title of a document's own page.
 pub fn document_meta<'a>(
     context: ViewContext<'a>,
     document: &Summary,
-    word_count: Option<usize>,
-    folders: &Folders,
+    word_count: usize,
 ) -> Element<'a> {
     let bump = context.bump;
     let section = Section::of(document.document_type());
-    let kind = section.and_then(Section::document);
-    let kind = kind.filter(|_| word_count.is_some() && !document.is_note());
-    let tags = document.tags.clone().unwrap_or_default();
+    // A note has its breadcrumb instead.
+    let kind = section
+        .and_then(Section::document)
+        .filter(|_| !document.is_note());
+    let words = format!("{} words", number_to_comma_separated_string(word_count));
     let segments = [
         kind.map(|kind| ("metadata-kind", html! { in bump; <span>{kind}</span> })),
-        Some(("metadata-date", document_time(bump, document))),
-        document.status.as_ref()
-            .map(|status| ("metadata-status", project_status(bump, status, StatusYear::Trailing))),
-        word_count.map(|count| ("metadata-words", html! { in bump;
-            <span>{format!("{} words", crate::util::number_to_comma_separated_string(count))}</span>
-        })),
-        document.authored_by.as_deref()
-            .map(str::trim)
-            .filter(|author| !author.is_empty())
-            .map(|author| ("metadata-author", html! { in bump; <span>"by "<em>{author}</em></span> })),
-        (!folders.is_empty()).then(|| ("metadata-folders", folder_path(bump, folders))),
-        document.draft.then(|| ("metadata-draft", html! { in bump; <em>{DRAFT}</em> })),
-        (!tags.is_empty()).then(|| ("metadata-tags", html! { in bump; <TagList tags={tags} /> })),
+        Some(date(bump, document)),
+        status(bump, document),
+        Some(("metadata-words", html! { in bump; <span>{words}</span> })),
+        author(bump, document),
+        draft(bump, document),
+        tags(bump, document),
     ];
-    let class = match word_count {
-        Some(_) => "metadata metadata-document",
-        None => "metadata metadata-summary",
-    };
-    html! { in bump;
-        <div class={class}>
-            #{segments.into_iter().flatten().enumerate().map(|(i, (class, segment))| html! { in bump;
-                <div class={format!("metadata-segment {class}")}>
-                    {(i > 0).then(|| separator(bump))}
-                    {segment}
-                </div>
-            })}
-        </div>
-    }
+    row(bump, "metadata-document", segments)
 }
 
-/// Where a status's year sits relative to its state word.
-#[derive(Clone, Copy)]
-pub enum StatusYear {
-    /// `2026 | paused`, where the segments are spread across a band.
-    Leading,
-    /// `paused (2026)`, in a line of slash-separated metadata.
-    Trailing,
-}
-
-/// A project's lifecycle state, in the state's own colour, with the year in the
-/// faint ink on whichever side suits the context.
-pub fn project_status<'a>(bump: &'a Bump, status: &ProjectStatus, year: StatusYear) -> Element<'a> {
-    let kind = status.kind.label();
-    let class = format!("status status-{kind}");
-    match year {
-        StatusYear::Leading => html! { in bump;
-            <span class={class}>
-                {status.year.map(|year| html! { in bump;
-                    <>
-                        <span class="status-year">{year.to_string()}</span>
-                        <span class="status-separator" ariaHidden="true">" | "</span>
-                    </>
-                })}
-                {kind}
-            </span>
-        },
-        StatusYear::Trailing => html! { in bump;
-            <span class={class}>
-                {kind}
-                {status.year.map(|year| html! { in bump;
-                    <span class="status-year">{format!(" ({year})")}</span>
-                })}
-            </span>
-        },
-    }
+/// The facts and tags under a document's title in a list.
+pub fn summary_meta<'a>(
+    context: ViewContext<'a>,
+    Listed { summary, folders }: &Listed,
+) -> Element<'a> {
+    let bump = context.bump;
+    let segments = [
+        Some(date(bump, summary)),
+        status(bump, summary),
+        author(bump, summary),
+        folder_path(bump, folders).map(|path| ("metadata-folders", path)),
+        draft(bump, summary),
+        tags(bump, summary),
+    ];
+    row(bump, "metadata-summary", segments)
 }
 
 /// Publish date of a post or update, or a note's last modification date.
@@ -102,20 +62,54 @@ pub fn document_time<'a>(bump: &'a Bump, document: &Summary) -> Element<'a> {
     }
 }
 
-/// A note's parent folders, linking only to folders with an index page.
-pub fn folder_path<'a>(bump: &'a Bump, folders: &Folders) -> Element<'a> {
+/// A note's parent folders, linking only to folders with an index page. Nothing if it is in none.
+pub fn folder_path<'a>(bump: &'a Bump, folders: &Folders) -> Option<Element<'a>> {
+    (!folders.is_empty()).then(|| {
+        html! { in bump;
+            <span class="dated-path">
+                #{folders.iter().enumerate().map(|(i, (name, route))| html! { in bump;
+                    <>
+                        {(i > 0).then(|| separator(bump))}
+                        {match route {
+                            Some(route) => html! { in bump; <A href={route.clone()}>{name.as_str()}</A> },
+                            None => html! { in bump; <span>{name.as_str()}</span> },
+                        }}
+                    </>
+                })}
+            </span>
+        }
+    })
+}
+
+/// Marks a draft.
+pub fn draft_label<'a>(bump: &'a Bump, document: &Summary) -> Option<Element<'a>> {
+    (document.draft).then(|| html! { in bump; <em>"draft"</em> })
+}
+
+/// The classes of a project's status, which give it the colour of its state.
+pub fn status_class(status: &ProjectStatus) -> String {
+    format!("status status-{}", status.kind.label())
+}
+
+// --- Private implementation details ---
+
+/// A fact, with the class of its segment.
+type Segment<'a> = (&'static str, Element<'a>);
+
+fn row<'a, const N: usize>(
+    bump: &'a Bump,
+    class: &str,
+    segments: [Option<Segment<'a>>; N],
+) -> Element<'a> {
     html! { in bump;
-        <span class="dated-path">
-            #{folders.iter().enumerate().map(|(i, (name, route))| html! { in bump;
-                <>
+        <div class={format!("metadata {class}")}>
+            #{segments.into_iter().flatten().enumerate().map(|(i, (class, segment))| html! { in bump;
+                <div class={format!("metadata-segment {class}")}>
                     {(i > 0).then(|| separator(bump))}
-                    {match route {
-                        Some(route) => html! { in bump; <A href={route.clone()}>{name.as_str()}</A> },
-                        None => html! { in bump; <span>{name.as_str()}</span> },
-                    }}
-                </>
+                    {segment}
+                </div>
             })}
-        </span>
+        </div>
     }
 }
 
@@ -123,16 +117,61 @@ fn separator(bump: &Bump) -> Element<'_> {
     html! { in bump; <span ariaHidden="true">" / "</span> }
 }
 
+fn date<'a>(bump: &'a Bump, document: &Summary) -> Segment<'a> {
+    ("metadata-date", document_time(bump, document))
+}
+
+/// A project's state and its year: `paused (2026)`.
+fn status<'a>(bump: &'a Bump, document: &Summary) -> Option<Segment<'a>> {
+    let status = document.status.as_ref()?;
+    let year = status.year.map(|year| {
+        html! { in bump; <span class="status-year">{format!(" ({year})")}</span> }
+    });
+    let status = html! { in bump;
+        <span class={status_class(status)}>{status.kind.label()}{year}</span>
+    };
+    Some(("metadata-status", status))
+}
+
+fn author<'a>(bump: &'a Bump, document: &Summary) -> Option<Segment<'a>> {
+    let author = document.authored_by.as_deref()?.trim();
+    (!author.is_empty()).then(|| {
+        (
+            "metadata-author",
+            html! { in bump; <span>"by "<em>{author}</em></span> },
+        )
+    })
+}
+
+fn draft<'a>(bump: &'a Bump, document: &Summary) -> Option<Segment<'a>> {
+    draft_label(bump, document).map(|label| ("metadata-draft", label))
+}
+
+fn tags<'a>(bump: &'a Bump, document: &Summary) -> Option<Segment<'a>> {
+    let tags = document.tags.clone().filter(|tags| !tags.is_empty())?;
+    Some(("metadata-tags", html! { in bump; <TagList tags={tags} /> }))
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use paxsite_content::{DocumentType, Stream};
 
     use super::*;
     use crate::views::testing;
 
     fn render(document: &Summary, word_count: Option<usize>, folders: &Folders) -> String {
-        let (html, errors) =
-            testing::render(|context| document_meta(context, document, word_count, folders));
+        let (html, errors) = testing::render(|context| match word_count {
+            Some(word_count) => document_meta(context, document, word_count),
+            None => {
+                let listed = Listed {
+                    summary: Arc::new(document.clone()),
+                    folders: Arc::new(folders.clone()),
+                };
+                summary_meta(context, &listed)
+            }
+        });
         assert_eq!(errors, [""; 0]);
         html.split_whitespace().collect()
     }
@@ -239,7 +278,7 @@ mod tests {
             year: Some(2019),
         });
         let folders = vec![("Projects".into(), Some("/notes/projects/".into()))];
-        let html = render(&note, Some(1234), &folders);
+        let html = render(&note, None, &folders);
         assert!(html.contains("metadata-status"));
         assert!(html.contains("status-paused"));
         assert!(html.contains("2019"));

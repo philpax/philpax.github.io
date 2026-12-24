@@ -9,9 +9,8 @@ use paxsite_content::md::Node;
 
 use super::{
     ViewContext,
-    components::{document_meta, document_time, folder_path},
+    components::{document_time, draft_label, folder_path, summary_meta},
     data::{Listed, Summary},
-    document,
 };
 use crate::{
     components::{A, AProps, Heading, HeadingProps},
@@ -97,8 +96,9 @@ pub fn summary_list<'a, 'd>(
 }
 
 /// A document's title, date, tags, parent folders and short description.
-pub fn summary<'a>(context: ViewContext<'a>, Listed { summary, folders }: &Listed) -> Element<'a> {
+pub fn summary<'a>(context: ViewContext<'a>, document: &Listed) -> Element<'a> {
     let bump = context.bump;
+    let summary = &document.summary;
     let Summary { source_path, .. } = &**summary;
     let title = inline_markdown(context, &summary.title_markdown, source_path);
     let short = match summary.is_note() {
@@ -112,7 +112,7 @@ pub fn summary<'a>(context: ViewContext<'a>, Listed { summary, folders }: &Liste
                     <span>{title}</span>
                 </A>
             </Heading>
-            {document_meta(context, summary, None, folders)}
+            {summary_meta(context, document)}
             {short.map(|short| html! { in bump; <p>{short}</p> })}
         </article>
     }
@@ -128,8 +128,8 @@ pub fn dated_list<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Element
                     {document_time(bump, summary)}
                     <span class="dated-entry">
                         <A href={summary.url_path()}>{summary.title.clone()}</A>
-                        {summary.draft.then(|| html! { in bump; <em>{document::DRAFT}</em> })}
-                        {(!folders.is_empty()).then(|| folder_path(bump, folders))}
+                        {draft_label(bump, summary)}
+                        {folder_path(bump, folders)}
                     </span>
                 </li>
             })}

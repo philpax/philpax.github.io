@@ -18,8 +18,6 @@ use crate::{
 
 /// Heads a document's contents, in the aside, the disclosure and the notes rail.
 pub const CONTENTS: &str = "Contents";
-/// Marks a draft in its meta row and listings.
-pub const DRAFT: &str = "draft";
 
 /// A post or update page: the article beside its contents, in the wide frame.
 pub fn page<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Element<'a> {
@@ -123,7 +121,7 @@ pub fn head<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Element<'a
                 <Heading level={1} id={"page-title".to_string()}>{title}</Heading>
                 {short}
             </hgroup>
-            {document_meta(context, summary, Some(document.body.word_count), &vec![])}
+            {document_meta(context, summary, document.body.word_count)}
             {hero}
         </header>
     }
