@@ -214,7 +214,8 @@ impl Tab<'_> {
     }
 
     /// Waits until the page shows this many errors, one of them with each of `parts`, and says
-    /// how many others there are. It is reloaded as often as it is told to be.
+    /// how many others there are, and goes on doing so. It is reloaded as often as it is told to
+    /// be, and shows nothing until it hears of the errors again.
     async fn shows(&mut self, parts: &[&str], elsewhere: u64) {
         let shows = |tab: &Self| {
             tab.here.len() == parts.len()
@@ -222,13 +223,19 @@ impl Tab<'_> {
                 && (parts.iter()).all(|part| tab.here.iter().any(|error| error.contains(part)))
         };
         let waiting = Instant::now();
-        while !shows(self) {
-            let left = Duration::from_secs(20).saturating_sub(waiting.elapsed());
-            let Ok(news) = timeout(left, self.message()).await else {
-                panic!("it shows {:?} and {} elsewhere", self.here, self.elsewhere);
+        loop {
+            let left = match shows(self) {
+                true => Duration::from_millis(200),
+                false => Duration::from_secs(20).saturating_sub(waiting.elapsed()),
             };
-            if news.expect("the server hung up")["type"] == "reload" {
-                *self = self.server.open(&self.path).await;
+            match timeout(left, self.message()).await {
+                Ok(news) => {
+                    if news.expect("the server hung up")["type"] == "reload" {
+                        *self = self.server.open(&self.path).await;
+                    }
+                }
+                Err(_) if shows(self) => return,
+                Err(_) => panic!("it shows {:?} and {} elsewhere", self.here, self.elsewhere),
             }
         }
     }
