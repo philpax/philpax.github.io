@@ -10,7 +10,6 @@
 }
 .notes-index {
   max-width: var(--measure);
-  min-width: 0;
 }
 .notes-index-entry h3 {
   display: flex;
@@ -173,6 +172,7 @@
 }
 .rail-row[aria-current] {
   --link-rest: var(--ink);
+  font-weight: var(--font-weight-bold);
   background: var(--accent-soft);
 }
 /* After the current row, so hover wins over it. */

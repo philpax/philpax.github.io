@@ -27,7 +27,6 @@ h1 .tag-prefix {
   gap: var(--s-0-5) var(--s-2);
   max-width: 100%;
   overflow-x: auto;
-  font-size: var(--text-sm);
   white-space: nowrap;
   scrollbar-width: none;
 }

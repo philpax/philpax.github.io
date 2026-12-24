@@ -223,9 +223,6 @@
 .site > header nav a:hover {
   background: var(--hue);
 }
-.site > header nav a[aria-current='page'] {
-  font-weight: inherit;
-}
 /* Focus ring drawn inside the box so the scroll area can't clip it. */
 .site > header nav a:focus-visible {
   outline-color: white;

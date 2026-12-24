@@ -108,11 +108,8 @@
   }
 
   /* Controls and tables. */
-  .site summary {
-    font-family: var(--f-ui);
-  }
   .site summary::marker {
-    color: var(--c-note);
+    color: var(--accent);
   }
   .site thead th {
     font-family: var(--f-ui);
@@ -132,9 +129,6 @@
   }
   .site nav a {
     --link-rest: var(--ink-muted);
-  }
-  .site nav a[aria-current='page'] {
-    font-weight: var(--font-weight-bold);
   }
 
   /* Focus, selection, motion. */

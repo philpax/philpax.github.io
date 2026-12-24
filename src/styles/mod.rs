@@ -320,6 +320,16 @@ mod tests {
         assert_eq!(characters(&css), characters(&source));
     }
 
+    #[test]
+    fn every_file_is_imported() {
+        let sources = site_sources();
+        for name in sources.keys().filter_map(|name| name.strip_prefix("site/")) {
+            let import = format!("@import './{name}';");
+            let is_imported = sources["site/site.css"].contains(&import);
+            assert!(is_imported || name == "site.css", "{name}");
+        }
+    }
+
     /// Container queries can't read the tokens that these widths come from.
     #[test]
     fn widths_that_are_written_out_are_those_of_the_tokens() {

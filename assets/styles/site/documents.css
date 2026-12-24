@@ -2,13 +2,11 @@
    DOCUMENTS — a post, an update or a note: heading, body and contents.
    ======================================================================== */
 
-/* The aside reads first when stacked, and stays after the article in the DOM. */
 .document-layout {
   display: grid;
 }
 .document-layout > aside {
   display: none;
-  order: -1;
 }
 .document-content {
   min-width: 0;
@@ -31,9 +29,7 @@
 /* Unlike a listing's title, one size at every width. */
 .document-header h1 {
   font-size: var(--text-3xl);
-  font-weight: var(--font-weight-semibold);
   line-height: var(--lead-tight);
-  letter-spacing: var(--tracking-display);
 }
 /* The standfirst. */
 .document-header hgroup p {

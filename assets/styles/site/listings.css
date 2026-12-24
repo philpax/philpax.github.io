@@ -51,8 +51,6 @@
 .summary h3 {
   font-size: var(--text-xl);
   font-weight: var(--font-weight-semibold);
-  line-height: var(--lead-tight);
-  letter-spacing: var(--tracking-heading);
 }
 .summary > p {
   max-width: var(--measure-short);

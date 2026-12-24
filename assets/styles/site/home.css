@@ -28,10 +28,7 @@
   border-bottom: var(--rule) solid var(--separator);
 }
 .home-page section > header > h2 {
-  font-size: var(--text-xl);
   font-weight: var(--font-weight-semibold);
-  line-height: var(--lead-snug);
-  letter-spacing: var(--tracking-heading);
   color: var(--accent);
 }
 .home-page section > header > p {
