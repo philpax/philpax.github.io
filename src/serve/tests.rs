@@ -154,6 +154,13 @@ impl TestServer {
 
     /// A tab that has been sent `html`, and only now runs its script.
     async fn connect(&self, path: &str, html: String) -> Tab<'_> {
+        let mut tab = self.greet(path, html).await;
+        assert_eq!(tab.news().await.unwrap()["type"], "open");
+        tab
+    }
+
+    /// Like [`Self::connect`], but doesn't wait for an answer.
+    async fn greet(&self, path: &str, html: String) -> Tab<'_> {
         let version = html.split("data-version=\"").nth(1);
         let version = version.expect("the page has a version").split('"').next();
         let hello = serde_json::json!({ "path": path, "version": version });
@@ -161,16 +168,14 @@ impl TestServer {
         let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
         let hello = tungstenite::Message::text(hello.to_string());
         socket.send(hello).await.unwrap();
-        let mut tab = Tab {
+        Tab {
             server: self,
             path: path.to_string(),
             html,
             socket,
             here: vec![],
             elsewhere: 0,
-        };
-        assert_eq!(tab.news().await.unwrap()["type"], "boot");
-        tab
+        }
     }
 }
 
@@ -1329,4 +1334,20 @@ async fn fonts_keep_their_characters_and_names_during_errors() {
     while !cut().contains('Щ') {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// Also one that never heard of the last server, and that looks the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_from_before_a_restart_reloads() {
+    let mut server = TestServer::start().await;
+    let html = server.text(ENGINE_URL).await;
+    let root = server.directory.path();
+    let io = Arc::new(Disk { root: root.into() });
+    server.running = start(root, io, OPTIONS).await.unwrap();
+    server.settles().await;
+    let now = server.text(ENGINE_URL).await;
+    assert_eq!(without_version(&now), without_version(&html));
+    let mut tab = server.connect(ENGINE_URL, html).await;
+    tab.reloads().await;
+    tab.stays().await;
 }

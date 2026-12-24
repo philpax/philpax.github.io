@@ -169,7 +169,7 @@ impl Server {
                 }
             }
         };
-        let html = html + &live::script_tag(&page.version);
+        let html = html + &self.script_tag(&page.version);
         (status, NO_STORE, Html(html)).into_response()
     }
 }

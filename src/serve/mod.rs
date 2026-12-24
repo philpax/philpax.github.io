@@ -70,8 +70,8 @@ struct Server {
     root: PathBuf,
     site: Site,
     browsers: Browsers,
-    /// Another one each time the server starts.
-    boot: String,
+    /// When this server started, which tells its pages from those of another.
+    start: String,
     verbose: bool,
     /// See [`Options`].
     is_public: bool,
@@ -129,7 +129,7 @@ async fn start(root: &Path, io: Arc<dyn Io>, options: Options) -> anyhow::Result
         root: root.to_path_buf(),
         site,
         browsers: Browsers::default(),
-        boot: format!("{:x}", started.unwrap_or_default().as_nanos()),
+        start: format!("{:x}", started.unwrap_or_default().as_nanos()),
         verbose: options.verbose,
         is_public: options.public,
         queries,

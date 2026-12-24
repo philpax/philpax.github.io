@@ -26,20 +26,21 @@ use super::{Server, http::output_path};
 /// Runs in every page.
 pub const SCRIPT: &str = include_str!("live.js");
 
-/// The part of a page that runs the script, which is added as the page is sent. The page in the
-/// graph stays what a build writes.
-pub fn script_tag(version: &str) -> String {
-    format!("<script src=\"/__live.js\" data-version=\"{version}\"></script>")
+impl Server {
+    /// The part of a page that runs the script, which is added as the page is sent. The page in
+    /// the graph stays what a build writes.
+    pub fn script_tag(&self, version: &str) -> String {
+        let start = &self.start;
+        format!("<script src=\"/__live.js\" data-version=\"{start}-{version}\"></script>")
+    }
 }
 
 /// What the server says to a page.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum News {
-    /// Said first. If it isn't the one from before, the server has been started again.
-    Boot {
-        id: String,
-    },
+    /// Said first, once the server knows of the page.
+    Open,
     Reload,
     /// What is wrong, unless it is nothing and always was. The page can stay as it is while this
     /// changes.
@@ -136,6 +137,7 @@ pub async fn connect(
 struct Hello {
     /// Of its URL.
     path: String,
+    /// What [`Server::script_tag`] gave it.
     version: String,
 }
 
@@ -152,12 +154,14 @@ impl Server {
         };
 
         let (sender, mut news) = mpsc::unbounded_channel();
-        let _ = sender.send(News::Boot {
-            id: self.boot.clone(),
-        });
+        let _ = sender.send(News::Open);
+        // One from another start is out of date whatever it looks like: this server could make
+        // it in another way, and doesn't have what the other one kept.
+        let version = hello.version.strip_prefix(&self.start);
+        let version = version.and_then(|version| version.strip_prefix('-'));
         let _open = self.open(OpenPage {
             path: path.clone(),
-            version: hello.version,
+            version: version.unwrap_or_default().to_string(),
             errors: News::Errors {
                 here: vec![],
                 elsewhere: 0,

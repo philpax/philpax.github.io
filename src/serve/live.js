@@ -2,7 +2,6 @@
 // site.
 (() => {
   const { version } = document.currentScript.dataset;
-  let boot = null;
   let panel = null;
 
   const show = ({ here, elsewhere }) => {
@@ -46,11 +45,8 @@
 
   const listen = ({ data }) => {
     const news = JSON.parse(data);
-    if (news.type === "boot") {
-      const isAnother = boot !== null && boot !== news.id;
-      boot = news.id;
-      if (isAnother) location.reload();
-      // Errors are only told once there are any.
+    if (news.type === "open") {
+      // Errors are only told if there are any, and there can have been some before.
       show({ here: [], elsewhere: 0 });
     } else if (news.type === "reload") {
       location.reload();
