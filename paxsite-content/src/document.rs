@@ -23,7 +23,7 @@ pub enum Source {
 /// What a document's file says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedDocument {
-    /// Without `last_modified`, nor a note's `datetime`: the file doesn't give those.
+    /// Without a note's `datetime`, which the file doesn't give.
     pub metadata: DocumentMetadata,
     /// Raw markdown text before the more separator (or the entire content if none).
     pub description_raw: String,
@@ -68,8 +68,6 @@ pub struct DocumentMetadata {
     pub authored_by: Option<String>,
     #[serde(with = "toml_datetime_compat", default)]
     pub datetime: Option<chrono::DateTime<chrono::Utc>>,
-    #[serde(skip)]
-    pub last_modified: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
     pub draft: bool,
     /// Optional project lifecycle state. Notes only; absent means unstated.
@@ -90,7 +88,6 @@ impl DocumentMetadata {
             short: None,
             authored_by: None,
             datetime: None,
-            last_modified: None,
             draft: false,
             status: None,
             taxonomies: None,
