@@ -10,7 +10,7 @@ use std::{
     time::Instant,
 };
 
-use paxsite_content::{FileDates, Stream, about_path, credits_path};
+use paxsite_content::{Stream, about_path, credits_path};
 use paxsite_engine::Limits;
 
 use super::{
@@ -19,7 +19,7 @@ use super::{
     listings::DocumentPaths,
     testing::{Memory, TestSite, settings},
 };
-use crate::resolved::Reference;
+use crate::{git::FileDates, resolved::Reference};
 
 const ENGINE: &str = "content/notes/Projects/Engine.md";
 const FIRST_POST: &str = "content/blog/first-post/index.md";

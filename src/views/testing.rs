@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use chrono::TimeZone as _;
 use paxhtml::{Element, bumpalo::Bump};
-use paxsite_content::{Document, Location, display_name_to_filename};
+use paxsite_content::{DocumentMetadata, Location, display_name_to_filename};
 
 use super::{
     ViewContext,
@@ -48,10 +48,11 @@ pub fn note(path: &[&str]) -> Summary {
 pub fn summary(source_path: PathBuf) -> Summary {
     let location = Location::of(&source_path).expect("the path is a document's");
     let date = |day| chrono::Utc.with_ymd_and_hms(2025, 1, day, 0, 0, 0).single();
-    let mut metadata = Document::empty().metadata;
-    metadata.title = location.title();
-    metadata.datetime = date(1);
-    metadata.last_modified = date(2);
+    let metadata = DocumentMetadata {
+        datetime: date(1),
+        last_modified: date(2),
+        ..DocumentMetadata::titled(location.title())
+    };
     Summary::new(
         source_path,
         location,

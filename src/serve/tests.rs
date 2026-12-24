@@ -8,10 +8,7 @@ use std::{
 };
 
 use futures_util::{SinkExt as _, StreamExt as _};
-use paxsite_content::{
-    FileDates,
-    bluesky::{PostUrl, archive_path},
-};
+use paxsite_content::bluesky::{PostUrl, archive_path};
 use reqwest::{StatusCode, header, redirect::Policy};
 use tokio::{net::TcpStream, time::timeout};
 use tokio_tungstenite::{
@@ -21,6 +18,7 @@ use tokio_tungstenite::{
 
 use super::*;
 use crate::{
+    git::FileDates,
     resolved::Reference,
     site::{FileState, HeadCommit, Output, Readable, Rendered, SiteState, WholeSite},
     test_dir::TestDir,

@@ -6,7 +6,7 @@ use std::{
 use anyhow::Context;
 use serde::Deserialize;
 
-use crate::{Document, DocumentMetadata, Tag};
+pub type Tag = String;
 
 /// Tag descriptions and old names from `content/tags.toml`. Both are in order, so that the first
 /// error is always the same one.
@@ -53,23 +53,19 @@ impl TagConfig {
         Ok(config)
     }
 
-    /// Uses canonical names in document metadata and removes duplicate tags.
-    pub fn canonicalize_document(&self, document: &mut Document) {
-        self.canonicalize_metadata(&mut document.metadata);
-    }
-
-    pub fn canonicalize_metadata(&self, metadata: &mut DocumentMetadata) {
-        if let Some(taxonomies) = &mut metadata.taxonomies {
-            let mut seen = HashSet::new();
-            taxonomies.tags = taxonomies
-                .tags
-                .iter()
-                .map(|tag| self.aliases.get(tag).unwrap_or(tag).clone())
-                .filter(|tag| seen.insert(tag.clone()))
-                .collect();
+    /// Puts the tags that old names stand for in their place, and leaves out duplicates.
+    pub fn canonicalize(&self, tags: &mut Vec<Tag>) {
+        for tag in tags.iter_mut() {
+            if let Some(canonical) = self.aliases.get(tag) {
+                tag.clone_from(canonical);
+            }
         }
+        let mut seen = HashSet::new();
+        tags.retain(|tag| seen.insert(tag.clone()));
     }
 }
+
+// --- Private implementation details ---
 
 fn validate_tag_name(tag: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
@@ -86,7 +82,6 @@ fn validate_tag_name(tag: &str) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{DocumentTaxonomies, DocumentType, Stream};
 
     #[test]
     fn flat_descriptions_remain_supported() {
@@ -125,46 +120,18 @@ mod tests {
     }
 
     #[test]
-    fn aliases_merge_and_deduplicate_document_tags_in_all_sections() {
+    fn aliases_merge_and_duplicates_go() {
         let config = TagConfig::parse(
             "jc3vr = \"VR mod\"\nother = \"Other\"\n[aliases]\njc3vrs = \"jc3vr\"\n",
         )
         .unwrap();
-        for kind in [
-            DocumentType::Post(Stream::Blog),
-            DocumentType::Post(Stream::Updates),
-            DocumentType::Note,
-        ] {
-            let mut document = Document::empty();
-            document.document_type = kind;
-            document.metadata.taxonomies = Some(DocumentTaxonomies {
-                tags: vec![
-                    "jc3vrs".into(),
-                    "other".into(),
-                    "jc3vr".into(),
-                    "jc3vrs".into(),
-                ],
-            });
-            config.canonicalize_document(&mut document);
-            assert_eq!(document.tags().unwrap(), &["jc3vr", "other"]);
-        }
-        let mut document = Document::empty();
-        config.canonicalize_document(&mut document);
-        assert!(document.tags().is_none());
-    }
-
-    #[test]
-    fn raw_metadata_edits_preserve_alias_selections_and_publication_fingerprints() {
-        let config =
-            TagConfig::parse("jc3vr = \"VR mod\"\n[aliases]\njc3vrs = \"jc3vr\"\n").unwrap();
-        let mut document = Document::empty();
-        document.metadata.taxonomies = Some(DocumentTaxonomies {
-            tags: vec!["jc3vrs".into(), "jc3vr".into()],
-        });
-        config.canonicalize_metadata(&mut document.metadata);
-        assert_eq!(document.tags().unwrap(), &["jc3vr"]);
-        let fingerprint = document.standard_site_fingerprint();
-        config.canonicalize_document(&mut document);
-        assert_eq!(document.standard_site_fingerprint(), fingerprint);
+        let mut tags = ["jc3vrs", "other", "jc3vr", "jc3vrs"]
+            .map(Tag::from)
+            .to_vec();
+        config.canonicalize(&mut tags);
+        assert_eq!(tags, ["jc3vr", "other"]);
+        // Nothing is left to do.
+        config.canonicalize(&mut tags);
+        assert_eq!(tags, ["jc3vr", "other"]);
     }
 }

@@ -4,9 +4,10 @@ use std::path::Path;
 
 use anyhow::Context;
 use inquire::{Select, Text};
-use paxsite_content::{FrontMatter, Stream, Tag, note_path, post_path, title_to_slug};
+use paxsite_content::{FrontMatter, Stream, Tag, note_path, slugify};
 
 use crate::{
+    content::Content,
     notes::{ensure_note_folder_indices, select_note_folder},
     util::open_in_editor,
 };
@@ -45,8 +46,8 @@ fn create_post(root: &Path, stream: Stream) -> anyhow::Result<()> {
         .context("Invalid datetime format")?
         .with_timezone(&chrono::Utc);
 
-    let content = paxsite_content::Content::read()?;
-    let existing_tags = content.all_tags();
+    let content = Content::read(root)?;
+    let existing_tags: Vec<Tag> = content.tags.descriptions.keys().cloned().collect();
     let mut selected_tags: Vec<Tag> = if !existing_tags.is_empty() {
         inquire::MultiSelect::new("Select tags:", existing_tags).prompt()?
     } else {
@@ -66,8 +67,7 @@ fn create_post(root: &Path, stream: Stream) -> anyhow::Result<()> {
         }
     }
 
-    let slug = title_to_slug(&title);
-    let path = post_path(root, stream, &slug);
+    let path = root.join(stream.post_path(&slugify(&title)));
 
     if path.exists() {
         anyhow::bail!("File already exists: {}", path.display());
@@ -93,16 +93,13 @@ fn create_post(root: &Path, stream: Stream) -> anyhow::Result<()> {
 fn create_note(root: &Path) -> anyhow::Result<()> {
     let title = Text::new("Title:").prompt()?;
 
-    let content = paxsite_content::Content::read()?;
-    let folder = select_note_folder(&content.notes.documents, &[])?;
-
-    let path = note_path(root, &folder, &title);
+    let folder = select_note_folder(&Content::read(root)?, &[])?;
+    let path = root.join(note_path(&[&folder[..], &[title]].concat())?);
 
     if path.exists() {
         anyhow::bail!("File already exists: {}", path.display());
     }
 
-    std::fs::create_dir_all(path.parent().unwrap())?;
     ensure_note_folder_indices(root, &folder)?;
 
     let file_content = "Description here.\n\n<!-- more -->\n\nContent here.\n";

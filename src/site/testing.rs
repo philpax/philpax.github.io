@@ -11,7 +11,7 @@ use std::{
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
 use paxsite_content::{
-    CONTENT_DIR, FileDates,
+    CONTENT_DIR,
     bluesky::{PostUrl, archive_path, parse_archive},
 };
 use paxsite_engine::{Limits, Query, Revision};
@@ -19,7 +19,7 @@ use paxsite_engine::{Limits, Query, Revision};
 use super::{
     FileState, HeadCommit, Io, ROOTS, Scanner, Site, SiteSettings, inputs::is_source, io::Readable,
 };
-use crate::{diagnostics::Diagnostic, resolved::Reference};
+use crate::{diagnostics::Diagnostic, git::FileDates, resolved::Reference};
 
 /// A site whose files are in memory. Everything else about it is real.
 pub struct TestSite {

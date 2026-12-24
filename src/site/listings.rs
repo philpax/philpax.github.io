@@ -7,14 +7,14 @@ use std::{
 };
 
 use paxsite_content::{
-    DocumentId, DocumentType, INDEX_FILENAME, Location, MD_EXTENSION, Stream, Tag, about_path,
-    bluesky::ARCHIVE_DIRECTORY, credits_path, notes_dir,
+    DocumentId, DocumentType, INDEX_FILENAME, Location, MD_EXTENSION, Source, Stream, Tag,
+    about_path, bluesky::ARCHIVE_DIRECTORY, credits_path, notes_dir,
 };
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{
     Dir, EntryKind, Settings, Stamp,
-    documents::{Embeds, Raw, Source},
+    documents::{Embeds, Raw},
     summaries::DocumentSummary,
 };
 use crate::{

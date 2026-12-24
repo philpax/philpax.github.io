@@ -6,9 +6,15 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use paxsite_content::FileDates;
 
 use crate::site::HeadCommit;
+
+/// When a file was committed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileDates {
+    pub first_commit: DateTime<Utc>,
+    pub last_commit: DateTime<Utc>,
+}
 
 /// The commit at `HEAD`, whose time dates the site: two builds of one commit are then
 /// identical. `None` if `root` isn't in a repository with a commit, or there's no Git.

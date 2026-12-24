@@ -3,13 +3,13 @@
 use std::path::PathBuf;
 
 use paxsite_content::{
-    DocumentMetadata, DocumentType, Location, Tag, md::Node, parse_markdown, tags::TagConfig,
+    DocumentMetadata, DocumentType, Location, Source, Tag, TagConfig, md::Node, parse_markdown,
     tags_path,
 };
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{
-    documents::{DocumentBody, Raw, Source, UsesMusicLibrary},
+    documents::{DocumentBody, Raw, UsesMusicLibrary},
     files::{Dates, Text},
     music::MusicDate,
 };
@@ -54,9 +54,9 @@ impl Query for DocumentSummary {
             let library = *cx.get(MusicDate).await;
             metadata.last_modified = metadata.last_modified.max(library);
         }
-        if metadata.taxonomies.is_some() {
+        if let Some(taxonomies) = &mut metadata.taxonomies {
             let tags = cx.get(TagsFile).await;
-            tags.config.canonicalize_metadata(&mut metadata);
+            tags.config.canonicalize(&mut taxonomies.tags);
         }
         let body = cx.get(DocumentBody(path.clone())).await;
         Summary::new(path, location, &metadata, &body.description)

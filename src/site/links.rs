@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use paxsite_content::{
-    CONTENT_DIR, Location,
+    CONTENT_DIR, Location, Source,
     bluesky::{PostUrl, archive_path, parse_archive},
     normalize_path,
 };
@@ -11,7 +11,7 @@ use paxsite_engine::{Cx, Level, Query};
 
 use super::{
     Dir, Settings, Stamp,
-    documents::{Raw, Source},
+    documents::Raw,
     files::{ImageSize, Text},
     music::Music,
 };

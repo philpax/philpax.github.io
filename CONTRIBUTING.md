@@ -79,7 +79,7 @@ This is a static site generator written in Rust that produces a personal blog/no
 
 ### Content Types
 
-Three document types defined in `paxsite-content/src/lib.rs`:
+Three document types defined in `paxsite-content/src/location.rs`:
 
 1. **Blog** (`content/blog/`) - Long-form posts with TOML frontmatter
 2. **Update** (`content/updates/`) - Shorter updates with TOML frontmatter
@@ -152,7 +152,9 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 
 | File | Purpose |
 |------|---------|
-| `paxsite-content/src/lib.rs` | Document types, metadata, where a document's page is, and the loader that `paxsite-cli` lists and edits documents with |
+| `paxsite-content/src/location.rs` | Where documents are: `Location::of` gives a document's type, name and URL from the path of its file, and `note_path` leads back. Nothing else derives one from the other |
+| `paxsite-content/src/document.rs` | What a document's file says. `Source::parse` gives a document, or the note that a note redirects to |
+| `paxsite-content/src/frontmatter.rs` | Where frontmatter ends, and editing it without touching the rest of the file |
 | `paxsite-content/src/bluesky/` | Bluesky posts: the API (`api.rs`), fetching (`fetch.rs`), the archives (`archive.rs`) and addresses (`url.rs`) |
 | `src/site/` | The site as a graph of queries, each run again only when something it read has changed: files, documents, listings, pages, feeds, and what is wrong with any of them. `inputs.rs` is what it reads from disk, `outputs.rs` the files it makes |
 | `src/serve/` | The development server: watches the sources, renders what is open first, and tells browsers to reload or what is wrong |
@@ -307,7 +309,7 @@ Component implementations live in `src/views/components/`. `MarkdownConverter::c
 | Crate | Purpose |
 |-------|---------|
 | `paxsite` (root) | Main SSG: markdown rendering, views, build orchestration |
-| `paxsite-content` | Content layer: document types, frontmatter and Markdown parsing, Bluesky API and archives, and a small loader for `paxsite-cli` |
+| `paxsite-content` | Content layer: document types, frontmatter and Markdown parsing, standard.site records, and the Bluesky API and archives |
 | `paxsite-engine` | The incremental query graph that the site is built on (see its [README](paxsite-engine/README.md)). It knows nothing about the site |
 | `paxsite-cli` | CLI tool for creating content and publishing to standard.site (the `atproto` module: OAuth localhost public client + record writes) |
 | `paxsite-music` | Music library types shared by the SSG and `music-export`, plus the front page's `most_listened` |
@@ -346,7 +348,7 @@ records, making them discoverable on the AT Protocol network while the content s
 - **Records**: each published post gets a `site.standard.document` record on the PDS. The
   document's AT-URI and a content fingerprint are written back into the post's frontmatter under
   `[standard_site]`. Its `path` and the SSG's output route share one canonical derivation
-  (`Document::route_path`), and `textContent` uses the shared `markdown_to_plaintext` — so neither
+  (`Location::route_path`), and `textContent` uses the shared `markdown_to_plaintext` — so neither
   can drift from the site. The fingerprint also covers the publication's AT-URI, so moving the
   publication repoints every document through a normal backfill instead of leaving stale `site`
   references behind.

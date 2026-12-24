@@ -6,9 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use paxsite_content::{
-    Location, ParsedDocument, is_document_asset, md::Node, parse_document, redirect_target,
-};
+use paxsite_content::{Location, Source, is_document_asset, md::Node};
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{Dir, EntryKind, files::Text};
@@ -22,13 +20,6 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Raw(pub PathBuf);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Source {
-    Document(Box<ParsedDocument>),
-    /// A note that only redirects, to a path from its directory.
-    Redirect(String),
-}
-
 impl Query for Raw {
     type Output = Result<Source, String>;
     const LEVEL: Level = Level::above(&[Text::LEVEL]);
@@ -37,14 +28,7 @@ impl Query for Raw {
         let location = Location::of(&self.0).ok_or("no document can be here")?;
         let text = cx.get(Text(self.0)).await;
         let text = text.as_ref().as_ref()?;
-        if location.document_type == paxsite_content::DocumentType::Note
-            && let Some(target) = redirect_target(text)
-        {
-            return Ok(Source::Redirect(target));
-        }
-        parse_document(text, &location)
-            .map(|document| Source::Document(Box::new(document)))
-            .map_err(|e| format!("{e:#}"))
+        Source::parse(text, &location).map_err(|e| format!("{e:#}"))
     }
 }
 

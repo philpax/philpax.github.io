@@ -331,11 +331,11 @@ fn forget(engine: &Engine, path: &Path, found: &Found, edit: &mut Edit) {
 mod tests {
     use std::{io::Result, sync::Mutex};
 
-    use paxsite_content::FileDates;
     use paxsite_engine::Limits;
 
     use super::*;
     use crate::{
+        git::FileDates,
         resolved::Reference,
         site::{
             Disk, Site,

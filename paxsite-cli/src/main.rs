@@ -8,10 +8,13 @@ use publish::{
 use util::find_project_root;
 
 mod atproto;
+mod content;
 mod create;
 mod edit;
 mod notes;
 mod publish;
+#[cfg(test)]
+mod test_site;
 mod util;
 
 #[tokio::main]
@@ -22,7 +25,7 @@ async fn main() -> anyhow::Result<()> {
     // non-draft blog/update post has an up-to-date standard.site record, exiting
     // non-zero (without prompting) if any are missing or stale.
     if std::env::args().nth(1).as_deref() == Some("check-standard-site") {
-        return check_standard_site();
+        return check_standard_site(&root);
     }
 
     const CREATE: &str = "Create new content";

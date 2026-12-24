@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use paxsite_content::{CONFIG, CONTENT_DIR, DocumentType, Location, Stream, about_path};
+use paxsite_content::{CONTENT_DIR, DocumentType, Location, Stream, about_path, standard_site};
 use paxsite_engine::{Artifact, Cx, Level, Query};
 
 use super::{
@@ -78,8 +78,8 @@ impl Query for Outputs {
         add(Asset::Stylesheet.output(), Output::Stylesheet);
         add(Asset::Script.output(), Output::Script);
         // Points at the publication's standard.site record.
-        if let Some(uri) = CONFIG.publication_uri() {
-            let path = ".well-known/site.standard.publication".into();
+        if let Some(uri) = standard_site::publication_uri() {
+            let path = Path::new(".well-known").join(standard_site::PUBLICATION_NSID);
             add(path, Output::Text(uri));
         }
 
