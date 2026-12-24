@@ -6,11 +6,11 @@ use anyhow::Context;
 use inquire::{Confirm, Select};
 use paxsite_content::{
     CONFIG,
-    standard_site::{PUBLICATION_RKEY, Record, publication_uri},
+    standard_site::{PUBLICATION_RKEY, Record},
 };
 
 use crate::{
-    atproto::{self, Datetime, Document as PdsDocument, Publication, Str, UriValue},
+    atproto::{self, Datetime, Document as PdsDocument, Publication, Publisher, Str, UriValue},
     content::{Content, Document, read_tags},
     util::edit_frontmatter,
 };
@@ -40,68 +40,46 @@ async fn publish_doc(root: &Path, doc: &Document) -> anyhow::Result<()> {
     })?;
     println!("Published {}", doc.path.display());
 
-    // Mirror to the PDS as a standard.site document, if configured. Re-read the
-    // document so the record reflects the just-written publish date.
-    if publication_uri().is_some() {
-        let session = StandardSiteSession::open(root).await?;
-        let doc = Document::read(root, doc.path.clone(), &read_tags(root)?)?;
-        let doc = doc.context("the post is gone")?;
-        session.publish_document(root, &doc).await?;
-    }
+    // Read again, since the record has the date that was just written.
+    let doc = Document::read(root, doc.path.clone(), &read_tags(root)?)?;
+    let doc = doc.context("the post is gone")?;
+    let publisher = open_publication(root).await?;
+    publish_document(&publisher, root, &doc).await
+}
 
+/// Logs in, and makes sure that there is a publication for documents to be in, which says what
+/// the config does.
+async fn open_publication(root: &Path) -> anyhow::Result<Publisher> {
+    let publisher = log_in(root).await?;
+    publisher.upsert_publication(&publication_record()?).await?;
+    Ok(publisher)
+}
+
+/// Writes the standard.site record of a post, and notes in its frontmatter where that is and what
+/// was in it.
+async fn publish_document(
+    publisher: &Publisher,
+    root: &Path,
+    doc: &Document,
+) -> anyhow::Result<()> {
+    let record = Record::of(&doc.location, &doc.parsed);
+    let existing = doc.parsed.metadata.standard_site.as_ref();
+    let uri = publisher
+        .upsert_document(existing.map(|s| s.uri.as_str()), &pds_document(&record)?)
+        .await
+        .with_context(|| format!("failed to publish {}", doc.location.id.join("/")))?;
+
+    edit_frontmatter(&root.join(&doc.path), |post| {
+        post.set_standard_site(&uri, &record.hash())
+    })?;
+
+    println!("  → standard.site: {uri}");
     Ok(())
 }
 
-/// An authenticated standard.site session plus the resolved publication URI,
-/// established once and reused across one or more document upserts.
-struct StandardSiteSession {
-    publisher: atproto::Publisher,
-    publication_uri: String,
-}
-
-impl StandardSiteSession {
-    /// Logs in and ensures the publication record matches the config.
-    async fn open(root: &Path) -> anyhow::Result<Self> {
-        let publication_uri = publication_uri().context(NOT_CONFIGURED)?;
-        let publisher = standard_site_login(root).await?;
-
-        // Idempotently ensure the publication singleton matches the config.
-        publisher.upsert_publication(&publication_record()?).await?;
-
-        Ok(Self {
-            publisher,
-            publication_uri,
-        })
-    }
-
-    /// Upserts the document's standard.site record and writes the resulting
-    /// AT-URI and the record's hash back into its frontmatter.
-    async fn publish_document(&self, root: &Path, doc: &Document) -> anyhow::Result<()> {
-        let record = Record::of(&self.publication_uri, &doc.location, &doc.parsed);
-        let existing = doc.parsed.metadata.standard_site.as_ref();
-        let uri = self
-            .publisher
-            .upsert_document(existing.map(|s| s.uri.as_str()), &pds_document(&record)?)
-            .await
-            .with_context(|| format!("failed to publish {}", doc.location.id.join("/")))?;
-
-        edit_frontmatter(&root.join(&doc.path), |post| {
-            post.set_standard_site(&uri, &record.hash())
-        })?;
-
-        println!("  → standard.site: {uri}");
-        Ok(())
-    }
-}
-
-const NOT_CONFIGURED: &str =
-    "standard.site is not configured (no DID set in paxsite_content::CONFIG)";
-
-/// Logs into the PDS for standard.site work.
-async fn standard_site_login(root: &Path) -> anyhow::Result<atproto::Publisher> {
-    let did = CONFIG.atproto_did.context(NOT_CONFIGURED)?;
+async fn log_in(root: &Path) -> anyhow::Result<Publisher> {
     let store_path = root.join(".standard-site-session.json");
-    atproto::login(&store_path, did).await
+    atproto::login(&store_path, CONFIG.atproto_did).await
 }
 
 /// The publication record derived from the current site config.
@@ -122,7 +100,7 @@ fn uri(s: &str) -> anyhow::Result<UriValue<Str>> {
 /// PDS, showing the before/after so config-only changes can be applied without
 /// touching a post.
 pub(crate) async fn update_publication(root: &Path) -> anyhow::Result<()> {
-    let publisher = standard_site_login(root).await?;
+    let publisher = log_in(root).await?;
 
     let before = publisher.get_publication().await?;
     match &before {
@@ -160,7 +138,7 @@ pub(crate) async fn update_publication(root: &Path) -> anyhow::Result<()> {
 /// second record describing the same site. Records for other sites on the same
 /// account are left alone.
 pub(crate) async fn clean_up_publications(root: &Path) -> anyhow::Result<()> {
-    let publisher = standard_site_login(root).await?;
+    let publisher = log_in(root).await?;
 
     let publications = publisher.list_publications().await?;
     if publications.is_empty() {
@@ -238,7 +216,7 @@ fn pds_document(record: &Record) -> anyhow::Result<PdsDocument<Str>> {
     let text = record.text();
     let published_at = record.published_at.unwrap_or_else(chrono::Utc::now);
     Ok(PdsDocument::new()
-        .site(uri(record.site)?)
+        .site(uri(&record.site)?)
         .title(record.title)
         .published_at(Datetime::from(published_at.fixed_offset()))
         // Canonical site-relative path, shared with the SSG (no desync).
@@ -252,7 +230,6 @@ fn pds_document(record: &Record) -> anyhow::Result<PdsDocument<Str>> {
 /// Publishes a single chosen non-draft blog/update post to standard.site.
 /// Handy for testing the flow or re-publishing one post on demand.
 pub(crate) async fn publish_one_standard_site(root: &Path) -> anyhow::Result<()> {
-    let site = publication_uri().context(NOT_CONFIGURED)?;
     let content = Content::read(root)?;
     let docs: Vec<&Document> = publishable_docs(&content).collect();
     if docs.is_empty() {
@@ -261,7 +238,7 @@ pub(crate) async fn publish_one_standard_site(root: &Path) -> anyhow::Result<()>
     }
 
     let labels = docs.iter().map(|doc| {
-        let status = match needs_publish(&site, doc) {
+        let status = match needs_publish(doc) {
             true => "",
             false => " (up to date)",
         };
@@ -269,16 +246,15 @@ pub(crate) async fn publish_one_standard_site(root: &Path) -> anyhow::Result<()>
     });
     let selected = Select::new("Select a post to publish:", labels.collect()).raw_prompt()?;
 
-    let session = StandardSiteSession::open(root).await?;
-    session.publish_document(root, docs[selected.index]).await
+    let publisher = open_publication(root).await?;
+    publish_document(&publisher, root, docs[selected.index]).await
 }
 
 /// Publishes every non-draft blog/update post that lacks an up-to-date record.
 pub(crate) async fn backfill_standard_site(root: &Path) -> anyhow::Result<()> {
-    let site = publication_uri().context(NOT_CONFIGURED)?;
     let content = Content::read(root)?;
     let stale: Vec<&Document> = publishable_docs(&content)
-        .filter(|d| needs_publish(&site, d))
+        .filter(|d| needs_publish(d))
         .collect();
 
     if stale.is_empty() {
@@ -286,26 +262,21 @@ pub(crate) async fn backfill_standard_site(root: &Path) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let session = StandardSiteSession::open(root).await?;
+    let publisher = open_publication(root).await?;
 
     println!("Publishing {} document(s)...", stale.len());
     for doc in stale {
         println!("{}", doc.label());
-        session.publish_document(root, doc).await?;
+        publish_document(&publisher, root, doc).await?;
     }
     Ok(())
 }
 
 /// Pre-push gate: fails if any publishable post is missing or has a stale record.
 pub(crate) fn check_standard_site(root: &Path) -> anyhow::Result<()> {
-    // Feature not enabled → nothing to enforce.
-    let Some(site) = publication_uri() else {
-        return Ok(());
-    };
-
     let content = Content::read(root)?;
     let stale: Vec<&Document> = publishable_docs(&content)
-        .filter(|d| needs_publish(&site, d))
+        .filter(|d| needs_publish(d))
         .collect();
 
     if stale.is_empty() {
@@ -334,10 +305,9 @@ fn publishable_docs(content: &Content) -> impl Iterator<Item = &Document> {
     content.posts().filter(|post| !post.parsed.metadata.draft)
 }
 
-/// Whether a document has no record yet, or its record in the publication at `site` is not what
-/// it was when it was last published.
-fn needs_publish(site: &str, doc: &Document) -> bool {
-    let record = Record::of(site, &doc.location, &doc.parsed);
+/// Whether a post has no record yet, or would now have another one.
+fn needs_publish(doc: &Document) -> bool {
+    let record = Record::of(&doc.location, &doc.parsed);
     match &doc.parsed.metadata.standard_site {
         None => true,
         Some(published) => published.hash != record.hash(),

@@ -340,9 +340,8 @@ records, making them discoverable on the AT Protocol network while the content s
 ### How it works
 
 - **Config**: site identity (author/name/description/base URL) and the AT Protocol DID live in
-  `paxsite_content::CONFIG` — the single source of truth, from which `ViewContextBase` is derived.
-  Standard.site is **disabled** while `CONFIG.atproto_did` is `None`; set it to
-  `Some("did:plc:...")` to enable. No on-disk config file is involved.
+  `paxsite_content::CONFIG` — the single source of truth, for the views as well.
+  No on-disk config file is involved.
 - **Publication**: a singleton `site.standard.publication` record at a fixed rkey, so its AT-URI is
   fully derived from the DID — nothing is persisted. The rkey is a TID
   (`standard_site::PUBLICATION_RKEY`) because the lexicon declares `"key": "tid"`: a PDS validates
@@ -393,9 +392,9 @@ action afterwards to remove the record at the old rkey.
 ### Pre-push hook
 
 A pre-push check runs `paxsite-cli check-standard-site`, which blocks a push if any non-draft
-blog/update post is missing or has a stale record. (No-op when standard.site is disabled, i.e.
-`CONFIG.atproto_did` is `None`.) It leaves out `paxsite check`, which would compile the whole site
-builder on a push: a deploy builds the site before publishing it, and stops at the same errors. Git won't auto-run committed hooks, so each clone enables it once.
+blog/update post is missing or has a stale record. It leaves out `paxsite check`, which would
+compile the whole site builder on a push: a deploy builds the site before publishing it, and stops
+at the same errors. Git won't auto-run committed hooks, so each clone enables it once.
 
 **Git 2.54+** (config-based hooks — the definition lives in `.githooks/hooks.gitconfig`):
 

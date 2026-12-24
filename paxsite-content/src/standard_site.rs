@@ -29,18 +29,18 @@ pub const DOCUMENT_NSID: &str = "site.standard.document";
 /// is not enough.
 pub const PUBLICATION_RKEY: &str = "3myqz2xqtxv22";
 
-/// The AT-URI of the publication's record. `None` if standard.site is disabled.
-pub fn publication_uri() -> Option<String> {
-    let did = CONFIG.atproto_did?;
-    Some(format!("at://{did}/{PUBLICATION_NSID}/{PUBLICATION_RKEY}"))
+/// The AT-URI of the publication's record.
+pub fn publication_uri() -> String {
+    let did = CONFIG.atproto_did;
+    format!("at://{did}/{PUBLICATION_NSID}/{PUBLICATION_RKEY}")
 }
 
 /// What is published of a post, as a `site.standard.document` record. Both the record on the PDS
 /// and the hash that says whether that is out of date are made from this, and nothing else.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Record<'a> {
     /// The AT-URI of the publication that the post is in.
-    pub site: &'a str,
+    pub site: String,
     pub title: &'a str,
     pub published_at: Option<DateTime<Utc>>,
     /// Gives the record its path.
@@ -52,13 +52,12 @@ pub struct Record<'a> {
 }
 
 impl<'a> Record<'a> {
-    /// The record of a document in the publication at `site`. Its tags have to go by their own
-    /// names.
-    pub fn of(site: &'a str, location: &'a Location, document: &'a ParsedDocument) -> Self {
+    /// The record of a post in the site's publication. Its tags have to go by their own names.
+    pub fn of(location: &'a Location, document: &'a ParsedDocument) -> Self {
         let metadata = &document.metadata;
         let tags = metadata.taxonomies.as_ref();
         Self {
-            site,
+            site: publication_uri(),
             title: &metadata.title,
             published_at: metadata.datetime,
             location,
@@ -90,7 +89,7 @@ impl<'a> Record<'a> {
             description: _,
             tags,
             markdown: (markdown, rest),
-        } = *self;
+        } = self;
         let published_at = published_at.map(|date| date.to_rfc3339());
 
         let mut parts = vec![title.to_string(), published_at.unwrap_or_default()];
@@ -126,7 +125,11 @@ mod tests {
         let Source::Document(document) = Source::parse(text, &location).unwrap() else {
             panic!("it redirects");
         };
-        f(Record::of("at://a/b", &location, &document))
+        let site = "at://a/b".to_string();
+        f(Record {
+            site,
+            ..Record::of(&location, &document)
+        })
     }
 
     fn hash(text: &str) -> String {
@@ -165,7 +168,7 @@ mod tests {
             original
         );
         let other_site = with_record("content/blog/a-post/index.md", POST, |record| {
-            let site = "at://a/c";
+            let site = "at://a/c".to_string();
             Record { site, ..record }.hash()
         });
         assert_ne!(other_site, original);

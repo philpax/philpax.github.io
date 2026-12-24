@@ -207,11 +207,9 @@ impl Query for Published {
             site.merge(&part);
         }
         // Points at the publication's standard.site record.
-        if let Some(uri) = standard_site::publication_uri() {
-            let path = Path::new(".well-known").join(standard_site::PUBLICATION_NSID);
-            let uri = Output::Text(TextOutput::Fixed(uri));
-            site.add(path, Rank::Own, uri, None);
-        }
+        let path = Path::new(".well-known").join(standard_site::PUBLICATION_NSID);
+        let uri = Output::Text(TextOutput::Fixed(standard_site::publication_uri()));
+        site.add(path, Rank::Own, uri, None);
         site
     }
 }
