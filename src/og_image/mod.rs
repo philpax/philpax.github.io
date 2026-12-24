@@ -11,7 +11,7 @@ use paxsite_engine::{Make, Source};
 use resvg::usvg::{self, fontdb};
 use serde::Serialize;
 
-use crate::{artifacts, icon, resize};
+use crate::{artifacts, resize};
 
 mod field;
 mod hero;
@@ -86,6 +86,7 @@ impl Make for Og {
     const KIND: &'static str = "og";
     const EXTENSION: &'static str = "png";
 
+    /// What is read from the tokens is in the value, so `tokens.rs` is not part of this.
     fn version() -> String {
         let sources = [
             include_str!("mod.rs"),
@@ -138,6 +139,8 @@ impl Make for Og {
 
 const IMAGE_WIDTH: u32 = 1200;
 const IMAGE_HEIGHT: u32 = 630;
+/// The width of the icon in the wordmark, before it is scaled to the wordmark's height.
+const ICON_SIZE: u32 = 128;
 
 impl Og {
     fn draw(&self, root: &Path) -> Result<Vec<u8>> {
@@ -164,8 +167,8 @@ impl Og {
         let mut pixmap = resvg::tiny_skia::Pixmap::from_vec(background, size)
             .context("failed to make the image's canvas")?;
 
-        let square = (icon::SIZE, icon::SIZE);
-        let icon = resize::resized(&style.icon.read(root)?, square, ImageFormat::Png)
+        let icon = &style.icon.read(root)?;
+        let icon = resize::resized(icon, (ICON_SIZE, ICON_SIZE), ImageFormat::Png)
             .context("failed to read the icon")?;
         let mut fontdb = fontdb::Database::new();
         let fonts = Fonts::load(&mut fontdb, root, &style.fonts)?;

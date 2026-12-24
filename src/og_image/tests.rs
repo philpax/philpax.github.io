@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use paxsite_content::Stream;
 
 use super::*;
-use crate::{section::Section, styles};
+use crate::{icon, section::Section, styles};
 
 #[test]
 fn a_card_is_drawn_in_its_sections_colours() {

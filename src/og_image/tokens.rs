@@ -74,13 +74,6 @@ impl Theme {
     }
 }
 
-impl Header {
-    /// Wordmark height: line plus vertical padding.
-    pub fn brand_height(&self) -> f32 {
-        self.brand_line + self.s2 * 2.0
-    }
-}
-
 impl Colours {
     /// Those with `token` in their names, from the text of `tokens.css`.
     pub fn parse(css: &str, token: &str) -> anyhow::Result<Self> {
@@ -94,12 +87,6 @@ impl Colours {
                 .transpose()?,
         })
     }
-}
-
-/// A colour as `#rrggbb`.
-pub fn hex(rgb: Rgb) -> String {
-    let [r, g, b] = rgb.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
-    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 // --- Private implementation details ---
@@ -218,6 +205,7 @@ fn oklch_to_srgb(l: f64, c: f64, h: f64) -> Rgb {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::og_image::layout::hex;
 
     const CSS: &str = "--hue-post: 297;\n--c-post-solid: oklch(42% 0.185 var(--hue-post));\n--c-post: light-dark(var(--c-post-solid), oklch(74% 0.115 var(--hue-post)));\n--canvas-dark: oklch(17% 0.022 297);\n--icon-post: url(\"data:image/svg+xml,%3Csvg stroke='%23000'/%3E\");";
 

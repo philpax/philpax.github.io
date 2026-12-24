@@ -6,7 +6,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use super::{
     Card, IMAGE_HEIGHT, IMAGE_WIDTH, Title,
     text::{Fonts, truncate, wrap},
-    tokens::{Colours, Theme, hex},
+    tokens::{Colours, Header, Rgb, Theme},
 };
 
 /// What there is to arrange a preview with.
@@ -30,6 +30,12 @@ impl Layout<'_> {
 </svg>"#
         )
     }
+}
+
+/// A colour as `#rrggbb`.
+pub fn hex(rgb: Rgb) -> String {
+    let [r, g, b] = rgb.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 // --- Private implementation details ---
@@ -153,7 +159,7 @@ impl Layout<'_> {
         let header = &self.theme.header;
         let ui = &self.fonts.ui;
         // The header row, scaled so that the wordmark is `BOX_HEIGHT` tall.
-        let k = BOX_HEIGHT / header.brand_height();
+        let k = BOX_HEIGHT / brand_height(header);
         let size = header.nav_size * k;
         let (pad_x, pad_y) = (header.s3 * k, header.s2 * k);
         let (mark_size, mark_gap) = (size * 0.85, size * 0.3);
@@ -183,7 +189,7 @@ impl Layout<'_> {
     /// edges, then the name on `solid`.
     fn wordmark(&self, x: f32, y: f32, height: f32, solid: &str) -> String {
         let header = &self.theme.header;
-        let k = height / header.brand_height();
+        let k = height / brand_height(header);
         let name = self.author.to_lowercase();
         let (name_size, tracking) = (header.brand_size * k, header.brand_tracking);
         let width = self.wordmark_width(height);
@@ -206,7 +212,7 @@ impl Layout<'_> {
     /// Wordmark width at `height`.
     fn wordmark_width(&self, height: f32) -> f32 {
         let header = &self.theme.header;
-        let k = height / header.brand_height();
+        let k = height / brand_height(header);
         let name = self.author.to_lowercase();
         height
             + header.s3 * k * 2.0
@@ -215,6 +221,11 @@ impl Layout<'_> {
                 .wordmark
                 .measure(&name, header.brand_size * k, header.brand_tracking)
     }
+}
+
+/// The height of the wordmark in the site's header: a line and the padding above and below it.
+fn brand_height(header: &Header) -> f32 {
+    header.brand_line + header.s2 * 2.0
 }
 
 fn escape_xml(s: &str) -> String {
