@@ -18,8 +18,8 @@ use super::{
     summaries::DocumentSummary,
 };
 use crate::{
+    markdown::Reference,
     notes_tree::{Child, Folder, Leaf, Note, branches, child_notes, parent_folders},
-    resolved::Reference,
     views::data::{Branch, Folders, Listed},
 };
 

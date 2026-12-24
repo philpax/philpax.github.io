@@ -8,11 +8,12 @@ use paxhtml::{Element, bumpalo::Bump, html};
 
 use super::{
     ViewContext,
-    components::{A, AProps, Heading, HeadingProps, document_meta, document_time, folder_path},
+    components::{document_meta, document_time, folder_path},
     data::{Listed, Summary},
     document,
 };
 use crate::{
+    components::{A, AProps, Heading, HeadingProps},
     markdown::{MarkdownConverter, Node},
     section::Section,
 };

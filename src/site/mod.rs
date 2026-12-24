@@ -42,7 +42,7 @@ use listings::AllEmbeds;
 
 use crate::{
     diagnostics::Diagnostic,
-    resolved::{Embed, Reference},
+    markdown::{Embed, Reference},
 };
 
 pub use bundles::{Script, Sheet};

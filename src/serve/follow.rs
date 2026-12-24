@@ -29,7 +29,7 @@ use crate::{
     fonts::{self, Font},
     gardens::Garden,
     icon::Icon,
-    resolved::Reference,
+    markdown::Reference,
     site::{FontCut, Output, Scanner, SiteState, Stylesheet, WholeSite},
     util::pluralize,
 };

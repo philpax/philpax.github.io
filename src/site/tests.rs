@@ -19,7 +19,7 @@ use super::{
     listings::DocumentPaths,
     testing::{Memory, TestSite, settings},
 };
-use crate::{git::FileDates, resolved::Reference};
+use crate::{git::FileDates, markdown::Reference};
 
 const ENGINE: &str = "content/notes/Projects/Engine.md";
 const FIRST_POST: &str = "content/blog/first-post/index.md";

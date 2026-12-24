@@ -158,7 +158,7 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 | `paxsite-content/src/bluesky/` | Bluesky posts: the API (`api.rs`), fetching (`fetch.rs`), the archives (`archive.rs`) and addresses (`url.rs`) |
 | `src/site/` | The site as a graph of queries, each run again only when something it read has changed: files, documents, listings, pages, feeds, and what is wrong with any of them. `inputs.rs` is what it reads from disk, `outputs.rs` the files it makes |
 | `src/serve/` | The development server: watches the sources, renders what is open first, and tells browsers to reload or what is wrong |
-| `src/markdown.rs` | Markdown AST to HTML conversion, custom component dispatch |
+| `src/markdown/` | Markdown to HTML: the conversion, what it refers to outside itself (`resolved.rs`), and the components that only Markdown has. The views use it, and it knows nothing of them |
 | `src/views/document.rs` | The one document renderer for posts, updates and notes (heading, meta row, contents, body) |
 | `src/views/listings.rs` | Page heads, index rows, summaries and dated rows, shared by the indexes, tag pages and front page |
 | `src/route.rs` | Every page and fixed file: its URL, its place in the output, and its preview image |
@@ -167,7 +167,8 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 | `src/views/stream.rs` | The index and the post pages of the blog and the updates |
 | `src/views/feed.rs` | Their RSS feeds |
 | `src/views/notes.rs` | Note pages and the notes rail (the tree, which opens and closes with checkboxes, so it works without script; on wide pages another checkbox hides the rail and centres the note, and script remembers that choice between pages) |
-| `src/views/components/` | Reusable UI components (Link, dates, BlueskyPost, etc.) |
+| `src/components/` | Components that both the views and Markdown are drawn with: links, headings, dates |
+| `src/views/components/` | Components of the views alone: metadata, tags, the index of a folder of notes |
 | `src/og_image/` | OpenGraph image generation (1200x630 PNG): a contour field seeded by the document's path, in its section's colours, or the document's hero image softened into the background where it has one, with the site's faces instanced from `assets/source/fonts/`. `src/site/cards.rs` decides what each page's image says |
 | `src/fonts/` | Font subsetting: characters from the built pages, HarfBuzz instancing, WOFF2, cache, `@font-face` rules |
 | `src/main.rs` | Commands |
@@ -201,7 +202,7 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
   }}
   ```
 
-- Prefer the `html!` macro for all view/component code. The `Builder` API should only be used in `src/markdown.rs` where programmatic element construction is necessary; everywhere else, use `html!` for readability and consistency.
+- Prefer the `html!` macro for all view/component code. The `Builder` API should only be used in `src/markdown/` where programmatic element construction is necessary; everywhere else, use `html!` for readability and consistency.
 
 ### Build Graph
 
@@ -275,7 +276,7 @@ Within each module, organize code as follows:
 
 ### Custom Components in Markdown
 
-Custom components are written as PascalCase HTML tags in markdown and handled in `src/markdown.rs`:
+Custom components are written as PascalCase HTML tags in markdown. `paxsite-content/src/md/component.rs` reads them into the syntax tree, as a `Component`:
 
 **Void (self-closing) components:**
 - `<MusicLibrary />` — Interactive music library display
@@ -289,7 +290,7 @@ Custom components are written as PascalCase HTML tags in markdown and handled in
 **Paired (block) components:**
 - `<CityPoster image="path">...content...</CityPoster>` — Two-column layout with image and text
 
-Component implementations live in `src/views/components/`. `MarkdownConverter::convert_blocks` renders a document in `<section>`s that follow the outline: each heading and what follows it, up to the next heading at its level or above, is a section. The caller puts the result in a `.prose` element (a document's `.document-body`, the front page's introduction, the credits). The block components (`<PrTimeline />`, `<BlueskyPost />`, `<MusicLibrary />`, `<CityPoster>`) render where they're written, with an `.embed` class on their root; the prose rules are written in `@scope (.prose) to (.embed)`, so they never reach into a component, and `.embed` puts the chrome's text styles back. Footnotes are rendered in place, beside their markers (`.fn`, `.fn-mark`, `.fn-note`).
+Their HTML is in `src/markdown/components/`. `MarkdownConverter::convert_blocks` renders a document in `<section>`s that follow the outline: each heading and what follows it, up to the next heading at its level or above, is a section. The caller puts the result in a `.prose` element (a document's `.document-body`, the front page's introduction, the credits). The block components (`<PrTimeline />`, `<BlueskyPost />`, `<MusicLibrary />`, `<CityPoster>`) render where they're written, with an `.embed` class on their root; the prose rules are written in `@scope (.prose) to (.embed)`, so they never reach into a component, and `.embed` puts the chrome's text styles back. Footnotes are rendered in place, beside their markers (`.fn`, `.fn-mark`, `.fn-note`).
 
 ### Bluesky Post Embeds
 
@@ -301,7 +302,7 @@ Component implementations live in `src/views/components/`. `MarkdownConverter::c
 - The footer shows the post's ISO 8601 UTC datetime, linked to the original post, followed by engagement counts and `archived <datetime>` from the cache's `fetched_at`. Displayed datetimes use seconds without fractional digits; cached timestamps remain unchanged.
 - An archive is written in one step, once all of its media is there, and is never refreshed. Each source directory retains its own archive and local image filenames, including when the same post appears in several directories; avatars are shared.
 - Image downloads have time and size limits. One that fails, the avatar's included, leaves the post without an archive, to be fetched again. Posts are fetched before anything is rendered, so a new one is part of the same build. A post that can't be fetched, or an archive that has lost some of its media, fails the build.
-- `paxsite-content/src/bluesky/archive.rs` owns the archive's format, and says whether one can be used. Fetching is in `fetch.rs` beside it; rendering in `src/views/components/bluesky_post.rs`; player setup in `assets/scripts/bluesky.js`. The pinned player version and licence are in `static/vendor/`. Run the player event tests with `node assets/scripts/bluesky.test.cjs`; these use a simulated document and do not start a browser.
+- `paxsite-content/src/bluesky/archive.rs` owns the archive's format, and says whether one can be used. Fetching is in `fetch.rs` beside it; rendering in `src/markdown/components/bluesky_post.rs`; player setup in `assets/scripts/bluesky.js`. The pinned player version and licence are in `static/vendor/`. Run the player event tests with `node assets/scripts/bluesky.test.cjs`; these use a simulated document and do not start a browser.
 - `paxsite-content/src/bluesky/url.rs` reads and makes every address on Bluesky (`PostUrl`, `profile_url()`, `hashtag_url()`).
 
 ### Workspace Crates

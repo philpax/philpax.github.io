@@ -1,7 +1,7 @@
 use paxhtml::bumpalo::Bump;
 use paxsite_content::bluesky::{self, BlueskyPostData, Facet, FacetFeature};
 
-use super::{A, AProps};
+use crate::components::{A, AProps};
 
 /// Stands in for the post at `url` until it has been fetched.
 pub fn bluesky_placeholder<'bump>(bump: &'bump Bump, url: &str) -> paxhtml::Element<'bump> {

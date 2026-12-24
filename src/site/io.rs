@@ -15,7 +15,7 @@ use paxsite_content::{
 use super::inputs::{FileState, HeadCommit};
 use crate::{
     git::{self, FileDates},
-    resolved::Reference,
+    markdown::Reference,
 };
 
 /// Everything the graph reads that isn't an input. Paths are given from the site root.

@@ -25,7 +25,7 @@ use super::{
 };
 use crate::{
     diagnostics::{Diagnostic, Diagnostics},
-    resolved::Resolved,
+    markdown::Resolved,
     route::Route,
     views::{
         self, ViewContext,

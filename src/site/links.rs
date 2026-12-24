@@ -16,8 +16,8 @@ use super::{
     music::Music,
 };
 use crate::{
+    markdown::{Code, Embed, Highlighted, Needs, Reference, Resolved},
     previews,
-    resolved::{Code, Embed, Highlighted, Needs, Reference, Resolved},
     route::Route,
     syntax::highlighter,
 };

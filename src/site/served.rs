@@ -22,7 +22,7 @@ use crate::{
     artifacts::sha256,
     diagnostics::Diagnostic,
     fonts::Font,
-    resolved::{Embed, Reference},
+    markdown::{Embed, Reference},
 };
 
 /// The page at a path in the output, or the one that says there is none. Its version comes with

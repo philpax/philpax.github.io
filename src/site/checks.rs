@@ -22,8 +22,7 @@ use super::{
 use crate::{
     diagnostics::{Diagnostic, Severity},
     fonts, gardens, icon,
-    markdown::is_document_link,
-    resolved::Reference,
+    markdown::{Reference, is_document_link},
     route::Route,
 };
 

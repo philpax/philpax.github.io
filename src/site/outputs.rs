@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     fonts, icon,
-    resolved::{Embed, Reference},
+    markdown::{Embed, Reference},
     route::{Asset, Route},
 };
 

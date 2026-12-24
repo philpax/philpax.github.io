@@ -8,17 +8,20 @@ use std::{
 use paxhtml::{builder::Builder, html};
 
 use crate::{
+    components::{Heading, HeadingProps, destination_class, month_day_date, month_day_date_range},
     previews,
-    resolved::Embed,
     syntax::{CodeKind, highlighter},
-    views::{
-        ViewContext,
-        components::{
-            self, CodeBlock, CodeBlockProps, Footnote, FootnoteProps, Heading, HeadingProps,
-            InlineCode, InlineCodeProps, PrEntry, destination_class,
-        },
-    },
+    views::ViewContext,
 };
+use components::{
+    CodeBlock, CodeBlockProps, Footnote, FootnoteProps, InlineCode, InlineCodeProps, PrEntry,
+};
+
+mod components;
+mod resolved;
+
+pub use components::collect_pr_entries;
+pub use resolved::{Code, Embed, Highlighted, Needs, Reference, Resolved};
 
 use paxsite_content::md::Component;
 pub use paxsite_content::md::Node;
@@ -404,7 +407,7 @@ impl<'a> MarkdownConverter<'a> {
         }
     }
 
-    /// Reports something that [`crate::resolved::Needs`] missed, which is a bug in it.
+    /// Reports something that [`Needs`] missed, which is a bug in it.
     fn not_gathered(&self, what: &str, url: &str) -> paxhtml::Element<'a> {
         self.error(format!(
             "the {what} {url} was not looked up before rendering"
@@ -501,14 +504,12 @@ impl<'a> MarkdownConverter<'a> {
                 let meta = components::pr_meta(bump, meta, Some(id));
                 components::pr_mention(bump, id, mention, meta)
             }
-            Component::MonthDayDate { date, no_year } => {
-                components::month_day_date(bump, *date, *no_year)
-            }
+            Component::MonthDayDate { date, no_year } => month_day_date(bump, *date, *no_year),
             Component::MonthDayDateRange {
                 start,
                 end,
                 no_year,
-            } => components::month_day_date_range(bump, *start, *end, *no_year),
+            } => month_day_date_range(bump, *start, *end, *no_year),
             Component::BlueskyPost { url } => {
                 let embed = self.context.resolved.embeds.get(self.directory(), url);
                 match embed.map(Arc::as_ref) {
@@ -836,12 +837,9 @@ impl<'a> HeadingHierarchy<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        resolved::{Reference, Resolved},
-        views::{
-            data::{Body, DocumentPage, Summary},
-            testing::{self, document_page, render, render_with},
-        },
+    use crate::views::{
+        data::{Body, DocumentPage, Summary},
+        testing::{self, document_page, render, render_with},
     };
     use paxsite_content::parse_markdown;
 

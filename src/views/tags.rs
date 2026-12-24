@@ -3,12 +3,13 @@ use paxsite_content::{CONFIG, Tag, tags_path};
 
 use super::{
     ViewContext,
-    components::{A, AProps, TagLabel, TagLabelProps, TagLink, TagLinkProps},
+    components::{TagLabel, TagLabelProps, TagLink, TagLinkProps},
     data::{Listed, TagPage},
     listings::{index_row, inline_markdown, page_head, section_head, summary_list},
     page::{PageInfo, narrow},
 };
 use crate::{
+    components::{A, AProps},
     route::Route,
     section::Section,
     util::{pluralize, slugify},

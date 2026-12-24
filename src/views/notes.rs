@@ -8,12 +8,14 @@ use paxsite_content::DocumentId;
 
 use super::{
     ViewContext,
-    components::{A, AProps, display_timestamp},
     data::{Branch, DocumentPage},
     document::{self, Body},
     page::{PageInfo, page},
 };
-use crate::section::Section;
+use crate::{
+    components::{A, AProps, display_timestamp},
+    section::Section,
+};
 
 /// A note beside the rail, which has `tree` in it.
 pub fn note<'a>(context: ViewContext<'a>, note: &DocumentPage, tree: &[Branch]) -> Document<'a> {

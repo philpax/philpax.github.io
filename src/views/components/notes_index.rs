@@ -2,11 +2,14 @@ use std::sync::Arc;
 
 use paxhtml::{Element, html};
 
-use crate::views::{
-    ViewContext,
-    components::{A, AProps, Heading, HeadingProps, StatusYear, project_status},
-    data::Summary,
-    listings::{gap, inline_markdown},
+use crate::{
+    components::{A, AProps, Heading, HeadingProps},
+    views::{
+        ViewContext,
+        components::{StatusYear, project_status},
+        data::Summary,
+        listings::{gap, inline_markdown},
+    },
 };
 
 /// Compact child-page titles and excerpts, or nothing when there are no child pages.

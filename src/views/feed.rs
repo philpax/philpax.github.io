@@ -9,8 +9,7 @@ use paxsite_content::{CONFIG, Stream, md::Node};
 use super::{ViewContext, data::Summary};
 use crate::{
     diagnostics::Diagnostics,
-    markdown::MarkdownConverter,
-    resolved::{Needs, Resolved},
+    markdown::{MarkdownConverter, Needs, Resolved},
     route::{Asset, absolute},
 };
 

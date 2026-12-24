@@ -3,10 +3,12 @@ use paxsite_content::CONFIG;
 
 use super::{
     ViewContext,
-    components::{A, AProps, Heading, HeadingProps},
     page::{PageInfo, narrow},
 };
-use crate::route::Route;
+use crate::{
+    components::{A, AProps, Heading, HeadingProps},
+    route::Route,
+};
 
 pub const TITLE: &str = "The right man in the wrong place…";
 /// Under the title, finishing its sentence; here and in the page's preview.

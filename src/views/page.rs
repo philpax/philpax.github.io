@@ -4,12 +4,9 @@ use chrono::{DateTime, Utc};
 use paxhtml::{Attribute, Document, Element, bumpalo::Bump, html};
 use paxsite_content::{CONFIG, Stream, standard_site};
 
-use super::{
-    ViewContext,
-    components::{A, AProps, display_date},
-    data::DocumentPage,
-};
+use super::{ViewContext, data::DocumentPage};
 use crate::{
+    components::{A, AProps, display_date},
     markdown::plain_text,
     route::{Asset, Route, absolute},
     section::Section,

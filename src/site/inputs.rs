@@ -336,7 +336,7 @@ mod tests {
     use super::*;
     use crate::{
         git::FileDates,
-        resolved::Reference,
+        markdown::Reference,
         site::{
             Disk, Site,
             io::Readable,

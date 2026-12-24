@@ -1,8 +1,9 @@
 use paxhtml::{Element, bumpalo::Bump, html};
 use paxsite_content::ProjectStatus;
 
-use super::{A, AProps, TagList, TagListProps, display_date};
+use super::{TagList, TagListProps};
 use crate::{
+    components::{A, AProps, display_date},
     section::Section,
     views::{
         ViewContext,

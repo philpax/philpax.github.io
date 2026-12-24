@@ -4,7 +4,7 @@
 use chrono::{DateTime, Utc};
 use paxhtml::bumpalo::Bump;
 
-use crate::{diagnostics::Diagnostics, resolved::Resolved};
+use crate::{diagnostics::Diagnostics, markdown::Resolved};
 
 pub mod components;
 pub mod credits;

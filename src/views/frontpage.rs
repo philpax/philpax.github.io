@@ -3,12 +3,12 @@ use paxsite_content::{CONFIG, SitePage, Stream};
 
 use super::{
     ViewContext,
-    components::{A, AProps, Heading, HeadingProps},
     data::{FrontPage, ListenedAlbum},
     listings::{dated_list, summary_list},
     page::{self, PageInfo},
 };
 use crate::{
+    components::{A, AProps, Heading, HeadingProps},
     markdown::MarkdownConverter,
     route::{Asset, Route},
     section::Section,

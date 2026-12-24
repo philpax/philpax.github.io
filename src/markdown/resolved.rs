@@ -14,7 +14,8 @@ use paxsite_content::{
 };
 use paxsite_music::MusicLibrary;
 
-use crate::{markdown::is_document_link, previews::is_local_image, syntax::highlighter};
+use super::is_document_link;
+use crate::{previews::is_local_image, syntax::highlighter};
 
 /// A URL as a document in `directory` writes it. Several documents can be rendered on one
 /// page, and the same URL means something else in each directory.

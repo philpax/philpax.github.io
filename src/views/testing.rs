@@ -10,7 +10,7 @@ use super::{
     ViewContext,
     data::{Body, DocumentPage, Summary},
 };
-use crate::{diagnostics::Diagnostics, resolved::Resolved};
+use crate::{diagnostics::Diagnostics, markdown::Resolved};
 
 /// The HTML of an element whose Markdown refers to nothing, and the errors in it.
 pub fn render(view: impl for<'a> FnOnce(ViewContext<'a>) -> Element<'a>) -> (String, Vec<String>) {

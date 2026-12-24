@@ -2,7 +2,8 @@ use chrono::NaiveDate;
 use paxhtml::{bumpalo::Bump, html};
 use paxsite_content::md::{Component, Node, PrMeta, plain_text};
 
-use super::{display_date, month_day, pr_anchor, timeline_anchor};
+use super::{pr_anchor, timeline_anchor};
+use crate::components::{display_date, month_day};
 
 /// A pull request that a document mentions.
 pub struct PrEntry {

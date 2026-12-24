@@ -5,14 +5,13 @@ use paxhtml::{Element, bumpalo::Bump, html};
 
 use super::{
     ViewContext,
-    components::{
-        A, AProps, Heading, HeadingProps, collect_pr_entries, document_meta, notes_index,
-    },
+    components::{document_meta, notes_index},
     data::{DocumentPage, Folders},
     listings::{gap, inline_markdown},
 };
 use crate::{
-    markdown::{HeadingHierarchy, MarkdownConverter},
+    components::{A, AProps, Heading, HeadingProps},
+    markdown::{HeadingHierarchy, MarkdownConverter, collect_pr_entries},
     section::Section,
 };
 

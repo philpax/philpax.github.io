@@ -19,7 +19,7 @@ use tokio_tungstenite::{
 use super::*;
 use crate::{
     git::FileDates,
-    resolved::Reference,
+    markdown::Reference,
     site::{FileState, HeadCommit, Output, Readable, Rendered, SiteState, WholeSite},
     test_dir::TestDir,
 };

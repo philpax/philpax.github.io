@@ -9,10 +9,7 @@ use paxsite_content::{
 };
 use paxsite_music::MusicLibrary;
 
-use crate::{
-    markdown::{inner_text, plain_text},
-    resolved::Needs,
-};
+use crate::markdown::{Needs, inner_text, plain_text};
 
 /// What other pages show of a document. It has no word count, which only the document's own
 /// page shows, so that most edits to a document's body leave it as it was.

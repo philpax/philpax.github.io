@@ -11,8 +11,7 @@ use paxsite_engine::{Cx, Level, Query};
 
 use super::{Dir, EntryKind, files::Text};
 use crate::{
-    markdown::{collect_heading_anchors, collect_links},
-    resolved::Needs,
+    markdown::{Needs, collect_heading_anchors, collect_links},
     views::data::Body,
 };
 

@@ -1,8 +1,8 @@
 use paxhtml::{DefaultIn, bumpalo::Bump};
 
 use crate::{
+    components::{A, AProps},
     route::Route,
-    views::components::{A, AProps},
 };
 
 /// A tag's hue from its first letter (`a` is 0°, `z` 360°). Emitted as `--tag-hue`.

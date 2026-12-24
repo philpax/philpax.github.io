@@ -1,7 +1,7 @@
 use paxhtml::{Element, bumpalo::Bump, html};
 use paxsite_content::md::PrMeta;
 
-use super::{month_day_date, month_day_date_range};
+use crate::components::{month_day_date, month_day_date_range};
 
 /// The link to a pull request and what is said about it, which its row in the timeline leads to.
 pub fn pr_mention<'bump>(

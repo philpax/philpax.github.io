@@ -15,7 +15,7 @@ use super::{Server, live::News};
 use crate::{
     artifacts::sha256,
     diagnostics::{Diagnostic, Severity},
-    resolved::Reference,
+    markdown::Reference,
     route::Asset,
     site::{
         FilesVersion, IsIncomplete, Output, Outputs, Rendered, Script, Served, ServedPage,
