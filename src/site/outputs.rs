@@ -12,7 +12,7 @@ use super::{
     Feed, FontCut, Gardens, Icons, OgImages, Page, Pages, Previews, SiteIo, Stamp,
     documents::{Embeds, files_beside},
     files::{FileHash, ImageSize, KnownFile, KnownFiles, files_in},
-    links::{BlueskyPost, avatar_path},
+    links::BlueskyPost,
     listings::DocumentPaths,
 };
 use crate::{
@@ -183,8 +183,8 @@ async fn document_files<Q: Query>(cx: &Cx<Q>) -> Vec<(PathBuf, PathBuf)> {
             _ => None,
         });
         files.extend(posts.clone().filter_map(|post| {
-            let avatar = avatar_path(post)?;
-            Some((avatar.clone(), Path::new(CONTENT_DIR).join(avatar)))
+            let avatar = post.avatar_path()?;
+            Some((avatar.to_path_buf(), Path::new(CONTENT_DIR).join(avatar)))
         }));
 
         let Some(location) = Location::of(path) else {

@@ -7,7 +7,10 @@ use std::{
     sync::Arc,
 };
 
-use paxsite_content::{CONTENT_DIR, FileDates, bluesky::ensure_posts_cached};
+use paxsite_content::{
+    CONTENT_DIR, FileDates,
+    bluesky::{self, PostUrl},
+};
 
 use super::inputs::{FileState, HeadCommit};
 use crate::{git, resolved::Reference};
@@ -29,8 +32,8 @@ pub trait Io: Send + Sync + 'static {
     fn commit_dates(&self, file: &Path, commit: &str) -> Option<FileDates>;
 
     /// Makes sure that a Bluesky post and its media are archived in the directory of the
-    /// document that embeds it, and fetches what isn't. Slow.
-    fn archive_post(&self, post: &Reference) -> anyhow::Result<()>;
+    /// document that embeds it. If it wasn't, gives the files that now are its archive. Slow.
+    fn archive_post(&self, post: &Reference) -> anyhow::Result<Vec<PathBuf>>;
 
     fn read(&self, file: &Path) -> Result<Vec<u8>> {
         let mut contents = Vec::new();
@@ -120,11 +123,12 @@ impl Io for Disk {
         git::file_dates(&self.root, file, commit)
     }
 
-    fn archive_post(&self, post: &Reference) -> anyhow::Result<()> {
+    fn archive_post(&self, post: &Reference) -> anyhow::Result<Vec<PathBuf>> {
         let content = self.root.join(CONTENT_DIR);
         let directory = self.root.join(&post.directory);
-        ensure_posts_cached(&content, &[(post.url.clone(), directory)])?;
-        Ok(())
+        let files = bluesky::archive_post(&content, &directory, PostUrl::parse(&post.url)?)?;
+        let from_root = |file: PathBuf| Ok(file.strip_prefix(&self.root)?.to_path_buf());
+        files.into_iter().map(from_root).collect()
     }
 }
 
@@ -158,6 +162,16 @@ mod tests {
         Disk {
             root: directory.path().to_path_buf(),
         }
+    }
+
+    /// A blocking client, which posts are fetched with, panics if it is made on a thread that
+    /// runs async tasks.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn blocking_work_can_make_a_blocking_client() {
+        let limits = paxsite_engine::Limits::all_cores();
+        let engine = paxsite_engine::Engine::new((), "".into(), "".into(), limits);
+        let client = || reqwest::blocking::Client::builder().build().is_ok();
+        assert!(engine.blocking(client).await);
     }
 
     #[test]

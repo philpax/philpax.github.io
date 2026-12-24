@@ -11,8 +11,8 @@ use std::{
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
 use paxsite_content::{
-    FileDates,
-    bluesky::{BlueskyPostData, archive_path},
+    CONTENT_DIR, FileDates,
+    bluesky::{PostUrl, archive_path, parse_archive},
 };
 use paxsite_engine::{Limits, Query, Revision};
 
@@ -319,23 +319,28 @@ impl Io for Memory {
         state.commits.get(commit)?.get(file).copied()
     }
 
-    fn archive_post(&self, reference: &Reference) -> anyhow::Result<()> {
-        let archive = archive_path(&reference.directory, &reference.url)?;
-        if let Ok(archive) = self.read(&archive) {
+    fn archive_post(&self, reference: &Reference) -> anyhow::Result<Vec<PathBuf>> {
+        let post = PostUrl::parse(&reference.url)?;
+        let path = archive_path(&reference.directory, post);
+        let media = |archive: &str| {
+            let post = parse_archive(archive, post)?;
+            anyhow::Ok(post.media(Path::new(CONTENT_DIR), &reference.directory))
+        };
+        if let Ok(archive) = self.read(&path) {
             // As on disk, one that is broken or has lost its media can't be used.
-            let post: BlueskyPostData = serde_json::from_slice(&archive)?;
-            for name in post.local_asset_filenames() {
-                self.stamp(&reference.directory.join(name))?;
+            for file in media(&String::from_utf8(archive)?)? {
+                self.stamp(&file)?;
             }
-            return Ok(());
+            return Ok(vec![]);
         }
         let posts = self.0.lock().unwrap().posts.clone();
-        let post = posts.get(&reference.url).context("nobody posted that")?;
-        self.write(archive, post);
-        let post: BlueskyPostData = serde_json::from_str(post)?;
-        for name in post.local_asset_filenames() {
-            self.write(reference.directory.join(name), "media");
+        let archive = posts.get(&reference.url).context("nobody posted that")?;
+        let mut files = media(archive)?;
+        for file in &files {
+            self.write(file, "media");
         }
-        Ok(())
+        self.write(&path, archive);
+        files.push(path);
+        Ok(files)
     }
 }

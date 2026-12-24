@@ -153,7 +153,7 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 | File | Purpose |
 |------|---------|
 | `paxsite-content/src/lib.rs` | Document types, metadata, where a document's page is, and the loader that `paxsite-cli` lists and edits documents with |
-| `paxsite-content/src/bluesky.rs` | Bluesky API client, post caching, URL helpers |
+| `paxsite-content/src/bluesky/` | Bluesky posts: the API (`api.rs`), fetching (`fetch.rs`), the archives (`archive.rs`) and addresses (`url.rs`) |
 | `src/site/` | The site as a graph of queries, each run again only when something it read has changed: files, documents, listings, pages, feeds, and what is wrong with any of them. `inputs.rs` is what it reads from disk, `outputs.rs` the files it makes |
 | `src/serve/` | The development server: watches the sources, renders what is open first, and tells browsers to reload or what is wrong |
 | `src/markdown.rs` | Markdown AST to HTML conversion, custom component dispatch |
@@ -294,14 +294,13 @@ Component implementations live in `src/views/components/`. `MarkdownConverter::c
 `<BlueskyPost>` tags trigger automatic fetching and caching of post data from the Bluesky API:
 - Each post has an archive folder at `_bluesky/<rkey>/` beside the Markdown source. It contains `post.json`, `image-<index>.<ext>` attachments and an optional `poster.<ext>`. The cache records these asset paths relative to the source directory. Image assets retain this directory structure in the output; JSON stays source-only. Note discovery ignores `_bluesky` folders.
 - Author avatars live once per author under `content/_bluesky/avatars/<handle>-<content-hash>.<ext>` and are recorded as site-root-relative paths (`/_bluesky/avatars/...`). Identical bytes share one file, so an author's avatar is never duplicated across posts or content directories. The build publishes each referenced avatar once, in `_bluesky/avatars/`; avatars are not copied into individual post output directories. Old content-addressed avatars are retained because posts archived against them still reference them; an unreferenced file can be deleted by hand.
-- Flat `bluesky-<rkey>.json` files from the previous layout are ignored; a post without an archive folder is fetched fresh. Shared avatars are no longer migrated: the store is authoritative.
 - Image attachments retain their alt text and dimensions. Image and video attachments inside a quote-with-media wrapper use the same rendering; nested quoted posts are not expanded.
 - Video files are not backed up. The page streams Bluesky's remote HLS playlist when playback starts, using native HLS where supported and the vendored hls.js light player otherwise. The non-native player shows a centred play overlay on the poster, then standard video controls during playback. The linked post timestamp remains available when playback fails or JavaScript is disabled.
 - The footer shows the post's ISO 8601 UTC datetime, linked to the original post, followed by engagement counts and `archived <datetime>` from the cache's `fetched_at`. Displayed datetimes use seconds without fractional digits; cached timestamps remain unchanged.
-- Existing text-only caches receive a one-time media upgrade without replacing their archived text, counts or author information. Cache updates use a temporary file and atomic replacement. Subsequent builds use the cache without refreshing the post. Each source directory retains its own archive and local image filenames, including when the same post appears in several directories; avatars are shared.
-- Image downloads have time and size limits. Posts are fetched before anything is rendered, so a new one is part of the same build. A post that can't be fetched, or an archive that has lost some of its media, fails the build.
-- Fetching and caching live in `paxsite-content/src/bluesky.rs`; rendering in `src/views/components/bluesky_post.rs`; player setup in `assets/scripts/bluesky.js`. The pinned player version and licence are in `static/vendor/`. Run the player event tests with `node assets/scripts/bluesky.test.cjs`; these use a simulated document and do not start a browser.
-- All Bluesky URL construction is centralised in the bluesky module (`profile_url()`, `hashtag_url()`).
+- An archive is written in one step, once all of its media is there, and is never refreshed. Each source directory retains its own archive and local image filenames, including when the same post appears in several directories; avatars are shared.
+- Image downloads have time and size limits. One that fails, the avatar's included, leaves the post without an archive, to be fetched again. Posts are fetched before anything is rendered, so a new one is part of the same build. A post that can't be fetched, or an archive that has lost some of its media, fails the build.
+- `paxsite-content/src/bluesky/archive.rs` owns the archive's format, and says whether one can be used. Fetching is in `fetch.rs` beside it; rendering in `src/views/components/bluesky_post.rs`; player setup in `assets/scripts/bluesky.js`. The pinned player version and licence are in `static/vendor/`. Run the player event tests with `node assets/scripts/bluesky.test.cjs`; these use a simulated document and do not start a browser.
+- `paxsite-content/src/bluesky/url.rs` reads and makes every address on Bluesky (`PostUrl`, `profile_url()`, `hashtag_url()`).
 
 ### Workspace Crates
 

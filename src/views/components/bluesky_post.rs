@@ -26,7 +26,7 @@ pub fn bluesky_post<'bump>(bump: &'bump Bump, post: &BlueskyPostData) -> paxhtml
     paxhtml::html! { in bump;
         <figure class="social-card embed">
             <header>
-                <A href={bluesky::handle_profile_url(&post.author_handle)} class={"social-card-author".to_string()}>
+                <A href={bluesky::profile_url(&post.author_handle)} class={"social-card-author".to_string()}>
                     {avatar}
                     // Name over handle.
                     <p class="stack">
@@ -149,7 +149,8 @@ mod tests {
             "reply_count": 2,
             "repost_count": 3,
             "quote_count": 0,
-            "fetched_at": "2026-01-02T00:00:00Z"
+            "fetched_at": "2026-01-02T00:00:00Z",
+            "images": []
         }))
         .unwrap()
     }
@@ -243,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn old_text_only_cache_renders_without_media() {
+    fn a_post_with_only_text_renders_without_media() {
         let html = render(&post());
         assert!(html.contains("Archived text &lt;&amp;&gt;"));
         assert!(!html.contains("social-card-images"));

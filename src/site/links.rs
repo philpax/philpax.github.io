@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use paxsite_content::{
     CONTENT_DIR, Location,
-    bluesky::{self, BlueskyPostData, shared_asset_path},
+    bluesky::{PostUrl, archive_path, parse_archive},
     normalize_path,
 };
 use paxsite_engine::{Cx, Level, Query};
@@ -115,23 +115,22 @@ impl Query for BlueskyPost {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let Reference { directory, url } = &self.0;
-        let archive = match bluesky::archive_path(directory, url) {
-            Ok(archive) => archive,
+        let post = match PostUrl::parse(url) {
+            Ok(post) => post,
             Err(e) => return Embed::Invalid(format!("{e:#}")),
         };
+        let archive = archive_path(directory, post);
         if cx.input(Stamp(archive.clone())).is_none() {
             return Embed::Missing;
         }
         let text = cx.get(Text(archive)).await;
-        let post = (text.as_ref().as_ref())
-            .map_err(Clone::clone)
-            .and_then(|text| serde_json::from_str(text).map_err(|e| e.to_string()));
-        match post {
-            Ok(post) if !names_are_safe(&post, directory, url) => {
-                Embed::Invalid("its archive names a file somewhere else".to_string())
-            }
+        let text = match &*text {
+            Ok(text) => text,
+            Err(error) => return Embed::Invalid(format!("can't read its archive: {error}")),
+        };
+        match parse_archive(text, post) {
             Ok(post) => Embed::Archived(Box::new(post)),
-            Err(error) => Embed::Invalid(format!("can't read its archive: {error}")),
+            Err(e) => Embed::Invalid(format!("{e:#}")),
         }
     }
 }
@@ -149,19 +148,10 @@ impl Query for MissingMedia {
         let Embed::Archived(post) = &*post else {
             return vec![];
         };
-        let media = post.local_asset_filenames();
-        let mut files: Vec<_> = media.map(|name| self.0.directory.join(name)).collect();
-        files.extend(avatar_path(post).map(|avatar| Path::new(CONTENT_DIR).join(avatar)));
+        let mut files = post.media(Path::new(CONTENT_DIR), &self.0.directory);
         files.retain(|file| cx.input(Stamp(file.clone())).is_none());
         files
     }
-}
-
-/// The picture of a post's author, which every post by them shares, from the root of the output
-/// and of `content/` alike.
-pub fn avatar_path(post: &BlueskyPostData) -> Option<PathBuf> {
-    let name = post.author_avatar_filename.as_deref()?;
-    shared_asset_path(Path::new(""), name).ok()
 }
 
 /// Highlights a piece of code. Most of the time a page takes goes into this, so each piece is
@@ -248,19 +238,6 @@ pub async fn resolve<Q: Query>(cx: &Cx<Q>, needs: Needs) -> Resolved {
 pub fn linked_file(reference: &Reference) -> PathBuf {
     let path = reference.url.split('#').next().unwrap_or_default();
     normalize_path(&reference.directory.join(Path::new(path)))
-}
-
-// --- Private implementation details ---
-
-/// Whether every file of a post is where an archive keeps its files.
-fn names_are_safe(post: &BlueskyPostData, directory: &Path, url: &str) -> bool {
-    let archive = bluesky::archive_path(directory, url).ok();
-    let archive = archive.as_deref().and_then(Path::parent);
-    let mut media = post
-        .local_asset_filenames()
-        .map(|name| directory.join(name));
-    media.all(|file| file.parent() == archive && file.file_name().is_some())
-        && (post.author_avatar_filename.is_none() || avatar_path(post).is_some())
 }
 
 #[cfg(test)]

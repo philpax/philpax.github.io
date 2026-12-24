@@ -352,7 +352,7 @@ impl Io for Edited {
         self.disk.commit_dates(file, commit)
     }
 
-    fn archive_post(&self, post: &Reference) -> anyhow::Result<()> {
+    fn archive_post(&self, post: &Reference) -> anyhow::Result<Vec<PathBuf>> {
         self.disk.archive_post(post)
     }
 }

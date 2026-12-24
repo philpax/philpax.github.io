@@ -8,7 +8,10 @@ use std::{
 };
 
 use futures_util::{SinkExt as _, StreamExt as _};
-use paxsite_content::{FileDates, bluesky::archive_path};
+use paxsite_content::{
+    FileDates,
+    bluesky::{PostUrl, archive_path},
+};
 use reqwest::{StatusCode, header, redirect::Policy};
 use tokio::{net::TcpStream, time::timeout};
 use tokio_tungstenite::{
@@ -1153,19 +1156,22 @@ impl Io for Fetcher {
     fn commit_dates(&self, file: &Path, commit: &str) -> Option<FileDates> {
         self.disk.commit_dates(file, commit)
     }
-    fn archive_post(&self, post: &Reference) -> anyhow::Result<()> {
+    fn archive_post(&self, post: &Reference) -> anyhow::Result<Vec<PathBuf>> {
         self.asked.fetch_add(1, Ordering::Relaxed);
         wait_while(&self.is_slow);
         assert!(!post.url.ends_with("3panic"), "this is a test");
         let posts = self.posts.lock().clone();
         let archive = posts.get(&post.url).context("nobody posted that")?;
-        let file = archive_path(&post.directory, &post.url)?;
-        let file = self.disk.root.join(file);
+        let path = archive_path(&post.directory, PostUrl::parse(&post.url)?);
+        let file = self.disk.root.join(&path);
         std::fs::create_dir_all(file.parent().unwrap())?;
-        for media in ["image-0.png", "poster.png"] {
+        let media = ["image-0.png", "poster.png"];
+        for media in media {
             std::fs::write(file.with_file_name(media), "media")?;
         }
-        Ok(std::fs::write(file, archive)?)
+        std::fs::write(file, archive)?;
+        let media = media.map(|media| path.with_file_name(media));
+        Ok(media.into_iter().chain([path]).collect())
     }
 }
 

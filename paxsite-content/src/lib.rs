@@ -12,6 +12,8 @@ pub mod bluesky;
 pub mod md;
 pub mod standard_site;
 pub mod tags;
+#[cfg(test)]
+mod test_dir;
 
 pub use md::{inner_text, markdown_to_plaintext, parse_markdown};
 
@@ -343,8 +345,9 @@ impl Location {
 
 /// Whether a file beside a document, by its name, is served along with the document.
 pub fn is_document_asset(name: &str) -> bool {
-    let path = Path::new(name);
-    path.extension().is_none_or(|e| e != MD_EXTENSION) && !bluesky::is_legacy_cache_file(path)
+    Path::new(name)
+        .extension()
+        .is_none_or(|e| e != MD_EXTENSION)
 }
 
 // ── Parsing ─────────────────────────────────────────────────────────────────

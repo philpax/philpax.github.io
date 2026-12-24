@@ -754,8 +754,8 @@ mod tests {
             None
         }
 
-        fn archive_post(&self, _: &Reference) -> anyhow::Result<()> {
-            Ok(())
+        fn archive_post(&self, _: &Reference) -> anyhow::Result<Vec<PathBuf>> {
+            Ok(vec![])
         }
     }
 }

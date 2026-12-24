@@ -29,16 +29,12 @@ mod testing;
 mod tests;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fmt::Debug,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-use paxsite_content::{
-    CONTENT_DIR,
-    bluesky::{SHARED_AVATAR_DIRECTORY, archive_path},
-};
 use paxsite_engine::{Engine, Limits, Panicked, Revision};
 
 use links::{BlueskyPost, MissingMedia};
@@ -128,29 +124,20 @@ impl Site {
         let io = Arc::clone(&self.io);
         // One after another, since posts by one author share a picture.
         let archive = move || {
-            let archived = embeds.iter().map(|(post, document)| {
-                let failed = |error| Diagnostic::error(document, format!("{error:#}"));
-                let error = io.archive_post(post).err().map(failed);
-                let archive = archive_path(&post.directory, &post.url).ok();
-                let state = archive.map(|archive| (io.stamp(&archive).ok(), archive));
-                (error, state)
-            });
-            archived.collect::<Vec<_>>()
-        };
-
-        let mut errors = Vec::new();
-        let mut changed = BTreeSet::new();
-        for (error, archive) in self.engine.blocking(archive).await {
-            errors.extend(error);
-            if let Some((state, archive)) = archive {
-                let before = self.engine.input(&Stamp(archive.clone()));
-                if state != before.map(|stamp| stamp.file) {
-                    changed.extend(archive.parent().map(Path::to_path_buf));
-                    changed.insert(Path::new(CONTENT_DIR).join(SHARED_AVATAR_DIRECTORY));
+            let mut files = Vec::new();
+            let mut errors = Vec::new();
+            for (post, document) in &embeds {
+                match io.archive_post(post) {
+                    Ok(archived) => files.extend(archived),
+                    Err(error) => errors.push(Diagnostic::error(document, format!("{error:#}"))),
                 }
             }
+            (files, errors)
+        };
+        let (files, errors) = self.engine.blocking(archive).await;
+        if !files.is_empty() {
+            scanner.rescan(files);
         }
-        scanner.rescan(changed);
         Ok(errors)
     }
 
@@ -162,7 +149,7 @@ impl Site {
         post: Reference,
     ) -> impl FnOnce() -> anyhow::Result<()> + Send + use<> {
         let io = Arc::clone(&self.io);
-        move || io.archive_post(&post)
+        move || io.archive_post(&post).map(|_| ())
     }
 }
 

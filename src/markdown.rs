@@ -1057,7 +1057,8 @@ mod tests {
                 "url": url, "author_display_name": "Example", "author_handle": "example.test",
                 "author_avatar_filename": filename, "text": text, "facets": [],
                 "created_at": "2026-01-01T00:00:00Z", "fetched_at": "2026-01-02T00:00:00Z",
-                "like_count": 0, "reply_count": 0, "repost_count": 0, "quote_count": 0
+                "like_count": 0, "reply_count": 0, "repost_count": 0, "quote_count": 0,
+                "images": []
             }))
             .unwrap();
             let reference = Reference {
