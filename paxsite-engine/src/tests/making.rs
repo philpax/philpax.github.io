@@ -13,7 +13,7 @@ use paxsite_testing::TestDir;
 use serde::Serialize;
 
 use super::{Hold, Number, hold};
-use crate::{Artifact, Engine, Limits, Make, artifact_hash};
+use crate::{Artifact, Engine, Limits, Make, Source, artifact_hash};
 
 /// An engine that keeps what it makes in `dir`. Another one finds it there.
 fn engine(dir: &TestDir) -> Engine {
@@ -55,6 +55,10 @@ impl Make for Shout {
         "1".to_string()
     }
 
+    fn sources(&self) -> Vec<&Source> {
+        vec![]
+    }
+
     fn make(&self, _root: &Path) -> anyhow::Result<Vec<u8>> {
         let run = self.runs.fetch_add(1, Ordering::SeqCst);
         if let Some(hold) = &self.hold {
@@ -87,6 +91,44 @@ async fn saved_result_is_reused() {
     assert_eq!(runs.load(Ordering::SeqCst), 1);
 }
 
+#[tokio::test]
+async fn changed_source_is_not_saved_under_the_old_key() {
+    #[derive(Debug, PartialEq, Serialize)]
+    struct Copy(Source);
+    impl Make for Copy {
+        const KIND: &'static str = "copy";
+        const EXTENSION: &'static str = "txt";
+        fn version() -> String {
+            "1".to_string()
+        }
+        fn sources(&self) -> Vec<&Source> {
+            vec![&self.0]
+        }
+        fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>> {
+            self.0.read(root)
+        }
+    }
+
+    let dir = TestDir::new("making");
+    let file = dir.path().join("root/a");
+    std::fs::create_dir(file.parent().unwrap()).unwrap();
+    let source = Source {
+        path: "a".into(),
+        // Of "before".
+        hash: "6db7d803e74f1ffa7d8f5adc0bf95b3e15bf4c8373fffadf546227cc6c6742cb".into(),
+    };
+    let copy = Artifact::new(Copy(source.clone()));
+    assert_eq!(copy.sources(), [&source]);
+    let engine = engine(&dir);
+
+    std::fs::write(&file, "after").unwrap();
+    let error = engine.make(copy.clone()).await.unwrap_err();
+    assert!(format!("{error:#}").contains("changed"), "{error:#}");
+    std::fs::write(&file, "before").unwrap();
+    let made = engine.make(copy).await.unwrap();
+    assert_eq!(std::fs::read(made.path).unwrap(), b"before");
+}
+
 #[test]
 fn each_input_changes_the_key() {
     /// The same as [`Shout`], but for its kind and version.
@@ -99,6 +141,9 @@ fn each_input_changes_the_key() {
         const EXTENSION: &'static str = "txt";
         fn version() -> String {
             if KIND { "1" } else { "2" }.to_string()
+        }
+        fn sources(&self) -> Vec<&Source> {
+            vec![]
         }
         fn make(&self, _root: &Path) -> anyhow::Result<Vec<u8>> {
             unreachable!("only its hash is needed")
@@ -128,6 +173,9 @@ fn artifacts_are_equal_if_their_kinds_and_values_are() {
         const EXTENSION: &'static str = "txt";
         fn version() -> String {
             "1".to_string()
+        }
+        fn sources(&self) -> Vec<&Source> {
+            vec![]
         }
         fn make(&self, _root: &Path) -> anyhow::Result<Vec<u8>> {
             unreachable!("it is only compared")

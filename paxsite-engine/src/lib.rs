@@ -66,7 +66,7 @@ use tokio::sync::Semaphore;
 
 pub use cx::Cx;
 pub use inputs::{Edit, Input, Revision};
-pub use make::{Artifact, Made, Make, artifact_hash};
+pub use make::{Artifact, Made, Make, Source, artifact_hash};
 pub use node::Panicked;
 
 use inputs::Snapshot;

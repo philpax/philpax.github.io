@@ -4,10 +4,10 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
-use paxsite_engine::{Make, artifact_hash};
+use paxsite_engine::{Make, Source, artifact_hash};
 use serde::{Deserialize, Serialize};
 
-use crate::artifacts::{self, Source};
+use crate::artifacts;
 
 mod axes;
 mod subset;
@@ -42,6 +42,10 @@ impl Make for Font {
         let sources = [include_str!("axes.rs"), include_str!("subset.rs")];
         let crates = ["mkwebfont_hb-subset", "ttf2woff2", "brotli"];
         artifacts::version(&sources, &crates)
+    }
+
+    fn sources(&self) -> Vec<&Source> {
+        vec![&self.source]
     }
 
     fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>> {

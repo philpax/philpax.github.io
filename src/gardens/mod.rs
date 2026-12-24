@@ -13,14 +13,11 @@ use std::{
 };
 
 use anyhow::Context as _;
-use paxsite_engine::Make;
+use paxsite_engine::{Make, Source};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use crate::{
-    artifacts::{self, Source},
-    diagnostics::Diagnostic,
-};
+use crate::{artifacts, diagnostics::Diagnostic};
 
 mod draw;
 
@@ -141,6 +138,10 @@ impl Make for Garden {
         // Not `oxc`: what it makes of the library is part of `library_hash`.
         let crates = ["rquickjs", "rquickjs-core", "rquickjs-sys"];
         artifacts::version(&[include_str!("draw.rs")], &crates)
+    }
+
+    fn sources(&self) -> Vec<&Source> {
+        self.figure.iter().collect()
     }
 
     fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>> {

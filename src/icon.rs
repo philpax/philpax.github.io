@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 use image::ImageFormat;
-use paxsite_engine::Make;
+use paxsite_engine::{Make, Source};
 use serde::Serialize;
 
-use crate::{artifacts::Source, resize, route::Asset};
+use crate::{resize, route::Asset};
 
 /// The original, from the site root.
 pub const SOURCE: &str = "assets/source/icon.png";
@@ -42,6 +42,10 @@ impl Make for Icon {
 
     fn version() -> String {
         resize::version()
+    }
+
+    fn sources(&self) -> Vec<&Source> {
+        vec![&self.source]
     }
 
     fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>> {

@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 use image::ImageFormat;
-use paxsite_engine::Make;
+use paxsite_engine::{Make, Source};
 use serde::Serialize;
 
-use crate::{artifacts::Source, resize};
+use crate::resize;
 
 /// Images larger than this in either dimension get a resized preview.
 const PREVIEW_MAX_DIMENSION: u32 = 1536;
@@ -75,6 +75,10 @@ impl Make for Preview {
 
     fn version() -> String {
         resize::version()
+    }
+
+    fn sources(&self) -> Vec<&Source> {
+        vec![&self.source]
     }
 
     fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>> {

@@ -32,4 +32,4 @@ A result is only kept if its revision is still the newest. Work for a superseded
 - **Ask for things together.** Use `cx.all` for many of one kind, and `join!` for different ones. A loop that awaits each in turn runs one at a time, and is checked one at a time after every edit.
 - **Return as little as the readers need.** A page that reads a whole document runs again whenever the document changes. One that reads its title doesn't.
 - **Make the output deterministic.** The order of a `HashMap` differs between runs, so an equal result would look like a change.
-- **Put short blocking work in `cx.blocking`**, and slow work in a `Make`. A `Make` depends on its value alone, so if it reads a file, the file's hash has to be part of the value and be checked.
+- **Put short blocking work in `cx.blocking`**, and slow work in a `Make`. A `Make` depends on its value alone, so each file that it reads has to be in the value, as a `Source`. That has the file's hash, and checks it when it is read.

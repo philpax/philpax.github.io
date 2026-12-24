@@ -20,7 +20,7 @@ use super::{
 };
 use crate::{
     diagnostics::{Diagnostic, Severity},
-    fonts, gardens, icon,
+    fonts, gardens,
     markdown::{Reference, Url},
     route::Route,
 };
@@ -51,9 +51,11 @@ impl Query for SiteReport {
         for output in outputs.values() {
             match output {
                 Output::Text(text) => texts.push(text.clone()),
+                // Anything else that is wrong with it shows once it is made.
+                Output::Made(artifact) => {
+                    files.extend(artifact.sources().into_iter().map(|source| &source.path));
+                }
                 Output::File(path) => _ = files.insert(path),
-                // Only making it can tell.
-                Output::Made(_) => {}
             }
         }
         for text in cx.try_all(texts).await {
@@ -72,7 +74,11 @@ impl Query for SiteReport {
         let hashes = cx.all(hashes).await;
         for (path, hash) in files.into_iter().zip(hashes) {
             if hash.is_none() {
-                found.insert(Diagnostic::error(path, "it can't be read"));
+                let error = match cx.input(Stamp(path.clone())) {
+                    Some(_) => "it can't be read",
+                    None => "there is no such file",
+                };
+                found.insert(Diagnostic::error(path, error));
             }
         }
         found.into_iter().collect()
@@ -149,7 +155,8 @@ impl Query for SiteDiagnostics {
                 found.push(Diagnostic::error(folder, error));
             }
         }
-        let sources = fonts::source_paths().chain([icon::SOURCE.into()]);
+        // Only once the fonts have been cut are they among the outputs.
+        let sources = fonts::source_paths();
         for page in SitePage::ALL.map(SitePage::path).into_iter().chain(sources) {
             if cx.input(Stamp(page.clone())).is_none() {
                 found.push(Diagnostic::error(page, "there is no such file"));

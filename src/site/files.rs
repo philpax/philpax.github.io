@@ -7,15 +7,12 @@ use std::{
 };
 
 use chrono::DateTime;
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Level, Query, Source};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::{Dir, EntryKind, FileStamp, FileState, HashIndex, Head, SiteIo, Stamp};
-use crate::{
-    artifacts::{Source, hex},
-    git::FileDates,
-};
+use crate::{artifacts::hex, git::FileDates};
 
 /// The text of a file, or why there is none.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

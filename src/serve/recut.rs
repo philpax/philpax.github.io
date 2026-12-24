@@ -36,8 +36,9 @@ pub fn recut(current: &[Font], wanted: &[Font], has_errors: bool) -> Option<Vec<
 
 #[cfg(test)]
 mod tests {
+    use paxsite_engine::Source;
+
     use super::*;
-    use crate::artifacts::Source;
 
     #[test]
     fn fonts_are_cut_again_for_what_was_not_asked_for() {

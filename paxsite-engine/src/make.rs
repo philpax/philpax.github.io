@@ -15,13 +15,12 @@ use std::{
 
 use anyhow::Context as _;
 use parking_lot::Mutex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::{Semaphore, watch};
 
 /// Slow, pure work that produces a file. The result depends only on the value and
-/// [`Make::version`], so what is read from disk must be in the value too, as a hash that
-/// [`Make::make`] checks.
+/// [`Make::version`], so each file that it reads must be in the value too, as a [`Source`].
 ///
 /// The value is identified by its JSON, so it must not hold a map without an order.
 pub trait Make: Serialize + PartialEq + Debug + Send + Sync + 'static {
@@ -34,9 +33,41 @@ pub trait Make: Serialize + PartialEq + Debug + Send + Sync + 'static {
     /// that makes it.
     fn version() -> String;
 
+    /// Every file that [`Make::make`] reads.
+    fn sources(&self) -> Vec<&Source>;
+
     /// Gives the file's contents. `root` is where relative paths in the value start. It is
     /// not part of what identifies the result.
     fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>>;
+}
+
+/// A file that slow work reads. A result is made again when the file changes, since this is part
+/// of what identifies it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Source {
+    /// From the engine's root.
+    pub path: PathBuf,
+    /// Its SHA-256 when the work was asked for, or empty if it wasn't there.
+    pub hash: String,
+}
+
+impl Source {
+    pub fn is_missing(&self) -> bool {
+        self.hash.is_empty()
+    }
+
+    /// Reads the file. Fails if it has changed since the work was asked for, or the result
+    /// would be kept as if it were made from the earlier contents.
+    pub fn read(&self, root: &Path) -> anyhow::Result<Vec<u8>> {
+        let contents = std::fs::read(root.join(&self.path))
+            .with_context(|| format!("failed to read {:?}", self.path))?;
+        anyhow::ensure!(
+            hex(&Sha256::digest(&contents)) == self.hash,
+            "{:?} changed while it was in use",
+            self.path
+        );
+        Ok(contents)
+    }
 }
 
 /// A file that can be made, by a [`Make`] of any kind. Two are equal if their values are.
@@ -51,6 +82,11 @@ impl Artifact {
     /// See [`Make::KIND`].
     pub fn kind(&self) -> &'static str {
         self.0.kind()
+    }
+
+    /// See [`Make::sources`].
+    pub fn sources(&self) -> Vec<&Source> {
+        self.0.sources()
     }
 
     /// See [`artifact_hash`].
@@ -82,10 +118,7 @@ pub fn artifact_hash<M: Make>(make: &M) -> anyhow::Result<String> {
         hasher.update((part.len() as u64).to_le_bytes());
         hasher.update(part);
     }
-    Ok(hasher.finalize()[..16]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(hex(&hasher.finalize()[..16]))
 }
 
 pub(crate) struct Makes {
@@ -166,10 +199,15 @@ impl Makes {
 
 // --- Private implementation details ---
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// A [`Make`] whose type doesn't matter.
 trait AnyMake: Any + Debug + Send + Sync {
     fn kind(&self) -> &'static str;
     fn extension(&self) -> &'static str;
+    fn sources(&self) -> Vec<&Source>;
     fn hash(&self) -> anyhow::Result<String>;
     fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>>;
     fn is_equal(&self, other: &dyn AnyMake) -> bool;
@@ -182,6 +220,10 @@ impl<M: Make> AnyMake for M {
 
     fn extension(&self) -> &'static str {
         M::EXTENSION
+    }
+
+    fn sources(&self) -> Vec<&Source> {
+        Make::sources(self)
     }
 
     fn hash(&self) -> anyhow::Result<String> {

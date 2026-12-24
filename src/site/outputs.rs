@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     diagnostics::Diagnostic,
-    fonts, icon, layout,
+    layout,
     markdown::{Embed, Reference},
     route::{Asset, Route},
 };
@@ -216,13 +216,17 @@ impl Query for FileHashes {
     const LEVEL: Level = Level::above(&[Outputs::LEVEL, FileHash::LEVEL, ImageSize::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let outputs = cx.get(Outputs).await;
-        let mut paths: BTreeSet<_> = fonts::source_paths().collect();
-        paths.insert(icon::SOURCE.into());
-        paths.extend(outputs.values().filter_map(|output| match output {
-            Output::File(path) => Some(path.clone()),
-            _ => None,
-        }));
+        let mut paths = BTreeSet::new();
+        for output in cx.get(Outputs).await.values() {
+            match output {
+                Output::Text(_) => {}
+                Output::Made(artifact) => {
+                    let sources = artifact.sources().into_iter();
+                    paths.extend(sources.map(|source| source.path.clone()));
+                }
+                Output::File(path) => _ = paths.insert(path.clone()),
+            }
+        }
         let hashes = cx.all(paths.iter().cloned().map(FileHash)).await;
         let sizes = cx.all(paths.iter().cloned().map(ImageSize)).await;
         let known = paths.into_iter().zip(hashes.iter().zip(sizes));
@@ -306,6 +310,10 @@ mod tests {
             ran.filter(|query| query.starts_with("FileHash(")).count()
         };
         assert!(hashed(&site) > 10);
+        // What slow work reads is among them.
+        for source in ["icon.png", "eglantine/figures/abeille.png"] {
+            assert!(known.contains_key(&Path::new("assets/source").join(source)));
+        }
         // Read as they are, if at all, these would have other hashes.
         let mut changed = known.clone();
         for known in changed.values_mut() {

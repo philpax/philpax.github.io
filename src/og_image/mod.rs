@@ -7,14 +7,11 @@ use std::{path::Path, sync::Arc};
 use anyhow::{Context, Result};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::ImageFormat;
-use paxsite_engine::Make;
+use paxsite_engine::{Make, Source};
 use resvg::usvg::{self, fontdb};
 use serde::Serialize;
 
-use crate::{
-    artifacts::{self, Source},
-    icon, resize,
-};
+use crate::{artifacts, icon, resize};
 
 mod field;
 mod hero;
@@ -112,6 +109,18 @@ impl Make for Og {
             "mkwebfont_hb-subset",
         ];
         artifacts::version(&sources, &crates)
+    }
+
+    fn sources(&self) -> Vec<&Source> {
+        let hero = match &self.card {
+            Card::Title(title) => title.hero.as_ref(),
+            Card::Wordmark => None,
+        };
+        let style = &self.style;
+        hero.into_iter()
+            .chain([&style.icon])
+            .chain(&style.fonts)
+            .collect()
     }
 
     fn make(&self, root: &Path) -> Result<Vec<u8>> {

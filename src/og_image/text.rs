@@ -6,9 +6,10 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
+use paxsite_engine::Source;
 use resvg::usvg::fontdb;
 
-use crate::{artifacts::Source, fonts};
+use crate::fonts;
 
 /// The original of each face that previews use, from the site root.
 pub fn paths() -> Vec<PathBuf> {
