@@ -126,4 +126,21 @@ mod tests {
         // Anything else is prose, not a language: see `CodeKind::Inline`.
         assert!(syntax.grammar(Some("std")).is_none());
     }
+
+    /// Or a new grammar would be slow in a development build.
+    #[test]
+    fn every_grammar_is_optimised_in_development() {
+        let [manifest, lockfile] = [
+            include_str!("../../Cargo.toml"),
+            include_str!("../../Cargo.lock"),
+        ]
+        .map(|file| toml::from_str::<toml::Value>(file).unwrap());
+        let optimised = manifest["profile"]["dev"]["package"].as_table().unwrap();
+        let packages = lockfile["package"].as_array().unwrap().iter();
+        let missing: Vec<_> = packages
+            .map(|package| package["name"].as_str().unwrap())
+            .filter(|name| name.starts_with("arborium") && !optimised.contains_key(*name))
+            .collect();
+        assert_eq!(missing, [""; 0]);
+    }
 }

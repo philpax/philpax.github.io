@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::ImageFormat;
 use paxsite_engine::Make;
+use resvg::usvg::{self, fontdb};
 use serde::Serialize;
 
 use crate::{

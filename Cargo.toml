@@ -32,8 +32,6 @@ image = { version = "0.25.1", features = [
     "jpeg",
 ], default-features = false }
 resvg = "0.44"
-usvg = "0.44"
-fontdb = "0.22"
 ttf-parser = "0.24"
 base64 = "0.22.1"
 # Shared HTTP client. `blocking` is for paxsite-content's sync build-time Bluesky fetches;
@@ -90,8 +88,6 @@ paxsite-content = { path = "paxsite-content" }
 paxsite-engine = { path = "paxsite-engine" }
 image = { workspace = true }
 resvg = { workspace = true }
-usvg = { workspace = true }
-fontdb = { workspace = true }
 ttf-parser = { workspace = true }
 sha2 = { workspace = true }
 futures-util = "0.3"
@@ -132,10 +128,15 @@ arborium-d.opt-level = 3
 arborium-highlight.opt-level = 3
 arborium-html.opt-level = 3
 arborium-javascript.opt-level = 3
+arborium-jsdoc.opt-level = 3
 arborium-lua.opt-level = 3
 arborium-nix.opt-level = 3
+arborium-powershell.opt-level = 3
 arborium-python.opt-level = 3
+arborium-regex.opt-level = 3
 arborium-ruby.opt-level = 3
+arborium-rust.opt-level = 3
+arborium-sysroot.opt-level = 3
 arborium-theme.opt-level = 3
 arborium-toml.opt-level = 3
 arborium-tree-sitter.opt-level = 3

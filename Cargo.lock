@@ -4431,7 +4431,6 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "clap",
- "fontdb",
  "futures-util",
  "image",
  "lightningcss",
@@ -4462,7 +4461,6 @@ dependencies = [
  "tower-http 0.7.1",
  "ttf-parser",
  "ttf2woff2",
- "usvg",
 ]
 
 [[package]]

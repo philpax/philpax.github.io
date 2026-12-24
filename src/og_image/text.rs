@@ -6,6 +6,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
+use resvg::usvg::fontdb;
 
 use crate::{artifacts::Source, fonts};
 
