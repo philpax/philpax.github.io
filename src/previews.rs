@@ -1,16 +1,13 @@
 //! Smaller versions of large images, for pages to show in their place.
 
-use std::{
-    io::Cursor,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
-use image::{ImageFormat, ImageReader, imageops::FilterType};
+use image::ImageFormat;
 use paxsite_engine::Make;
 use serde::Serialize;
 
-use crate::artifacts::{self, Source};
+use crate::{artifacts::Source, resize};
 
 /// Images larger than this in either dimension get a resized preview.
 const PREVIEW_MAX_DIMENSION: u32 = 1536;
@@ -77,24 +74,14 @@ impl Make for Preview {
     const EXTENSION: &'static str = "image";
 
     fn version() -> String {
-        /// To raise when upgrading `image`.
-        const DEPENDENCIES: u32 = 1;
-        artifacts::version(&[include_str!("previews.rs")], DEPENDENCIES)
+        resize::version()
     }
 
     fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>> {
-        let contents = self.source.read(root)?;
         let format = ImageFormat::from_path(&self.source.path)?;
-        let mut preview = Cursor::new(Vec::new());
-        ImageReader::with_format(Cursor::new(contents), format)
-            .decode()
-            .and_then(|image| {
-                image
-                    .resize(self.max_width, self.max_height, FilterType::Lanczos3)
-                    .write_to(&mut preview, format)
-            })
-            .with_context(|| format!("failed to resize {:?}", self.source.path))?;
-        Ok(preview.into_inner())
+        let size = (self.max_width, self.max_height);
+        resize::resized(&self.source.read(root)?, size, format)
+            .with_context(|| format!("failed to resize {:?}", self.source.path))
     }
 }
 
@@ -111,9 +98,12 @@ fn suffixed_path(path: &Path, suffix: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
     use paxsite_testing::TestDir;
 
     use super::*;
+    use crate::artifacts;
 
     #[test]
     fn previews_are_beside_their_image() {

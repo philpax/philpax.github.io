@@ -2,19 +2,17 @@
 //! (https://github.com/cadaeix/eglantine-marginalia), in its copperplate manner.
 //!
 //! The library is TypeScript, so its types are stripped with oxc and it runs in QuickJS. Each
-//! garden is written with white ink on black paper, so the sheet can use it as a luminance mask
-//! over the section's accent: the lines take the accent and the paper lets the page through,
+//! garden is written with white ink on black paper, which a filter in the sheet turns into the
+//! section's accent and nothing: the lines take the accent and the paper lets the page through,
 //! still hiding whatever lies behind a leaf.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
 };
 
 use anyhow::Context as _;
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use paxsite_engine::Make;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -23,6 +21,8 @@ use crate::{
     artifacts::{self, Source},
     diagnostics::Diagnostic,
 };
+
+mod draw;
 
 /// Which gardens to grow, by name, from the site root.
 pub const TABLE: &str = "assets/source/gardens.toml";
@@ -93,13 +93,7 @@ impl Library {
 
     /// Runs the library once to find out what it can grow.
     pub fn names(&self) -> anyhow::Result<Names> {
-        self.run(|draw| {
-            let names: Vec<Vec<String>> = draw.get("names")?;
-            let [plants, figures] = <[_; 2]>::try_from(names)
-                .map_err(|_| anyhow::anyhow!("the driver gives two lists of names"))?
-                .map(BTreeSet::from_iter);
-            Ok(Names { plants, figures })
-        })
+        draw::names(&self.modules)
     }
 }
 
@@ -144,37 +138,18 @@ impl Make for Garden {
     const EXTENSION: &'static str = "svg";
 
     fn version() -> String {
-        /// To raise when upgrading `rquickjs` or `oxc`.
-        const DEPENDENCIES: u32 = 1;
-        artifacts::version(&[include_str!("gardens.rs")], DEPENDENCIES)
+        // Not `oxc`: what it makes of the library is part of `library_hash`.
+        let crates = ["rquickjs", "rquickjs-core", "rquickjs-sys"];
+        artifacts::version(&[include_str!("draw.rs")], &crates)
     }
 
     fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>> {
-        let figure = match &self.figure {
-            Some(figure) => {
-                let png = STANDARD.encode(figure.read(root)?);
-                format!("data:image/png;base64,{png}")
-            }
-            None => String::new(),
-        };
-        let settings = &self.settings;
-        let svg: String = self
-            .library
-            .run(|driver| {
-                let draw: rquickjs::Function = driver.get("draw")?;
-                let arguments = (
-                    &settings.plant,
-                    &self.name,
-                    settings.width,
-                    settings.guest.as_deref().unwrap_or_default(),
-                    figure,
-                    settings.t,
-                    settings.fullness,
-                );
-                caught(driver.ctx(), draw.call(arguments))
-            })
-            .with_context(|| format!("failed to grow the garden {:?}", self.name))?;
-        Ok(svg.into_bytes())
+        let figure = self.figure.as_ref().map(|figure| figure.read(root));
+        let figure = figure.transpose()?;
+        let modules = &self.library.modules;
+        draw::grow(modules, &self.name, &self.settings, figure.as_deref())
+            .map(String::into_bytes)
+            .with_context(|| format!("failed to grow the garden {:?}", self.name))
     }
 }
 
@@ -204,11 +179,6 @@ const DIRECTORY: &str = "margins";
 
 /// In centimetres. A wider garden takes minutes to grow.
 const WIDTHS: std::ops::RangeInclusive<u32> = 1..=30;
-
-/// How long the library may run, and with how much memory. Many times what it needs, so that
-/// only a mistake in it gets there.
-const TIME_LIMIT: Duration = Duration::from_secs(120);
-const MEMORY_LIMIT: usize = 1 << 30;
 
 /// One module's TypeScript as JavaScript, with nothing else lowered.
 fn strip_types(path: &str, source: &str) -> anyhow::Result<String> {
@@ -242,77 +212,6 @@ fn strip_types(path: &str, source: &str) -> anyhow::Result<String> {
 
     Ok(Codegen::new().build(&program).code)
 }
-
-impl Library {
-    /// Loads the library into a new QuickJS runtime, which is dropped again at the end, and
-    /// gives `f` what [`DRIVER`] made of it. Loading takes a moment, but this way gardens
-    /// share nothing and can grow side by side.
-    fn run<T>(
-        &self,
-        f: impl for<'js> FnOnce(rquickjs::Object<'js>) -> anyhow::Result<T>,
-    ) -> anyhow::Result<T> {
-        use rquickjs::{
-            Context, Module, Runtime,
-            loader::{BuiltinLoader, BuiltinResolver},
-        };
-
-        let mut resolver = BuiltinResolver::default();
-        let mut loader = BuiltinLoader::default();
-        for (path, module) in &self.modules {
-            resolver.add_module(path);
-            loader.add_module(path, module.as_bytes());
-        }
-        let runtime = Runtime::new()?;
-        runtime.set_loader(resolver, loader);
-        runtime.set_memory_limit(MEMORY_LIMIT);
-        let start = Instant::now();
-        runtime.set_interrupt_handler(Some(Box::new(move || start.elapsed() > TIME_LIMIT)));
-        Context::full(&runtime)?.with(|ctx| {
-            let loaded = Module::evaluate(ctx.clone(), "driver.js", DRIVER)
-                .and_then(|promise| promise.finish::<()>());
-            caught(&ctx, loaded)?;
-            f(ctx.globals().get("driver")?)
-        })
-    }
-}
-
-/// A result from JavaScript, with the message of what it threw.
-fn caught<T>(ctx: &rquickjs::Ctx<'_>, result: rquickjs::Result<T>) -> anyhow::Result<T> {
-    use rquickjs::CatchResultExt as _;
-    result
-        .catch(ctx)
-        .map_err(|error| anyhow::anyhow!("{error}"))
-}
-
-/// Grows a plant from the calendar, in a column 48 centimetres tall (more than twice the
-/// library's 22, so it trails down a tall window; the sheet fits the drawing to the garden's width
-/// and fades it out where a shorter window ends) and as wide as its garden asks, at its section's moment, with its guest if it has one, in white ink on black
-/// paper. Every ink is white, so the hatching and the pistils both show.
-const DRIVER: &str = r##"
-import { growGarden, renderGarden, withInks } from "src/index.js";
-import { PLANTS } from "src/calendar/plants.js";
-import { FIGURES, FIGURE_SIZE } from "src/calendar/index.js";
-
-const names = [PLANTS.map(p => p.name), Object.keys(FIGURES)];
-
-const draw = (name, id, width, guest, guestFigure, t, fullness) => {
-  const plant = PLANTS.find(p => p.name === name);
-  if (!plant) throw new Error(`no plant named ${name}`);
-  const spec = { seed: 1793, form: plant.form, variant: plant.variant, width, height: 48 };
-  if (guest) {
-    const figure = FIGURES[guest];
-    if (!figure) throw new Error(`no figure named ${guest}`);
-    spec.guest = { kind: figure.kind, aspect: figure.aspect, size: FIGURE_SIZE[figure.kind] };
-  }
-  const garden = growGarden(spec);
-  const options = { manner: "taille-douce", id, scale: 30 };
-  if (guest) options.guestFigure = guestFigure;
-  const svg = renderGarden(garden, { t, fullness }, options);
-  return withInks(svg, { ink: "#fff", paper: "#000", accent: "#fff", wash: "#fff" });
-};
-
-globalThis.driver = { names, draw };
-"##;
 
 #[cfg(test)]
 mod tests {

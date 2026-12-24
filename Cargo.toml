@@ -149,7 +149,7 @@ string_cache.opt-level = 3
 scraper.opt-level = 3
 selectors.opt-level = 3
 ego-tree.opt-level = 3
-# Growing the gardens (see src/gardens.rs).
+# Growing the gardens (see src/gardens/).
 rquickjs-core.opt-level = 3
 rquickjs-sys.opt-level = 3
 oxc_allocator.opt-level = 3

@@ -20,13 +20,14 @@ use tokio::{
 
 use super::{
     Saved, Server, errors,
+    recut::recut,
     watcher::{Change, Changes},
 };
 use crate::{
     build::UNUSED,
     cache,
     diagnostics::Diagnostic,
-    fonts::{self, Font},
+    fonts::Font,
     gardens::Garden,
     icon::Icon,
     markdown::Reference,
@@ -197,7 +198,7 @@ impl Server {
         }
         let current = engine.input(&FontCut).unwrap_or_default();
         let has_errors = site.diagnostics.iter().any(Diagnostic::is_error);
-        let fonts = fonts::recut(&current, &site.fonts, has_errors);
+        let fonts = recut(&current, &site.fonts, has_errors);
         let wanted = fonts.iter().flatten();
         let made = wanted.map(|font| engine.make(Artifact::new(font.clone())));
         let made: Result<Vec<_>, _> = join_all(made).await.into_iter().collect();

@@ -1,5 +1,5 @@
 # The gardens in the margins of wide pages: two plants to a section, grown and drawn by
-# Églantine (see src/gardens.rs). Each is served as /margins/<name>.svg, which the sheet names.
+# Églantine (see src/gardens/). Each is served as /margins/<name>.svg, which the sheet names.
 #
 # - plant: its name in the library's calendar, which carries the form and the variant that tune
 #   it to that plant.

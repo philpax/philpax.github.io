@@ -1,10 +1,7 @@
 //! Build-time font subsetting: each face is cut to the characters the pages set in it,
 //! instanced to the axes the sheet uses, and served as WOFF2.
 
-use std::{
-    collections::BTreeSet,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 use paxsite_engine::{Make, artifact_hash};
@@ -12,9 +9,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::artifacts::{self, Source};
 
+mod axes;
 mod subset;
 mod text;
-pub use subset::static_instance;
+pub use axes::{Axis, static_instance};
 pub use text::Characters;
 #[cfg(test)]
 pub use text::css_content_strings;
@@ -23,14 +21,16 @@ pub use text::css_content_strings;
 pub const SOURCE_DIR: &str = "assets/source/fonts";
 
 /// One face, cut to the characters it sets.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Font {
-    /// Its name in [`FACES`], which says how it is instanced.
-    face: String,
+    /// The served file's stem, which is also its name in [`FACES`].
+    pub face: String,
     /// Its original.
-    source: Source,
+    pub source: Source,
+    /// How it is instanced. An axis that isn't here keeps its full range.
+    pub axes: Vec<Axis>,
     /// In order, each once.
-    characters: String,
+    pub characters: String,
 }
 
 impl Make for Font {
@@ -38,27 +38,21 @@ impl Make for Font {
     const EXTENSION: &'static str = "woff2";
 
     fn version() -> String {
-        /// To raise when upgrading `mkwebfont_hb-subset` or `ttf2woff2`.
-        const DEPENDENCIES: u32 = 1;
-        let sources = [include_str!("mod.rs"), include_str!("subset.rs")];
-        artifacts::version(&sources, DEPENDENCIES)
+        let sources = [include_str!("axes.rs"), include_str!("subset.rs")];
+        let crates = ["mkwebfont_hb-subset", "ttf2woff2", "brotli"];
+        artifacts::version(&sources, &crates)
     }
 
     fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>> {
-        let face = (FACES.iter())
-            .find(|face| face.name == self.face)
-            .with_context(|| format!("there is no face named {:?}", self.face))?;
-        subset::cut(face, &self.source.read(root)?, &self.characters)
-            .with_context(|| format!("failed to cut {}", face.source))
+        let path = &self.source.path;
+        subset::cut(&self.source.read(root)?, &self.axes, &self.characters).with_context(|| {
+            let file = path.strip_prefix(SOURCE_DIR).unwrap_or(path);
+            format!("failed to cut {}", file.display())
+        })
     }
 }
 
 impl Font {
-    #[cfg(test)]
-    pub fn face(&self) -> &str {
-        &self.face
-    }
-
     /// Its file, from the root of the output. The name changes with the contents, so a browser
     /// can keep it.
     pub fn output(&self) -> PathBuf {
@@ -80,37 +74,10 @@ pub fn covering(characters: &Characters, sources: Vec<Source>) -> Vec<Font> {
         .map(|(face, source)| Font {
             face: face.name.to_string(),
             source,
+            axes: face.axes.to_vec(),
             characters: characters.get(face.role).iter().collect(),
         })
         .collect()
-}
-
-/// The fonts to serve in place of `current` for pages that ask for `wanted`, or `None` if
-/// `current` will do. What counts is the characters that were asked for: a font leaves out those
-/// that its original doesn't have, and would never have them all.
-///
-/// While the site has errors, `wanted` can lack the characters of a page that can't be rendered,
-/// so the new ones keep all that `current` have.
-pub fn recut(current: &[Font], wanted: &[Font], has_errors: bool) -> Option<Vec<Font>> {
-    let of_face = |wanted: &Font| current.iter().find(|font| font.face == wanted.face);
-    let is_covered = |wanted: &Font| {
-        of_face(wanted).is_some_and(|font| {
-            let has: BTreeSet<char> = font.characters.chars().collect();
-            font.source == wanted.source && wanted.characters.chars().all(|c| has.contains(&c))
-        })
-    };
-    if wanted.iter().all(is_covered) {
-        return None;
-    }
-    let mut fonts = wanted.to_vec();
-    if has_errors {
-        for font in &mut fonts {
-            let before = of_face(font).map_or("", |font| &font.characters);
-            let all: BTreeSet<char> = before.chars().chain(font.characters.chars()).collect();
-            font.characters = all.into_iter().collect();
-        }
-    }
-    Some(fonts)
 }
 
 /// The `@font-face` rules for `fonts`.
@@ -119,7 +86,7 @@ pub fn rules(fonts: &[Font]) -> String {
         .iter()
         .filter_map(|font| {
             let face = FACES.iter().find(|face| face.name == font.face)?;
-            Some(rule(face, &font.output()))
+            Some(rule(face, &font.axes, &font.output()))
         })
         .collect();
     rules.join("\n")
@@ -138,8 +105,7 @@ struct Face {
     source: &'static str,
     /// Which text it sets.
     role: Role,
-    /// How each axis is instanced; an axis not listed keeps its full range.
-    /// The rule's `font-weight` follows `wght`, or is 400 without it.
+    /// See [`Font::axes`]. The rule's `font-weight` follows the weight, or is 400 without it.
     axes: &'static [Axis],
 }
 
@@ -164,15 +130,8 @@ enum Role {
     Wordmark,
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Axis {
-    /// Fixed at a value.
-    Pin(&'static [u8; 4], f32),
-    /// Fixed at the font's default.
-    Default(&'static [u8; 4]),
-    /// Narrowed to a range.
-    Range(&'static [u8; 4], f32, f32),
-}
+const WEIGHT: [u8; 4] = *b"wght";
+const OPTICAL_SIZE: [u8; 4] = *b"opsz";
 
 /// Weights the sheet uses per face (tokens.css: 400, 500, 560, 600); reading
 /// and UI faces also get 700 from `bolder` on `b`/`strong`. Optical size
@@ -187,8 +146,8 @@ const FACES: &[Face] = &[
         role: Role::Body,
         // Prose 17px, small text down to 12px, standfirst 20px.
         axes: &[
-            Axis::Range(b"wght", 400.0, 700.0),
-            Axis::Range(b"opsz", 12.0, 20.0),
+            Axis::Range(WEIGHT, 400.0, 700.0),
+            Axis::Range(OPTICAL_SIZE, 12.0, 20.0),
         ],
     },
     Face {
@@ -198,8 +157,8 @@ const FACES: &[Face] = &[
         source: "sourceserif4/SourceSerif4-Italic[opsz,wght].ttf",
         role: Role::Body,
         axes: &[
-            Axis::Range(b"wght", 400.0, 700.0),
-            Axis::Range(b"opsz", 12.0, 20.0),
+            Axis::Range(WEIGHT, 400.0, 700.0),
+            Axis::Range(OPTICAL_SIZE, 12.0, 20.0),
         ],
     },
     Face {
@@ -210,10 +169,10 @@ const FACES: &[Face] = &[
         role: Role::Display,
         // Headings `--text-lg` (20px) to `--text-4xl` (42px).
         axes: &[
-            Axis::Range(b"wght", 400.0, 600.0),
-            Axis::Range(b"opsz", 20.0, 42.0),
-            Axis::Default(b"SOFT"),
-            Axis::Default(b"WONK"),
+            Axis::Range(WEIGHT, 400.0, 600.0),
+            Axis::Range(OPTICAL_SIZE, 20.0, 42.0),
+            Axis::Default(*b"SOFT"),
+            Axis::Default(*b"WONK"),
         ],
     },
     Face {
@@ -222,7 +181,7 @@ const FACES: &[Face] = &[
         italic: false,
         source: "figtree/Figtree[wght].ttf",
         role: Role::Ui,
-        axes: &[Axis::Range(b"wght", 400.0, 700.0)],
+        axes: &[Axis::Range(WEIGHT, 400.0, 700.0)],
     },
     Face {
         name: "alegreya",
@@ -230,7 +189,7 @@ const FACES: &[Face] = &[
         italic: false,
         source: "alegreya/Alegreya[wght].ttf",
         role: Role::Wordmark,
-        axes: &[Axis::Pin(b"wght", 600.0)],
+        axes: &[Axis::Pin(WEIGHT, 600.0)],
     },
     Face {
         name: "iosevka",
@@ -242,13 +201,12 @@ const FACES: &[Face] = &[
     },
 ];
 
-fn rule(face: &Face, output: &Path) -> String {
-    let weight = face
-        .axes
+fn rule(face: &Face, axes: &[Axis], output: &Path) -> String {
+    let weight = axes
         .iter()
         .find_map(|axis| match *axis {
-            Axis::Pin(b"wght", w) => Some(format!("{w}")),
-            Axis::Range(b"wght", min, max) => Some(format!("{min} {max}")),
+            Axis::Pin(WEIGHT, w) => Some(format!("{w}")),
+            Axis::Range(WEIGHT, min, max) => Some(format!("{min} {max}")),
             _ => None,
         })
         .unwrap_or_else(|| "400".to_string());
@@ -267,31 +225,6 @@ mod tests {
     fn tokens() -> String {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         std::fs::read_to_string(root.join(crate::layout::STYLES).join("site/tokens.css")).unwrap()
-    }
-
-    #[test]
-    fn fonts_are_cut_again_for_what_was_not_asked_for() {
-        let font = |characters: &str, hash: &str| Font {
-            face: "figtree".into(),
-            source: Source {
-                path: "figtree.ttf".into(),
-                hash: hash.into(),
-            },
-            characters: characters.into(),
-        };
-        let current = [font("abc", "1")];
-        assert_eq!(recut(&current, &[font("ab", "1")], false), None);
-        let wanted = [font("ad", "1")];
-        assert_eq!(recut(&current, &wanted, false).unwrap(), wanted);
-        // Whatever sets the others can't be rendered at the moment.
-        let kept = [font("abcd", "1")];
-        assert_eq!(recut(&current, &wanted, true).unwrap(), kept);
-        assert_eq!(recut(&kept, &wanted, false), None);
-
-        let another = [font("a", "2")];
-        assert_eq!(recut(&current, &another, false).unwrap(), another);
-        assert_eq!(recut(&current, &another, true).unwrap(), [font("abc", "2")]);
-        assert_eq!(recut(&[], &wanted, true).unwrap(), wanted);
     }
 
     #[test]
@@ -317,7 +250,7 @@ mod tests {
         assert!(!weights.is_empty());
         for face in FACES.iter().filter(|f| f.role != Role::Wordmark) {
             let Some((min, max)) = face.axes.iter().find_map(|a| match *a {
-                Axis::Range(b"wght", min, max) => Some((min, max)),
+                Axis::Range(WEIGHT, min, max) => Some((min, max)),
                 _ => None,
             }) else {
                 continue;
@@ -330,11 +263,11 @@ mod tests {
 
     #[test]
     fn rules_follow_the_weight_axis() {
-        let serif = rule(&FACES[0], Path::new("x.woff2"));
+        let serif = rule(&FACES[0], FACES[0].axes, Path::new("x.woff2"));
         assert!(serif.contains("font-weight: 400 700;"));
         assert!(serif.contains("font-display: swap;"));
         let mono = FACES.iter().find(|f| f.role == Role::Mono).unwrap();
-        assert!(rule(mono, Path::new("x.woff2")).contains("font-weight: 400;"));
+        assert!(rule(mono, mono.axes, Path::new("x.woff2")).contains("font-weight: 400;"));
     }
 
     #[test]
@@ -348,13 +281,14 @@ mod tests {
                 path: face.path(),
                 hash: artifacts::sha256(&source),
             },
+            axes: face.axes.to_vec(),
             characters: "ab".into(),
         };
         let whole = font.make(root).unwrap();
         assert_eq!(whole, font.make(root).unwrap());
         assert!(whole.starts_with(b"wOF2"));
 
-        let cut = subset::instance_and_subset(face, &source, "ab").unwrap();
+        let cut = subset::instance_and_subset(&source, face.axes, "ab").unwrap();
         let cut = ttf_parser::Face::parse(&cut, 0).unwrap();
         assert!(cut.glyph_index('a').is_some() && cut.glyph_index('b').is_some());
         assert!(cut.glyph_index('c').is_none());

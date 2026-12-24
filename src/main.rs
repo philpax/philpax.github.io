@@ -18,6 +18,7 @@ mod notes_tree;
 mod og_image;
 mod output;
 mod previews;
+mod resize;
 mod route;
 mod section;
 mod serve;

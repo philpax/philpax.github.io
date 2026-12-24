@@ -1,19 +1,13 @@
 //! The site's icon, in the sizes that are served.
 
-use std::{
-    io::Cursor,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
-use image::{ImageFormat, imageops::FilterType};
+use image::ImageFormat;
 use paxsite_engine::Make;
 use serde::Serialize;
 
-use crate::{
-    artifacts::{self, Source},
-    route::Asset,
-};
+use crate::{artifacts::Source, resize, route::Asset};
 
 /// The original, from the site root.
 pub const SOURCE: &str = "assets/source/icon.png";
@@ -47,9 +41,7 @@ impl Make for Icon {
     const EXTENSION: &'static str = "image";
 
     fn version() -> String {
-        /// To raise when upgrading `image`.
-        const DEPENDENCIES: u32 = 1;
-        artifacts::version(&[include_str!("icon.rs")], DEPENDENCIES)
+        resize::version()
     }
 
     fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>> {
@@ -57,26 +49,18 @@ impl Make for Icon {
             true => ImageFormat::Ico,
             false => ImageFormat::Png,
         };
-        resized(&self.source.read(root)?, self.size, format)
+        resize::resized(&self.source.read(root)?, (self.size, self.size), format)
+            .context("failed to read the icon")
     }
 }
 
 /// The width of the icon as pages show it.
 pub const SIZE: u32 = 128;
 
-/// The original in `source`, resized to `size`.
-pub fn resized(source: &[u8], size: u32, format: ImageFormat) -> anyhow::Result<Vec<u8>> {
-    let mut icon = Cursor::new(Vec::new());
-    image::load_from_memory(source)
-        .context("failed to read the icon")?
-        .resize(size, size, FilterType::Lanczos3)
-        .write_to(&mut icon, format)?;
-    Ok(icon.into_inner())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::artifacts;
 
     #[test]
     fn sizes_and_formats() {

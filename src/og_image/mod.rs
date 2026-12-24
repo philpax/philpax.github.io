@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use crate::{
     artifacts::{self, Source},
-    icon,
+    icon, resize,
 };
 
 mod field;
@@ -89,18 +89,28 @@ impl Make for Og {
     const EXTENSION: &'static str = "png";
 
     fn version() -> String {
-        /// To raise when upgrading `resvg`, `usvg`, `image` or `mkwebfont_hb-subset`.
-        const DEPENDENCIES: u32 = 1;
         let sources = [
             include_str!("mod.rs"),
             include_str!("field.rs"),
             include_str!("hero.rs"),
             include_str!("layout.rs"),
             include_str!("text.rs"),
-            include_str!("../fonts/subset.rs"),
-            include_str!("../icon.rs"),
+            include_str!("../fonts/axes.rs"),
+            include_str!("../resize.rs"),
         ];
-        artifacts::version(&sources, DEPENDENCIES)
+        let crates = [
+            "resvg",
+            "usvg",
+            "tiny-skia",
+            "rustybuzz",
+            "fontdb",
+            "ttf-parser",
+            "image",
+            "png",
+            "zune-jpeg",
+            "mkwebfont_hb-subset",
+        ];
+        artifacts::version(&sources, &crates)
     }
 
     fn make(&self, root: &Path) -> Result<Vec<u8>> {
@@ -144,7 +154,9 @@ impl Og {
         let mut pixmap = resvg::tiny_skia::Pixmap::from_vec(background, size)
             .context("failed to make the image's canvas")?;
 
-        let icon = icon::resized(&style.icon.read(root)?, icon::SIZE, ImageFormat::Png)?;
+        let square = (icon::SIZE, icon::SIZE);
+        let icon = resize::resized(&style.icon.read(root)?, square, ImageFormat::Png)
+            .context("failed to read the icon")?;
         let mut fontdb = fontdb::Database::new();
         let fonts = Fonts::load(&mut fontdb, root, &style.fonts)?;
         let layout = Layout {

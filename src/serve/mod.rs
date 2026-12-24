@@ -7,6 +7,7 @@ mod errors;
 mod follow;
 mod http;
 mod live;
+mod recut;
 #[cfg(test)]
 mod tests;
 mod watcher;

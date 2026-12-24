@@ -102,7 +102,7 @@ mod tests {
         let after = site.get(WantedFonts).await;
         let changed: Vec<_> = (before.iter().zip(&after))
             .filter(|(before, after)| before != after)
-            .map(|(_, after)| after.face())
+            .map(|(_, after)| after.face.as_str())
             .collect();
         assert_eq!(
             changed,
