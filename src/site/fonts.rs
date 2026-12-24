@@ -113,7 +113,7 @@ mod tests {
         let site = TestSite::fixture();
         let sheet = async || site.get(Stylesheet).await.text.unwrap();
         assert!(!sheet().await.contains("@font-face"));
-        assert!(!site.ran().iter().any(|query| query.starts_with("Document")));
+        assert!(site.ran().of::<Page>().is_empty());
 
         let wanted = site.get(WantedFonts).await;
         site.engine().edit(|edit| edit.set(FontCut, wanted.clone()));

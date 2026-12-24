@@ -88,7 +88,7 @@ mod tests {
         site.ran();
         site.save("content/blog/first-post/index.md", "Not a style.");
         assert_eq!(site.get(Sheet).await.unwrap(), before);
-        assert_eq!(site.ran(), [""; 0]);
+        assert_eq!(site.ran().names(), [""; 0]);
 
         let source = site.io().text(SITE);
         site.save(SITE, format!("@import './new.css';\n{source}"));

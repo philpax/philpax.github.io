@@ -82,7 +82,7 @@ mod tests {
 
         site.save(POST, post("", "Before.", "Another rest."));
         feed().await;
-        assert!(!site.ran().contains(&"Feed(Blog)".to_string()));
+        assert!(site.ran().of::<Feed>().is_empty());
         site.save(POST, post("", "After.", "Another rest."));
         assert!(feed().await.contains("After."));
     }

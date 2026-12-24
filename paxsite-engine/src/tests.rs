@@ -14,7 +14,7 @@ use std::{
 
 use parking_lot::Mutex;
 
-use crate::{Engine, Input, Level, Limits, Query};
+use crate::{AnyQuery, Engine, Input, Level, Limits, Query};
 
 /// The input the tests edit, by name.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -65,7 +65,7 @@ impl Logged {
         let log = Arc::new(Mutex::new(Vec::new()));
         let hook = {
             let log = Arc::clone(&log);
-            move |query: &dyn Debug| log.lock().push(format!("{query:?}"))
+            move |query: &dyn AnyQuery| log.lock().push(format!("{query:?}"))
         };
         // Nothing here is made, so these are never used.
         let engine = Engine::new(io, "root".into(), "cache".into(), limits).with_hook(hook);

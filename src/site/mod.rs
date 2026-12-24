@@ -30,12 +30,11 @@ mod tests;
 
 use std::{
     collections::BTreeMap,
-    fmt::Debug,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-use paxsite_engine::{Engine, Limits, Panicked, Revision};
+use paxsite_engine::{AnyQuery, Engine, Limits, Panicked, Revision};
 
 use links::{BlueskyPost, MissingMedia};
 use listings::AllEmbeds;
@@ -80,7 +79,7 @@ impl Site {
         io: Arc<dyn Io>,
         settings: SiteSettings,
         limits: Limits,
-        on_query: impl Fn(&dyn Debug) + Send + Sync + 'static,
+        on_query: impl Fn(&dyn AnyQuery) + Send + Sync + 'static,
     ) -> (Self, Scanner) {
         let engine = Engine::new(
             SiteIo(Arc::clone(&io)),

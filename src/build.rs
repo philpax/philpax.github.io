@@ -109,7 +109,7 @@ pub fn scan(
         drafts,
         started: chrono::Utc::now(),
     };
-    let (site, scanner) = Site::scan(io, settings, limits, on_query);
+    let (site, scanner) = Site::scan(io, settings, limits, move |query| on_query(query));
     if let Some(hashes) = cache::load(site.root(), cache::HASHES) {
         site.engine().edit(|edit| edit.set(HashIndex, hashes));
     }

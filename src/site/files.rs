@@ -210,7 +210,7 @@ mod tests {
         site.io().write(&path, "two");
         site.rescan([path.clone()]);
         assert_eq!(site.get(Dates(path.clone())).await, committed);
-        assert_eq!(site.ran(), [""; 0]);
+        assert_eq!(site.ran().names(), [""; 0]);
 
         site.io().commit(2);
         site.rescan_head();

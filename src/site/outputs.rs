@@ -305,11 +305,7 @@ mod tests {
     async fn remembered_files_are_not_read_again() {
         let site = TestSite::fixture();
         let known = site.get(FileHashes).await;
-        let hashed = |site: &TestSite| {
-            let ran = site.ran().into_iter();
-            ran.filter(|query| query.starts_with("FileHash(")).count()
-        };
-        assert!(hashed(&site) > 10);
+        assert!(site.ran().of::<FileHash>().len() > 10);
         // What slow work reads is among them.
         for source in ["icon.png", "eglantine/figures/abeille.png"] {
             assert!(known.contains_key(&Path::new("assets/source").join(source)));

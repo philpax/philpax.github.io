@@ -89,6 +89,17 @@ pub trait Query: Clone + Eq + Hash + Debug + Send + Sync + 'static {
     fn run(self, cx: Cx<Self>) -> impl Future<Output = Self::Output> + Send;
 }
 
+/// A query of any type, as [`Engine::with_hook`] gives it: `&dyn Any` leads to the query itself.
+pub trait AnyQuery: Any + Debug + Send + Sync {
+    fn boxed(&self) -> Box<dyn AnyQuery>;
+}
+
+impl<Q: Query> AnyQuery for Q {
+    fn boxed(&self) -> Box<dyn AnyQuery> {
+        Box::new(self.clone())
+    }
+}
+
 /// How far up the graph a query is. It is never written as a number: it follows from what the
 /// query reads.
 #[derive(Debug, Clone, Copy)]
@@ -175,7 +186,7 @@ pub struct Engine {
 }
 
 /// Reports a query about to run.
-type Hook = Box<dyn Fn(&dyn Debug) + Send + Sync>;
+type Hook = Box<dyn Fn(&dyn AnyQuery) + Send + Sync>;
 
 struct Shared {
     /// The newest revision. Replaced by each edit and never changed in place.
@@ -213,7 +224,7 @@ impl Engine {
     /// # Panics
     ///
     /// If the engine has been cloned.
-    pub fn with_hook(mut self, hook: impl Fn(&dyn Debug) + Send + Sync + 'static) -> Self {
+    pub fn with_hook(mut self, hook: impl Fn(&dyn AnyQuery) + Send + Sync + 'static) -> Self {
         Arc::get_mut(&mut self.shared)
             .expect("the hook is set before the engine is shared")
             .hook = Some(Box::new(hook));

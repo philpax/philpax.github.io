@@ -1,13 +1,15 @@
 //! How far changes spread. Each test makes one edit to the fixture site, asks for every page,
 //! and looks at which were rendered again.
 
-use std::{collections::HashMap, path::Path};
-
-use paxsite_content::Stream;
+use std::path::Path;
 
 use super::{
-    Feed, Io as _, Page, Pages, Settings, SiteReport,
-    testing::{TestSite, settings},
+    Feed, Io as _, Output, Outputs, Page, Settings, SiteReport,
+    checks::LinkErrors,
+    documents::{DocumentBody, Raw},
+    files::Text,
+    links::Highlight,
+    testing::{Ran, TestSite, settings},
 };
 
 const ENGINE: &str = "content/notes/Projects/Engine.md";
@@ -21,25 +23,29 @@ impl TestSite {
         self.save(path, text.replacen(from, to, 1));
     }
 
-    /// Brings every page and feed up to date, and gives those that were rendered, sorted.
-    /// Documents go by their path in `content/`, and tags as `#tag`.
+    /// Brings every text of the output up to date, and gives the queries that ran.
+    async fn render(&self) -> Ran {
+        for output in self.get(Outputs).await.into_values() {
+            if let Output::Text(text) = output {
+                self.get(text).await;
+            }
+        }
+        self.ran()
+    }
+
+    /// Like [`Self::render`], but gives the pages and feeds that were rendered, sorted. Documents
+    /// go by their path in `content/`, and tags as `#tag`.
     async fn rendered(&self) -> Vec<String> {
-        let mut names = HashMap::new();
-        for page in self.get(Pages).await.into_values() {
-            let name = match &page {
-                Page::Document(path) => path.strip_prefix("content").unwrap().display().to_string(),
-                Page::Tag(tag) => format!("#{tag}"),
-                page => format!("{page:?}"),
-            };
-            names.insert(format!("{page:?}"), name);
-            self.get(page).await;
-        }
-        for feed in Stream::ALL.map(Feed) {
-            names.insert(format!("{feed:?}"), format!("{feed:?}"));
-            self.get(feed).await;
-        }
-        let ran = self.ran().into_iter();
-        ran.filter_map(|query| names.get(&query).cloned()).collect()
+        let ran = self.render().await;
+        let pages = ran.of::<Page>().into_iter().map(|page| match page {
+            Page::Document(path) => path.strip_prefix("content").unwrap().display().to_string(),
+            Page::Tag(tag) => format!("#{tag}"),
+            page => format!("{page:?}"),
+        });
+        let feeds = ran.of::<Feed>().into_iter();
+        let mut names: Vec<_> = pages.chain(feeds.map(|feed| format!("{feed:?}"))).collect();
+        names.sort();
+        names
     }
 
     async fn errors(&self) -> Vec<String> {
@@ -91,10 +97,10 @@ async fn excerpt_edit_skips_other_notes_and_front_page() {
     assert_eq!(
         site.rendered().await,
         [
+            "#building",
+            "Front",
             "notes/Projects/Engine.md",
             "notes/Projects/index.md",
-            "Front",
-            "#building"
         ]
     );
 
@@ -108,9 +114,9 @@ async fn excerpt_edit_skips_other_notes_and_front_page() {
     assert_eq!(
         site.rendered().await,
         [
+            "#building",
             "notes/Projects/Engine.md",
             "notes/Projects/index.md",
-            "#building"
         ]
     );
 }
@@ -135,11 +141,11 @@ async fn note_rename_reaches_rail_tags_and_parent() {
     assert_eq!(
         others,
         [
-            "blog/first-post/index.md",
+            "#building",
             "Front",
             "Redirect(\"content/notes/Projects/Motor.md\")",
-            "#building",
-            "Tags"
+            "Tags",
+            "blog/first-post/index.md",
         ]
     );
 }
@@ -152,12 +158,12 @@ async fn post_title_edit_skips_notes() {
     assert_eq!(
         site.rendered().await,
         [
-            "blog/first-post/index.md",
+            "#building",
+            "#news",
             "Feed(Blog)",
             "Front",
             "Stream(Blog)",
-            "#building",
-            "#news"
+            "blog/first-post/index.md",
         ]
     );
 }
@@ -168,17 +174,10 @@ async fn date_change_does_not_reparse() {
     site.rendered().await;
     site.io().commit(3);
     site.rescan_head();
-    for page in site.get(Pages).await.into_values() {
-        site.get(page).await;
-    }
-    let ran = site.ran();
-    assert!(ran.iter().any(|query| query.starts_with("Document(")));
-    for parsing in ["Text(", "Raw(", "DocumentBody(", "Highlight("] {
-        assert!(
-            !ran.iter().any(|query| query.starts_with(parsing)),
-            "{parsing}"
-        );
-    }
+    let ran = site.render().await;
+    assert!(ran.of::<Page>().len() > 10);
+    assert!(ran.of::<Text>().is_empty() && ran.of::<Raw>().is_empty());
+    assert!(ran.of::<DocumentBody>().is_empty() && ran.of::<Highlight>().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -198,9 +197,9 @@ async fn heading_rename_rechecks_inbound_links() {
         site.errors().await,
         ["error: content/notes/A.md: broken anchor 'B.md#one' → '/notes/b/#one'"]
     );
-    let mut checked = site.ran();
-    checked.retain(|query| query.starts_with("LinkErrors("));
-    assert_eq!(checked, ["LinkErrors(\"content/notes/A.md\")"]);
+    let ran = site.ran();
+    let checked = ran.of::<LinkErrors>();
+    assert_eq!(checked, [&LinkErrors("content/notes/A.md".into())]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

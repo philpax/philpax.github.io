@@ -2,6 +2,7 @@
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 use std::{
+    any::Any,
     collections::{BTreeMap, BTreeSet, HashMap},
     io::{Cursor, ErrorKind, Result},
     path::{Path, PathBuf},
@@ -14,7 +15,7 @@ use paxsite_content::{
     CONTENT_DIR,
     bluesky::{PostUrl, archive_path, parse_archive},
 };
-use paxsite_engine::{Limits, Query, Revision};
+use paxsite_engine::{AnyQuery, Limits, Query, Revision};
 
 use super::{FileState, Io, Scanner, Site, SiteSettings, inputs::is_source, io::Readable};
 use crate::{
@@ -28,7 +29,25 @@ pub struct TestSite {
     site: Site,
     scanner: Mutex<Scanner>,
     io: Arc<Memory>,
-    ran: Arc<Mutex<Vec<String>>>,
+    ran: Arc<Mutex<Vec<Box<dyn AnyQuery>>>>,
+}
+
+/// Queries that have run. They are asked for by their types, so that a test which expects one not
+/// to run doesn't go on to look for a name that no query has any more.
+pub struct Ran(Vec<Box<dyn AnyQuery>>);
+
+impl Ran {
+    pub fn of<Q: Query>(&self) -> Vec<&Q> {
+        let queries = self.0.iter().map(|query| &**query as &dyn Any);
+        queries.filter_map(|query| query.downcast_ref()).collect()
+    }
+
+    /// All of them as text, sorted.
+    pub fn names(&self) -> Vec<String> {
+        let mut names: Vec<_> = self.0.iter().map(|query| format!("{query:?}")).collect();
+        names.sort();
+        names
+    }
 }
 
 impl std::ops::Deref for TestSite {
@@ -66,7 +85,7 @@ impl TestSite {
             Arc::clone(&io) as Arc<dyn Io>,
             settings,
             Limits::all_cores(),
-            move |query| log.lock().unwrap().push(format!("{query:?}")),
+            move |query| log.lock().unwrap().push(query.boxed()),
         );
         Self {
             site,
@@ -97,11 +116,9 @@ impl TestSite {
         }
     }
 
-    /// The queries that have run since this was last called, sorted.
-    pub fn ran(&self) -> Vec<String> {
-        let mut ran = std::mem::take(&mut *self.ran.lock().unwrap());
-        ran.sort();
-        ran
+    /// The queries that have run since this was last called.
+    pub fn ran(&self) -> Ran {
+        Ran(std::mem::take(&mut *self.ran.lock().unwrap()))
     }
 
     pub fn io(&self) -> &Arc<Memory> {
