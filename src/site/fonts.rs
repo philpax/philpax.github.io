@@ -3,13 +3,10 @@
 use paxsite_engine::{Cx, Input, Level, Query};
 
 use super::{
-    Page, Pages, Script, Sheet,
+    Page, Pages, Rendered, Script, Sheet,
     files::{SOURCES_LEVEL, sources},
 };
-use crate::{
-    diagnostics::Diagnostic,
-    fonts::{self, Characters, Font},
-};
+use crate::fonts::{self, Characters, Font};
 
 /// The fonts that the stylesheet uses. An input and not a query, because it follows from every
 /// page: were it one, no page could be shown after an edit before all of them were rendered.
@@ -43,27 +40,27 @@ impl Query for WantedFonts {
             characters.merge(&page);
         }
         let (sheet, script) = (cx.get(Sheet).await, cx.get(Script).await);
-        let text = |bundle: &Result<String, Diagnostic>| bundle.clone().unwrap_or_default();
-        characters.add_generated(&text(&sheet), &text(&script));
+        let sheet = sheet.as_ref().as_ref().map_or("", String::as_str);
+        characters.add_generated(sheet, script.text.as_deref().unwrap_or_default());
 
         let sources = sources(&cx, fonts::source_paths().collect()).await;
         fonts::covering(&characters, sources)
     }
 }
 
-/// The stylesheet, or what is wrong with it.
+/// The stylesheet.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Stylesheet;
 
 impl Query for Stylesheet {
-    type Output = Result<String, Diagnostic>;
+    type Output = Rendered;
     const LEVEL: Level = Level::above(&[Sheet::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let sheet = cx.get(Sheet).await;
-        let sheet = sheet.as_ref().as_ref().map_err(Clone::clone)?;
         let cut = cx.input(FontCut).unwrap_or_default();
-        Ok([&fonts::rules(&cut), sheet].map(String::as_str).join("\n"))
+        let sheet = Result::clone(&*cx.get(Sheet).await);
+        let sheet = sheet.map(|sheet| [fonts::rules(&cut), sheet].join("\n"));
+        sheet.into()
     }
 }
 
@@ -114,12 +111,13 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn the_stylesheet_follows_the_cut_and_not_the_pages() {
         let site = TestSite::fixture();
-        assert!(!site.get(Stylesheet).await.unwrap().contains("@font-face"));
+        let sheet = async || site.get(Stylesheet).await.text.unwrap();
+        assert!(!sheet().await.contains("@font-face"));
         assert!(!site.ran().iter().any(|query| query.starts_with("Document")));
 
         let wanted = site.get(WantedFonts).await;
         site.engine().edit(|edit| edit.set(FontCut, wanted.clone()));
-        let sheet = site.get(Stylesheet).await.unwrap();
+        let sheet = sheet().await;
         for font in &wanted {
             assert!(sheet.contains(&format!("url(/{})", font.output().display())));
         }

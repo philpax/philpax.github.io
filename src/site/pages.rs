@@ -12,7 +12,7 @@ use paxsite_content::{DocumentType, HERO_IMAGE, HERO_TEXT, Location, SitePage, S
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{
-    Dir, Head, Settings, Stamp,
+    Dir, Head, Rendered, Settings, Stamp,
     documents::{DocumentBody, Raw},
     files::Text,
     links::{RESOLVE_LEVEL, RedirectTarget, resolve},
@@ -129,16 +129,6 @@ impl Query for Pages {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Rendered {
-    /// The HTML, or a feed's XML. `None` if there are errors: such a page can't be published.
-    pub text: Option<String>,
-    /// The page's elements as JSON.
-    #[cfg(feature = "dump_tree")]
-    pub tree: Option<String>,
-    pub diagnostics: Vec<Diagnostic>,
-}
-
 impl Query for Page {
     type Output = Rendered;
     const LEVEL: Level = Level::above(&[
@@ -193,11 +183,11 @@ impl Query for Page {
             Page::Document(path) => document(&cx, path).await,
             Page::Alternate(path) => match Location::of(&path) {
                 Some(target) => redirect(&cx, &Route::of(&target)),
-                None => failed(Diagnostic::error(path, "no document can be here")),
+                None => Rendered::failed(Diagnostic::error(path, "no document can be here")),
             },
             Page::Redirect(path) => match &*cx.get(RedirectTarget(path.clone())).await {
                 Ok(target) => redirect(&cx, &Route::of(target)),
-                Err(error) => failed(Diagnostic::error(path, error)),
+                Err(error) => Rendered::failed(Diagnostic::error(path, error)),
             },
             Page::Credits => {
                 let path = SitePage::Credits.path();
@@ -272,10 +262,7 @@ async fn front<Q: Query>(cx: &Cx<Q>) -> Rendered {
 async fn document<Q: Query>(cx: &Cx<Q>, path: PathBuf) -> Rendered {
     let errors = unreadable(cx, path.clone()).await;
     if !errors.is_empty() {
-        return Rendered {
-            diagnostics: errors,
-            ..Default::default()
-        };
+        return Rendered::new(String::new(), errors);
     }
     let (hero_alt, errors) = match hero_alt(cx, &path).await {
         Ok(alt) => (alt, vec![]),
@@ -323,13 +310,6 @@ async fn unreadable<Q: Query>(cx: &Cx<Q>, path: PathBuf) -> Vec<Diagnostic> {
     }
 }
 
-fn failed(error: Diagnostic) -> Rendered {
-    Rendered {
-        diagnostics: vec![error],
-        ..Default::default()
-    }
-}
-
 fn redirect<Q: Query>(cx: &Cx<Q>, to: &Route) -> Rendered {
     render(cx, &Resolved::default(), vec![], |context| {
         views::page::redirect(context.bump, to)
@@ -372,13 +352,10 @@ fn render<Q: Query>(
     let html = document
         .write_to_string()
         .expect("writing to memory succeeds");
-    let diagnostics = [errors, found.take()].concat();
-    let publishable = !diagnostics.iter().any(Diagnostic::is_error);
     Rendered {
-        text: publishable.then_some(html),
         #[cfg(feature = "dump_tree")]
         tree: serde_json::to_string_pretty(&document).ok(),
-        diagnostics,
+        ..Rendered::new(html, [errors, found.take()].concat())
     }
 }
 

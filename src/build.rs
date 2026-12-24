@@ -17,8 +17,8 @@ use crate::{
     diagnostics::Diagnostic,
     output::{self, Contents},
     site::{
-        Disk, FileHash, FileHashes, FontCut, HashIndex, Head, Io, Output, Outputs, Scanner, Script,
-        Site, SiteReport, SiteSettings, Stylesheet, WantedFonts,
+        Disk, FileHash, FileHashes, FontCut, HashIndex, Head, Io, Output, Outputs, Scanner, Site,
+        SiteReport, SiteSettings, WantedFonts,
     },
     util::pluralize,
 };
@@ -179,27 +179,21 @@ fn warn<T>(result: anyhow::Result<T>) {
 }
 
 async fn contents(engine: &Engine, output: Output) -> anyhow::Result<Contents> {
-    let text = match output {
-        Output::Page(page) => engine.get(page).await?.text.clone(),
-        #[cfg(feature = "dump_tree")]
-        Output::Tree(page) => engine.get(page).await?.tree.clone(),
-        Output::Feed(feed) => engine.get(feed).await?.text.clone(),
-        Output::Stylesheet => engine.get(Stylesheet).await?.as_ref().clone().ok(),
-        Output::Script => engine.get(Script).await?.as_ref().clone().ok(),
-        Output::Text(text) => Some(text),
-        Output::Artifact(artifact) => {
-            return Ok(Contents::Made(engine.make(artifact).await?.path));
+    Ok(match output {
+        Output::Text(text) => {
+            let text = text.rendered(engine).await?.text.clone();
+            // The report has come first, with every error there can be.
+            Contents::Text(text.context("it has errors")?)
         }
+        Output::Made(artifact) => Contents::Made(engine.make(artifact).await?.path),
         Output::File(path) => {
             let hash = engine.get(FileHash(path.clone())).await?;
-            return Ok(Contents::Copy {
+            Contents::Copy {
                 path,
                 hash: Option::clone(&*hash),
-            });
+            }
         }
-    };
-    // The report has come first, with every error there can be.
-    text.map(Contents::Text).context("it has errors")
+    })
 }
 
 #[cfg(test)]

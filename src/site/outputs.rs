@@ -3,19 +3,22 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use paxsite_content::{CONTENT_DIR, Location, Stream, standard_site};
-use paxsite_engine::{Artifact, Cx, Level, Query};
+use paxsite_engine::{Artifact, Cx, Engine, Level, Panicked, Query};
 
 use super::{
-    Feed, FontCut, Gardens, Icons, OgImages, Page, Pages, Previews, SiteIo, Stamp,
+    Feed, FontCut, Gardens, Icons, OgImages, Page, Pages, Previews, Script, SiteIo, Stamp,
+    Stylesheet,
     documents::{Embeds, files_beside},
     files::{FileHash, ImageSize, KnownFile, KnownFiles, files_in},
     links::BlueskyPost,
     listings::DocumentPaths,
 };
 use crate::{
+    diagnostics::Diagnostic,
     fonts, icon, layout,
     markdown::{Embed, Reference},
     route::{Asset, Route},
@@ -33,17 +36,92 @@ pub const STATIC: [&str; 2] = [layout::STATIC, paxsite_music::STATIC_PATH];
 /// What a file is made from.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Output {
+    Text(TextOutput),
+    /// What slow work makes.
+    Made(Artifact),
+    /// A copy of a file, given from the site root.
+    File(PathBuf),
+}
+
+/// A file that is written as text. All of them are asked for in the same way, whatever they are.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TextOutput {
     Page(Page),
     /// A page's elements as JSON, beside the page.
     #[cfg(feature = "dump_tree")]
     Tree(Page),
-    Feed(Feed),
+    Feed(Stream),
     Stylesheet,
     Script,
-    Text(String),
-    Artifact(Artifact),
-    /// A copy of a file, given from the site root.
-    File(PathBuf),
+    /// This, whatever else the site has in it.
+    Fixed(String),
+}
+
+impl TextOutput {
+    pub async fn rendered(&self, engine: &Engine) -> Result<Arc<Rendered>, Panicked> {
+        let rendered = engine.get(self.clone()).await?;
+        Ok(Arc::clone(&rendered))
+    }
+}
+
+/// Shared with the query that rendered it, since a page can be large.
+impl Query for TextOutput {
+    type Output = Arc<Rendered>;
+    const LEVEL: Level =
+        Level::above(&[Page::LEVEL, Feed::LEVEL, Stylesheet::LEVEL, Script::LEVEL]);
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        match self {
+            Self::Page(page) => cx.get(page).await,
+            // Whatever is wrong with the page is said of the page.
+            #[cfg(feature = "dump_tree")]
+            Self::Tree(page) => {
+                let tree = cx.get(page).await.tree.clone();
+                Arc::new(Rendered::new(tree.unwrap_or_default(), vec![]))
+            }
+            Self::Feed(stream) => cx.get(Feed(stream)).await,
+            Self::Stylesheet => cx.get(Stylesheet).await,
+            Self::Script => cx.get(Script).await,
+            Self::Fixed(text) => Arc::new(Rendered::new(text, vec![])),
+        }
+    }
+}
+
+/// The text of an output, and what was found to be wrong with it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Rendered {
+    /// `None` if there are errors.
+    pub text: Option<String>,
+    /// A page's elements as JSON.
+    #[cfg(feature = "dump_tree")]
+    pub tree: Option<String>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl Rendered {
+    /// `text`, unless any of what was found in making it is an error: then it can't be published.
+    pub fn new(text: String, diagnostics: Vec<Diagnostic>) -> Self {
+        let has_errors = diagnostics.iter().any(Diagnostic::is_error);
+        Self {
+            text: (!has_errors).then_some(text),
+            #[cfg(feature = "dump_tree")]
+            tree: None,
+            diagnostics,
+        }
+    }
+
+    pub fn failed(error: Diagnostic) -> Self {
+        Self::new(String::new(), vec![error])
+    }
+}
+
+impl From<Result<String, Diagnostic>> for Rendered {
+    fn from(result: Result<String, Diagnostic>) -> Self {
+        match result {
+            Ok(text) => Self::new(text, vec![]),
+            Err(error) => Self::failed(error),
+        }
+    }
 }
 
 impl Query for Outputs {
@@ -69,31 +147,39 @@ impl Query for Outputs {
 
         for (path, page) in cx.get(Pages).await.iter() {
             #[cfg(feature = "dump_tree")]
-            add(path.with_extension("json"), Output::Tree(page.clone()));
-            add(path.clone(), Output::Page(page.clone()));
+            {
+                let tree = TextOutput::Tree(page.clone());
+                add(path.with_extension("json"), Output::Text(tree));
+            }
+            add(path.clone(), Output::Text(TextOutput::Page(page.clone())));
         }
         for stream in Stream::ALL {
-            add(Asset::Feed(stream).output(), Output::Feed(Feed(stream)));
+            let feed = Output::Text(TextOutput::Feed(stream));
+            add(Asset::Feed(stream).output(), feed);
         }
-        add(Asset::Stylesheet.output(), Output::Stylesheet);
-        add(Asset::Script.output(), Output::Script);
+        for (asset, bundle) in [
+            (Asset::Stylesheet, TextOutput::Stylesheet),
+            (Asset::Script, TextOutput::Script),
+        ] {
+            add(asset.output(), Output::Text(bundle));
+        }
         // Points at the publication's standard.site record.
         if let Some(uri) = standard_site::publication_uri() {
             let path = Path::new(".well-known").join(standard_site::PUBLICATION_NSID);
-            add(path, Output::Text(uri));
+            add(path, Output::Text(TextOutput::Fixed(uri)));
         }
 
         for font in cx.input(FontCut).unwrap_or_default().iter() {
             let artifact = Artifact::new(font.clone());
-            add(font.output(), Output::Artifact(artifact));
+            add(font.output(), Output::Made(artifact));
         }
         for (path, preview) in cx.get(Previews).await.iter() {
             let artifact = Artifact::new(preview.clone());
-            add(path.clone(), Output::Artifact(artifact));
+            add(path.clone(), Output::Made(artifact));
         }
         for (path, og) in cx.get(OgImages).await.iter().flatten() {
             let artifact = Artifact::new(og.clone());
-            add(path.clone(), Output::Artifact(artifact));
+            add(path.clone(), Output::Made(artifact));
         }
 
         let [static_files, baked] = STATIC.map(Path::new);
@@ -110,11 +196,11 @@ impl Query for Outputs {
         }
         for (path, icon) in cx.get(Icons).await.iter() {
             let artifact = Artifact::new(icon.clone());
-            add(path.clone(), Output::Artifact(artifact));
+            add(path.clone(), Output::Made(artifact));
         }
         for (path, garden) in cx.get(Gardens).await.gardens.iter() {
             let artifact = Artifact::new(garden.clone());
-            add(path.clone(), Output::Artifact(artifact));
+            add(path.clone(), Output::Made(artifact));
         }
         outputs
     }
@@ -274,7 +360,7 @@ mod tests {
         let outputs = site.get(Outputs).await;
         assert_eq!(
             outputs[Path::new("blog/index.html")],
-            Output::Page(Page::Stream(Stream::Blog))
+            Output::Text(TextOutput::Page(Page::Stream(Stream::Blog)))
         );
         assert_eq!(
             outputs[Path::new("other/index.html")],

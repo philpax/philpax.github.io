@@ -15,13 +15,26 @@ async fn every_output_is_served() {
         let response = server.get(&format!("/{}", path.display())).await;
         assert_eq!(response.status(), StatusCode::OK, "{path:?}");
         // What can change with every edit is never kept.
-        let is_file = matches!(outputs[path], Output::File(_) | Output::Artifact(_));
+        let is_file = matches!(outputs[path], Output::File(_) | Output::Made(_));
         let kept = response.headers()[header::CACHE_CONTROL].to_str().unwrap();
         let expected = if is_file { "no-cache" } else { "no-store" };
         assert_eq!(kept, expected, "{path:?}");
         assert!(!response.bytes().await.unwrap().is_empty(), "{path:?}");
     });
     futures_util::future::join_all(requests).await;
+}
+
+/// There is no earlier one to serve in its place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broken_sheet_answers_with_what_is_wrong() {
+    let directory = TestServer::directory();
+    let sheet = "assets/styles/site/page.css";
+    std::fs::write(directory.path().join(sheet), "@media {").unwrap();
+    let server = TestServer::over(directory).await;
+    let response = server.get("/styles.css").await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let error = response.text().await.unwrap();
+    assert!(error.starts_with(&format!("error: {sheet}: ")), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

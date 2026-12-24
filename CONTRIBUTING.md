@@ -216,7 +216,7 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 To add something:
 
 - **A query**: a struct that is the question, with an `impl Query`. Its `LEVEL` lists the queries it reads, and the shared functions that read for it, such as `RESOLVE_LEVEL` for `resolve`. One that reads only inputs has none. What it finds wrong goes into its output as a `Diagnostic`.
-- **A file in the output**: an entry in `Outputs` (`outputs.rs`), which `build` writes and `serve` answers from.
+- **A file in the output**: an entry in `Outputs` (`outputs.rs`), which `build` writes and `serve` answers from. If it is text, it is a kind of `TextOutput`, whose query gives the text and what is wrong with it. `build`, `serve` and the report of errors treat all of them alike.
 - **An error**: if rendering finds it, report it through the `ViewContext`. Otherwise add it to `SiteDiagnostics` or `LinkErrors` in `checks.rs`. An error fails a build, and the server shows it on open pages.
 - **An input**: only for what comes from outside. It is set in `inputs.rs` while scanning, and the watcher has to see it change.
 - **A directory of sources**: an entry in `ROOTS` (`src/layout.rs`). It is then scanned and watched, and nothing is ever built into it.

@@ -7,7 +7,6 @@ use std::{
     sync::Arc,
 };
 
-use anyhow::Context as _;
 use axum::{
     Router,
     body::Body,
@@ -24,7 +23,7 @@ use tower_http::services::ServeFile;
 use super::{Server, live};
 use crate::{
     diagnostics::Diagnostic,
-    site::{Output, Outputs, Script, Stylesheet},
+    site::{Output, Outputs, TextOutput},
 };
 
 pub fn router(server: Arc<Server>) -> Router {
@@ -104,43 +103,32 @@ impl Server {
             output => output.cloned(),
         };
         let text = match &output {
-            Some(Output::Page(_)) | None => return Ok(self.page(path).await),
-            Some(Output::Artifact(artifact)) => {
+            Some(Output::Text(TextOutput::Page(_))) | None => return Ok(self.page(path).await),
+            Some(Output::Made(artifact)) => {
                 let made = self.make(&path, artifact).await?;
                 return Ok(artifact_file(&path, &made, request).await);
             }
             Some(Output::File(source)) => {
                 return Ok(file(&path, &self.root.join(source), request).await);
             }
-            Some(output) => self.text(output).await?,
+            Some(Output::Text(text)) => self.text(text).await?,
         };
-        let text = text.context("this is neither a file nor a text")?;
-        let text = self.or_last_good(&path, text);
-        let text = text.map_err(anyhow::Error::msg)?;
-        let content_type = [(header::CONTENT_TYPE, content_type(&path))];
-        Ok((NO_STORE, content_type, text).into_response())
+        Ok(match self.or_last_good(&path, text) {
+            Ok(text) => {
+                let content_type = [(header::CONTENT_TYPE, content_type(&path))];
+                (NO_STORE, content_type, text).into_response()
+            }
+            // The report of the site has them too, so they are not printed for each request.
+            Err(errors) => (StatusCode::INTERNAL_SERVER_ERROR, NO_STORE, errors).into_response(),
+        })
     }
 
-    /// What an output that is neither a page nor a file holds, or what is wrong with it. `None` if
-    /// it is one of those.
-    pub async fn text(&self, output: &Output) -> anyhow::Result<Option<Result<String, String>>> {
-        let engine = self.site.engine();
-        let bundle =
-            |bundle: &Result<String, Diagnostic>| bundle.clone().map_err(|error| error.to_string());
-        Ok(Some(match output {
-            Output::Stylesheet => bundle(&*engine.get(Stylesheet).await?),
-            Output::Script => bundle(&*engine.get(Script).await?),
-            #[cfg(feature = "dump_tree")]
-            Output::Tree(page) => {
-                let page = engine.get(page.clone()).await?;
-                Ok(page.tree.clone().unwrap_or_default())
-            }
-            Output::Feed(feed) => {
-                let feed = engine.get(feed.clone()).await?;
-                (feed.text.clone()).ok_or_else(|| "this feed has errors".to_string())
-            }
-            Output::Text(text) => Ok(text.clone()),
-            Output::Page(_) | Output::File(_) | Output::Artifact(_) => return Ok(None),
+    /// What a text output holds, or what is wrong with it.
+    pub async fn text(&self, output: &TextOutput) -> anyhow::Result<Result<String, String>> {
+        let rendered = output.rendered(self.site.engine()).await?;
+        Ok(rendered.text.clone().ok_or_else(|| {
+            let errors = rendered.diagnostics.iter().map(ToString::to_string);
+            errors.collect::<Vec<_>>().join("\n")
         }))
     }
 

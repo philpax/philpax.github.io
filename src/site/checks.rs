@@ -9,8 +9,7 @@ use paxsite_content::{INDEX_FILENAME, Location, SitePage, Stream, notes_dir, tag
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{
-    Dir, Feed, Gardens, OgImages, Output, Outputs, Page, Pages, Script, Settings, Sheet, Stamp,
-    Unreadable,
+    Dir, Gardens, OgImages, Output, Outputs, Settings, Sheet, Stamp, TextOutput, Unreadable,
     documents::{Anchors, Links},
     files::{FileHash, GitDates},
     links::{LinkTarget, MissingMedia, RedirectTarget, linked_file},
@@ -26,7 +25,7 @@ use crate::{
     route::Route,
 };
 
-/// Everything wrong with the site.
+/// Everything wrong with the site, errors first, and each once.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SiteReport;
 
@@ -34,50 +33,49 @@ impl Query for SiteReport {
     type Output = Vec<Diagnostic>;
     const LEVEL: Level = Level::above(&[
         SiteDiagnostics::LEVEL,
-        Pages::LEVEL,
-        Page::LEVEL,
-        Feed::LEVEL,
         DocumentPaths::LEVEL,
         LinkErrors::LEVEL,
         Outputs::LEVEL,
+        TextOutput::LEVEL,
         FileHash::LEVEL,
     ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let mut found = Vec::clone(&*cx.get(SiteDiagnostics).await);
-
-        let pages = cx.get(Pages).await;
-        let pages = cx.try_all(pages.values().cloned()).await;
-        let feeds = cx.try_all(Stream::ALL.map(Feed)).await;
-        for page in pages.into_iter().chain(feeds) {
-            match page {
-                Ok(page) => found.extend(page.diagnostics.iter().cloned()),
-                Err(panicked) => found.push(Diagnostic {
-                    severity: Severity::Error,
-                    source: None,
-                    message: panicked.to_string(),
-                }),
-            }
-        }
-
+        let mut found = BTreeSet::from_iter(cx.get(SiteDiagnostics).await.iter().cloned());
         let paths = cx.get(DocumentPaths).await;
         let links = cx.all(paths.iter().cloned().map(LinkErrors));
         found.extend(links.await.iter().flat_map(|errors| errors.iter().cloned()));
 
         let outputs = cx.get(Outputs).await;
-        let files = outputs.values().filter_map(|output| match output {
-            Output::File(path) => Some(path),
-            _ => None,
-        });
-        let files: BTreeSet<_> = files.collect();
+        let (mut texts, mut files) = (Vec::new(), BTreeSet::new());
+        for output in outputs.values() {
+            match output {
+                Output::Text(text) => texts.push(text.clone()),
+                Output::File(path) => _ = files.insert(path),
+                // Only making it can tell.
+                Output::Made(_) => {}
+            }
+        }
+        for text in cx.try_all(texts).await {
+            match text {
+                Ok(text) => found.extend(text.diagnostics.iter().cloned()),
+                Err(panicked) => {
+                    found.insert(Diagnostic {
+                        severity: Severity::Error,
+                        source: None,
+                        message: panicked.to_string(),
+                    });
+                }
+            }
+        }
         let hashes = files.iter().map(|path| FileHash(PathBuf::clone(path)));
         let hashes = cx.all(hashes).await;
         for (path, hash) in files.into_iter().zip(hashes) {
             if hash.is_none() {
-                found.push(Diagnostic::error(path, "it can't be read"));
+                found.insert(Diagnostic::error(path, "it can't be read"));
             }
         }
-        found
+        found.into_iter().collect()
     }
 }
 
@@ -124,7 +122,6 @@ impl Query for SiteDiagnostics {
         Music::LEVEL,
         OgImages::LEVEL,
         Sheet::LEVEL,
-        Script::LEVEL,
         Gardens::LEVEL,
     ]);
 
@@ -193,13 +190,10 @@ impl Query for SiteDiagnostics {
             found.push(Diagnostic::error(paxsite_music::LIBRARY_PATH, error));
         }
         found.extend(cx.get(OgImages).await.as_ref().as_ref().err().cloned());
-        let sheet = cx.get(Sheet).await;
-        found.extend(sheet.as_ref().as_ref().err().cloned());
-        found.extend(cx.get(Script).await.as_ref().as_ref().err().cloned());
 
         let plot = cx.get(Gardens).await;
         found.extend(plot.errors.iter().cloned());
-        if let (Ok(sheet), Some(names)) = (&*sheet, &plot.names) {
+        if let (Ok(sheet), Some(names)) = (&*cx.get(Sheet).await, &plot.names) {
             let missing = gardens::named_in(sheet).into_iter();
             found.extend(missing.filter(|name| !names.contains(*name)).map(|name| {
                 let error = format!("the stylesheet names the garden {name:?}, which isn't here");
@@ -324,15 +318,14 @@ async fn tag_problems<Q: Query>(cx: &Cx<Q>) -> Vec<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::site::testing::TestSite;
+    use crate::site::{Page, testing::TestSite};
 
-    /// Everything but what is found by rendering pages.
+    /// What is wrong with a site, apart from the one thing that is with the fixture on purpose.
     async fn report(site: &TestSite) -> Vec<String> {
-        let mut found = site.get(SiteDiagnostics).await;
-        for path in site.get(DocumentPaths).await {
-            found.extend(site.get(LinkErrors(path)).await);
-        }
-        found.iter().map(Diagnostic::to_string).collect()
+        let found = site.get(SiteReport).await;
+        let mut found: Vec<_> = found.iter().map(Diagnostic::to_string).collect();
+        found.retain(|found| !found.contains("unsupported language 'pug'"));
+        found
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -393,10 +386,13 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn links_are_checked_against_pages_and_their_headings() {
         let site = TestSite::fixture();
-        site.save("content/notes/Deep/A.md", "# One `two`\n\n## Three");
+        site.save(
+            "content/notes/Deep/A.md",
+            "<!-- more -->\n\n# One `two`\n\n## Three",
+        );
         site.save(
             "content/notes/Deep/B.md",
-            "# Here\n\n\
+            "<!-- more -->\n\n# Here\n\n\
              [a](A.md) [b](A.md#one-two) [c](../Deep/A.md#three) [d](#here) \
              [e](/notes/deep/a/#three) [f](../../blog/first-post/index.md) \
              [g](https://example.com/A.md#gone) [h](/styles.css#gone) [i](A.md#)\n\n\
@@ -406,22 +402,28 @@ mod tests {
         assert_eq!(
             report(&site).await,
             [
+                "broken .md link '../A.md#three'",
                 "broken .md link 'Gone.md'",
-                "broken anchor 'A.md#gone' → '/notes/deep/a/#gone'",
                 "broken anchor '#gone' → '/notes/deep/b/#gone'",
                 "broken anchor '/notes/deep/a/#gone' → '/notes/deep/a/#gone'",
-                "broken .md link '../A.md#three'",
+                "broken anchor 'A.md#gone' → '/notes/deep/a/#gone'",
             ]
             .map(|error| format!("error: content/notes/Deep/B.md: {error}"))
         );
         // Which headings it has is no longer known, so links to them are left alone.
         site.save("content/notes/Deep/A.md", "+++\nnonsense\n+++\n");
+        let mut found = report(&site).await;
+        assert!(
+            found
+                .remove(0)
+                .starts_with("error: content/notes/Deep/A.md: ")
+        );
         assert_eq!(
-            report(&site).await,
+            found,
             [
+                "broken .md link '../A.md#three'",
                 "broken .md link 'Gone.md'",
                 "broken anchor '#gone' → '/notes/deep/b/#gone'",
-                "broken .md link '../A.md#three'",
             ]
             .map(|error| format!("error: content/notes/Deep/B.md: {error}"))
         );
@@ -497,10 +499,9 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn documents_that_share_an_output() {
         let errors = after(|site| {
-            site.save("content/notes/C++.md", "");
-            site.save("content/notes/C.md", "");
-            site.save("content/notes/A/B.md", "");
-            site.save("content/notes/A-B.md", "");
+            for name in ["C++", "C", "A/B", "A-B"] {
+                site.save(format!("content/notes/{name}.md"), "<!-- more -->");
+            }
         })
         .await;
         assert_eq!(
@@ -519,7 +520,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_redirect_that_shares_an_address() {
         let errors = after(|site| {
-            site.save("content/notes/X/index.md", "");
+            site.save("content/notes/X/index.md", "<!-- more -->");
             site.save("content/notes/X.md", "#REDIRECT=Projects/Engine.md");
         })
         .await;
@@ -544,7 +545,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn tags_without_a_description_and_the_reverse() {
-        let tagged = "+++\n[taxonomies]\ntags = [\"unheard-of\"]\n+++\n";
+        let tagged = "+++\n[taxonomies]\ntags = [\"unheard-of\"]\n+++\n<!-- more -->";
         let errors = after(|site| site.save("content/notes/A.md", tagged)).await;
         assert_eq!(
             errors,

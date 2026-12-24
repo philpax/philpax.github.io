@@ -7,11 +7,12 @@ use super::{
     documents::Description,
     links::{RESOLVE_LEVEL, resolve},
     listings::Collection,
-    pages::{Rendered, generation_date},
+    outputs::Rendered,
+    pages::generation_date,
     summaries::DocumentSummary,
 };
 use crate::{
-    diagnostics::{Diagnostic, Diagnostics},
+    diagnostics::Diagnostics,
     markdown,
     views::feed::{self, Item},
 };
@@ -51,13 +52,7 @@ impl Query for Feed {
             resolved: &resolved,
         };
         let xml = feed::feed(self.0, &items, context, generation_date(&cx));
-        let diagnostics = found.take();
-        let publishable = !diagnostics.iter().any(Diagnostic::is_error);
-        Rendered {
-            text: publishable.then_some(xml),
-            diagnostics,
-            ..Default::default()
-        }
+        Rendered::new(xml, found.take())
     }
 }
 

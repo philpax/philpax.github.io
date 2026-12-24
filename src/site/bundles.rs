@@ -4,7 +4,7 @@ use std::path::Path;
 
 use paxsite_engine::{Cx, Level, Query};
 
-use super::{Dir, EntryKind, files::Text};
+use super::{Dir, EntryKind, Rendered, files::Text};
 use crate::{
     diagnostics::Diagnostic,
     js,
@@ -39,17 +39,18 @@ impl Query for Sheet {
     }
 }
 
-/// The script, or what is wrong with it.
+/// The script.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Script;
 
 impl Query for Script {
-    type Output = Result<String, Diagnostic>;
+    type Output = Rendered;
     const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let names = js::FILES.map(str::to_string).to_vec();
-        js::bundle(&read(&cx, SCRIPTS, names).await?)
+        let sources = read(&cx, SCRIPTS, names).await;
+        sources.and_then(|sources| js::bundle(&sources)).into()
     }
 }
 
@@ -101,14 +102,12 @@ mod tests {
     async fn the_script_follows_its_files() {
         let site = TestSite::fixture();
         site.save("assets/scripts/website.js", "window.changed = true;");
-        let script = site.get(Script).await.unwrap();
+        let script = site.get(Script).await.text.unwrap();
         assert!(script.contains("window.changed="), "{script}");
 
         site.io().remove("assets/scripts/shader.js");
         site.rescan(["assets/scripts/shader.js".into()]);
-        assert_eq!(
-            site.get(Script).await.unwrap_err().to_string(),
-            "error: assets/scripts/shader.js: there is no such file"
-        );
+        let error = Diagnostic::error("assets/scripts/shader.js", "there is no such file");
+        assert_eq!(site.get(Script).await, Rendered::failed(error));
     }
 }

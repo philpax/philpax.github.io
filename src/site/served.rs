@@ -15,7 +15,7 @@ use super::{
     files::{FileHash, KnownFiles},
     links::BlueskyPost,
     listings::{AllEmbeds, DocumentPaths},
-    pages::Rendered,
+    outputs::Rendered,
     summaries::TagsFile,
 };
 use crate::{
@@ -49,13 +49,9 @@ impl ServedPage {
     pub fn failed(error: Diagnostic) -> Self {
         let mut version = Version::default();
         version.add(&error.to_string());
-        let rendered = Rendered {
-            diagnostics: vec![error],
-            ..Rendered::default()
-        };
         Self {
             is_there: true,
-            rendered: Arc::new(rendered),
+            rendered: Arc::new(Rendered::failed(error)),
             source: None,
             version: version.finish(),
         }
@@ -232,12 +228,12 @@ impl Query for BundleVersion {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let mut version = Version::default();
-        if let Ok(sheet) = &*cx.get(Stylesheet).await {
+        if let Some(sheet) = &cx.get(Stylesheet).await.text {
             version.add(sheet);
             let files = local_files(sheet, &CSS_URLS, Path::new(""));
             version.add_files(&cx, files).await;
         }
-        if let Ok(script) = &*cx.get(Script).await {
+        if let Some(script) = &cx.get(Script).await.text {
             version.add(script);
         }
         version.finish()
@@ -256,7 +252,7 @@ impl Query for FileVersion {
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         match cx.get(Outputs).await.get(&self.0)? {
             Output::File(path) => Option::clone(&*cx.get(FileHash(path.clone())).await),
-            Output::Artifact(artifact) => artifact.hash().ok(),
+            Output::Made(artifact) => artifact.hash().ok(),
             _ => None,
         }
     }

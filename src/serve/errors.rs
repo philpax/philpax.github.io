@@ -19,7 +19,7 @@ use crate::{
     route::Asset,
     site::{
         FilesVersion, IsIncomplete, Output, Outputs, Rendered, Script, Served, ServedPage,
-        SiteState, Stylesheet,
+        SiteState, Stylesheet, TextOutput,
     },
 };
 
@@ -81,7 +81,7 @@ impl Server {
             parts.push(self.files_version(FilesVersion::of_page(html, path)).await);
         }
         for (asset, bundle) in [(Asset::Stylesheet, sheet), (Asset::Script, script)] {
-            if bundle.is_ok_and(|bundle| bundle.is_ok()) {
+            if bundle.is_ok_and(|bundle| bundle.text.is_some()) {
                 continue;
             }
             let path = asset.output();
@@ -112,7 +112,7 @@ impl Server {
         let made = engine.make(artifact.clone()).await;
         let is_wanted = async || {
             let outputs = engine.get(Outputs).await.unwrap_or_default();
-            outputs.get(path) == Some(&Output::Artifact(artifact.clone()))
+            outputs.get(path) == Some(&Output::Made(artifact.clone()))
         };
         let is_news = match &made {
             Ok(_) => self.errors.lock().failed.remove(path).is_some(),
@@ -151,17 +151,17 @@ impl Server {
     pub async fn remember_site(&self, site: &SiteState) {
         for (path, output) in site.outputs.iter() {
             match output {
-                Output::Page(page) => {
+                Output::Text(TextOutput::Page(page)) => {
                     if let Ok(page) = self.site.engine().get(page.clone()).await {
                         self.remember_page(path, &page);
                     }
                 }
-                Output::Stylesheet | Output::Script | Output::Feed(_) => {
-                    if let Ok(Some(text)) = self.text(output).await {
+                Output::Text(text) => {
+                    if let Ok(text) = self.text(text).await {
                         let _ = self.or_last_good(path, text);
                     }
                 }
-                _ => {}
+                Output::Made(_) | Output::File(_) => {}
             }
         }
         if site.is_complete {

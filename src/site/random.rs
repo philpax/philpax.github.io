@@ -4,8 +4,7 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use super::{
-    FileHashes, FontCut, HashIndex, Output, Outputs, Script, Settings, SiteReport, Stylesheet,
-    WantedFonts,
+    FileHashes, FontCut, HashIndex, Output, Outputs, Settings, SiteReport, WantedFonts,
     files::{FileHash, KnownFiles},
     testing::{TestSite, settings},
 };
@@ -100,15 +99,9 @@ async fn everything(site: &TestSite) -> BTreeMap<String, String> {
     )]);
     for (path, output) in site.get(Outputs).await {
         let contents = match output {
-            Output::Page(page) => format!("{:?}", site.get(page).await),
-            #[cfg(feature = "dump_tree")]
-            Output::Tree(page) => format!("{:?}", site.get(page).await.tree),
-            Output::Feed(feed) => format!("{:?}", site.get(feed).await),
-            Output::Stylesheet => format!("{:?}", site.get(Stylesheet).await),
-            Output::Script => format!("{:?}", site.get(Script).await),
-            Output::Text(text) => text,
+            Output::Text(text) => format!("{:?}", site.get(text).await),
             Output::File(path) => format!("{path:?} {:?}", site.get(FileHash(path.clone())).await),
-            Output::Artifact(artifact) => artifact.hash().unwrap(),
+            Output::Made(artifact) => artifact.hash().unwrap(),
         };
         all.insert(path.display().to_string(), contents);
     }

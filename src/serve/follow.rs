@@ -159,7 +159,7 @@ impl Server {
             let mut errors = self.errors.lock();
             errors.site = Arc::clone(&site.diagnostics);
             let is_wanted = |path: &PathBuf, artifact: &Artifact| match site.outputs.get(path) {
-                Some(Output::Artifact(wanted)) => wanted == artifact,
+                Some(Output::Made(wanted)) => wanted == artifact,
                 _ => false,
             };
             (errors.failed).retain(|path, (artifact, _)| is_wanted(path, artifact));
@@ -174,7 +174,7 @@ impl Server {
             .outputs
             .iter()
             .filter_map(|(path, output)| match output {
-                Output::Artifact(artifact) if on_every_page.contains(&artifact.kind()) => {
+                Output::Made(artifact) if on_every_page.contains(&artifact.kind()) => {
                     Some(self.make(path, artifact))
                 }
                 _ => None,
@@ -191,7 +191,7 @@ impl Server {
         if engine
             .get(Stylesheet)
             .await
-            .is_ok_and(|sheet| sheet.is_err())
+            .is_ok_and(|sheet| sheet.text.is_none())
         {
             // The last good one goes on being served, and names the fonts there are.
             return None;
