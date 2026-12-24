@@ -1027,6 +1027,8 @@ struct Fetcher {
     posts: Mutex<BTreeMap<String, String>>,
     /// Whether posts stay on their way.
     is_slow: AtomicBool,
+    /// Whether the contents of [`ENGINE`] do.
+    is_reading: AtomicBool,
     asked: AtomicUsize,
 }
 
@@ -1039,6 +1041,7 @@ impl Fetcher {
             },
             posts: Mutex::default(),
             is_slow: AtomicBool::new(false),
+            is_reading: AtomicBool::new(false),
             asked: AtomicUsize::new(0),
         });
         let io = Arc::clone(&fetcher) as Arc<dyn Io>;
@@ -1055,6 +1058,14 @@ impl Fetcher {
     }
 }
 
+/// Not for ever, or a test that fails before it lets go would never end.
+fn wait_while(held: &AtomicBool) {
+    let waiting = Instant::now();
+    while held.load(Ordering::Relaxed) && waiting.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 const NEW_POST: &str = "https://bsky.app/profile/example.test/post/3new";
 
 impl Io for Fetcher {
@@ -1065,6 +1076,9 @@ impl Io for Fetcher {
         self.disk.stamp(file)
     }
     fn open(&self, file: &Path) -> std::io::Result<Box<dyn Readable>> {
+        if file == Path::new(ENGINE) {
+            wait_while(&self.is_reading);
+        }
         self.disk.open(file)
     }
     fn head(&self) -> Option<HeadCommit> {
@@ -1075,9 +1089,8 @@ impl Io for Fetcher {
     }
     fn archive_post(&self, post: &Reference) -> anyhow::Result<()> {
         self.asked.fetch_add(1, Ordering::Relaxed);
-        while self.is_slow.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        wait_while(&self.is_slow);
+        assert!(!post.url.ends_with("3panic"), "this is a test");
         let posts = self.posts.lock().clone();
         let archive = posts.get(&post.url).context("nobody posted that")?;
         let file = archive_path(&post.directory, &post.url)?;
@@ -1151,4 +1164,23 @@ async fn failed_fetch_is_reported_and_retried() {
     }
     server.settles().await;
     assert_eq!(asked(), 2);
+}
+
+/// Leaving out the embed is as good as fetching it. One that panics is only another failure.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_error_of_fetching_goes_with_the_embed() {
+    let (server, fetcher) = Fetcher::serve().await;
+    let mut tab = server.open(ENGINE_URL).await;
+    let text = server.read(ENGINE);
+    for (rkey, error) in [("3new", "nobody posted that"), ("3panic", "panicked")] {
+        let post = format!("https://bsky.app/profile/example.test/post/{rkey}");
+        server.write(
+            ENGINE,
+            format!("{text}\n\n<BlueskyPost post=\"{post}\" />\n"),
+        );
+        tab.shows(&[error], 0).await;
+        server.write(ENGINE, &text);
+        tab.shows(&[], 0).await;
+    }
+    assert_eq!(fetcher.asked.load(Ordering::Relaxed), 2);
 }

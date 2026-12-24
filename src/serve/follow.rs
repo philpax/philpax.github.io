@@ -11,8 +11,12 @@ use std::{
 };
 
 use futures_util::future::join_all;
+use paxsite_content::Location;
 use paxsite_engine::Revision;
-use tokio::{task::JoinHandle, time::sleep};
+use tokio::{
+    task::{JoinHandle, spawn_blocking},
+    time::sleep,
+};
 
 use super::{
     Saved, Server, errors,
@@ -43,8 +47,10 @@ impl Server {
             tokio::select! {
                 change = changes.next() => {
                     let change = change?;
+                    // Fetching makes files of its own in there, and is no reason to do it again.
+                    let documents = change.paths.iter().filter(|path| Location::of(path).is_some());
                     asked.retain(|post: &Reference| {
-                        let mut directories = change.paths.iter().map(|path| path.parent());
+                        let mut directories = documents.clone().map(|path| path.parent());
                         !directories.any(|directory| directory == Some(&*post.directory))
                     });
                     timing = self.apply(change, &mut scanner);
@@ -63,7 +69,7 @@ impl Server {
                     Need::Post(post, document) => {
                         asked.insert(post.clone());
                         // On its own, so that no change stops it. The watcher sees the files.
-                        let task = tokio::spawn(self.site.fetch_post(post.clone()));
+                        let task = spawn_blocking(self.site.post_fetcher(post.clone()));
                         fetch = Some(Fetch { post, document, task });
                     }
                 }

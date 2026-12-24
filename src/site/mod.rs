@@ -152,10 +152,15 @@ impl Site {
         Ok(errors)
     }
 
-    /// Fetches one Bluesky post into the archive. The graph has to be told of the new files.
-    pub fn fetch_post(&self, post: Reference) -> impl Future<Output = anyhow::Result<()>> + use<> {
-        let (engine, io) = (self.engine.clone(), Arc::clone(&self.io));
-        async move { engine.blocking(move || io.archive_post(&post)).await }
+    /// What fetches one Bluesky post into the archive. It can take long, and is not limited like
+    /// the blocking work of queries, which would have to wait for it. The graph has to be told
+    /// of the new files.
+    pub fn post_fetcher(
+        &self,
+        post: Reference,
+    ) -> impl FnOnce() -> anyhow::Result<()> + Send + use<> {
+        let io = Arc::clone(&self.io);
+        move || io.archive_post(&post)
     }
 }
 
