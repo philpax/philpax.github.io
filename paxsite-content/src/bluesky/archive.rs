@@ -12,9 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::url::PostUrl;
-
-/// Holds a directory for each post that the documents beside it embed. No document can be in it.
-pub const ARCHIVE_DIRECTORY: &str = "_bluesky";
+use crate::location::{ARCHIVE_DIRECTORY, CONTENT_DIR};
 
 /// A post as it was when it was archived.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,13 +84,14 @@ impl BlueskyPostData {
         Some(Path::new(url.strip_prefix('/').unwrap_or(url)))
     }
 
-    /// Every file that the post needs besides its archive, for the documents in `directory` of
-    /// the content at `content`.
-    pub fn media(&self, content: &Path, directory: &Path) -> Vec<PathBuf> {
+    /// Every file that the post needs besides its archive, for the documents in `directory`. All
+    /// paths are from the site root.
+    pub fn media(&self, directory: &Path) -> Vec<PathBuf> {
         let assets = self
             .local_asset_filenames()
             .map(|name| directory.join(name));
-        let avatar = self.avatar_path().map(|avatar| content.join(avatar));
+        let avatar = self.avatar_path();
+        let avatar = avatar.map(|avatar| Path::new(CONTENT_DIR).join(avatar));
         assets.chain(avatar).collect()
     }
 }
@@ -130,10 +129,10 @@ pub(super) fn asset_name(post: PostUrl, file: &str) -> String {
     format!("{ARCHIVE_DIRECTORY}/{}/{file}", post.rkey)
 }
 
-/// Stores an author's picture, and gives its URL. The name is a hash of what is in it, so equal
+/// Stores an author's picture in the site at `root`, and gives its URL. The name is a hash of what is in it, so equal
 /// ones share a file, and an old one stays for the posts that were archived with it.
 pub(super) fn store_avatar(
-    content: &Path,
+    root: &Path,
     handle: &str,
     bytes: &[u8],
     extension: &str,
@@ -145,6 +144,7 @@ pub(super) fn store_avatar(
     let is_safe = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
     let handle = handle.replace(|c| !is_safe(c), "_");
     let name = format!("{AVATAR_DIRECTORY}/{handle}-{hash}.{extension}");
+    let content = root.join(CONTENT_DIR);
     let path = content.join(&name);
     std::fs::create_dir_all(content.join(AVATAR_DIRECTORY))?;
     // Other bytes under this name are a partial or corrupt write. Replace them, rather than
@@ -323,7 +323,7 @@ mod tests {
         ];
         assert_eq!(data.local_asset_filenames().collect::<Vec<_>>(), assets);
         // The avatar is not beside the documents, but still one of the post's files.
-        let media = data.media(Path::new("content"), Path::new("content/notes"));
+        let media = data.media(Path::new("content/notes"));
         let (avatar, others) = media.split_last().unwrap();
         assert_eq!(
             others,
@@ -385,18 +385,19 @@ mod tests {
     fn shared_avatars_dedupe_by_content_and_keep_old_versions() {
         let dir = TestDir::new("bluesky");
         let store = |bytes| store_avatar(dir.path(), "example.test", bytes, "webp").unwrap();
-        let read = |url: &str| std::fs::read(dir.path().join(&url[1..])).unwrap();
+        let content = dir.path().join(CONTENT_DIR);
+        let read = |url: &str| std::fs::read(content.join(&url[1..])).unwrap();
         let original = store(b"original");
         let changed = store(b"changed");
         assert_eq!(store(b"original"), original);
         assert_ne!(original, changed);
         assert_eq!(read(&original), b"original");
         assert_eq!(read(&changed), b"changed");
-        let directory = dir.path().join(AVATAR_DIRECTORY);
+        let directory = content.join(AVATAR_DIRECTORY);
         assert_eq!(std::fs::read_dir(directory).unwrap().count(), 2);
 
         // Only half of it was written.
-        std::fs::write(dir.path().join(&original[1..]), b"orig").unwrap();
+        std::fs::write(content.join(&original[1..]), b"orig").unwrap();
         assert_eq!(store(b"original"), original);
         assert_eq!(read(&original), b"original");
     }

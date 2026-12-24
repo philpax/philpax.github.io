@@ -11,10 +11,7 @@ use std::{
 
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
-use paxsite_content::{
-    CONTENT_DIR,
-    bluesky::{PostUrl, archive_path, parse_archive},
-};
+use paxsite_content::bluesky::{PostUrl, archive_path, parse_archive};
 use paxsite_engine::{AnyQuery, Limits, Query, Revision};
 
 use super::{
@@ -360,7 +357,7 @@ impl Io for Memory {
         let path = archive_path(&reference.directory, post);
         let media = |archive: &str| {
             let post = parse_archive(archive, post)?;
-            anyhow::Ok(post.media(Path::new(CONTENT_DIR), &reference.directory))
+            anyhow::Ok(post.media(&reference.directory))
         };
         if let Ok(archive) = self.read(&path) {
             // As on disk, one that is broken or has lost its media can't be used.

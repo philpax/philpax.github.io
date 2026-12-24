@@ -7,13 +7,14 @@ use std::{
 
 use paxhtml::util::slugify;
 
-use crate::bluesky::ARCHIVE_DIRECTORY;
-
 pub type DocumentId = Vec<String>;
 
 pub const CONTENT_DIR: &str = "content";
 pub const INDEX_FILENAME: &str = "index.md";
 pub const MD_EXTENSION: &str = "md";
+/// Holds the archives of the Bluesky posts that the documents beside it embed. No document can be
+/// in it.
+pub const ARCHIVE_DIRECTORY: &str = "_bluesky";
 /// An image beside a document that heads its page, and the file with its description.
 pub const HERO_IMAGE: &str = "hero.jpg";
 pub const HERO_TEXT: &str = "hero.txt";

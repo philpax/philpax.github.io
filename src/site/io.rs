@@ -8,10 +8,7 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use paxsite_content::{
-    CONTENT_DIR,
-    bluesky::{self, PostUrl},
-};
+use paxsite_content::bluesky::{self, PostUrl};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -155,11 +152,7 @@ impl Io for Disk {
     }
 
     fn archive_post(&self, post: &Reference) -> anyhow::Result<Vec<PathBuf>> {
-        let content = self.root.join(CONTENT_DIR);
-        let directory = self.root.join(&post.directory);
-        let files = bluesky::archive_post(&content, &directory, PostUrl::parse(&post.url)?)?;
-        let from_root = |file: PathBuf| Ok(file.strip_prefix(&self.root)?.to_path_buf());
-        files.into_iter().map(from_root).collect()
+        bluesky::archive_post(&self.root, &post.directory, PostUrl::parse(&post.url)?)
     }
 }
 

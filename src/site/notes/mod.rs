@@ -8,7 +8,7 @@ use std::{
 };
 
 use paxsite_content::{
-    DocumentId, INDEX_FILENAME, Location, MD_EXTENSION, bluesky::ARCHIVE_DIRECTORY, notes_dir,
+    ARCHIVE_DIRECTORY, DocumentId, INDEX_FILENAME, Location, MD_EXTENSION, notes_dir,
 };
 use paxsite_engine::{Cx, Level, Query};
 

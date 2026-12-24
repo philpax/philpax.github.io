@@ -177,7 +177,7 @@ impl Query for MissingMedia {
         let Embed::Archived(post) = &*post else {
             return vec![];
         };
-        let mut files = post.media(Path::new(CONTENT_DIR), &self.0.directory);
+        let mut files = post.media(&self.0.directory);
         files.retain(|file| cx.input(Stamp(file.clone())).is_none());
         files
     }
