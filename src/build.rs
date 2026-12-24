@@ -28,10 +28,11 @@ pub const UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// Builds the site into `out`. Writes nothing if there are errors.
 pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
-    let output = output::claim_directory(Path::new("."), out)?;
+    let disk = Disk::here();
+    let output = output::claim_directory(&disk.root, out)?;
     tokio::runtime::Runtime::new()?.block_on(async {
         let mut steps = Steps::new(verbose);
-        let (site, mut scanner) = scan_here(drafts);
+        let (site, mut scanner) = scan_alone(disk, drafts);
         let engine = site.engine();
         let mut found = site.fetch_posts(&mut scanner).await?;
         steps.done("Read the documents and fetched Bluesky posts");
@@ -68,7 +69,7 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
         steps.done("Wrote the site");
         let hashes = engine.get(FileHashes).await?;
         if engine.input(&HashIndex).as_ref() != Some(&hashes) {
-            warn(cache::save(Path::new("."), cache::HASHES, &*hashes));
+            warn(cache::save(site.root(), cache::HASHES, &*hashes));
         }
         warn(engine.prune(UNUSED));
         steps.done("Tidied the cache");
@@ -86,7 +87,7 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
 pub fn check(drafts: bool, verbose: bool) -> anyhow::Result<()> {
     tokio::runtime::Runtime::new()?.block_on(async {
         let mut steps = Steps::new(verbose);
-        let (site, _) = scan_here(drafts);
+        let (site, _) = scan_alone(Disk::here(), drafts);
         report(&site.engine().get(SiteReport).await?)?;
         steps.done("Checked the site");
         println!("The site has no errors");
@@ -94,10 +95,9 @@ pub fn check(drafts: bool, verbose: bool) -> anyhow::Result<()> {
     })
 }
 
-/// The site in `root`, with what was remembered of its files. `build` and `serve` both start
-/// with this.
+/// The site that `io` leads to, with what was remembered of its files. `build` and `serve` both
+/// start with this.
 pub fn scan(
-    root: &Path,
     io: Arc<dyn Io>,
     drafts: bool,
     limits: Limits,
@@ -107,8 +107,8 @@ pub fn scan(
         drafts,
         started: chrono::Utc::now(),
     };
-    let (site, scanner) = Site::scan(io, root, settings, limits, on_query);
-    if let Some(hashes) = cache::load(root, cache::HASHES) {
+    let (site, scanner) = Site::scan(io, settings, limits, on_query);
+    if let Some(hashes) = cache::load(site.root(), cache::HASHES) {
         site.engine().edit(|edit| edit.set(HashIndex, hashes));
     }
     if site.engine().input(&Head).is_none() {
@@ -145,11 +145,9 @@ impl Steps {
     }
 }
 
-/// The site in the current directory, for a process that has nothing else to do.
-fn scan_here(drafts: bool) -> (Site, Scanner) {
-    let root = Path::new(".");
-    let io = Arc::new(Disk { root: root.into() });
-    scan(root, io, drafts, Limits::all_cores(), |_| {})
+/// The site on a disk, for a process that has nothing else to do.
+fn scan_alone(disk: Disk, drafts: bool) -> (Site, Scanner) {
+    scan(Arc::new(disk), drafts, Limits::all_cores(), |_| {})
 }
 
 /// Prints what was found, errors first, each once however many pages it is on.
@@ -188,14 +186,11 @@ async fn contents(engine: &Engine, output: Output) -> anyhow::Result<Contents> {
         Output::Script => engine.get(Script).await?.as_ref().clone().ok(),
         Output::Text(text) => Some(text),
         Output::Artifact(artifact) => {
-            return Ok(Contents::File {
-                path: engine.make(artifact).await?.path,
-                hash: None,
-            });
+            return Ok(Contents::Made(engine.make(artifact).await?.path));
         }
         Output::File(path) => {
             let hash = engine.get(FileHash(path.clone())).await?;
-            return Ok(Contents::File {
+            return Ok(Contents::Copy {
                 path,
                 hash: Option::clone(&*hash),
             });
@@ -217,8 +212,8 @@ mod tests {
         let image = Path::new("content/blog/first-post/small.png").to_path_buf();
         let expected = sha256(&site.io().read(&image).unwrap());
         let copy = contents(site.engine(), Output::File(image.clone())).await;
-        let Contents::File { path, hash } = copy.unwrap() else {
-            panic!("it isn't a file");
+        let Contents::Copy { path, hash } = copy.unwrap() else {
+            panic!("it isn't a copy");
         };
         assert_eq!((path, hash), (image, Some(expected)));
     }

@@ -74,19 +74,18 @@ pub struct Site {
 }
 
 impl Site {
-    /// Reads which files there are, without opening any. `root` is the site's, and `on_query`
-    /// is called with each query that runs.
+    /// Reads which files there are, without opening any. `on_query` is called with each query
+    /// that runs.
     pub fn scan(
         io: Arc<dyn Io>,
-        root: &Path,
         settings: SiteSettings,
         limits: Limits,
         on_query: impl Fn(&dyn Debug) + Send + Sync + 'static,
     ) -> (Self, Scanner) {
         let engine = Engine::new(
             SiteIo(Arc::clone(&io)),
-            root.to_path_buf(),
-            root.join(layout::CACHE),
+            io.root().to_path_buf(),
+            io.root().join(layout::CACHE),
             limits,
         )
         .with_hook(on_query);
@@ -105,6 +104,10 @@ impl Site {
 
     pub fn engine(&self) -> &Engine {
         &self.engine
+    }
+
+    pub fn root(&self) -> &Path {
+        self.io.root()
     }
 
     /// Fetches every embedded Bluesky post that isn't archived, checks the archives of the

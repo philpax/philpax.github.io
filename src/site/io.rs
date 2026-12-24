@@ -20,6 +20,9 @@ use crate::{
 
 /// Everything the graph reads that isn't an input. Paths are given from the site root.
 pub trait Io: Send + Sync + 'static {
+    /// The site root, for slow work, which reads its files by itself, and for the cache.
+    fn root(&self) -> &Path;
+
     /// The names of what is in a directory, in no particular order.
     fn list(&self, directory: &Path) -> Result<Vec<String>>;
 
@@ -65,7 +68,19 @@ pub struct Disk {
     pub root: PathBuf,
 }
 
+impl Disk {
+    /// The site in the current directory. Messages name its files as if they were given from
+    /// there.
+    pub fn here() -> Self {
+        Self { root: ".".into() }
+    }
+}
+
 impl Io for Disk {
+    fn root(&self) -> &Path {
+        &self.root
+    }
+
     fn list(&self, directory: &Path) -> Result<Vec<String>> {
         let mut names = Vec::new();
         for entry in std::fs::read_dir(self.root.join(directory))? {

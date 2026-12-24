@@ -330,7 +330,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let io = Arc::new(Disk { root: root.into() });
         let settings = Default::default();
-        let (site, _) = Site::scan(io, root, settings, Limits::all_cores(), |_| {});
+        let (site, _) = Site::scan(io, settings, Limits::all_cores(), |_| {});
         let report = site.engine().get(SiteReport).await.unwrap();
         assert!(!report.iter().any(Diagnostic::is_error), "{report:?}");
 

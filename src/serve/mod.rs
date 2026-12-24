@@ -120,7 +120,7 @@ async fn start(root: &Path, io: Arc<dyn Io>, options: Options) -> anyhow::Result
         tests::on_query(_query);
     };
     let started = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-    let (site, scanner) = scan(root, io, options.drafts, Limits::half_for_makes(), count);
+    let (site, scanner) = scan(io, options.drafts, Limits::half_for_makes(), count);
     // Close enough to show pages with, until they have been looked at.
     if let Some(fonts) = cache::load(root, cache::FONTS) {
         site.engine().edit(|edit| edit.set(FontCut, fonts));

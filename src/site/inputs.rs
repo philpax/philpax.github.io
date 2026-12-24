@@ -441,8 +441,7 @@ mod tests {
         }
         let root = directory.path().to_path_buf();
         let io = Arc::new(Disk { root: root.clone() });
-        let (site, mut scanner) =
-            Site::scan(io, &root, settings(true), Limits::all_cores(), |_| {});
+        let (site, mut scanner) = Site::scan(io, settings(true), Limits::all_cores(), |_| {});
         let unreadable = || site.engine().input(&Unreadable).map(|all| all.len());
         assert_eq!(unreadable(), Some(1));
         allow(0o755);
@@ -488,8 +487,7 @@ mod tests {
         // Emacs marks a file that is being edited with one of these.
         symlink("nowhere", root.join("static/.#link")).unwrap();
         let io = Arc::new(Disk { root: root.clone() });
-        let (site, mut scanner) =
-            Site::scan(io, &root, settings(true), Limits::all_cores(), |_| {});
+        let (site, mut scanner) = Site::scan(io, settings(true), Limits::all_cores(), |_| {});
         let unreadable = || -> Vec<_> {
             let all = site.engine().input(&Unreadable).unwrap_or_default();
             all.keys().map(|path| path.display().to_string()).collect()
@@ -555,13 +553,7 @@ mod tests {
             let io = Arc::clone(&world) as Arc<dyn Io>;
             let scan = || {
                 let limits = Limits::all_cores();
-                Site::scan(
-                    Arc::clone(&io),
-                    Path::new(""),
-                    settings(true),
-                    limits,
-                    |_| {},
-                )
+                Site::scan(Arc::clone(&io), settings(true), limits, |_| {})
             };
             let (site, mut scanner) = scan();
             for _ in 0..40 {
@@ -702,6 +694,10 @@ mod tests {
     }
 
     impl Io for World {
+        fn root(&self) -> &Path {
+            Path::new("")
+        }
+
         fn list(&self, directory: &Path) -> Result<Vec<String>> {
             if self.at(directory)?.is_some() {
                 return Err(ErrorKind::NotADirectory.into());

@@ -305,6 +305,9 @@ fn wait_while(held: &AtomicBool) {
 const NEW_POST: &str = "https://bsky.app/profile/example.test/post/3new";
 
 impl Io for Fetcher {
+    fn root(&self) -> &Path {
+        self.disk.root()
+    }
     fn list(&self, directory: &Path) -> std::io::Result<Vec<String>> {
         self.disk.list(directory)
     }

@@ -64,7 +64,6 @@ impl TestSite {
         let log = Arc::clone(&ran);
         let (site, scanner) = Site::scan(
             Arc::clone(&io) as Arc<dyn Io>,
-            Path::new("/nonexistent"),
             settings,
             Limits::all_cores(),
             move |query| log.lock().unwrap().push(format!("{query:?}")),
@@ -271,6 +270,10 @@ impl Memory {
 }
 
 impl Io for Memory {
+    fn root(&self) -> &Path {
+        Path::new("/nonexistent")
+    }
+
     fn list(&self, directory: &Path) -> Result<Vec<String>> {
         let state = self.0.lock().unwrap();
         let inside = state.files.keys();

@@ -26,6 +26,8 @@ pub const MARKER: &str = ".paxsite-output";
 /// A directory the builder may write to and delete from.
 #[derive(Debug, PartialEq, Eq)]
 pub struct OutputDir {
+    /// The site's, with no symlinks in it. Copies are given from here.
+    root: PathBuf,
     path: PathBuf,
     /// Whether it is the site's own `public/`, which has no [`MARKER`].
     is_public: bool,
@@ -65,6 +67,7 @@ pub fn claim_directory(root: &Path, out: &Path) -> anyhow::Result<OutputDir> {
             "{path:?} is not a directory"
         );
         return Ok(OutputDir {
+            root,
             path,
             is_public: true,
         });
@@ -79,6 +82,7 @@ pub fn claim_directory(root: &Path, out: &Path) -> anyhow::Result<OutputDir> {
         Err(error) => return Err(error).with_context(|| format!("failed to read {path:?}")),
     }
     Ok(OutputDir {
+        root,
         path,
         is_public: false,
     })
@@ -126,9 +130,10 @@ impl OutputDir {
 
         let files = Arc::new(files);
         let writes = files.keys().map(async |path| {
-            let (files, path, root) = (Arc::clone(&files), path.clone(), self.path.clone());
+            let (files, path) = (Arc::clone(&files), path.clone());
+            let (out, root) = (self.path.join(&path), self.root.clone());
             engine
-                .blocking(move || write_file(&root.join(&path), &files[&path]))
+                .blocking(move || write_file(&out, &files[&path], &root))
                 .await
         });
         // All of them have to end before the lock goes, whether or not one fails.
@@ -144,12 +149,15 @@ impl OutputDir {
 #[derive(Debug, Clone)]
 pub enum Contents {
     Text(String),
-    /// The same as another file.
-    File {
+    /// The same as a file of the site.
+    Copy {
+        /// From the site root.
         path: PathBuf,
-        /// Its SHA-256, if it could have changed since the site was checked.
+        /// Its SHA-256 when the site was checked, since it could have changed by now.
         hash: Option<String>,
     },
+    /// The same as a file that was made for the site, wherever that is.
+    Made(PathBuf),
 }
 
 /// How much [`OutputDir::write`] had to do.
@@ -224,13 +232,14 @@ fn create_directory(path: &Path) -> anyhow::Result<()> {
     std::fs::create_dir(path).with_context(|| format!("failed to create {path:?}"))
 }
 
-/// Writes a file, in place of anything else there. `false` if it was already right.
-fn write_file(path: &Path, contents: &Contents) -> anyhow::Result<bool> {
+/// Writes a file, in place of anything else there. `false` if it was already right. `root` is
+/// where copies are given from.
+fn write_file(path: &Path, contents: &Contents, root: &Path) -> anyhow::Result<bool> {
     let context = || format!("failed to write {path:?}");
     let existing = path.symlink_metadata().ok();
     if let Some(existing) = &existing
         && existing.is_file()
-        && holds(path, existing.len(), contents).with_context(context)?
+        && holds(path, existing.len(), contents, root).with_context(context)?
     {
         return Ok(false);
     }
@@ -243,15 +252,15 @@ fn write_file(path: &Path, contents: &Contents) -> anyhow::Result<bool> {
     if temporary.symlink_metadata().is_ok() {
         remove(&temporary)?;
     }
-    let written = match contents {
-        Contents::Text(text) => std::fs::write(&temporary, text).with_context(context),
+    let written = contents.open(root).and_then(|source| match source {
+        Opened::Text(text) => std::fs::write(&temporary, text).with_context(context),
         // Without the source's permissions, which say who can edit it.
-        Contents::File { path, hash } => Source::open(path).and_then(|mut source| {
+        Opened::File(mut source) => {
             let mut file = File::create(&temporary).with_context(context)?;
             std::io::copy(&mut source, &mut file).with_context(context)?;
-            source.finish(hash.as_deref())
-        }),
-    };
+            source.finish()
+        }
+    });
     if written.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }
@@ -267,45 +276,62 @@ fn write_file(path: &Path, contents: &Contents) -> anyhow::Result<bool> {
 const TEMPORARY: &str = ".paxsite-new-";
 
 /// Whether the file at `path`, of this size, holds `contents`.
-fn holds(path: &Path, size: u64, contents: &Contents) -> anyhow::Result<bool> {
+fn holds(path: &Path, size: u64, contents: &Contents, root: &Path) -> anyhow::Result<bool> {
     let mut file = File::open(path)?;
-    match contents {
-        Contents::Text(text) => {
+    match contents.open(root)? {
+        Opened::Text(text) => {
             Ok(size == text.len() as u64 && same(&mut file, &mut text.as_bytes())?)
         }
-        Contents::File { path, hash } => {
-            let mut source = Source::open(path)?;
+        Opened::File(mut source) => {
             if size != source.file.metadata()?.len() || !same(&mut file, &mut source)? {
                 return Ok(false);
             }
-            source.finish(hash.as_deref())?;
+            source.finish()?;
             Ok(true)
         }
     }
 }
 
+impl Contents {
+    fn open(&self, root: &Path) -> anyhow::Result<Opened<'_>> {
+        let (name, path, hash) = match self {
+            Self::Text(text) => return Ok(Opened::Text(text)),
+            Self::Copy { path, hash } => (path, &root.join(path), hash.as_deref()),
+            Self::Made(path) => (path, path, None),
+        };
+        Ok(Opened::File(Source {
+            name,
+            hash,
+            file: File::open(path).with_context(|| format!("failed to read {name:?}"))?,
+            hasher: Sha256::new(),
+        }))
+    }
+}
+
+/// [`Contents`] that are being read.
+enum Opened<'a> {
+    Text(&'a str),
+    File(Source<'a>),
+}
+
 /// A file that is being copied, and hashed on the way.
 struct Source<'a> {
-    path: &'a Path,
+    /// What messages call it.
+    name: &'a Path,
+    /// What its hash has to be.
+    hash: Option<&'a str>,
     file: File,
     hasher: Sha256,
 }
 
-impl<'a> Source<'a> {
-    fn open(path: &'a Path) -> anyhow::Result<Self> {
-        Ok(Self {
-            path,
-            file: File::open(path).with_context(|| format!("failed to read {path:?}"))?,
-            hasher: Sha256::new(),
-        })
-    }
-
+impl Source<'_> {
     /// Checks that what was read, which has to be all of it, is what was asked for.
-    fn finish(self, hash: Option<&str>) -> anyhow::Result<()> {
+    fn finish(self) -> anyhow::Result<()> {
+        let is_right = |hash| artifacts::hex(&self.hasher.finalize()) == hash;
         anyhow::ensure!(
-            hash.is_none_or(|hash| artifacts::hex(&self.hasher.finalize()) == hash),
+            self.hash.is_none_or(is_right),
             "{:?} changed while the site was being built",
-            self.path
+            self.name
         );
         Ok(())
     }
@@ -415,11 +441,12 @@ mod tests {
 
     use super::*;
 
-    /// The same as the file at `path` is now.
-    fn file(path: &Path) -> Contents {
-        Contents::File {
-            path: path.to_path_buf(),
-            hash: Some(artifacts::sha256(&std::fs::read(path).unwrap())),
+    /// The same as what is in the site's file of this name now.
+    fn copy(dir: &TestDir, name: &str) -> Contents {
+        let contents = std::fs::read(dir.path().join("site").join(name)).unwrap();
+        Contents::Copy {
+            path: name.into(),
+            hash: Some(artifacts::sha256(&contents)),
         }
     }
 
@@ -600,8 +627,8 @@ mod tests {
     async fn copies_are_compared_to_the_end() {
         let dir = site();
         let output = output(&dir);
-        let source = dir.path().join("source");
-        let files = || BTreeMap::from([("copy".into(), file(&source))]);
+        let source = dir.path().join("site/source");
+        let files = || BTreeMap::from([("copy".into(), copy(&dir, "source"))]);
         let mut contents = vec![0; 3 * CHUNK];
         std::fs::write(&source, &contents).unwrap();
         assert_eq!(write_all(&output, files()).await.unwrap(), [1, 0]);
@@ -610,6 +637,26 @@ mod tests {
         std::fs::write(&source, &contents).unwrap();
         assert_eq!(write_all(&output, files()).await.unwrap(), [1, 0]);
         assert_eq!(std::fs::read(output.path().join("copy")).unwrap(), contents);
+    }
+
+    /// Wherever the process was started, which for these tests isn't in the site.
+    #[tokio::test]
+    async fn copies_are_from_the_site_and_made_files_from_anywhere() {
+        let dir = site();
+        let output = output(&dir);
+        std::fs::write(dir.path().join("site/content/a"), "from the site").unwrap();
+        let made = dir.path().join("made");
+        std::fs::write(&made, "from elsewhere").unwrap();
+        let files = [
+            ("a".into(), copy(&dir, "content/a")),
+            ("b".into(), Contents::Made(made)),
+        ];
+        write_all(&output, files.into()).await.unwrap();
+        let read = |name: &str| std::fs::read_to_string(output.path().join(name)).unwrap();
+        assert_eq!(
+            (read("a"), read("b")),
+            ("from the site".into(), "from elsewhere".into())
+        );
     }
 
     /// `public/` can hold links that an earlier version of the builder left there, which lead
@@ -734,9 +781,9 @@ mod tests {
     async fn a_source_that_changed_since_it_was_checked_is_not_published() {
         let dir = site();
         let output = output(&dir);
-        let source = dir.path().join("source");
+        let source = dir.path().join("site/source");
         std::fs::write(&source, "whole").unwrap();
-        let files = BTreeMap::from([("copy".into(), file(&source))]);
+        let files = BTreeMap::from([("copy".into(), copy(&dir, "source"))]);
         write_all(&output, files.clone()).await.unwrap();
         let read = || std::fs::read_to_string(output.path().join("copy")).unwrap();
 
@@ -745,7 +792,8 @@ mod tests {
             std::fs::write(&source, now).unwrap();
             std::fs::write(output.path().join("copy"), before).unwrap();
             let error = write_all(&output, files.clone()).await.unwrap_err();
-            assert!(format!("{error:#}").contains("changed while"), "{error:#}");
+            let expected = "\"source\" changed while the site was being built";
+            assert!(format!("{error:#}").ends_with(expected), "{error:#}");
             assert_eq!(read(), before);
         }
         // Nothing half done is left either.
@@ -763,8 +811,8 @@ mod tests {
         let mut files: BTreeMap<_, _> = (0..500)
             .map(|n| (format!("{n}").into(), Contents::Text("text".repeat(5000))))
             .collect();
-        let gone = Contents::File {
-            path: dir.path().join("gone"),
+        let gone = Contents::Copy {
+            path: "gone".into(),
             hash: None,
         };
         files.insert("0 gone".into(), gone);
@@ -787,10 +835,10 @@ mod tests {
 
         let dir = site();
         let output = output(&dir);
-        let source = dir.path().join("private");
+        let source = dir.path().join("site/private");
         std::fs::write(&source, "text").unwrap();
         std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o400)).unwrap();
-        let files = || BTreeMap::from([("copy".into(), file(&source))]);
+        let files = || BTreeMap::from([("copy".into(), copy(&dir, "private"))]);
         write_all(&output, files()).await.unwrap();
         let mode = output.path().join("copy").metadata().unwrap().permissions();
         assert_ne!(mode.mode() & 0o777, 0o400);
