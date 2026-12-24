@@ -21,7 +21,7 @@ use paxsite_content::md::Node;
 use crate::diagnostics::Diagnostics;
 use convert::Converter;
 
-pub use headings::{OutlineEntry, anchors, outline};
+pub use headings::{Anchors, OutlineEntry, outline};
 pub use resolved::{Code, Embed, Highlighted, Needs, Reference, Resolved};
 pub use urls::{Origin, Url};
 

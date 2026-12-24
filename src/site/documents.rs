@@ -74,7 +74,7 @@ impl Query for Anchors {
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         cx.get(Raw(self.0.clone())).await.as_ref().as_ref().ok()?;
         let body = cx.get(DocumentBody(self.0)).await;
-        Some(markdown::anchors(&body.root).collect())
+        Some(markdown::Anchors::of(&body.root).into_all().collect())
     }
 }
 

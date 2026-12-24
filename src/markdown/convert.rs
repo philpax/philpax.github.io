@@ -10,7 +10,7 @@ use super::{
     Context, Mode, Origin, Url,
     components::{CodeBlock, CodeBlockProps, InlineCode, InlineCodeProps},
     footnotes::Footnotes,
-    headings::heading_id,
+    headings::Anchors,
 };
 use crate::{
     components::{Heading, HeadingProps, destination_class},
@@ -27,6 +27,7 @@ pub struct Converter<'a, 'd> {
     /// All of the Markdown, for what depends on the rest of it.
     pub(super) root: &'d Node,
     pub(super) footnotes: Footnotes<'d>,
+    anchors: Anchors<'d>,
 }
 
 impl<'a, 'd> Converter<'a, 'd> {
@@ -44,7 +45,12 @@ impl<'a, 'd> Converter<'a, 'd> {
             mode,
             root,
             footnotes: Footnotes::default(),
+            anchors: Anchors::default(),
         };
+        // Only a document has headings with anchors.
+        if mode == Mode::Blocks {
+            converter.anchors = Anchors::of(root);
+        }
         // The contents have none, and the document itself reports the broken ones.
         if mode != Mode::Contents {
             converter.footnotes = Footnotes::of(root);
@@ -81,7 +87,7 @@ impl<'a, 'd> Converter<'a, 'd> {
                     bump,
                     HeadingProps {
                         level: h.depth + 1,
-                        id: heading_id(node),
+                        id: self.anchors.get(node).to_string(),
                         class: String::new(),
                         contains_link: node.descendants().any(|n| matches!(n, Node::Link(_))),
                         children: Some(children),

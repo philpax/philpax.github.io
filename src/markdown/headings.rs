@@ -1,6 +1,6 @@
 //! Headings: their anchors, and a document's contents.
 
-use std::iter::Peekable;
+use std::{collections::HashSet, iter::Peekable};
 
 use paxhtml::{Element, bumpalo::Bump};
 use paxsite_content::{
@@ -28,13 +28,14 @@ pub fn outline<'a>(
     root: &Node,
     origin: Origin,
 ) -> Vec<OutlineEntry<'a>> {
+    let anchors = Anchors::of(root);
     let mut converter = Converter::new(bump, context, root, origin, Mode::Contents);
     let headings = root.descendants().filter_map(|node| {
         let Node::Heading(heading) = node else {
             return None;
         };
         let entry = OutlineEntry {
-            id: heading_id(node),
+            id: anchors.get(node).to_string(),
             text: plain_text(node),
             element: converter.convert(node),
             children: vec![],
@@ -44,17 +45,39 @@ pub fn outline<'a>(
     nested(&mut headings.peekable(), 0)
 }
 
-/// The anchor of every heading of a document.
-pub fn anchors(root: &Node) -> impl Iterator<Item = String> {
-    let headings = root.descendants();
-    headings
-        .filter(|node| matches!(node, Node::Heading(_)))
-        .map(heading_id)
-}
+/// The anchor of each heading in a document: its text as a slug, and a number if an earlier one
+/// has the same.
+#[derive(Default)]
+pub struct Anchors<'d>(Vec<(&'d Node, String)>);
 
-/// The anchor of a heading: its text as a slug.
-pub(super) fn heading_id(heading: &Node) -> String {
-    slugify(&plain_text(heading))
+impl<'d> Anchors<'d> {
+    pub fn of(root: &'d Node) -> Self {
+        let headings = root.descendants();
+        let headings = headings.filter(|node| matches!(node, Node::Heading(_)));
+        let mut taken = HashSet::new();
+        let anchors = headings.map(|heading| {
+            let slug = slugify(&plain_text(heading));
+            let mut anchor = slug.clone();
+            let mut number = 2;
+            while !taken.insert(anchor.clone()) {
+                anchor = format!("{slug}-{number}");
+                number += 1;
+            }
+            (heading, anchor)
+        });
+        Self(anchors.collect())
+    }
+
+    /// The anchor of a heading, which is in the tree that these are of.
+    pub fn get(&self, heading: &Node) -> &str {
+        let mut anchors = self.0.iter();
+        let anchor = anchors.find(|(node, _)| std::ptr::eq(*node, heading));
+        anchor.map_or("", |(_, anchor)| anchor)
+    }
+
+    pub fn into_all(self) -> impl Iterator<Item = String> {
+        self.0.into_iter().map(|(_, anchor)| anchor)
+    }
 }
 
 // --- Private implementation details ---
@@ -79,7 +102,7 @@ mod tests {
     use super::*;
     use crate::markdown::{
         Resolved,
-        testing::{origin, with_context},
+        testing::{convert, origin, with_context},
     };
 
     /// The HTML of the first entry in a document's contents, which has no errors.
@@ -110,6 +133,28 @@ mod tests {
                 Element::Empty
             });
         }
+    }
+
+    #[test]
+    fn headings_with_the_same_text_have_anchors_of_their_own() {
+        let markdown = "# Same\n\n## Same 2\n\n# *Same*\n\n# Other\n\n# Same";
+        let expected = ["same", "same-2", "same-3", "other", "same-4"];
+        let root = parse_markdown(markdown);
+        assert_eq!(Vec::from_iter(Anchors::of(&root).into_all()), expected);
+
+        let html = convert(markdown);
+        for anchor in expected {
+            let heading = format!(" id=\"{anchor}\"><a class=\"heading-link\" href=\"#{anchor}\">");
+            assert_eq!(html.matches(&heading).count(), 1, "{anchor}: {html}");
+        }
+        with_context(&Resolved::default(), |bump, context| {
+            let entries = outline(bump, context, &root, origin());
+            let nested = entries
+                .iter()
+                .flat_map(|e| std::iter::once(e).chain(&e.children));
+            assert_eq!(Vec::from_iter(nested.map(|entry| &entry.id)), expected);
+            Element::Empty
+        });
     }
 
     #[test]
