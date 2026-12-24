@@ -21,10 +21,11 @@ pub fn index<'a>(context: ViewContext<'a>, page: &StreamPage) -> Document<'a> {
             format!("All updates from {}", CONFIG.name),
         ),
     };
-    let info = PageInfo::new(Route::Stream(*stream), title, description);
+    let section = Section::Stream(*stream);
+    let info = PageInfo::new(Route::Section(section), title, description);
     let content = html! { in context.bump;
         <>
-            {section_head(context.bump, Section::Stream(*stream))}
+            {section_head(context.bump, section)}
             {year_groups(context, posts)}
         </>
     };

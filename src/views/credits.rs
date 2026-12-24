@@ -27,7 +27,7 @@ pub fn index<'a>(context: ViewContext<'a>, credits: &DocumentPage) -> Document<'
         Origin::own_page(&summary.source_path),
         Mode::Blocks,
     );
-    let info = PageInfo::new(Route::Credits, None, CONFIG.description);
+    let info = PageInfo::new(Route::Section(Section::Credits), None, CONFIG.description);
     let content = html! { in bump;
         <>
             {page_head(bump, html! { in bump; <span>{title}</span> }, lede)}

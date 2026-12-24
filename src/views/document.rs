@@ -12,6 +12,7 @@ use super::{
 use crate::{
     components::{A, AProps, Heading, HeadingProps},
     markdown::{self, Mode, Origin, OutlineEntry},
+    route::Route,
     section::Section,
 };
 
@@ -184,7 +185,7 @@ fn breadcrumb<'a>(bump: &'a Bump, folders: &Folders) -> Element<'a> {
     html! { in bump;
         <nav ariaLabel="Breadcrumb" class="breadcrumb">
             <ol>
-                <li><A href={Section::Notes.route().url()}>{Section::Notes.name()}</A></li>
+                <li><A href={Route::Section(Section::Notes).url()}>{Section::Notes.name()}</A></li>
                 #{folders.iter().map(|(name, route)| html! { in bump;
                     <li>
                         {match route {

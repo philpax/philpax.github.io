@@ -26,6 +26,7 @@ use crate::{
     diagnostics::{Diagnostic, Diagnostics},
     markdown,
     route::Route,
+    section::Section,
     views::{
         self, ViewContext,
         data::{DocumentPage, FrontPage, Gathered, NotePage, StreamPage, TagPage, TagsPage},
@@ -137,11 +138,14 @@ impl Query for Page {
 /// The pages that are there whatever documents there are.
 fn site_pages() -> Part {
     let mut pages = Part::default();
-    let streams = Stream::ALL.map(|stream| (Route::Stream(stream), Page::Stream(stream)));
+    let streams = Stream::ALL.map(|stream| {
+        let route = Route::Section(Section::Stream(stream));
+        (route, Page::Stream(stream))
+    });
     let others = [
         (Route::Front, Page::Front),
-        (Route::Tags, Page::Tags),
-        (Route::Credits, Page::Credits),
+        (Route::Section(Section::Tags), Page::Tags),
+        (Route::Section(Section::Credits), Page::Credits),
         (Route::NotFound, Page::NotFound),
     ];
     for (route, page) in streams.into_iter().chain(others) {

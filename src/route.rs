@@ -11,13 +11,10 @@ use crate::section::Section;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Route {
     Front,
-    /// The list of a stream's posts.
-    Stream(Stream),
-    /// The notes' own page, which every other note is under.
-    Notes,
-    Tags,
+    /// The page that a section opens with. That of the notes is a note, which every other is
+    /// under.
+    Section(Section),
     Tag(Tag),
-    Credits,
     /// GitHub Pages serves this for unknown paths.
     NotFound,
     /// A post, an update or a note.
@@ -28,10 +25,10 @@ impl Route {
     /// The page that shows the document at `location`.
     pub fn of(location: &Location) -> Self {
         match location.document_type {
-            DocumentType::Note if location.id.is_empty() => Self::Notes,
+            DocumentType::Note if location.id.is_empty() => Self::Section(Section::Notes),
             DocumentType::Post(_) | DocumentType::Note => Self::Document(location.clone()),
             DocumentType::Page(SitePage::About) => Self::Front,
-            DocumentType::Page(SitePage::Credits) => Self::Credits,
+            DocumentType::Page(SitePage::Credits) => Self::Section(Section::Credits),
         }
     }
 
@@ -39,10 +36,8 @@ impl Route {
     pub fn section(&self) -> Option<Section> {
         match self {
             Self::Front | Self::NotFound => None,
-            Self::Stream(stream) => Some(Section::Stream(*stream)),
-            Self::Notes => Some(Section::Notes),
-            Self::Tags | Self::Tag(_) => Some(Section::Tags),
-            Self::Credits => Some(Section::Credits),
+            Self::Section(section) => Some(*section),
+            Self::Tag(_) => Some(Section::Tags),
             Self::Document(location) => Section::of(location.document_type),
         }
     }
@@ -66,12 +61,10 @@ impl Route {
     pub fn preview_url(&self) -> String {
         let (directory, name) = match self {
             Self::Front => ("pages", "index".to_string()),
-            Self::Stream(stream) => ("pages", stream.dir_name().to_string()),
-            Self::Tags => ("pages", "tags".to_string()),
-            Self::Credits => ("pages", "credits".to_string()),
             Self::NotFound => ("pages", "404".to_string()),
-            Self::Tag(tag) => ("tags", tag.clone()),
-            Self::Notes => (Section::Notes.directory(), "index".to_string()),
+            Self::Section(Section::Notes) => (Section::Notes.directory(), "index".to_string()),
+            Self::Section(section) => ("pages", section.directory().to_string()),
+            Self::Tag(tag) => (Section::Tags.directory(), tag.clone()),
             Self::Document(location) => {
                 let directory = location.document_type.dir_name().unwrap_or("pages");
                 (directory, location.id.join("-"))
@@ -111,14 +104,10 @@ pub fn absolute(url: &str) -> String {
 
 impl Route {
     fn path(&self) -> RoutePath {
-        let directory = |section: Section| RoutePath::new([section.directory()], None);
         match self {
             Self::Front => RoutePath::new([], None),
-            Self::Stream(stream) => directory(Section::Stream(*stream)),
-            Self::Notes => directory(Section::Notes),
-            Self::Tags => directory(Section::Tags),
+            Self::Section(section) => RoutePath::new([section.directory()], None),
             Self::Tag(tag) => RoutePath::new([Section::Tags.directory(), tag], None),
-            Self::Credits => directory(Section::Credits),
             Self::NotFound => RoutePath::new([], "404.html".to_string()),
             Self::Document(location) => location.route_path(),
         }
@@ -148,8 +137,8 @@ mod tests {
         let urls = |route: Route| (route.url(), route.preview_url());
         let expected = |url: &str, preview: &str| (url.to_string(), preview.to_string());
         assert_eq!(of("content/about.md"), Route::Front);
-        assert_eq!(of("content/credits.md"), Route::Credits);
-        assert_eq!(of("content/notes/index.md"), Route::Notes);
+        assert_eq!(of("content/credits.md"), Route::Section(Section::Credits));
+        assert_eq!(of("content/notes/index.md"), Route::Section(Section::Notes));
         assert_eq!(
             urls(of("content/notes/A/B_c.md")),
             expected("/notes/a/b-c/", "/og-images/notes/a-b-c.png")

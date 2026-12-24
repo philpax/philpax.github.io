@@ -17,7 +17,6 @@ use crate::{
 pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> Document<'a> {
     let bump = context.bump;
     let listening = &page.listening;
-    let [blog, updates, notes, _] = Section::NAV;
     let introduction = markdown::render(
         bump,
         context.markdown,
@@ -49,24 +48,12 @@ pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> Document<'a> {
 
                 {block(bump, Block {
                     title: "Recent writing",
-                    href: Some(blog.route().url()),
-                    feed: Some(Asset::Feed(Stream::Blog)),
-                    colours: Colours::Section(blog),
+                    ..Block::of(Section::Stream(Stream::Blog))
                 }, summary_list(context, &page.posts, "5"))}
 
-                {block(bump, Block {
-                    title: updates.name(),
-                    href: Some(updates.route().url()),
-                    feed: Some(Asset::Feed(Stream::Updates)),
-                    colours: Colours::Section(updates),
-                }, dated_list(context, &page.updates))}
+                {block(bump, Block::of(Section::Stream(Stream::Updates)), dated_list(context, &page.updates))}
 
-                {block(bump, Block {
-                    title: notes.name(),
-                    href: Some(notes.route().url()),
-                    feed: None,
-                    colours: Colours::Section(notes),
-                }, dated_list(context, &page.notes))}
+                {block(bump, Block::of(Section::Notes), dated_list(context, &page.notes))}
 
                 {(!listening.albums.is_empty()).then(|| block(bump, Block {
                     title: listening.title,
@@ -104,6 +91,21 @@ struct Block<'s> {
     href: Option<String>,
     feed: Option<Asset>,
     colours: Colours,
+}
+
+impl Block<'_> {
+    /// The newest in a section.
+    fn of(section: Section) -> Self {
+        Self {
+            title: section.name(),
+            href: Some(Route::Section(section).url()),
+            feed: match section {
+                Section::Stream(stream) => Some(Asset::Feed(stream)),
+                Section::Notes | Section::Tags | Section::Credits => None,
+            },
+            colours: Colours::Section(section),
+        }
+    }
 }
 
 enum Colours {

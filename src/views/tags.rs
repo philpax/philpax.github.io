@@ -47,7 +47,11 @@ pub fn index<'a>(context: ViewContext<'a>, TagsPage(tags): &TagsPage) -> Documen
         </>
     };
     let description = format!("All tags on {}", CONFIG.name);
-    let info = PageInfo::new(Route::Tags, Some("Tags".to_string()), description);
+    let info = PageInfo::new(
+        Route::Section(Section::Tags),
+        Some("Tags".to_string()),
+        description,
+    );
     narrow(context, info, content)
 }
 
@@ -59,7 +63,7 @@ pub fn tag<'a>(context: ViewContext<'a>, page: &TagPage) -> Document<'a> {
     let content = html! { in bump;
         <>
             {page_head(bump, html! { in bump; <TagLabel tag={tag.clone()} /> }, description)}
-            <p><A href={Route::Tags.url()}>"All tags →"</A></p>
+            <p><A href={Route::Section(Section::Tags).url()}>"All tags →"</A></p>
             {page.documents.is_empty().then(|| html! { in bump;
                 <p class="empty-message">"nothing has this tag"</p>
             })}

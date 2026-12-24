@@ -1,8 +1,6 @@
 //! The parts of the site: what each is called, where it is, and which colours it has.
 
-use paxsite_content::{DocumentType, Stream};
-
-use crate::route::Route;
+use paxsite_content::{DocumentType, SitePage, Stream};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Section {
@@ -26,12 +24,13 @@ impl Section {
         Self::Tags,
     ];
 
-    /// The section that a document is in, unless it's a page about the site.
+    /// The section that a document is in, unless it's a part of the front page.
     pub fn of(document_type: DocumentType) -> Option<Self> {
         match document_type {
             DocumentType::Post(stream) => Some(Self::Stream(stream)),
             DocumentType::Note => Some(Self::Notes),
-            DocumentType::Page(_) => None,
+            DocumentType::Page(SitePage::Credits) => Some(Self::Credits),
+            DocumentType::Page(SitePage::About) => None,
         }
     }
 
@@ -86,15 +85,6 @@ impl Section {
             Self::Notes => "note",
             Self::Tags => "tag",
             Self::Credits => "credits",
-        }
-    }
-
-    pub fn route(self) -> Route {
-        match self {
-            Self::Stream(stream) => Route::Stream(stream),
-            Self::Notes => Route::Notes,
-            Self::Tags => Route::Tags,
-            Self::Credits => Route::Credits,
         }
     }
 }

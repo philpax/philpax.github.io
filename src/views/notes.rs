@@ -14,6 +14,7 @@ use super::{
 };
 use crate::{
     components::{A, AProps, display_timestamp},
+    route::Route,
     section::Section,
 };
 
@@ -68,7 +69,7 @@ fn rail<'a>(
     html! { in bump;
         <nav ariaLabel={Section::Notes.name()} class="notes-rail stack">
             <div class="rail-heading">
-                <A href={Section::Notes.route().url()}>"Index"</A>
+                <A href={Route::Section(Section::Notes).url()}>"Index"</A>
                 <label r#for="rail-hide" class="rail-hide" title="Hide the notes index">
                     <span class="rail-icon" ariaHidden="true"></span>
                 </label>

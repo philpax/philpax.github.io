@@ -129,15 +129,14 @@ fn page_cards(credits_title: &str) -> Vec<PageCard> {
     let not_found = titled(not_found::TITLE, Some(not_found::LEDE));
     let mut cards = vec![
         (Route::Front, Card::Wordmark),
-        (Route::Credits, credits),
+        (Route::Section(Section::Credits), credits),
         (Route::NotFound, not_found),
     ];
     let indexes = Stream::ALL.map(Section::Stream).into_iter();
-    cards.extend(
-        indexes
-            .chain([Section::Tags])
-            .map(|section| (section.route(), titled(section.name(), section.lede()))),
-    );
+    cards.extend(indexes.chain([Section::Tags]).map(|section| {
+        let card = titled(section.name(), section.lede());
+        (Route::Section(section), card)
+    }));
     let cards = cards.into_iter();
     cards.map(|(route, card)| (route, card, None)).collect()
 }

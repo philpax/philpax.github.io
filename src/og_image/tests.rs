@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use paxsite_content::Stream;
+
 use super::*;
 use crate::{section::Section, styles};
 
@@ -25,7 +27,7 @@ fn a_card_is_drawn_in_its_sections_colours() {
         let is_near = |p: &&image::Rgba<u8>| (0..3).all(|i| near(p[i], colour[i]));
         image.pixels().filter(is_near).count()
     };
-    let [post, tag] = [Section::NAV[0], Section::Tags].map(|section| {
+    let [post, tag] = [Section::Stream(Stream::Blog), Section::Tags].map(|section| {
         let colours = Arc::new(Colours::parse(&tokens, section.token()).unwrap());
         let card = Card::Title(Title {
             text: "A title".into(),
