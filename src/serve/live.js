@@ -1,7 +1,7 @@
 // Reloads the page once the server has a newer version of it, and shows what is wrong with the
 // site.
 (() => {
-  const { version } = document.currentScript.dataset;
+  const { version, socket: url } = document.currentScript.dataset;
   let panel = null;
 
   const show = ({ here, elsewhere }) => {
@@ -57,7 +57,7 @@
 
   const connect = () => {
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    const socket = new WebSocket(`${protocol}//${location.host}/__live`);
+    const socket = new WebSocket(`${protocol}//${location.host}${url}`);
     socket.onopen = () =>
       socket.send(JSON.stringify({ path: location.pathname, version }));
     socket.onmessage = listen;

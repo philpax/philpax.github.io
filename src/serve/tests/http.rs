@@ -113,8 +113,10 @@ async fn files_have_their_types_and_can_be_asked_for_in_part() {
 async fn other_sites_cannot_listen() {
     let server = TestServer::start().await;
     let address = server.running.address;
+    let html = server.text("/").await;
+    let url = script_data(&html, "socket");
     let connect = async |origin: String| {
-        let mut request = format!("ws://{address}/__live")
+        let mut request = format!("ws://{address}{url}")
             .into_client_request()
             .unwrap();
         request

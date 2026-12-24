@@ -10,28 +10,41 @@ use std::{
 };
 
 use axum::{
+    Router,
     extract::{
         State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
     http::{HeaderMap, StatusCode, Uri, header},
     response::{IntoResponse, Response},
+    routing::get,
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-use super::{Server, http::output_path};
+use super::{
+    Server,
+    http::{NO_STORE, output_path},
+};
 
-/// Runs in every page.
-pub const SCRIPT: &str = include_str!("live.js");
+/// Where pages get the script and connect to. It is told of the second by its tag.
+pub fn router() -> Router<Arc<Server>> {
+    let content_type = [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")];
+    let script = (NO_STORE, content_type, include_str!("live.js"));
+    Router::new()
+        .route(SCRIPT, get(async move || script))
+        .route(SOCKET, get(connect))
+}
 
 impl Server {
     /// The part of a page that runs the script, which is added as the page is sent. The page in
     /// the graph stays what a build writes.
     pub fn script_tag(&self, version: &str) -> String {
-        let start = &self.start;
-        format!("<script src=\"/__live.js\" data-version=\"{start}-{version}\"></script>")
+        let version = format!("{}-{version}", self.start);
+        format!(
+            "<script src=\"{SCRIPT}\" data-socket=\"{SOCKET}\" data-version=\"{version}\"></script>"
+        )
     }
 }
 
@@ -105,9 +118,15 @@ impl Browsers {
     }
 }
 
+// --- Private implementation details ---
+
+/// The URLs that are the server's own, and not the site's.
+const SCRIPT: &str = "/__live.js";
+const SOCKET: &str = "/__live";
+
 /// Answers a page's request for a connection. Only the server's own pages get one: others could
 /// find out what is being written.
-pub async fn connect(
+async fn connect(
     State(server): State<Arc<Server>>,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
@@ -129,8 +148,6 @@ pub async fn connect(
         let _ = server.talk(socket).await;
     })
 }
-
-// --- Private implementation details ---
 
 /// What a page says first, and the only thing it says.
 #[derive(Deserialize)]

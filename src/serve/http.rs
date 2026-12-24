@@ -14,7 +14,6 @@ use axum::{
     http::{HeaderValue, StatusCode, Uri, header, uri::Authority},
     middleware::{Next, from_fn_with_state},
     response::{Html, IntoResponse, Redirect, Response},
-    routing::get,
 };
 use paxsite_engine::Made;
 use tower::ServiceExt as _;
@@ -28,8 +27,7 @@ use crate::{
 
 pub fn router(server: Arc<Server>) -> Router {
     Router::new()
-        .route("/__live", get(live::connect))
-        .route("/__live.js", get(async || script(live::SCRIPT)))
+        .merge(live::router())
         .fallback(respond)
         .layer(from_fn_with_state(Arc::clone(&server), check_host))
         .with_state(server)
@@ -50,6 +48,9 @@ pub fn output_path(path: &str) -> Option<PathBuf> {
         .all(|part| matches!(part, Component::Normal(_)))
         .then_some(path)
 }
+
+/// For what is made anew by each edit.
+pub const NO_STORE: [(header::HeaderName, &str); 1] = [(header::CACHE_CONTROL, "no-store")];
 
 // --- Private implementation details ---
 
@@ -75,14 +76,6 @@ async fn respond(State(server): State<Arc<Server>>, request: Request) -> Respons
         (StatusCode::INTERNAL_SERVER_ERROR, NO_STORE, error).into_response()
     })
 }
-
-fn script(source: &'static str) -> Response {
-    let content_type = [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")];
-    (NO_STORE, content_type, source).into_response()
-}
-
-/// For what is made anew by each edit.
-const NO_STORE: [(header::HeaderName, &str); 1] = [(header::CACHE_CONTROL, "no-store")];
 
 /// For files. Browsers may keep them, and ask each time whether theirs is still right.
 const NO_CACHE: HeaderValue = HeaderValue::from_static("no-cache");

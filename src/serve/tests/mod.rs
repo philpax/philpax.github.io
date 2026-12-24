@@ -171,10 +171,9 @@ impl TestServer {
 
     /// Like [`Self::connect`], but doesn't wait for an answer.
     async fn greet(&self, path: &str, html: String) -> Tab<'_> {
-        let version = html.split("data-version=\"").nth(1);
-        let version = version.expect("the page has a version").split('"').next();
+        let (version, url) = (script_data(&html, "version"), script_data(&html, "socket"));
         let hello = serde_json::json!({ "path": path, "version": version });
-        let url = format!("ws://{}/__live", self.running.address);
+        let url = format!("ws://{}{url}", self.running.address);
         let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
         let hello = tungstenite::Message::text(hello.to_string());
         socket.send(hello).await.unwrap();
@@ -265,8 +264,15 @@ impl Tab<'_> {
     }
 }
 
+/// What the script's tag tells it.
+fn script_data<'a>(html: &'a str, name: &str) -> &'a str {
+    let value = html.split(&format!("data-{name}=\"")).nth(1);
+    let value = value.and_then(|value| value.split('"').next());
+    value.expect("the page runs the script")
+}
+
 fn without_version(html: &str) -> String {
-    html.split("<script src=\"/__live.js\"")
+    html.split("<script src=\"/__live")
         .next()
         .unwrap()
         .to_string()
