@@ -1,4 +1,4 @@
-exported	2026-12-12T20:46:26Z
+exported	2026-12-24T10:47:14Z
 
 album	0b4k3	DIVE	2019	6:34
 	-	DIVE	6:34	plays=2	starred
@@ -601,7 +601,7 @@ album	Alan Braxe & Fred Falke	Intro	2000	14:41
 	1-3	Time Out	2:11
 	1-4	Intro (original club mix)	4:52
 
-album	Alec Lambert	Heaven Will Be Mine OST	2018	37:30	recent=6
+album	Alec Lambert	Heaven Will Be Mine OST	2018	37:30	recent=4
 	1-1	Home 1	0:42	plays=1
 	1-2	Oxygen Ocean	4:44
 	1-3	Plastic To Plastic	2:08	plays=7	starred
@@ -884,7 +884,7 @@ album	Andrew Bayer	It’s Artificial	2011	51:19
 	1-7	From the Earth	5:33
 	1-8	We Will Return	4:08
 
-album	Andreya Triana	Lost Where I Belong	2010	37:26	recent=1
+album	Andreya Triana	Lost Where I Belong	2010	37:26
 	1-1	Draw the Stars	4:00	plays=4
 	1-2	Lost Where I Belong	5:14	plays=11	starred
 	1-3	A Town Called Obsolete	3:06
@@ -895,7 +895,7 @@ album	Andreya Triana	Lost Where I Belong	2010	37:26	recent=1
 	1-8	Up in Fire	4:04	plays=1
 	1-9	X	4:35
 
-album	Andy Hunter°	Life	2005	6:12	recent=1
+album	Andy Hunter°	Life	2005	6:12
 	1-2	Come On	6:12	plays=5	starred
 
 album	Angine de Poitrine	SHERPA	2024	5:43	recent=1
@@ -981,7 +981,7 @@ album	Antonymes meets Slow Dancing Society	We Don't Look Back for Very Long	2011
 album	Anything_F_744	Balatro 5-4 Jazz Cover (in the Style of Dave Brubeck's Take Five)	2025	6:04
 	-	Balatro 5-4 Jazz Cover (in the Style of Dave Brubeck's Take Five)	6:04	plays=58	starred
 
-album	Aperture Science Psychoacoustic Laboratories	Portal 2 Soundtrack: Songs to Test By	2011	202:20	recent=3
+album	Aperture Science Psychoacoustic Laboratories	Portal 2 Soundtrack: Songs to Test By	2011	202:20	recent=2
 	1-1	Science Is Fun	2:33	plays=1
 	1-2	Concentration Enhancing Menu Initialiser	2:16	plays=2
 	1-3	9999999	3:11	plays=3
@@ -1047,7 +1047,7 @@ album	Aperture Science Psychoacoustic Laboratories	Portal 2 Soundtrack: Songs to
 	3-63	You Saved Science	0:47	plays=1
 	3-64	Robots FTW	3:38	starred
 
-album	Apex	By the Way / The Yearning VIP	2008	14:13	recent=1
+album	Apex	By the Way / The Yearning VIP	2008	14:13
 	1-1	By the Way	6:21	plays=3
 	1-2	The Yearning VIP	7:51	plays=1
 
@@ -1153,7 +1153,7 @@ album	arcologies	ocean deep	2024	133:35	starred
 	1-13	silent lights	5:45	plays=3
 	1-14	ocean‐deep (full album recorded from cassette)	56:40
 
-album	arcologies	VAPOR DRIVE	2025	66:12	recent=2
+album	arcologies	VAPOR DRIVE	2025	66:12	recent=1
 	1-1	delta waves	8:00	plays=5
 	1-2	crystal stasis	8:10	plays=3
 	1-3	synaptic transfer	7:46	plays=5	starred
@@ -1532,7 +1532,7 @@ album	ATB	Distant Earth	2011	191:23
 	3-33	Apollo Road (club version)	8:17	by=ATB with Dash Berlin
 	3-34	Chapter One (club version)	8:41	by=ATB with Josh Gallahan
 
-album	Atlus Sound Team	Persona 5 Original Soundtrack	2017	227:26	recent=2
+album	Atlus Sound Team	Persona 5 Original Soundtrack	2017	227:26	recent=1
 	1-1	Wake Up, Get Up, Get Out There	4:37	plays=2	starred	by=Lyn
 	1-2	Phantom	2:17	plays=5	starred	by=Shoji Meguro
 	1-3	Escape	0:53	by=Shoji Meguro & Toshiki Konishi
@@ -1836,10 +1836,10 @@ album	Baths	Ocean Death	2014	20:10
 	1-4	Orator	3:14
 	1-5	Yawn	3:40
 
-album	Battle Tapes	Polygon	2015	45:48	recent=1
+album	Battle Tapes	Polygon	2015	45:48	recent=3
 	1-1	Belgrade	4:53	plays=1
-	1-2	Valkyrie	4:04	plays=17	starred
-	1-3	Solid Gold	4:11	by=Battle Tapes feat. Party Nails
+	1-2	Valkyrie	4:04	plays=18	starred
+	1-3	Solid Gold	4:11	plays=1	by=Battle Tapes feat. Party Nails
 	1-4	Private Dancer	4:20
 	1-5	Graveyard Shift	4:05
 	1-6	Dreamboat	5:48	plays=1
@@ -2004,7 +2004,7 @@ album	Ben Salisbury and Geoff Barrow	Ex_Machina: Original Motion Picture Soundtr
 	2-19	Reversing the Test	2:04	plays=1	by=Ben Salisbury & Geoff Barrow
 	2-20	A Beginning	3:06	by=Ben Salisbury & Geoff Barrow
 
-album	Benge	Twenty Systems	2008	64:32	recent=1
+album	Benge	Twenty Systems	2008	64:32
 	1-1	1968 Moog Modular	3:26
 	1-2	1969 EMS VCS3	5:12
 	1-3	1970 ARP 2500	3:08	plays=1
@@ -2083,7 +2083,7 @@ album	Big Black Delta	Big Black Delta	2013	55:35
 	1-12	Into the Night	3:51	plays=1	starred
 	1-13	Love You This Summer	3:59	plays=2
 
-album	binaria	カミイロアワセ	2016	18:50	recent=3
+album	binaria	カミイロアワセ	2016	18:50	recent=2
 	1-1	カミイロアワセ	4:34	plays=4	starred
 	1-2	reino blanco	4:51	plays=33	starred
 	1-3	カミイロアワセ <instrumental>	4:34
@@ -2597,7 +2597,7 @@ album	Boards of Canada	Tomorrow’s Harvest	2013	62:15
 	1-16	Come to Dust	4:07
 	1-17	Semena Mertvykh	3:32
 
-album	Boards of Canada	Inferno	2026	70:00	recent=7	starred
+album	Boards of Canada	Inferno	2026	70:00	recent=5	starred
 	1-1	Introit	0:36	plays=9
 	1-2	Prophecy at 1420 Mhz	5:04	plays=32	starred
 	1-3	Hydrogen Helium Lithium Leviathan	4:44	plays=11	starred
@@ -2640,7 +2640,7 @@ album	Bonobo	Dial ‘M’ for Monkey	2003	41:27
 	1-8	Nothing Owed	6:16	plays=1
 	1-9	Light Pattern	5:12
 
-album	Bonobo	Black Sands	2010	55:07	recent=2
+album	Bonobo	Black Sands	2010	55:07	recent=1
 	1-1	Prelude	1:18	plays=1
 	1-2	Kiara	3:50	plays=2
 	1-3	Kong	3:57	plays=8	starred
@@ -2718,7 +2718,7 @@ album	BOOM BOOM SATELLITES	TO THE LOVELESS	2010	70:35	recent=1
 album	Bop	The Amazing Adventures of One Curious Pixel	2011	69:41	recent=3
 	1-1	The Amazing Adventures of One Curious Pixel	4:33
 	1-2	8-Bit Cosmos	2:44
-	1-3	Sunrain	5:34	plays=12	starred
+	1-3	Sunrain	5:34	plays=13	starred
 	1-4	The End Is the Beginning	5:48	by=Bop with Jalex
 	1-5	Extraterrestrial Creatures Are Stealing You From Me From the Bedroom	6:59	plays=1	by=Bop feat. Bev Lee Harling
 	1-6	Intercontinental Meltdown	5:03
@@ -2889,7 +2889,7 @@ album	Bring Me the Horizon	POST HUMAN: SURVIVAL HORROR	2020	32:11
 	1-8	Ludens	4:40	plays=4	starred	year=2021
 	1-9	One Day the Only Butterflies Left Will Be in Your Chest as You March Towards Your Death	4:03	plays=6	starred	by=Bring Me the Horizon feat. Amy Lee	year=2021
 
-album	Broken Bells	Broken Bells	2010	37:30	recent=8	starred
+album	Broken Bells	Broken Bells	2010	37:30	recent=3	starred
 	1-1	The High Road	3:52	plays=15	starred
 	1-2	Vaporize	3:30	plays=17	starred
 	1-3	Your Head Is on Fire	3:04	plays=8	starred
@@ -2925,7 +2925,7 @@ album	Broken Bells	Into the Blue	2022	41:20	recent=1
 	1-8	The Chase	5:29	plays=1
 	1-9	Fade Away	4:46	plays=1	starred
 
-album	Broken Social Scene	Feel Good Lost	2001	59:42	recent=1	starred
+album	Broken Social Scene	Feel Good Lost	2001	59:42	starred
 	1-1	I Slept With Bonhomme at the CBC	5:26	plays=2
 	1-2	Guilty Cubicles	3:03
 	1-3	Love and Mathematics	5:44	plays=1	starred
@@ -3010,7 +3010,7 @@ album	Brother Android	I Wish I Were Your Derivative	2011	20:41
 	1-7	Master Theorem	2:02
 	1-8	Slowfade	3:37	plays=3
 
-album	BT	Emotional Technology (Platinum Edition)	2003	153:44	recent=1
+album	BT	Emotional Technology (Platinum Edition)	2003	153:44	recent=2
 	1-1	The Meeting of a Hundred Yang	0:44	plays=1	year=2009
 	1-2	Knowledge of Self	6:39	plays=1	starred	by=BT feat. Guru	year=2009
 	1-3	Somnambulist (Simply Being Loved)	4:21	plays=1	starred	year=2009
@@ -3018,7 +3018,7 @@ album	BT	Emotional Technology (Platinum Edition)	2003	153:44	recent=1
 	1-5	Dark Heart Dawning	7:08	plays=1	starred	year=2009
 	1-6	The Great Escape	6:58	plays=1	by=BT feat. Caroline Lavelle & Richard Fortes	year=2009
 	1-7	PARIS	7:48	plays=1	year=2009
-	1-8	Kimosabe	5:34	plays=33	starred	year=2009
+	1-8	Kimosabe	5:34	plays=34	starred	year=2009
 	1-9	The Revolution	4:14	plays=2	year=2009
 	1-10	The Last Moment of Clarity	7:10	plays=1	by=BT feat. Karina	year=2009
 	1-11	Communicate	5:57	plays=1	by=BT feat. Jan Johnston	year=2009
@@ -3143,7 +3143,7 @@ album	C418	Minecraft – Volume Alpha	2011	59:11
 	1-23	Droopy Likes Ricochet	1:36
 	1-24	Droopy Likes Your Face	2:07	plays=1
 
-album	C418	One	2012	95:43	recent=1
+album	C418	One	2012	95:43
 	1-1	Cliffside Hinson	3:46	plays=1
 	1-2	Surface Pension	6:34
 	1-3	Independent Accident	4:11
@@ -3192,8 +3192,8 @@ album	CAKE	Comfort Eagle	2001	36:57
 	1-10	Pretty Pink Ribbon	3:08	plays=1
 	1-11	World of Two	3:40	plays=1
 
-album	Calvin Harris	Gran Turismo 5 Original Soundtrack	2010	8:13
-	4-1	I'm Not Alone (Deadmau5 mix)	8:13	plays=4	starred
+album	Calvin Harris	Gran Turismo 5 Original Soundtrack	2010	8:13	recent=1
+	4-1	I'm Not Alone (Deadmau5 mix)	8:13	plays=5	starred
 
 album	Camellia	Play‐With‐Fire / Hiasobi (Teto Cover)	2025	4:06
 	-	Play‐With‐Fire / Hiasobi (Teto Cover)	4:06	plays=6	starred	by=Camellia feat. Kasane Teto
@@ -3276,7 +3276,7 @@ album	Car Seat Headrest	Twin Fantasy	2011	60:21
 	1-9	Famous Prophets (Minds)	10:15
 	1-10	Twin Fantasy (Those Boys)	6:28
 
-album	Caravan Palace	Chronologic	2019	35:16	recent=1	starred
+album	Caravan Palace	Chronologic	2019	35:16	starred
 	1-1	Miracle	3:36	plays=26	starred
 	1-2	About You	3:48	plays=13	by=Caravan Palace feat. Charles X
 	1-3	Moonshine	3:33	plays=4
@@ -3571,7 +3571,7 @@ album	Chicane	Thousand Mile Stare	2011	127:34
 	2-19	Poppiholla (Freakazoid remix)	6:45	plays=1
 	2-20	Locking Down (Niraj feat. Teymour Housego remix)	4:37
 
-album	Childish Gambino	“Awaken, My Love!”	2016	49:01	recent=1
+album	Childish Gambino	“Awaken, My Love!”	2016	49:01
 	1-1	Me and Your Mama	6:19	starred
 	1-2	Have Some Love	3:44
 	1-3	Boogieman	3:36
@@ -3887,7 +3887,7 @@ album	Coil	Musick to Play in the Dark	1999	60:00
 	1-5	Strange Birds	7:33
 	1-6	The Dreamer Is Still Asleep	9:56	plays=2
 
-album	CoLD SToRAGE	wipE'out'': The Zero Gravity Soundtrack	2023	119:59	recent=1
+album	CoLD SToRAGE	wipE'out'': The Zero Gravity Soundtrack	2023	119:59
 	1-1	wipE’out’’ Intro (2023 remaster)	1:10	plays=1
 	1-2	Hakapik Murder (2023 remaster)	4:06	plays=1
 	1-3	Messij (2023 remaster)	5:16	plays=1	starred
@@ -3929,7 +3929,7 @@ album	Coldplay	Parachutes	2000	41:48
 	1-9	We Never Change	4:09
 	1-10	Everything’s Not Lost / Life Is for Living	7:15
 
-album	Coldplay	A Rush of Blood to the Head	2002	54:11	recent=1
+album	Coldplay	A Rush of Blood to the Head	2002	54:11
 	1-1	Politik	5:17
 	1-2	In My Place	3:48
 	1-3	God Put a Smile Upon Your Face	4:57	plays=1
@@ -4018,7 +4018,7 @@ album	Cornelius	Star Fruits Surf Rider	1998	16:41
 	1-2	Ball in - Kick Off	5:19
 	1-3	Star Fruits Green	5:39
 
-album	Cornelius	Refractions	2026	52:10	recent=1
+album	Cornelius	Refractions	2026	52:10
 	1-1	Refractions	1:07	plays=1
 	1-2	まざらない	5:25	plays=1	starred
 	1-3	You Make Me Cyborg	3:21	plays=1
@@ -4293,7 +4293,7 @@ album	Daft Punk	TRON: Legacy R3C0NF1GUR3D	2011	77:51
 album	Daft Punk	Get Lucky	2013	4:08
 	1-1	ゲット・ラッキ (ラジオ・エディット)	4:08	by=Daft Punk ft. Pharrell Williams
 
-album	Daft Punk	Random Access Memories	2013	79:00	recent=1	starred
+album	Daft Punk	Random Access Memories	2013	79:00	starred
 	1-1	Give Life Back to Music	4:35	plays=1	starred	by=Daft Punk feat. Nile Rodgers
 	1-2	The Game of Love	5:22	plays=1
 	1-3	Giorgio by Moroder	9:04	plays=2	starred	by=Daft Punk feat. Giorgio Moroder
@@ -4390,7 +4390,7 @@ album	Danger Mouse & Daniele Luppi	Rome	2011	35:12
 	1-14	Her Hollow Ways	2:29
 	1-15	The World	3:29
 
-album	Danny Byrd	Supersized	2008	66:24
+album	Danny Byrd	Supersized	2008	66:24	recent=1
 	1-1	Shock Out	5:48
 	1-2	Gold Rush	6:27	plays=2	by=Danny Byrd feat. Brookes Brothers
 	1-3	Weird Science	6:31	plays=1
@@ -4399,11 +4399,11 @@ album	Danny Byrd	Supersized	2008	66:24
 	1-6	Joy and Pain	6:19	plays=2	by=Danny Byrd feat. ReDD
 	1-7	Red Mist	5:04	starred	by=Danny Byrd feat. IK
 	1-8	Feet Won't Touch the Ground	6:52	plays=2	starred
-	1-9	Planet Music V.I.P.	5:16	plays=3	by=Danny Byrd feat. MC Foxy & Adrok
+	1-9	Planet Music V.I.P.	5:16	plays=4	by=Danny Byrd feat. MC Foxy & Adrok
 	1-10	Labyrinth	5:51	plays=1
 	1-11	Soul Function	6:16	plays=1
 
-album	Danny Byrd	Rave Digger	2010	105:45	recent=1
+album	Danny Byrd	Rave Digger	2010	105:45
 	1-1	Ill Behaviour	4:53	plays=1	by=Danny Byrd feat. I‐Kay
 	1-2	Judgement Day	5:03	by=Danny Byrd feat. Cyantific & I‐Kay
 	1-3	Tonight	5:42	plays=1	by=Danny Byrd feat. Netsky
@@ -4478,7 +4478,7 @@ album	Data Romance	Other	2013	47:09
 	1-11	Waiting Pace	2:36
 	1-12	Finish Round	5:12	plays=2
 
-album	David Bowie	Earthling	1997	49:00	recent=4
+album	David Bowie	Earthling	1997	49:00	recent=3
 	1-1	Little Wonder	6:02	plays=1	year=2003
 	1-2	Looking for Satellites	5:20	plays=1	year=2003
 	1-3	Battle for Britain (The Letter)	4:48	plays=1	starred	year=2003
@@ -4601,10 +4601,10 @@ album	deadmau5	for lack of a better name	2009	65:59	recent=2
 	1-9	The 16th Hour	9:29	plays=2
 	1-10	Strobe	10:37	starred
 
-album	deadmau5	HR 8938 Cephei	2011	10:48	recent=2
+album	deadmau5	HR 8938 Cephei	2011	10:48	recent=1
 	1-1	HR 8938 Cephei	10:48	plays=4	starred
 
-album	deadmau5	while(1<2)	2014	147:01	recent=36	cover=al-3p7RmHPfyeaFVcSEk4V4mN_b075d0418bc72149.jpg
+album	deadmau5	while(1<2)	2014	147:01	recent=9
 	1-1	Avaritia	6:43	plays=2
 	1-2	Coelacanth I	2:46	plays=4
 	1-3	Ice Age (deadmau5 remix)	6:51	plays=22	starred	by=How to Destroy Angels
@@ -4656,7 +4656,7 @@ album	Death Cab for Cutie	Transatlanticism	2003	89:38
 	1-21	We Looked Like Giants (demo)	3:52
 	1-22	A Lack of Color (demo)	3:23
 
-album	deathbrain	how to sleep	2022	3:22	recent=6
+album	deathbrain	how to sleep	2022	3:22	recent=3
 	-	how to sleep	3:22	plays=134	starred
 
 album	Deceptikon	Birds of Cascadia	2006	39:26	recent=1
@@ -4719,7 +4719,7 @@ album	Deco	Timescales	2013	59:54
 	1-12	Aural Hygiene	5:32
 	1-13	We (outro)	3:10
 
-album	Deekapz	Deekapz FM	2025	24:59	recent=1
+album	Deekapz	Deekapz FM	2025	24:59
 	1	Dance	3:51	by=Deekapz ft Fat Family
 	2	Vem Comigo	2:51	by=Deekapz ft Maui
 	3	Onde Anda O Meu Amor	4:25	plays=40	starred	by=Deekapz ft Criolo, DJ Marky, Makoto
@@ -4758,7 +4758,7 @@ album	DeepChord Presents Echospace	Liumin	2010	159:15
 	2-20	[untitled]	7:53
 	2-21	[untitled]	6:30
 
-album	Deetron	Balance 020: Deetron	2011	149:43	recent=22
+album	Deetron	Balance 020: Deetron	2011	149:43	recent=22	cover=al-0Xxau6XoTlpmPDeeA190wR_368ec63a4ad4464d.jpg
 	1-1	Nine	2:08	plays=2	by=Autechre
 	1-2	Julischkaa / Infoworld (loop)	2:08	plays=4	by=Reno Wurzbacher / Model 500
 	1-3	Craboon	1:52	plays=3	by=Julio Bashmore
@@ -4828,7 +4828,7 @@ album	Delphic	Acolyte	2010	51:45	recent=2
 album	Delphic	Good Life	2012	3:45
 	1-1	Good Life (olympic radio edit)	3:45	plays=9	starred
 
-album	Deluka	Broken Sleeping Patterns	2007	74:13	recent=1
+album	Deluka	Broken Sleeping Patterns	2007	74:13
 	1-1	Killer Connection	4:03	plays=1
 	1-2	Finito	3:42
 	1-3	Flashbacks	3:43
@@ -4846,7 +4846,7 @@ album	Deluka	Broken Sleeping Patterns	2007	74:13	recent=1
 	1-15	Ike and Tina (Gash DJs Elephants Knee Remix)	6:34
 	1-16	Stop_Stop (single/original Version)	4:14
 
-album	Deluka	You Are the Night	2010	40:04
+album	Deluka	You Are the Night	2010	40:04	recent=1
 	1-1	OMFG	2:54
 	1-2	Snapshot	1:48
 	1-3	Cascade	4:15	plays=2
@@ -4857,7 +4857,7 @@ album	Deluka	You Are the Night	2010	40:04
 	1-8	Trespasser	2:53	plays=1
 	1-9	Waves	4:14
 	1-10	Morning Comes	3:23
-	1-11	Capital City	5:51
+	1-11	Capital City	5:51	plays=1
 
 album	Deluxe	The Deluxe Family Show	2013	46:45
 	1-1	Family Show	3:38
@@ -4880,7 +4880,7 @@ album	Demoscene Time Machine	Kernel Panic EP	2013	24:10
 	1-4	Pursuit	4:54
 	1-5	Power Up	4:19
 
-album	Depeche Mode	I Feel Loved	2001	12:19	recent=2
+album	Depeche Mode	I Feel Loved	2001	12:19	recent=1
 	1	I Feel Loved	4:20	plays=13	starred
 	2	I Feel Loved (Danny Tenaglia Labour Of Love Edit)	7:58	plays=18	starred
 
@@ -4969,7 +4969,7 @@ album	Dimitri From Paris	Cruising Attitude	2003	75:18	recent=1	starred
 	1-14	Paris-Brooklyn	6:19	plays=1	starred	by=Dimitri From Paris feat. Los Amigos Invisibles
 	1-15	Live Jazz (MAW Remix edit) / [unknown]	9:12	plays=4
 
-album	Dirty Androids	Midnight Lady	2018	2:10	recent=1
+album	Dirty Androids	Midnight Lady	2018	2:10
 	1-	Midnight Lady	2:10	plays=13	starred
 
 album	Dirty Knobs	Ghost Geometry	2012	242:42
@@ -4981,7 +4981,7 @@ album	Dirty Knobs	Ghost Geometry	2012	242:42
 	6	Incircle Projections	28:14
 	7	Icosagon Shade	25:45
 
-album	Diverse System	FIREWORKS.	2025	57:09	recent=1	starred
+album	Diverse System	FIREWORKS.	2025	57:09	starred
 	1-1	労働ROAD	4:09	plays=5	starred	by=Sakuzyo
 	1-2	Help	3:39	plays=1	starred	by=Juggernaut.
 	1-3	Move Or Die	6:09	plays=1	starred	by=Nhato
@@ -5094,7 +5094,7 @@ album	Dominik Eulberg	Diorama	2011	75:51
 	1-11	Metamorphose	2:54
 	1-12	Die Strandmieze Von St. Peter-Ording	6:28
 
-album	Dorena	Nuet	2013	48:17	recent=1
+album	Dorena	Nuet	2013	48:17
 	1-1	Semper	5:36
 	1-2	Her Comforting Touch	4:42	plays=1
 	1-3	Young Hearts of Summer	6:07
@@ -5242,13 +5242,13 @@ album	Eiko Ishibashi	Antigone	2025	39:42
 	1-7	The Model	8:33	plays=1
 	1-8	Antigone	5:21	plays=1
 
-album	El Perro del Mar	Pale Fire	2012	42:07	recent=1
+album	El Perro del Mar	Pale Fire	2012	42:07	recent=2
 	1-1	Pale Fire	5:14	plays=1
 	1-2	Hold Off the Dawn	4:46	plays=1
 	1-3	Home Is to Feel Like That	3:14
 	1-4	I Carry the Fire	3:42	starred
 	1-5	Love Confusion	3:19
-	1-6	Walk on By	4:22	plays=19	starred
+	1-6	Walk on By	4:22	plays=20	starred
 	1-7	Love in Vain	4:10	plays=2
 	1-8	To the Beat of a Dying World	4:40	plays=1
 	1-9	I Was a Boy	4:21
@@ -5589,7 +5589,7 @@ album	Elliott Smith	From a Basement on the Hill	2004	57:53
 	1-14	Little One	3:14
 	1-15	A Distorted Reality Is Now a Necessity to Be Free	4:32
 
-album	Elliott Smith	New Moon	2007	73:30	recent=1
+album	Elliott Smith	New Moon	2007	73:30
 	1-1	Angel in the Snow	2:37
 	1-2	Talking to Mary	3:42	plays=2
 	1-3	High Times	3:11
@@ -5615,7 +5615,7 @@ album	Elliott Smith	New Moon	2007	73:30	recent=1
 	2-23	See You Later	2:54
 	2-24	Half Right	3:50
 
-album	Electric Light Orchestra	Time	1981	54:36	recent=1
+album	Electric Light Orchestra	Time	1981	54:36
 	1-1	Prologue	1:15
 	1-2	Twilight	3:41
 	1-3	Yours Truly, 2095	3:12	plays=1
@@ -5810,7 +5810,7 @@ album	Eric Clapton	Blues	1999	146:47
 	2-24	Crossroads	5:48
 	2-25	Further On up the Road	8:32
 
-album	Eric Prydz presents Pryda	Pryda	2012	73:31	recent=1
+album	Eric Prydz presents Pryda	Pryda	2012	73:31
 	1-1	Shadows	6:05	by=Pryda
 	1-2	Agag	5:51	by=Pryda
 	1-3	Beyond 8	5:44	by=Pryda
@@ -5839,7 +5839,7 @@ album	Erik Wøllo	Gateway	2010	70:16
 	1-11	Wetlands	5:22
 	1-12	Thule	8:35
 
-album	Etherwood	Etherwood	2013	145:09	recent=1
+album	Etherwood	Etherwood	2013	145:09
 	1-1	Begin by Letting Go	4:21
 	1-2	Weightless	5:28	plays=1
 	1-3	Unfolding	4:54	by=Etherwood feat. Laurelle Robichaud
@@ -6048,7 +6048,7 @@ album	Faunts	M4	2006	39:20	recent=1
 	1-4	Meno Mony Falls	5:53	plays=2
 	1-5	Of Nature	8:07	plays=1
 
-album	Faunts	Feel.Love.Thinking.Of.	2009	44:42	recent=1
+album	Faunts	Feel.Love.Thinking.Of.	2009	44:42
 	1-1	Feel.Love.Thinking.Of.	3:09	plays=2
 	1-2	Input	2:41	plays=2
 	1-3	It Hurts Me All the Time	3:12	plays=2	starred
@@ -6077,7 +6077,7 @@ album	Feeder	Echo Park	2001	54:29
 	1-14	Heads	3:05	starred
 	1-15	21st Century Meltdown	3:05
 
-album	femtanyl	CHASER	2023	13:44	recent=4	starred
+album	femtanyl	CHASER	2023	13:44	recent=2	starred
 	1-1	ACT RIGHT	2:24	plays=13	starred
 	1-2	P3T	1:42	plays=14	starred
 	1-3	PUSH UR T3MPRR	2:28	plays=51	starred
@@ -6085,7 +6085,7 @@ album	femtanyl	CHASER	2023	13:44	recent=4	starred
 	1-5	MURDER EVERY 1 U KNOW!	2:05	plays=12	starred	by=femtanyl feat. takihasdied
 	1-6	GIRL HELL 1999	2:25	plays=18	starred
 
-album	femtanyl	REACTOR	2024	13:41	recent=55	starred	cover=al-4OHJVfXL6lKtO9bji3DeH1_3474ee375f4663a3.jpg
+album	femtanyl	REACTOR	2024	13:41	recent=24	starred	cover=al-4OHJVfXL6lKtO9bji3DeH1_3474ee375f4663a3.jpg
 	1-1	ITS TIME	2:07	plays=25	starred
 	1-2	WEIGHTLESS	2:24	plays=21	starred
 	1-3	DINNER!	2:16	plays=28	starred
@@ -6102,10 +6102,10 @@ album	femtanyl	BODY THE PISTOL	2025	2:38
 album	femtanyl	LOTTERY	2025	2:52
 	1-1	LOTTERY	2:52	plays=126	starred
 
-album	femtanyl	MAGFEST	2026	3:14	recent=5
-	-	MAGFEST	3:14	plays=54	starred
+album	femtanyl	MAGFEST	2026	3:14	recent=2
+	-	MAGFEST	3:14	plays=55	starred
 
-album	femtanyl	MAN BITES DOG	2026	32:04	recent=5	starred
+album	femtanyl	MAN BITES DOG	2026	32:04	recent=7	starred
 	1-1	BODY THE PISTOL	2:38	plays=19	starred
 	1-2	VIDEO NASTY	3:02	plays=26
 	1-3	SICK OF IT	3:10	plays=111	starred
@@ -6114,7 +6114,7 @@ album	femtanyl	MAN BITES DOG	2026	32:04	recent=5	starred
 	1-6	HEAD UP	3:25	plays=30
 	1-7	MY HEAD HURTS	2:46	plays=26
 	1-8	SHOWS YOU THE WAY TO THE HIWAY	2:42	plays=34	starred
-	1-9	MAN BITES DOG	3:48	plays=113	starred
+	1-9	MAN BITES DOG	3:48	plays=115	starred
 	1-10	IS THIS IT	3:57	plays=103	starred
 
 album	Fenomenon	Fenomenon	2011	44:58
@@ -6264,7 +6264,7 @@ album	Fitz and the Tantrums	Pickin' Up the Pieces	2010	36:18
 	1-9	Winds of Change	4:09
 	1-10	Tighter	4:56
 
-album	FKJ	Tyber	2026	39:42	recent=1
+album	FKJ	Tyber	2026	39:42	recent=2
 	1-1	Journey	3:16	plays=1	starred
 	1-2	Clear	2:53	plays=1	starred
 	1-3	How Much Does It Take to Shift It All	2:33	plays=1	starred	by=FKJ & Lucy Park
@@ -6275,7 +6275,7 @@ album	FKJ	Tyber	2026	39:42	recent=1
 	1-8	I Want U	3:33	plays=1	starred	by=FKJ & Eryn Allen Kane
 	1-9	Soulmates	3:37	plays=1	starred
 	1-10	Open	1:20	plays=1	starred
-	1-11	Little Little Voice	4:08	plays=2	starred	by=FKJ & Labrinth
+	1-11	Little Little Voice	4:08	plays=3	starred	by=FKJ & Labrinth
 	1-12	In Heaven	3:39	plays=1	starred
 	1-13	When Everything's Falling	3:43	plays=1	starred
 
@@ -6383,7 +6383,7 @@ album	Fluke	Risotto	1997	73:28
 	1-9	Squirt	6:15
 	1-10	Goodnight Lover	7:34
 
-album	Fluke	Puppy	2003	67:13	recent=2
+album	Fluke	Puppy	2003	67:13	recent=1
 	1-1	Snapshot	4:08	plays=20	starred
 	1-2	My Spine	7:21
 	1-3	Another Kind of Blues	4:37	plays=1	starred
@@ -6471,7 +6471,7 @@ album	Four Tet	Into Dust (Still Falling)	2025	5:33
 album	Fox Stevenson	All Eyes On Me	2020	3:00	recent=2
 	1-1	All Eyes On Me	3:00	plays=20	starred
 
-album	Fox Stevenson	Sunk Cost Fallacy	2025	58:06	recent=1
+album	Fox Stevenson	Sunk Cost Fallacy	2025	58:06
 	1-1	YAS!	3:44
 	1-2	Curtain Call	3:27
 	1-3	Give Me Some Space	4:17
@@ -6753,11 +6753,11 @@ album	Gonno	Gran Turismo 5 Original Soundtrack	2010	15:20
 	4-19	Something Must Break	4:59
 	4-20	Two Carfuls Of Mementos	5:20
 
-album	Good Flying Birds	Talulah’s Tape	2025	39:55
+album	Good Flying Birds	Talulah’s Tape	2025	39:55	recent=1
 	1-1	Down On Me	2:20	plays=1	starred
 	1-2	GFB	0:57	plays=1
 	1-3	I Care For You	2:42	plays=1
-	1-4	Wallace	2:58	plays=2	starred
+	1-4	Wallace	2:58	plays=3	starred
 	1-5	Dynamic	3:06	plays=1	starred
 	1-6	Fall Away	3:26	plays=1	starred
 	1-7	Hard Ass Beat	0:24	plays=1
@@ -6799,7 +6799,7 @@ album	GORE	Crimson Club	2024	76:04	starred
 	1-11	Master-Slave Relationship	4:34	plays=1	starred	year=2025
 	1-12	Televised Assassination	8:48	plays=1	year=2025
 
-album	goreshit	gnb	2011	26:38	recent=4
+album	goreshit	gnb	2011	26:38	recent=3
 	1-1	fine night	5:16	plays=79	starred
 	1-2	dreamer	4:24	plays=2
 	1-3	lonely	5:47	plays=1
@@ -6848,14 +6848,14 @@ album	Gorillaz	Gorillaz	2001	63:46	recent=1
 album	Gorillaz	Demon Days	2005	3:41
 	1-6	Feel Good Inc.	3:41	plays=5	starred
 
-album	Gorillaz	Plastic Beach	2010	56:54	recent=1
+album	Gorillaz	Plastic Beach	2010	56:54	recent=2
 	1-1	Orchestral Intro	1:09
 	1-2	Welcome to the World of the Plastic Beach	3:35
 	1-3	White Flag	3:43
 	1-4	Rhinestone Eyes	3:20
 	1-5	Stylo	4:30	plays=1
-	1-6	Superfast Jellyfish	2:54	plays=1	starred
-	1-7	Empire Ants	4:43	plays=1	starred
+	1-6	Superfast Jellyfish	2:54	plays=2	starred
+	1-7	Empire Ants	4:43	plays=2	starred
 	1-8	Glitter Freeze	4:03	plays=1	starred
 	1-9	Some Kind of Nature	2:59
 	1-10	On Melancholy Hill	3:53	starred
@@ -6981,7 +6981,7 @@ album	Greet Death	Die in Love	2025	44:07
 	1-8	Motherfucker	5:11
 	1-9	Love Me When You Leave	6:58
 
-album	Greg Haines	Digressions	2012	55:33	recent=1
+album	Greg Haines	Digressions	2012	55:33
 	1-1	Ernetti	3:47
 	1-2	Caden Cotard	12:56
 	1-3	183 Times	9:08
@@ -7040,7 +7040,7 @@ album	Gui Boratto	Chromophobia	2007	70:47
 	1-12	Hera	3:58	plays=1
 	1-13	The Verdict	3:36	plays=1
 
-album	Gui Boratto	Take My Breath Away	2009	67:29	recent=1
+album	Gui Boratto	Take My Breath Away	2009	67:29
 	1-1	Take My Breath Away	6:45
 	1-2	Atomic Soda	8:46	plays=1
 	1-3	Colors	3:57	plays=1
@@ -7321,13 +7321,13 @@ album	Haywyre	Two Fold, Pt. 2	2016	29:20	recent=2
 	1-8	Transient	2:53
 	1-9	Endlessly	4:59
 
-album	Haywyre	Chromatically	2024	3:18	recent=2
-	1-1	Chromatically	3:18	plays=25	starred
+album	Haywyre	Chromatically	2024	3:18	recent=3
+	1-1	Chromatically	3:18	plays=26	starred
 
 album	Haywyre	Gone for Good	2026	3:44	recent=7
-	-	Gone for Good	3:44	plays=26	starred
+	-	Gone for Good	3:44	plays=28	starred
 
-album	HEALTH	Death Magic	2015	39:32	recent=1
+album	HEALTH	Death Magic	2015	39:32
 	1-1	Victim	2:00	plays=3
 	1-2	Stonefist	3:24	plays=1	starred
 	1-3	Men Today	2:03	plays=1
@@ -7484,7 +7484,7 @@ album	James Holden	A Break in the Clouds	2003	22:10
 	1-3	A Break in the Clouds (Beats Tool)	5:24
 	1-4	A Break in the Clouds (Ambient version)	5:04	plays=1
 
-album	James Holden	The Idiots Are Winning	2006	43:40	recent=1
+album	James Holden	The Idiots Are Winning	2006	43:40
 	1-1	Lump	6:10	plays=1
 	1-2	Quiet Drumming Interlude	0:20
 	1-3	10101	6:05	plays=2
@@ -7509,7 +7509,7 @@ album	HOME	Before the Night	2014	42:45
 	1-10	Sun	2:36
 	1-11	Sleep	4:34
 
-album	Hook n Sling & Tommy Trash	The Annual 2011	2010	79:31	recent=3
+album	Hook n Sling & Tommy Trash	The Annual 2011	2010	79:31	recent=2
 	1-1	Jackson’s Last Stand (Hook n Sling remix)	5:00	by=Où est le Swimming Pool
 	1-2	Dirty Talk (Laidback Luke remix)	3:37	by=Wynter Gordon
 	1-3	One (Your Name)	2:38	plays=1	by=Swedish House Mafia feat. Pharrell
@@ -7576,7 +7576,7 @@ album	Hot Chip	One Life Stand	2010	49:42
 	1-9	Keep Quiet	4:02	plays=1	starred
 	1-10	Take It In	4:10
 
-album	Hot Chip	In Our Heads	2012	56:54	recent=2	starred
+album	Hot Chip	In Our Heads	2012	56:54	starred
 	1-1	Motion Sickness	5:20	plays=4
 	1-2	How Do You Do	4:45	plays=15	starred
 	1-3	Don't Deny Your Heart	4:31	plays=3
@@ -7626,20 +7626,20 @@ album	Hot Chip	LateNightTales: Hot Chip	2020	172:55
 album	Hot Hot Heat	Gran Turismo 5 Original Soundtrack	2010	2:30
 	1-3	Implosionatic	2:30
 
-album	How to Destroy Angels	How to Destroy Angels	2010	28:49	recent=2
+album	How to Destroy Angels	How to Destroy Angels	2010	28:49	recent=4
 	1-1	The Space in Between	3:34
 	1-2	Parasite	5:04	starred
 	1-3	Fur‐Lined	4:00	plays=8	starred
 	1-4	BBB	3:31
 	1-5	The Believers	5:36
-	1-6	A Drowning	7:02	plays=13	starred
+	1-6	A Drowning	7:02	plays=15	starred
 
-album	How to Destroy Angels	Welcome Oblivion	2013	65:34
+album	How to Destroy Angels	Welcome Oblivion	2013	65:34	recent=1
 	1-1	The Wake‐Up	1:42	plays=2
 	1-2	Keep it Together	4:26
 	1-3	And the Sky Began to Scream	3:57
 	1-4	Welcome Oblivion	3:47	starred
-	1-5	Ice Age	6:52	plays=65	starred
+	1-5	Ice Age	6:52	plays=66	starred
 	1-6	On the Wing	4:52
 	1-7	Too Late, All Gone	6:14
 	1-8	How Long?	3:53
@@ -7668,7 +7668,7 @@ album	I DONT KNOW HOW BUT THEY FOUND ME	1981 Extended Play	2018	16:00	recent=1
 	1-5	Absinthe	3:03	plays=1
 	1-6	Do It All The Time	2:47
 
-album	I Monster	Neveroddoreven	2003	54:05	recent=1
+album	I Monster	Neveroddoreven	2003	54:05
 	1-2	Some Thing's Coming	3:27
 	1-3	Daydream in Blue	3:39	starred
 	1-4	Hey Mrs.	4:16
@@ -7872,11 +7872,11 @@ album	INTERNET CLUB	Vanishing Vision	2012	35:23
 	1-10	Ever Be Real	4:03	plays=1	starred
 	1-11	Kadode No Hana	6:40	plays=1	starred
 
-album	Isaac Schankler	Analogue: A Hate Story OST	2012	37:25	recent=4
+album	Isaac Schankler	Analogue: A Hate Story OST	2012	37:25	recent=2
 	1-1	Prologue	1:25
 	1-2	Hyun-ae (Innocence)	2:51	starred
 	1-3	Terminal Calm	1:33	plays=1
-	1-4	Mute (Mischief)	3:43	plays=11	starred
+	1-4	Mute (Mischief)	3:43	plays=12	starred
 	1-5	The Reactor	3:15	plays=1
 	1-6	Terminal Intensity	1:38
 	1-7	Hyun-ae (Cheer)	1:34	plays=4
@@ -7965,7 +7965,7 @@ album	Jack Wall & Sam Hulick	Mass Effect	2007	76:01	recent=1
 	1-36	The End	1:09
 	1-37	M4 Part II	8:17	by=Faunts
 
-album	Jack Wall	Mass Effect 2: Original Videogame Score	2010	115:57	recent=1
+album	Jack Wall	Mass Effect 2: Original Videogame Score	2010	115:57
 	1-1	The Illusive Man	2:23	plays=1	starred
 	1-2	Humans Are Disappearing	2:00
 	1-3	The Attack	5:13
@@ -8077,7 +8077,7 @@ album	James Holden	Solstice / I Have Put Out the Light	2002	19:50
 	1-1	Solstice	10:59	plays=4
 	1-2	I Have Put Out the Light	8:50	plays=6	starred
 
-album	James Holden	Balance 005: James Holden	2003	133:27	recent=31	cover=al-3KzGLlz4Aa5klYYNIatohQ_14b84e08326a63bf.jpg
+album	James Holden	Balance 005: James Holden	2003	133:27	recent=1
 	1-1	The Difference It Makes (original mix)	6:25	plays=5	by=The MFA
 	1-2	Antrieb	1:53	plays=4	by=Meta.83
 	1-3	Oshawa	2:19	plays=5	by=Jake Fairley
@@ -8136,7 +8136,7 @@ album	Jamie xx	In Colour	2015	42:45
 	1-10	The Rest Is Noise	4:58
 	1-11	Girl	4:01
 
-album	Jamiroquai	Travelling Without Moving	1996	59:13	recent=2
+album	Jamiroquai	Travelling Without Moving	1996	59:13	recent=1
 	1-1	Virtual Insanity	5:40	plays=9	starred	year=1997
 	1-2	Cosmic Girl	4:03	plays=10	starred	year=1997
 	1-3	Use the Force	4:00	year=1997
@@ -8511,120 +8511,120 @@ album	Juno Reactor	Odyssey: 1992-2002	2002	6:05
 album	Juno Reactor	Labyrinth	2004	9:06
 	1-9	Navras	9:06	starred	by=Juno Reactor vs. Don Davis
 
-album	Justice vs. Simian	We Are Your Friends	2006	18:30
-	1-1	We Are Your Friends	4:22	plays=5	starred
+album	Justice vs. Simian	We Are Your Friends	2006	18:30	recent=1
+	1-1	We Are Your Friends	4:22	plays=6	starred
 	1-2	We Are Your Friends (Lee Cabrera's "Lower East Side" remix)	5:31
 	1-3	We Are Your Friends (Edison remix)	8:37	plays=1
 
-album	Justice	✝	2007	48:14	recent=1
-	1-1	Genesis	3:55	plays=1
-	1-2	Let There Be Light	4:56	plays=4
-	1-3	D.A.N.C.E.	4:02	plays=2	starred
-	1-4	Newjack	3:36	plays=4
-	1-5	Phantom	4:22	plays=3
-	1-6	Phantom, Pt II	3:20	plays=2
-	1-7	Valentine	2:56	plays=2
-	1-8	Tthhee Ppaarrttyy	4:03	plays=6	starred
-	1-9	DVNO	3:56	plays=2
-	1-10	Stress	4:58	plays=1	starred
-	1-11	Waters of Nazareth	4:25	plays=8	starred
-	1-12	One Minute to Midnight	3:40	plays=2
+album	Justice	✝	2007	48:14	recent=17	cover=al-0u7dVt83tKwbUxAEbikQ8G_6d0251ac9ce8768a.jpg
+	1-1	Genesis	3:55	plays=2
+	1-2	Let There Be Light	4:56	plays=5
+	1-3	D.A.N.C.E.	4:02	plays=3	starred
+	1-4	Newjack	3:36	plays=5
+	1-5	Phantom	4:22	plays=4
+	1-6	Phantom, Pt II	3:20	plays=4
+	1-7	Valentine	2:56	plays=3
+	1-8	Tthhee Ppaarrttyy	4:03	plays=8	starred
+	1-9	DVNO	3:56	plays=3
+	1-10	Stress	4:58	plays=2	starred
+	1-11	Waters of Nazareth	4:25	plays=10	starred
+	1-12	One Minute to Midnight	3:40	plays=4
 
-album	Justice	Audio, Video, Disco.	2011	40:47	recent=1
-	1-1	Horsepower	3:39	plays=3
-	1-2	Civilization	3:38	plays=1	starred
-	1-3	Ohio	4:01	plays=4
-	1-4	Canon (primo)	0:27	plays=2
-	1-5	Canon	3:39	plays=2
-	1-6	On'n'On	4:30	plays=4	starred
-	1-7	Brianvision	3:11	plays=1
-	1-8	Parade	4:01	plays=1
-	1-9	New Lands	4:14	plays=4	starred
-	1-10	Helix	4:31	plays=1	starred
-	1-11	Audio, Video, Disco. / Presence	4:52	plays=4	starred
+album	Justice	Audio, Video, Disco.	2011	40:47	recent=17
+	1-1	Horsepower	3:39	plays=5
+	1-2	Civilization	3:38	plays=3	starred
+	1-3	Ohio	4:01	plays=6
+	1-4	Canon (primo)	0:27	plays=4
+	1-5	Canon	3:39	plays=4
+	1-6	On'n'On	4:30	plays=5	starred
+	1-7	Brianvision	3:11	plays=2
+	1-8	Parade	4:01	plays=2
+	1-9	New Lands	4:14	plays=5	starred
+	1-10	Helix	4:31	plays=2	starred
+	1-11	Audio, Video, Disco. / Presence	4:52	plays=5	starred
 
 album	Justice	Safe and Sound	2016	5:46
 	1-1	Safe and Sound	5:46	plays=5
 
-album	Justice	Woman	2016	54:15
+album	Justice	Woman	2016	54:15	recent=15
 	1-1	Safe and Sound	5:45	plays=2	starred
 	1-2	Pleasure	4:16	plays=4
-	1-3	Alakazam !	5:11	plays=6	starred
-	1-4	Fire	5:34	plays=6	starred
-	1-5	Stop	4:57	plays=2
-	1-6	Chorus	7:09	plays=3
-	1-7	Randy	6:38	plays=2
-	1-8	Heavy Metal	4:30	plays=2
-	1-9	Love S.O.S.	5:03	plays=8	starred
-	1-10	Close Call	5:08	plays=1
+	1-3	Alakazam !	5:11	plays=9	starred
+	1-4	Fire	5:34	plays=8	starred
+	1-5	Stop	4:57	plays=4
+	1-6	Chorus	7:09	plays=5
+	1-7	Randy	6:38	plays=3
+	1-8	Heavy Metal	4:30	plays=3
+	1-9	Love S.O.S.	5:03	plays=10	starred
+	1-10	Close Call	5:08	plays=3
 
-album	Justice	Hyperdrama	2024	49:17	recent=1
-	1-1	Neverender	4:26	plays=15	starred	by=Justice & Tame Impala
-	1-2	Generator	4:42	plays=12	starred
-	1-3	Afterimage	4:05	plays=25	starred	by=Justice & RIMON
-	1-4	One Night/All Night	4:36	plays=11	by=Justice & Tame Impala
-	1-5	Dear Alan	5:33	plays=8
-	1-6	Incognito	4:01	plays=8
-	1-7	Mannequin Love	3:27	plays=8	by=Justice & The Flints
-	1-8	Moonlight Rendez-vous	2:00	plays=7
-	1-9	Explorer	4:09	plays=9	by=Justice & Connan Mockasin
-	1-10	Muscle Memory	4:10	plays=6
-	1-11	Harpy Dream	0:28	plays=6
-	1-12	Saturnine	3:21	plays=37	starred	by=Justice & Miguel
-	1-13	The End	4:14	plays=9	by=Justice & Thundercat
+album	Justice	Hyperdrama	2024	49:17	recent=93	cover=al-1noTan8tMIGJ5cafNelKuu_52040656e22fe75f.jpg
+	1-1	Neverender	4:26	plays=29	starred	by=Justice & Tame Impala
+	1-2	Generator	4:42	plays=20	starred
+	1-3	Afterimage	4:05	plays=49	starred	by=Justice & RIMON
+	1-4	One Night/All Night	4:36	plays=21	by=Justice & Tame Impala
+	1-5	Dear Alan	5:33	plays=12
+	1-6	Incognito	4:01	plays=10
+	1-7	Mannequin Love	3:27	plays=10	by=Justice & The Flints
+	1-8	Moonlight Rendez-vous	2:00	plays=9
+	1-9	Explorer	4:09	plays=11	by=Justice & Connan Mockasin
+	1-10	Muscle Memory	4:10	plays=8
+	1-11	Harpy Dream	0:28	plays=8
+	1-12	Saturnine	3:21	plays=52	starred	by=Justice & Miguel
+	1-13	The End	4:14	plays=14	by=Justice & Thundercat
 
-album	Justice	Grand Theft Auto VI: Original Score	2026	207:21	recent=169	starred	cover=al-2KnjeJlTvjkWYARy3cdWGQ_2dcf635d603b8f08.jpg
-	1-1	Starting From Zero	3:10	plays=3	starred	by=Justice feat. Michael McDonald
-	1-2	Prologue	4:57	plays=3	starred
-	1-3	Good Cop / Bad Cop	1:09	plays=2
-	1-4	The Night’s Coming	4:18	plays=2	starred	by=Justice feat. Djo
-	1-5	Wake Up	1:24	plays=2
-	1-6	Wheelchair	7:31	plays=3	starred
-	1-7	Ambulance Ride	5:01	plays=2	starred
-	1-8	Checked In	3:57	plays=1	starred
-	1-9	Checked Out	4:38	plays=2	starred	by=Justice feat. Boys Noize
-	1-10	Getaway Driver	3:24	plays=7	starred
-	1-11	Pineapples	5:02	plays=2	starred
-	1-12	Speedboat Sunset	3:50	plays=5	starred
-	1-13	Eyes Down Hands Up (I)	1:49	plays=4
-	1-14	Eyes Down Hands Up (II)	2:02	plays=3	starred
-	1-15	Eyes Down Hands Up (III)	1:49	plays=3	starred
-	1-16	Eyes Down Hands Up (IV)	2:06	plays=3	starred
-	1-17	Eyes Down Hands Up (V)	2:53	plays=3	starred
-	1-18	Pusher	7:04	plays=4	starred	by=Justice feat. Gesaffelstein
-	1-19	Pilot Pete	3:43	plays=3
-	1-20	Payday (IV)	2:35	plays=3	starred
-	1-21	Cartel Heist (I)	7:52	plays=3	starred
-	1-22	Cartel Heist (II)	4:38	plays=3	starred
-	1-23	Party Down	2:41	plays=7	starred
-	1-24	From the Vault	4:10	plays=4	starred
-	1-25	Escort	3:50	plays=3	starred
-	1-26	Megamundo	5:22	plays=3	starred
-	1-27	Party Hard	3:26	plays=5	starred
-	1-28	Kidnap	4:00	plays=2	starred
-	1-29	Rafa	2:54	plays=2	starred
-	1-30	Train Wreck	7:01	plays=2	starred
-	1-31	The Trauma Room	4:50	plays=2
-	1-32	Heavy Lifting	9:23	plays=2	starred
-	1-33	Security Check	4:21	plays=2
-	1-34	VCIA Takedown	4:40	plays=4	starred
-	1-35	Emergency Landing	4:27	plays=5	starred
-	1-36	Flower in a Hurricane	3:44	plays=4	starred	by=Justice feat. Tame Impala, SZA, King Gizzard & the Lizard Wizard
-	1-37	La Mano de La Suerte	1:58	plays=3	starred
-	1-38	Death Ambush	3:50	plays=3	starred
-	1-39	Bird in the Hand (I)	4:30	plays=3
-	1-40	Bird in the Hand (II)	2:29	plays=2
-	1-41	Bird in the Hand (III)	3:24	plays=2	starred
-	1-42	Savage Glory	4:48	plays=7	starred
-	1-43	Precinct (I)	5:57	plays=3	starred
-	1-44	Precinct (II)	1:13	plays=3
-	1-45	Precinct (III)	3:40	plays=3	starred
-	1-46	We Run This Town	1:36	plays=4	starred
-	1-47	My Only Vice	4:59	plays=4	starred	by=Justice feat. The Weeknd
-	1-48	Penthouse (I)	2:10	plays=4	starred
-	1-49	Penthouse (II)	7:00	plays=4	starred
-	1-50	Penthouse (III)	4:25	plays=4	starred
-	1-51	Penthouse (Finale)	5:15	plays=7	starred	by=Justice feat. King Gizzard & the Lizard Wizard
+album	Justice	Grand Theft Auto VI: Original Score	2026	207:21	recent=747	starred	cover=al-2KnjeJlTvjkWYARy3cdWGQ_2dcf635d603b8f08.jpg
+	1-1	Starting From Zero	3:10	plays=37	starred	by=Justice feat. Michael McDonald
+	1-2	Prologue	4:57	plays=10	starred
+	1-3	Good Cop / Bad Cop	1:09	plays=5
+	1-4	The Night’s Coming	4:18	plays=102	starred	by=Justice feat. Djo
+	1-5	Wake Up	1:24	plays=8
+	1-6	Wheelchair	7:31	plays=7	starred
+	1-7	Ambulance Ride	5:01	plays=7	starred
+	1-8	Checked In	3:57	plays=7	starred
+	1-9	Checked Out	4:38	plays=33	starred	by=Justice feat. Boys Noize
+	1-10	Getaway Driver	3:24	plays=35	starred
+	1-11	Pineapples	5:02	plays=12	starred
+	1-12	Speedboat Sunset	3:50	plays=28	starred
+	1-13	Eyes Down Hands Up (I)	1:49	plays=23
+	1-14	Eyes Down Hands Up (II)	2:02	plays=19	starred
+	1-15	Eyes Down Hands Up (III)	1:49	plays=19	starred
+	1-16	Eyes Down Hands Up (IV)	2:06	plays=23	starred
+	1-17	Eyes Down Hands Up (V)	2:53	plays=23	starred
+	1-18	Pusher	7:04	plays=15	starred	by=Justice feat. Gesaffelstein
+	1-19	Pilot Pete	3:43	plays=7
+	1-20	Payday (IV)	2:35	plays=17	starred
+	1-21	Cartel Heist (I)	7:52	plays=9	starred
+	1-22	Cartel Heist (II)	4:38	plays=9	starred
+	1-23	Party Down	2:41	plays=26	starred
+	1-24	From the Vault	4:10	plays=10	starred
+	1-25	Escort	3:50	plays=6	starred
+	1-26	Megamundo	5:22	plays=6	starred
+	1-27	Party Hard	3:26	plays=8	starred
+	1-28	Kidnap	4:00	plays=3	starred
+	1-29	Rafa	2:54	plays=3	starred
+	1-30	Train Wreck	7:01	plays=23	starred
+	1-31	The Trauma Room	4:50	plays=11
+	1-32	Heavy Lifting	9:23	plays=3	starred
+	1-33	Security Check	4:21	plays=3
+	1-34	VCIA Takedown	4:40	plays=8	starred
+	1-35	Emergency Landing	4:27	plays=14	starred
+	1-36	Flower in a Hurricane	3:44	plays=19	starred	by=Justice feat. Tame Impala, SZA, King Gizzard & the Lizard Wizard
+	1-37	La Mano de La Suerte	1:58	plays=12	starred
+	1-38	Death Ambush	3:50	plays=15	starred
+	1-39	Bird in the Hand (I)	4:30	plays=9
+	1-40	Bird in the Hand (II)	2:29	plays=4
+	1-41	Bird in the Hand (III)	3:24	plays=4	starred
+	1-42	Savage Glory	4:48	plays=24	starred
+	1-43	Precinct (I)	5:57	plays=6	starred
+	1-44	Precinct (II)	1:13	plays=6	starred
+	1-45	Precinct (III)	3:40	plays=6	starred
+	1-46	We Run This Town	1:36	plays=8	starred
+	1-47	My Only Vice	4:59	plays=16	starred	by=Justice feat. The Weeknd
+	1-48	Penthouse (I)	2:10	plays=7	starred
+	1-49	Penthouse (II)	7:00	plays=7	starred
+	1-50	Penthouse (III)	4:25	plays=7	starred
+	1-51	Penthouse (Finale)	5:15	plays=18	starred	by=Justice feat. King Gizzard & the Lizard Wizard
 
 album	Justin Timberlake	The 20/20 Experience	2013	79:32
 	1-1	Pusher Love Girl	8:02
@@ -8764,17 +8764,17 @@ album	Kangding Ray	Solens Arc	2014	50:46
 	1-11	Transitional Ballistics	4:56
 	1-12	Son	5:01
 
-album	Kanute	Standing Room Only	2009	37:47	recent=4
+album	Kanute	Standing Room Only	2009	37:47	recent=5
 	1-1	Not Sleeping	4:07
 	1-2	Too Much	3:08	plays=2
 	1-3	Finale	3:54
-	1-4	Tangle Me	4:08	plays=1
+	1-4	Tangle Me	4:08	plays=2
 	1-5	Days	4:29
 	1-6	Frosting	1:57
 	1-7	Heart(less)	3:39
 	1-8	Academy	3:23
 	1-9	Seventeen	3:30
-	1-10	Waves	5:28	plays=23	starred
+	1-10	Waves	5:28	plays=24	starred
 
 album	Kanute	Ursa Minor	2014	44:51
 	1-1	Waking Up in California	4:16
@@ -8907,7 +8907,7 @@ album	Katie Costello	Lamplight	2011	47:13
 	1-11	The Weirds	4:43
 	1-12	Stranger	4:10
 
-album	Kavinsky	Nightcall	2010	35:32	recent=1
+album	Kavinsky	Nightcall	2010	35:32
 	1-1	Nightcall	4:20	plays=4	starred
 	1-2	Pacific Coast Highway	5:46	plays=3	starred
 	1-3	Nightcall (Dustin N’Guyen remix)	3:34	plays=1
@@ -9046,7 +9046,7 @@ album	Khruangbin	Mordechai	2020	43:58
 	1-9	So We Won’t Forget	4:58	plays=3	starred
 	1-10	Shida	3:54	plays=4	starred
 
-album	Kiasmos	Kiasmos	2014	50:56	recent=1
+album	Kiasmos	Kiasmos	2014	50:56
 	1-1	Lit	6:24
 	1-2	Held	5:01	plays=2
 	1-3	Looped	6:00
@@ -9067,7 +9067,7 @@ album	Kill Paris	The Beginning	2012	32:50
 	1-8	Do You Need Someone	4:00	plays=1
 	1-9	Take Me Down Funky	3:17
 
-album	King Gizzard & the Lizard Wizard	I’m in Your Mind Fuzz	2014	42:03	recent=2
+album	King Gizzard & the Lizard Wizard	I’m in Your Mind Fuzz	2014	42:03	recent=1
 	1-1	I’m in Your Mind	3:33
 	1-2	I’m Not in Your Mind	2:58	plays=2
 	1-3	Cellophane	3:10	plays=1
@@ -9152,7 +9152,7 @@ album	King Gizzard & the Lizard Wizard	Alien Metal	2026	40:58	recent=4	starred
 	1-7	Uqt	4:16	plays=3	starred
 	1-8	Atomic Collapse	6:29	plays=2	starred
 
-album	Kinkajous	Hidden Lines	2019	36:44	recent=1	starred
+album	Kinkajous	Hidden Lines	2019	36:44	starred
 	1-1	Black Idiom Pt.I	2:32	plays=1	starred
 	1-2	Black Idiom Pt.II	5:03	plays=2	starred
 	1-3	Jupiter	4:16	plays=1	starred
@@ -9172,10 +9172,10 @@ album	Klaus Schulze	Mirage	1977	77:16
 	1-2	Crystal Lake	29:17
 	1-3	In cosa crede chi non crede?	19:39
 
-album	KNOWER	Life	2016	46:47
+album	KNOWER	Life	2016	46:47	recent=1
 	1-1	KNOWER RULEZ	1:36
 	1-2	Hanging On	5:24	plays=8
-	1-3	The Government Knows	3:43	plays=18	starred
+	1-3	The Government Knows	3:43	plays=19	starred
 	1-4	All Time	3:45	plays=1
 	1-5	Overtime	4:28	plays=2	starred
 	1-6	BUTTS TITS MONEY	3:33
@@ -9187,7 +9187,7 @@ album	KNOWER	Life	2016	46:47
 	1-12	Cry Tomorrow, Laugh Today	5:34
 	1-13	BONUS TRACK FOR LIFE	0:37
 
-album	KNOWER	KNOWER FOREVER	2023	45:34	recent=3
+album	KNOWER	KNOWER FOREVER	2023	45:34	recent=2
 	1-1	Knower Forever	2:26	plays=2	starred
 	1-2	I’m the President	4:07	plays=26	starred
 	1-3	The Abyss	3:02	plays=2
@@ -9453,14 +9453,14 @@ album	Lamp	ランプ幻想	2008	50:00	recent=1
 	1-10	ヱンド・オブ・ア・ホリデヰ	4:52	plays=1	starred
 	1-11	ア・サマア・バケイション	4:23	plays=1	starred
 
-album	Lance Hayes	Forza Motorsport 3	2009	66:00
+album	Lance Hayes	Forza Motorsport 3	2009	66:00	recent=1
 	1-1	Riding the Rail	4:54	plays=1
 	1-2	Visual Installation	5:39
 	1-3	Japanese Four Star	4:50	plays=1	starred
 	1-4	Base Telemetry	5:35	plays=3
 	1-5	Additional Controller	5:23	plays=3
 	1-6	Superleggera	5:33	plays=1
-	1-7	Dialed-In	5:42
+	1-7	Dialed-In	5:42	plays=1
 	1-8	Elapsed Time	5:29
 	1-9	Van Air	5:29	plays=2	starred
 	1-10	Road Side	5:13	plays=1
@@ -9582,7 +9582,7 @@ album	Lazerhawk	Redline	2010	46:50
 	1-10	Space Trash	4:45	plays=1
 	1-11	Activation	3:47
 
-album	Lazerhawk	Visitors	2012	55:01	recent=1
+album	Lazerhawk	Visitors	2012	55:01
 	1-1	Lazerhawk's Theme	2:40
 	1-2	Visitors	4:19
 	1-3	Distant Signal 001	2:51
@@ -9659,7 +9659,7 @@ album	Les Savy Fav	Let’s Stay Friends	2007	38:46
 	1-11	Scotchgard the Credit Card	3:06
 	1-12	The Lowest Bitter	4:20
 
-album	Linkin Park	Hybrid Theory	2000	44:58	recent=3
+album	Linkin Park	Hybrid Theory	2000	44:58
 	1-1	Papercut	3:05	plays=2	starred
 	1-2	One Step Closer	2:36	plays=3
 	1-3	With You	3:23
@@ -9707,11 +9707,11 @@ album	Linkin Park	A Thousand Suns	2010	47:57
 	1-14	The Catalyst	5:39	plays=6	starred
 	1-15	The Messenger	3:01	plays=1	starred
 
-album	London Elektricity	Syncopated City	2008	66:54
+album	London Elektricity	Syncopated City	2008	66:54	recent=1
 	1-1	Bare Religion	6:28
 	1-2	This Dark Matter	7:04
 	1-3	Just One Second	5:38	plays=2	starred
-	1-4	All Hell Is Breaking Loose	4:44	plays=1	starred
+	1-4	All Hell Is Breaking Loose	4:44	plays=2	starred
 	1-5	Southeastern Dream	6:45	plays=5
 	1-6	Attack Ships on Fire	6:02	plays=1	starred
 	1-7	Point of No Return	5:55	plays=8	starred
@@ -9776,7 +9776,7 @@ album	London Philharmonic Orchestra	The Greatest Video Game Music	2011	75:48	rec
 	1-21	Super Mario Galaxy: Gusty Garden Galaxy	3:49	by=横田真人
 	1-22	Dead Space: Welcome Aboard the U.S.G. Ishimura	5:52	by=Jason Graves
 
-album	Lone	Ascension.png	2025	5:12	recent=1
+album	Lone	Ascension.png	2025	5:12
 	1-1	Ascension.png	5:12	plays=6	starred
 
 album	Longview	Mercury	2003	60:14
@@ -9870,7 +9870,7 @@ album	loscil	Sketches from New Brighton	2012	55:22
 	1-8	Fifth Anchor Span	5:51
 	1-9	Prairie Trains	7:47
 
-album	Lothario	The Animal	2025	2:14	recent=1
+album	Lothario	The Animal	2025	2:14
 	-	The Animal	2:14	plays=8	starred
 
 album	Lotus Juice	PERSONA3 THE MOVIE -#2 Midsummer Knight's Dream- 主題歌CDセット	2014	19:12
@@ -10258,24 +10258,24 @@ album	Mac Quayle	Mr. Robot, Volume 2: Original Television Series Soundtrack	2016
 	1-22	1.9_5-urmygod.ogg	1:48
 	1-23	1.9_6-nothingisreal.ra	2:47
 
-album	Machine Girl	RePorpoised Phantasies	2020	20:50	recent=1	starred
+album	Machine Girl	RePorpoised Phantasies	2020	20:50	recent=2	starred
 	1-1	Cyan Hardcore	5:05	plays=2	starred
 	1-2	Waited So Long	3:19	plays=1	starred
-	1-3	Greaze (Machine Girl Mix)	2:53	plays=8	starred	by=Merky ACE
+	1-3	Greaze (Machine Girl Mix)	2:53	plays=9	starred	by=Merky ACE
 	1-4	The Storm	3:16	plays=1	starred
 	1-5	Infinite Potentiality	6:15	plays=5	starred
 
-album	Machine Girl	Neon White Soundtrack Part 1 “The Wicked Heart”	2022	83:10	recent=5
+album	Machine Girl	Neon White Soundtrack Part 1 “The Wicked Heart”	2022	83:10	recent=4
 	1-1	Glass Ocean	5:00	plays=2	starred
 	1-2	Virtual Paradise	5:16	plays=5	starred
-	1-3	Vainglorious Chorus	4:58	plays=12	starred
+	1-3	Vainglorious Chorus	4:58	plays=13	starred
 	1-4	Sin to Win!	4:41	plays=4
 	1-5	Pendulum	4:12	plays=6	starred
 	1-6	Cloud Nine	4:10	plays=4	starred
 	1-7	Hellion	4:43	plays=5	starred
 	1-8	Fight or Flight	4:49	plays=4
 	1-9	House of Cards	5:00	plays=5	starred
-	1-10	The World to Come	3:24	plays=5	starred
+	1-10	The World to Come	3:24	plays=6	starred
 	1-11	Rigged Game	4:25	plays=4	starred
 	1-12	Angel’s Peak	4:16	plays=5	starred
 	1-13	Solitary Grace	5:14	plays=2
@@ -10320,15 +10320,15 @@ album	Machine Girl	Neon White Soundtrack Part 2 “The Burn That Cures”	2022	6
 	1-32	Millennium Staircase	1:14	plays=3	starred
 	1-33	Fade to White	1:49	plays=1
 
-album	Machine Girl	Psycho Warrior (MG Ultra X)	2025	47:24	recent=6
+album	Machine Girl	Psycho Warrior (MG Ultra X)	2025	47:24	recent=9
 	1-1	We Don’t Give a Fuck	3:20	plays=2
-	1-2	Come On Baby, Scrape My Data	3:02	plays=67	starred
+	1-2	Come On Baby, Scrape My Data	3:02	plays=68	starred
 	1-3	Ignore the Vore	3:58	plays=8
 	1-4	Rabbit Season	4:01	plays=2
 	1-5	Creeping Up From the Pit	2:12	plays=2
 	1-6	Psychowar	5:41	plays=5
 	1-7	Innermission	2:22	plays=2
-	1-8	Dual Wield	2:53	plays=109	starred
+	1-8	Dual Wield	2:53	plays=111	starred
 	1-9	ID Crisis Angel	1:27	plays=3
 	1-10	Down to the Essence	3:00	plays=2
 	1-11	Despite Having No Money At All I’m Just Another Rat in the Mall	2:44	plays=4
@@ -10336,12 +10336,12 @@ album	Machine Girl	Psycho Warrior (MG Ultra X)	2025	47:24	recent=6
 	1-13	Dread Architect	5:01	plays=2	by=Machine Girl feat. Drumcorps
 	1-14	i-Void Destroyer	4:28	plays=2
 
-album	Machine Girl	PsychoWarrior: MG Ultra X: The Remixes [Minus One]	2026	50:49	recent=8
+album	Machine Girl	PsychoWarrior: MG Ultra X: The Remixes [Minus One]	2026	50:49	recent=6
 	1-1	We Don't Give a Fuck (Goreshit remix)	5:00	plays=27	starred
-	1-2	Come on Baby, Scrape My Data (DJ Smokey remix)	3:30	plays=34	starred
+	1-2	Come on Baby, Scrape My Data (DJ Smokey remix)	3:30	plays=35	starred
 	1-3	Ignore the Vore (Yesterdayneverhappened remix)	3:12	plays=8	starred
 	1-4	Creeping Up From the Pit (Heavee remix)	3:12	plays=2
-	1-5	Psychowar (Machine Girl remix)	8:07	plays=37	starred
+	1-5	Psychowar (Machine Girl remix)	8:07	plays=38	starred
 	1-6	OG Innermission	1:37	plays=5
 	1-7	Dual Wield (Femtanyl remix)	3:52	plays=103	starred
 	1-8	ID Crisis Angel (Foodman remix)	3:33	plays=9	starred
@@ -10467,7 +10467,7 @@ album	Makoto	Gran Turismo 5 Original Soundtrack	2010	36:41
 	6-29	The Trip	4:08
 	6-30	Winter Dreams	3:32
 
-album	Makoto & Deeizm	Release the Bird	2010	24:42	recent=3
+album	Makoto & Deeizm	Release the Bird	2010	24:42	recent=2
 	1-1	Release the Bird	6:39	plays=7	starred
 	1-2	Stop	6:30	plays=2
 	1-3	Untold	6:07	plays=1	starred
@@ -10540,10 +10540,10 @@ album	Manual	Drowned in Light	2010	60:30
 	1-11	Sabishisa	2:18
 	1-12	Issa	5:03
 
-album	Marcin Przybyłowicz, P.T. Adamczyk & Paul Leonard‐Morgan	Cyberpunk 2077	2020	130:23	recent=2
+album	Marcin Przybyłowicz, P.T. Adamczyk & Paul Leonard‐Morgan	Cyberpunk 2077	2020	130:23	recent=3
 	1-1	V	2:34	plays=9	starred	by=Marcin Przybyłowicz
 	1-2	Extraction Action	4:56	by=Paul Leonard‐Morgan
-	1-3	The Rebel Path	4:11	plays=23	starred	by=P.T. Adamczyk
+	1-3	The Rebel Path	4:11	plays=24	starred	by=P.T. Adamczyk
 	1-4	The Streets Are Long‐Ass Gutters	2:48	by=Paul Leonard‐Morgan
 	1-5	Outsider No More	3:50	by=P.T. Adamczyk
 	1-6	Cloudy Day	5:05	by=Marcin Przybyłowicz
@@ -10579,7 +10579,7 @@ album	Marcin Przybyłowicz, P.T. Adamczyk & Paul Leonard‐Morgan	Cyberpunk 2077
 	2-36	Been Good to Know Ya	4:14	plays=20	starred	by=Marcin Przybyłowicz
 	2-37	Never Fade Away (SAMURAI cover)	4:46	by=P.T. Adamczyk feat. Olga Jankowska
 
-album	Marek Hemmann	In Between	2009	63:48	recent=1
+album	Marek Hemmann	In Between	2009	63:48
 	1-1	Alias	4:19	plays=2
 	1-2	Tagoma	5:59	plays=2
 	1-3	Kaleido	6:35	plays=1
@@ -11009,7 +11009,7 @@ album	Mellowdie	Outflow	2025	26:39	starred
 	8	In the Garden	0:14	plays=1
 	9	Beyond Bloom	3:03	plays=1
 
-album	Melody’s Echo Chamber	Melody’s Echo Chamber	2012	44:30	recent=4
+album	Melody’s Echo Chamber	Melody’s Echo Chamber	2012	44:30	recent=2
 	1-1	I Follow You	3:34	plays=3
 	1-2	Crystallized	4:01	plays=13	starred
 	1-3	You Won’t Be Missing That Part of Me	4:16	plays=11	starred
@@ -11022,7 +11022,7 @@ album	Melody’s Echo Chamber	Melody’s Echo Chamber	2012	44:30	recent=4
 	1-10	Snowcapped Andes Crash	5:15	plays=4	starred
 	1-11	Be Proud of Your Kids	3:09	plays=17	starred
 
-album	Melody’s Echo Chamber	Bon voyage	2018	33:17	recent=1
+album	Melody’s Echo Chamber	Bon voyage	2018	33:17
 	1-1	Cross My Heart	6:55	plays=2
 	1-2	Breathe In, Breathe Out	2:50	plays=3
 	1-3	Desert Horse	5:14	plays=1
@@ -11067,7 +11067,7 @@ album	Melody’s Echo Chamber	Unclouded	2025	30:05	recent=1
 album	METAROOM	dog bus (telemist's "canine limousine" mix)	2021	8:56
 	-	dog bus (telemist's "canine limousine" mix)	8:56	plays=9	starred	by=METAROOM & telemist
 
-album	metaroom	SINGLES COLLECTION	2025	62:06	recent=6
+album	metaroom	SINGLES COLLECTION	2025	62:06	recent=2
 	1-1	wisp synthesis	3:35	plays=1
 	1-2	beeOS	2:49	plays=1
 	1-3	PARANOIA (Air Pawo)	2:56
@@ -11108,7 +11108,7 @@ album	Metrik	Ex Machina	2020	55:29	recent=1	starred
 	1-12	Thunderblade	4:35	plays=1
 	1-13	Requiem	4:27	plays=1
 
-album	Metronomy	The English Riviera (10th Anniversary)	2011	64:08	recent=1
+album	Metronomy	The English Riviera (10th Anniversary)	2011	64:08
 	1-1	The English Riviera	0:37	plays=1	year=2021
 	1-2	We Broke Free	4:05	year=2021
 	1-3	Everything Goes My Way	3:30	year=2021
@@ -11127,7 +11127,7 @@ album	Metronomy	The English Riviera (10th Anniversary)	2011	64:08	recent=1
 	1-16	The Ballard of the 17 Year Old (outtake)	3:51	plays=1	year=2021
 	1-17	Jazz Odyssey (outtake)	4:21	year=2021
 
-album	Metronomy	Metronomy Forever	2019	54:49	recent=1
+album	Metronomy	Metronomy Forever	2019	54:49
 	1-1	Wedding	1:00	year=2020
 	1-2	Whitsand Bay	3:50	plays=4	starred	year=2020
 	1-3	Insecurity	3:53	year=2020
@@ -11269,7 +11269,7 @@ album	Mic Christopher	Skylarkin	2002	45:17
 	1-10	Skylarkin	4:28
 	1-11	Daydreamin'	4:59	plays=1
 
-album	Michael Giacchino · Chris Tilton · Chad Seiter • Chris Tilton	Fringe: Season 1: Original Television Soundtrack	2010	70:47	recent=1
+album	Michael Giacchino · Chris Tilton · Chad Seiter • Chris Tilton	Fringe: Season 1: Original Television Soundtrack	2010	70:47
 	1-1	Fringe Main Title Theme	0:35	by=J.J. Abrams
 	1-2	Logan's Run	0:55	by=Chad Seiter
 	1-3	The Bishop of Essex County	2:28	by=Michael Giacchino
@@ -11391,9 +11391,9 @@ album	Mick Gordon	DOOM (Original Game Soundtrack)	2016	128:13	recent=2
 	1-30	Mastermind	6:37	plays=6
 	1-31	IV. DOOM	1:47
 
-album	MICROMECHA	Barber Breaks #2	2024	58:55
+album	MICROMECHA	Barber Breaks #2	2024	58:55	recent=1
 	1-1	Space Ronin	5:30	plays=1	starred
-	1-2	Bushido	6:04	plays=1	starred
+	1-2	Bushido	6:04	plays=2	starred
 	1-3	At the Dojo	5:47	plays=2	starred
 	1-4	Mecha Wash	6:10	plays=1
 	1-5	Energy Recovery	6:02	plays=1
@@ -11414,7 +11414,7 @@ album	MICROMECHA	Mecha Jungle	2025	30:47
 	1-8	Swamp Rally	4:00
 	1-9	Bonfire	3:12
 
-album	MICROMECHA	Virtual Frontiers	2025	42:25	recent=1
+album	MICROMECHA	Virtual Frontiers	2025	42:25
 	1-1	Mainframe	4:20	plays=1	starred
 	1-2	Boot Sector	4:22	plays=2	starred
 	1-3	Server Defense	3:24	plays=1	starred
@@ -11438,7 +11438,7 @@ album	MICROMECHA	Vile	2026	33:07
 	1-9	above the sea	3:36	plays=1	starred
 	1-10	Don't Despair	3:51	plays=1
 
-album	Midnight Juggernauts	Dystopia	2007	77:58	recent=1
+album	Midnight Juggernauts	Dystopia	2007	77:58
 	1-1	Intro	0:57
 	1-2	Ending of an Era	4:51	plays=4
 	1-3	Into the Galaxy	4:54	plays=3	starred
@@ -11527,13 +11527,13 @@ album	Mike Oldfield	Tubular Bells	1973	48:50
 	1-1	Tubular Bells, Part One	25:29
 	1-2	Tubular Bells, Part Two	23:20	plays=1	starred
 
-album	Miles Davis	Someday My Prince Will Come	1961	42:14
+album	Miles Davis	Someday My Prince Will Come	1961	42:14	recent=5
 	1-1	Someday My Prince Will Come	9:08
-	1-2	Old Folks	5:21	plays=2	starred
-	1-3	Pfrancing	8:36
-	1-4	Drad-Dog	4:33
-	1-5	Teo	9:38	plays=1
-	1-6	I Thought About You	4:56	plays=1	starred
+	1-2	Old Folks	5:21	plays=3	starred
+	1-3	Pfrancing	8:36	plays=1
+	1-4	Drad-Dog	4:33	plays=1
+	1-5	Teo	9:38	plays=2
+	1-6	I Thought About You	4:56	plays=2	starred
 
 album	Miles Davis	Agharta	1975	106:01
 	1-1	Prelude, Part 1	22:27
@@ -11665,7 +11665,7 @@ album	Modest Mouse	The Moon & Antarctica	2000	59:42
 	1-14	Life Like Weeds	6:30
 	1-15	What People Are Made Of	2:14
 
-album	Moe Shop	Moe Moe	2018	22:35	recent=1
+album	Moe Shop	Moe Moe	2018	22:35
 	1-1	Magic	3:29	plays=1	by=Moe Shop feat. MYLK
 	1-2	Virtual	3:32	by=Moe Shop feat. Puniden
 	1-3	Baby Pink	4:56	plays=3	by=Moe Shop feat. YUC’e
@@ -11673,10 +11673,10 @@ album	Moe Shop	Moe Moe	2018	22:35	recent=1
 	1-5	Notice	3:09	by=Moe Shop feat. TORIENA
 	1-6	Fantasy	4:35	by=Moe Shop feat. MONICO
 
-album	moe shop	HARDCODED	2025	3:54	recent=1
+album	moe shop	HARDCODED	2025	3:54
 	-	HARDCODED	3:54	plays=14	starred
 
-album	Moe Shop	EVO EVO	2025	28:32	recent=13	starred
+album	Moe Shop	EVO EVO	2025	28:32	recent=9	starred
 	1-1	TIMEOUT	3:01	plays=1	by=Moe Shop feat. orono
 	1-2	COMPLICATIONS	3:31	plays=2	starred
 	1-3	HEARTLESS	4:08	plays=3	starred
@@ -11962,7 +11962,7 @@ album	Nala Sinephro	Endlessness	2024	45:23
 	1-9	Continuum 9	3:20	plays=2	starred
 	1-10	Continuum 10	6:53	plays=2	starred
 
-album	NANORAY	ZAPPER	2021	33:51	recent=1
+album	NANORAY	ZAPPER	2021	33:51
 	1-1	Transform	2:45	plays=1	starred
 	1-2	NEKOMATA'97	4:01	plays=3	starred
 	1-3	M00d Medley	2:53	plays=2	starred
@@ -12012,7 +12012,7 @@ album	Near Light	Near Light	2012	25:55
 	1-4	-	1:30	plays=1
 	1-5	In Darkness, You Were My Light	7:26	starred
 
-album	Neon Indian	Psychic Chasms	2009	30:45	recent=1
+album	Neon Indian	Psychic Chasms	2009	30:45
 	1-1	(AM)	0:25	plays=3
 	1-2	Deadbeat Summer	4:02
 	1-3	Laughing Gas	1:43	plays=1
@@ -12026,7 +12026,7 @@ album	Neon Indian	Psychic Chasms	2009	30:45	recent=1
 	1-11	Ephemeral Artery	2:51
 	1-12	7000 (reprise)	0:56
 
-album	Neon Indian	Era Extraña	2011	42:10	recent=1
+album	Neon Indian	Era Extraña	2011	42:10
 	1-1	Heart: Attack	0:57
 	1-2	Polish Girl	4:24	plays=4	starred
 	1-3	The Blindside Kiss	3:33	plays=2
@@ -12081,7 +12081,7 @@ album	Nerina Pallot	The Sound and the Fury	2015	47:36
 	1-10	Blessèd	5:00
 	1-11	Longest Memory	5:10	plays=1
 
-album	Netsky	Netsky	2010	70:08	recent=1
+album	Netsky	Netsky	2010	70:08
 	1-1	Escape	5:57	by=Netsky feat. Darrison
 	1-2	Iron Heart	5:56
 	1-3	Moving With You	4:29	by=Netsky feat. Jenna G
@@ -12192,10 +12192,10 @@ album	Night Tapes	Dream Forever In Glorious Stereo / Download Spirit	2023	40:43
 	7	Truly Being Alive	4:56
 	8	In Poly Amber	4:36	plays=9	starred
 
-album	Night Tapes	Perfect Kindness	2023	28:50
+album	Night Tapes	Perfect Kindness	2023	28:50	recent=1
 	1-1	Selene	4:54	plays=1	starred
 	1-2	Inigo	4:16	plays=2	starred
-	1-3	Humans (Elevated mix)	4:12	plays=7	starred
+	1-3	Humans (Elevated mix)	4:12	plays=8	starred
 	1-4	Moonrise	4:18	plays=1	starred
 	1-5	Perfect Kindness	5:13	plays=2	starred
 	1-6	Silent Song	5:53	plays=1	starred
@@ -12285,7 +12285,7 @@ album	Nils Frahm	LateNightTales: Nils Frahm	2015	65:06	recent=1
 	1-22	Them (Solo piano edit Exclusive version)	4:15
 	1-23	In the Morning (Exclusive Spoken Word Piece)	7:13	by=Cillian Murphy
 
-album	Ninajirachi	I Love My Computer	2025	39:49	recent=3
+album	Ninajirachi	I Love My Computer	2025	39:49	recent=2
 	1-1	London Song	3:15	plays=1	starred
 	1-2	iPod Touch	3:16	plays=51	starred
 	1-3	Fuck My Computer	3:10	plays=68	starred
@@ -12299,7 +12299,7 @@ album	Ninajirachi	I Love My Computer	2025	39:49	recent=3
 	1-11	It's You	2:49	plays=4	starred	by=Ninajirachi & daine
 	1-12	All At Once	5:26	plays=4	starred
 
-album	Ninajirachi	WannaCry	2026	3:39	recent=1
+album	Ninajirachi	WannaCry	2026	3:39
 	-	WannaCry	3:39	plays=23	starred	by=Ninajirachi & Porter Robinson
 
 album	Nine Inch Nails	Pretty Hate Machine	1989	48:47
@@ -12398,7 +12398,7 @@ album	Nine Inch Nails	Year Zero	2007	63:15	recent=1	starred
 	1-15	In This Twilight	3:31	plays=12	starred
 	1-16	Zero‐Sum	6:07	plays=1	starred
 
-album	Nine Inch Nails	Ghosts I–IV	2008	110:26	recent=1
+album	Nine Inch Nails	Ghosts I–IV	2008	110:26
 	1-1	1 Ghosts I	2:48	plays=1
 	1-2	2 Ghosts I	3:16	plays=2
 	1-3	3 Ghosts I	3:51	plays=4
@@ -12436,7 +12436,7 @@ album	Nine Inch Nails	Ghosts I–IV	2008	110:26	recent=1
 	4-35	35 Ghosts IV	3:30	plays=3
 	4-36	36 Ghosts IV	2:19
 
-album	Nine Inch Nails	The Slip	2008	43:50	recent=2	starred
+album	Nine Inch Nails	The Slip	2008	43:50	recent=1	starred
 	1-1	999,999	1:25
 	1-2	1,000,000	3:56	plays=9	starred
 	1-3	Letting You	3:49	plays=3
@@ -12542,7 +12542,7 @@ album	Nine Inch Nails	TRON: Ares: Original Motion Picture Soundtrack	2025	67:00
 	2-23	Out in the World	1:05	plays=1
 	2-24	Shadow Over Me	3:55	plays=4	starred
 
-album	Nine Inch Nails & Boys Noize	Nine Inch Noize	2026	46:47	recent=2
+album	Nine Inch Nails & Boys Noize	Nine Inch Noize	2026	46:47	recent=1
 	1-1	Intro	1:17	plays=8
 	1-2	Vessel	4:16	plays=18	starred
 	1-3	She’s Gone Away	3:32	plays=15
@@ -12591,7 +12591,7 @@ album	NO	Don't Worry, You'll Be Here Forever	2011	23:37
 	1-5	Coming Down	2:56
 	1-6	Stay With Me	4:47
 
-album	Nobuo Uematsu	Final Fantasy VIII Music Collection	1999	249:27	recent=2
+album	Nobuo Uematsu	Final Fantasy VIII Music Collection	1999	249:27
 	1-1	Liberi Fatali	3:08	plays=1
 	1-2	Balamb Garden	3:29	plays=4
 	1-3	Blue Fields	2:54	plays=1
@@ -12691,7 +12691,7 @@ album	Noisia	Split the Atom	2010	56:52
 	1-18	Stigma	3:25
 	1-19	Square Feet	3:28
 
-album	Norihito Sumitomo	Gran Turismo 5 Original Soundtrack	2010	33:32	recent=1
+album	Norihito Sumitomo	Gran Turismo 5 Original Soundtrack	2010	33:32
 	5-15	Hot Stuff	3:46	plays=1
 	5-16	Path Finder	4:22	plays=1
 	5-17	Reminiscence	4:22
@@ -12819,7 +12819,7 @@ album	Oliver Huntemann	H-3	2009	111:09
 	2-14	La Boum	7:39
 	2-15	Paris	7:58
 
-album	Oliver Schories	Herzensangelegenheit	2012	78:22	recent=4
+album	Oliver Schories	Herzensangelegenheit	2012	78:22	recent=2
 	1-1	Mother	7:26	plays=3
 	1-2	I’m Not	3:56	plays=8
 	1-3	Sunday	5:46	plays=2	starred
@@ -13005,7 +13005,7 @@ album	OverClocked ReMix	Deus Ex: Sonic Augmentation	2013	36:12
 	1-7	Adapt Evolve Survive (Medley) (Adapt Evolve Survive)	2:57	by=Dj Mokram & DusK
 	1-8	The God Machine (Medley) (The God Machine)	6:23	by=Vig
 
-album	Overseer	Wreckage	2002	76:50	recent=4
+album	Overseer	Wreckage	2002	76:50	recent=3
 	1-1	Slayed	4:47
 	1-2	Stompbox	3:53	plays=3	starred
 	1-3	Supermoves	4:47	plays=2	starred
@@ -13045,7 +13045,7 @@ album	Paledusk	HAPPY TALK	2020	12:11
 	1-3	Q2	2:38	plays=1	starred
 	1-4	LIGHTS	4:44	plays=1
 
-album	Paledusk	SLAY!! (feat. Hideyoshi)	2022	3:12	recent=2
+album	Paledusk	SLAY!! (feat. Hideyoshi)	2022	3:12	recent=1
 	-	SLAY!! (feat. Hideyoshi)	3:12	plays=23	starred
 
 album	Pan Electric	Conscious Pilot	2007	52:15	recent=1
@@ -13202,7 +13202,7 @@ album	Paul van Dyk	Reflections	2003	122:20
 	2-20	Like a Friend (Vandit club mix)	7:35	plays=1	by=Paul van Dyk feat. Jan Johnston
 	2-21	Homage (remix)	3:56	by=Paul van Dyk feat. Jan Johnston
 
-album	Pedestrian Tactics	Nerds Trying to Dance	2019	13:38	recent=1
+album	Pedestrian Tactics	Nerds Trying to Dance	2019	13:38
 	1-1	matingcall.exe	3:53
 	1-2	Nerds Trying to Dance	2:58	plays=9	starred
 	1-3	Where’d My Head Go?	3:15	plays=2	starred
@@ -13224,7 +13224,7 @@ album	Pendulum	Hold Your Colour	2005	79:49
 	1-13	Another Planet	7:38	plays=6
 	1-14	Still Grey	7:51	plays=8	starred
 
-album	Pendulum	In Silico	2008	58:05	recent=1
+album	Pendulum	In Silico	2008	58:05
 	1-1	Showdown	5:27	plays=3	starred
 	1-2	Different	5:51	plays=3
 	1-3	Propane Nightmares	5:13	plays=2
@@ -13236,7 +13236,7 @@ album	Pendulum	In Silico	2008	58:05	recent=1
 	1-9	Granite	4:41	plays=3
 	1-10	The Tempest	7:27	plays=1	starred
 
-album	Pendulum	Immersion	2010	67:23	recent=1
+album	Pendulum	Immersion	2010	67:23	recent=2
 	1-1	Genesis	1:09	plays=1
 	1-2	Salt in the Wounds	6:39	plays=1
 	1-3	Watercolour	5:04	plays=8	starred
@@ -13248,7 +13248,7 @@ album	Pendulum	Immersion	2010	67:23	recent=1
 	1-9	The Island, Pt. II: Dusk	4:09	plays=1
 	1-10	Comprachicos	2:48	plays=1
 	1-11	The Vulture	4:03	plays=8	starred
-	1-12	Witchcraft	4:12	plays=5
+	1-12	Witchcraft	4:12	plays=6
 	1-13	Self vs. Self	4:45	plays=1	by=Pendulum feat. In Flames
 	1-14	The Fountain	5:00	plays=2	by=Pendulum feat. Steven Wilson
 	1-15	Encoder	5:21	plays=2	starred
@@ -13683,7 +13683,7 @@ album	Porter Ricks	Biokinetics	1996	70:24
 	1-7	Nautical Nuba	8:56
 	1-8	Nautical Zone	12:06
 
-album	Porter Robinson	Worlds	2014	57:54	recent=2
+album	Porter Robinson	Worlds	2014	57:54
 	1-1	Divinity	6:08	plays=1	by=Porter Robinson feat. Amy Millan
 	1-2	Sad Machine	5:50	plays=14	starred
 	1-3	Years of War	3:56	by=Porter Robinson feat. Breanne Düren & Sean Caskey
@@ -13697,7 +13697,7 @@ album	Porter Robinson	Worlds	2014	57:54	recent=2
 	1-11	Fellow Feeling	5:50
 	1-12	Goodbye to a World	5:28	plays=4
 
-album	predawka	quasiorganic	2025	61:00	recent=1
+album	predawka	quasiorganic	2025	61:00
 	1-1	off tray	2:10
 	1-2	roseaux	4:15
 	1-3	inner tuna	3:55
@@ -13870,7 +13870,7 @@ album	Quarashi	Jinx	2002	41:58	recent=1
 	1-11	Dive In	4:01
 	1-12	Bless	2:25
 
-album	Queen	Greatest Hits	1981	58:27	recent=1
+album	Queen	Greatest Hits	1981	58:27
 	1-1	Bohemian Rhapsody	5:58	plays=1
 	1-2	Another One Bites the Dust	3:36	plays=1	starred
 	1-3	Killer Queen	3:02
@@ -14029,7 +14029,7 @@ album	Radiohead	Hail to the Thief	2003	58:36
 	1-13	Scatterbrain	3:23
 	1-14	A Wolf at the Door	3:24	plays=1
 
-album	Radiohead	In Rainbows	2007	42:39	recent=2
+album	Radiohead	In Rainbows	2007	42:39	recent=1
 	1-1	15 Step	3:57	plays=5	starred
 	1-2	Bodysnatchers	4:02	plays=2
 	1-3	Nude	4:15	plays=4	starred
@@ -14193,7 +14193,7 @@ album	Ray Parker, Jim Morgan & Tom Szczesniak	Les Aventures de Tintin	1993	30:06
 	1-11	Retour à Moulinsart	2:36
 	1-12	Tintin et Compagnie	3:00
 
-album	Rebecca & Fiona	I Love You, Man!	2011	40:17	recent=1
+album	Rebecca & Fiona	I Love You, Man!	2011	40:17
 	1-1	Giliap	5:07	plays=1
 	1-2	Jane Doe	2:56
 	1-3	Dance	4:39
@@ -14638,7 +14638,7 @@ album	SAULT	11	2022	44:04
 	1-10	In the Air	3:52	plays=2
 	1-11	The Circle	3:05	plays=2	starred
 
-album	SAULT	10	2025	43:16	recent=1	starred
+album	SAULT	10	2025	43:16	starred
 	1-1	T.H.	4:46	plays=6
 	1-2	R.L.	5:09	plays=8
 	1-3	K.T.Y.W.S.	3:16	plays=8	starred
@@ -14723,7 +14723,7 @@ album	Scatman John	Scatman's World	1995	48:26
 	1-12	Hi, Louis	2:45
 	1-13	Scatman (Game Over Jazz)	5:02	plays=1
 
-album	Scattle	Sketch	2017	39:23	recent=34	starred	cover=al-1NxuoNAjAIROomsbh8wz0Y_5b2249e2be480ac5.jpg
+album	Scattle	Sketch	2017	39:23	recent=14	starred
 	1-1	In the Zone	2:49	plays=6	starred
 	1-2	One Step Ahead	3:18	plays=6	starred
 	1-3	Overnight	3:58	plays=5	starred
@@ -14736,7 +14736,7 @@ album	Scattle	Sketch	2017	39:23	recent=34	starred	cover=al-1NxuoNAjAIROomsbh8wz0
 	1-10	RGB	4:07	plays=9	starred
 	1-11	Who Turned Out The Lights	4:53	plays=6	starred
 
-album	school food punishment	air feel,color swim	2007	39:06	recent=1
+album	school food punishment	air feel,color swim	2007	39:06
 	1-1	you may crawl	4:57	plays=5	starred
 	1-2	sky step	5:36	plays=2
 	1-3	loop,share	4:05	plays=1
@@ -14781,7 +14781,7 @@ album	Seafret	Tell Me It’s Real	2016	52:44
 	1-15	Overtime	2:59
 	1-16	Oceans (BBC live version)	3:28
 
-album	Seatbelts	Cowboy Bebop: CD-Box: Original Sound Track	2002	231:05	recent=1
+album	Seatbelts	Cowboy Bebop: CD-Box: Original Sound Track	2002	231:05
 	1-1	Dialogue 1-1	0:30	by=[dialogue]
 	1-2	Tank! (TV edit)	1:31
 	1-3	Dialogue 1-2	0:15	by=[dialogue]
@@ -14879,7 +14879,7 @@ album	Seatbelts	Cowboy Bebop: CD-Box: Original Sound Track	2002	231:05	recent=1
 	4-95	魅惑のホースライディング	2:43
 	4-96	さすらいのカウボーイ＜カウボーイビバップのテーマ＞犬と歌うカラオケ	3:18
 
-album	Seatbelts	Cowboy Bebop: Tank! THE! BEST!	2004	50:54	recent=2
+album	Seatbelts	Cowboy Bebop: Tank! THE! BEST!	2004	50:54	recent=1
 	1-1	Tank! (TV stretch)	3:27	plays=1
 	1-2	WHAT PLANET IS THIS.	2:44
 	1-3	COSMIC DARE (PRETTY WITH A PISTOL)	4:08
@@ -15095,7 +15095,7 @@ album	Shirō Sagisu	Shiro SAGISU Music from “EVANGELION:3.0” YOU CAN (NOT) R
 	2-33	Peaceful Times (chœur) =3EM32=	0:51
 	2-34	Famously…	9:15
 
-album	Shoji Meguro	PERSONA3 Original Soundtrack	2006	132:09	recent=2
+album	Shoji Meguro	PERSONA3 Original Soundtrack	2006	132:09	recent=1
 	1-1	Burn My Dread	1:35	by=Yumi Kawamura
 	1-2	The Poem for Everyone’s Souls	5:38	plays=1
 	1-3	The Beginning	0:19
@@ -15273,7 +15273,7 @@ album	Shur-i-kan	Advance	2001	63:46	recent=1
 	1-11	The Dayz	3:37	plays=2
 	1-12	Awakenings	5:20
 
-album	Shur-i-kan	Waypoints	2004	71:28	recent=3
+album	Shur-i-kan	Waypoints	2004	71:28	recent=2
 	1-1	Start Point	1:25
 	1-2	Generations	7:20	plays=3	starred
 	1-3	Swing Lo	6:23
@@ -15433,7 +15433,7 @@ album	Slowdive	everything is alive	2023	41:47
 	1-7	chained to a cloud	6:51	plays=2	starred
 	1-8	the slab	5:10
 
-album	Smash FX	Two Worlds	2008	135:57	recent=4
+album	Smash FX	Two Worlds	2008	135:57	recent=3
 	1-1	Starstrings (vocal version)	5:44	by=Jody Wisternoff
 	1-2	Jupiter Calling (original mix)	6:13	plays=1	by=Thomas Schwartz
 	1-3	Darko (Booka's Funk da Funk mix)	5:08	by=Booka Shade
@@ -15493,7 +15493,7 @@ album	Sneaker Pimps	Becoming X	1996	49:06
 	1-10	Walking Zero	4:31
 	1-11	How Do	5:01
 
-album	snowpoint lounge	思い出の森	2025	41:33	recent=12
+album	snowpoint lounge	思い出の森	2025	41:33
 	1-1	Voice of the Forest	5:41
 	1-2	XD001 Holding Facility	6:54	plays=8	starred
 	1-3	Ultra Jungle Infestation	4:58	plays=1
@@ -15772,7 +15772,7 @@ album	Stan Ridgway & Pietra Wexstun	Blood	2003	54:06
 	1-13	Blood Suite in Four Movements	6:27	plays=1
 	1-14	Exit	3:28
 
-album	Stardust	Music Sounds Better With You	1998	34:46	recent=1
+album	Stardust	Music Sounds Better With You	1998	34:46
 	1-1	Music Sounds Better With You (radio edit)	4:24	plays=4
 	1-2	Music Sounds Better With You (12" Club mix)	6:50	plays=4
 	1-3	Music Sounds Better With You (Anthem From Paris)	10:30
@@ -16057,7 +16057,7 @@ album	Stratovarius	Elysium	2011	56:33
 	1-8	Event Horizon	4:23	plays=1
 	1-9	Elysium	18:07
 
-album	Sub Focus	Sub Focus	2009	55:53	recent=2
+album	Sub Focus	Sub Focus	2009	55:53	recent=1
 	1-1	Let the Story Begin	4:53	plays=1
 	1-2	World of Hurt	4:25	plays=1	starred
 	1-3	Follow the Light	5:34	plays=1	starred
@@ -16628,7 +16628,7 @@ album	Talk Talk	Laughing Stock	1991	43:28
 	1-5	New Grass	9:40
 	1-6	Runeii	4:57
 
-album	Tame Impala	Innerspeaker	2010	53:20	recent=2
+album	Tame Impala	Innerspeaker	2010	53:20	recent=1
 	1-1	It Is Not Meant to Be	5:21	plays=6	starred
 	1-2	Desire Be Desire Go	4:26	plays=3
 	1-3	Alter Ego	4:47	plays=26	starred
@@ -16641,7 +16641,7 @@ album	Tame Impala	Innerspeaker	2010	53:20	recent=2
 	1-10	Runway, Houses, City, Clouds	7:15	plays=4	starred
 	1-11	I Don’t Really Mind	3:45	plays=2
 
-album	Tame Impala	Lonerism	2012	51:54	recent=2
+album	Tame Impala	Lonerism	2012	51:54	recent=1
 	1-1	Be Above It	3:22	plays=3
 	1-2	Endors Toi	3:06	plays=4	starred
 	1-3	Apocalypse Dreams	5:56	plays=24	starred
@@ -16709,7 +16709,7 @@ album	TCTS	These Heights	2013	17:40
 	1-3	Lose Control	4:16	plays=5
 	1-4	Do It Alright	4:43	plays=3	starred
 
-album	tdstr	7 Grand Dance	2024	38:57	recent=1
+album	tdstr	7 Grand Dance	2024	38:57
 	1-1	Can You Hear Me?	4:07
 	1-2	Walk To The Back	2:08	plays=1
 	1-3	Dreambells TDE	1:51
@@ -16823,7 +16823,7 @@ album	Terry Riley	You’re Nogood	2000	82:55
 	1-1	You’re Nogood	20:30
 	2-2	Poppy Nogood	62:25
 
-album	texas pandaa	DAYS	2007	46:15	recent=1
+album	texas pandaa	DAYS	2007	46:15
 	1-1	Intro	0:36
 	1-2	Days	5:49
 	1-3	Blind	5:30
@@ -16989,7 +16989,7 @@ album	The Chemical Brothers	Forza Motorsport 2	2007	4:46	recent=1
 album	The Chemical Brothers	Gran Turismo 5 Original Soundtrack	2010	11:58
 	4-14	Escape Velocity	11:58	plays=7	starred
 
-album	The Chemical Brothers	Born in the Echoes	2015	74:50	recent=1
+album	The Chemical Brothers	Born in the Echoes	2015	74:50
 	1-1	Sometimes I Feel So Deserted	5:12
 	1-2	Go	4:20	plays=6	starred
 	1-3	Under Neon Lights	4:26
@@ -17226,7 +17226,7 @@ album	The Flashbulb	Love as a Dark Hallway	2011	37:56
 	1-12	An Imperfect Song at a Gig That Never Existed	2:32
 	1-13	We Are Alone in a City	5:23
 
-album	The Flashbulb	Hardscrabble	2012	39:52	recent=1
+album	The Flashbulb	Hardscrabble	2012	39:52
 	1-1	Back of the Yards	3:22
 	1-2	The Bridgeport Run	3:43
 	1-3	I Saw the Sky	3:58
@@ -17528,7 +17528,7 @@ album	The Prodigy	Music for the Jilted Generation	1994	78:10
 	1-12	The Narcotic Suite: Skylined	5:58	plays=1
 	1-13	The Narcotic Suite: Claustrophobic Sting	7:12
 
-album	The Prodigy	The Fat of the Land	1997	56:26	recent=3
+album	The Prodigy	The Fat of the Land	1997	56:26	recent=1
 	1-1	Smack My Bitch Up	5:42	plays=5	starred
 	1-2	Breathe	5:34	plays=10	starred
 	1-3	Diesel Power	4:17	plays=2
@@ -17713,7 +17713,7 @@ album	The Whitest Boy Alive	Dreams	2006	41:37
 	1-9	Borders	5:30	plays=1	starred
 	1-10	All Ears	3:19
 
-album	The Whitlams	Little Cloud	2006	54:12	recent=1
+album	The Whitlams	Little Cloud	2006	54:12
 	1-1	Been Away Too Long	3:58
 	1-2	White Horses	3:20
 	1-3	I Was Alive	3:06	plays=2
@@ -17931,7 +17931,7 @@ album	This Will Destroy You	This Will Destroy You	2008	51:32
 	1-6	They Move on Tracks of Never‐Ending Light	6:59
 	1-7	Burial on the Presidio Banks	7:43
 
-album	Thomas Newman	Skyfall	2012	77:32	recent=1
+album	Thomas Newman	Skyfall	2012	77:32
 	1-1	Grand Bazaar, Istanbul	5:16
 	1-2	Voluntary Retirement	2:22
 	1-3	New Digs	2:32
@@ -17963,7 +17963,7 @@ album	Thomas Newman	Skyfall	2012	77:32	recent=1
 	1-29	Mother	1:48	plays=1
 	1-30	Adrenaline	2:21
 
-album	Tim Hecker	Haunt Me, Haunt Me Do It Again	2001	53:58	recent=20	starred
+album	Tim Hecker	Haunt Me, Haunt Me Do It Again	2001	53:58	starred
 	1-1	Music for Tundra, Part 1	5:13	plays=8
 	1-2	Music for Tundra, Part 2	1:57	plays=6
 	1-3	Music for Tundra, Part 3	0:39	plays=7
@@ -17985,7 +17985,7 @@ album	Tim Hecker	Haunt Me, Haunt Me Do It Again	2001	53:58	recent=20	starred
 	1-19	Night Flight to Your Heart, Part 1	2:28	plays=8
 	1-20	Night Flight to Your Heart, Part 2	1:03	plays=8
 
-album	Tim Hecker	Radio Amor	2003	58:20	recent=12	starred
+album	Tim Hecker	Radio Amor	2003	58:20	recent=2	starred
 	1-1	Song of the Highwire Shrimper	7:24	plays=5
 	1-2	(They Call Me) Jimmy	4:52	plays=7	starred
 	1-3	Spectral	8:09	plays=6
@@ -17997,7 +17997,7 @@ album	Tim Hecker	Radio Amor	2003	58:20	recent=12	starred
 	1-9	Azure Azure	10:34	plays=5
 	1-10	Trade Winds, White Heat	4:22	plays=4	starred
 
-album	Tim Hecker	Mirages	2004	47:39	recent=11
+album	Tim Hecker	Mirages	2004	47:39
 	1-1	Acéphale	4:57	plays=4
 	1-2	Neither More nor Less	3:10	plays=4	starred
 	1-3	Aerial Silver	3:38	plays=3
@@ -18195,7 +18195,7 @@ album	Tom Middleton	Glasstracks	2011	84:25
 	1-11	Return to Atlantis	5:38	plays=1
 	1-12	Optimystic (D&B mix)	9:04	plays=1
 
-album	Tom Petty	Full Moon Fever	1989	40:00	recent=1
+album	Tom Petty	Full Moon Fever	1989	40:00
 	1-1	Free Fallin’	4:16
 	1-2	I Won’t Back Down	2:58
 	1-3	Love Is a Long Road	4:07	plays=4	starred
@@ -18296,7 +18296,7 @@ album	Trentemøller	The Last Resort	2006	77:36	recent=2
 	1-12	Moan	5:50	plays=2
 	1-13	Miss You	4:03	plays=5	starred
 
-album	Trentemøller	LateNightTales: Trentemøller	2008	157:44	recent=1
+album	Trentemøller	LateNightTales: Trentemøller	2008	157:44
 	1-2	La Llarona	3:37	plays=1	by=Kid Congo & The Pink Monkey Birds	year=2011
 	1-3	Science Killer	4:45	plays=1	by=The Black Angels	year=2011
 	1-4	The Mole (Trentemøller remix)	8:23	plays=1	starred	by=Chimes & Bells	year=2011
@@ -18330,7 +18330,7 @@ album	Trentemøller	Into the Great Wide Yonder	2010	54:07
 	1-9	Neverglade	4:33	plays=1
 	1-10	Tide	7:44
 
-album	Trentemøller	Reworked / Remixed	2011	130:32	recent=1
+album	Trentemøller	Reworked / Remixed	2011	130:32
 	1-1	Sycamore Feeling (Marie Fisker version)	4:27	plays=1
 	1-2	The Answer (Trentemøller remix)	5:53	plays=13	starred	by=UNKLE feat. Big in Japan (Baltimore)
 	1-3	Too Insistent (Trentemøller remix)	5:12	plays=12	starred	by=The Dø
@@ -18537,7 +18537,7 @@ album	Two Door Cinema Club	Beacon	2012	39:43	recent=1
 	1-10	Pyramid	3:09
 	1-11	Beacon	3:24
 
-album	TWRP	The Longest Weekend	2025	43:02	recent=1
+album	TWRP	The Longest Weekend	2025	43:02
 	1-1	No Service	4:03	plays=1	by=TWRP feat. Los Angeles Power Disco
 	1-2	My Big Day Off	3:08	plays=1	starred
 	1-3	Starting From Scratch	4:01	plays=2
@@ -18717,7 +18717,7 @@ album	Ulrich Schnauss & Mark Peters	Tomorrow Is Another Day	2013	48:51
 	1-9	Bound by Lies	6:05	plays=1	starred
 	1-10	There's Always Tomorrow	5:35	plays=2	starred
 
-album	Ulver	Neverland	2025	41:39	recent=1	starred
+album	Ulver	Neverland	2025	41:39	starred
 	1-1	Fear in a Handful of Dust	2:46	plays=2
 	1-2	Elephant Trunk	3:32	plays=2	starred
 	1-3	Weeping Stone	4:09	plays=2
@@ -18886,7 +18886,7 @@ album	Various Artists	About: Berlin, Vol: 9	2015	158:48
 	2-30	Northwind (Felix Jaehn remix)	4:54	by=Artenvielfalt & Wolfgang Lohr
 	2-31	Piano Weapon (instrumental)	4:55	by=Shadow Child feat. Doorly
 
-album	Various Artists	Acoustic Dance Sessions	2012	58:18	recent=1
+album	Various Artists	Acoustic Dance Sessions	2012	58:18
 	1-1	I Follow Rivers (Live@giel!)	3:34	by=Triggerfinger
 	1-2	More	3:22	by=Sandra van Nieuwland
 	1-3	Wonderful Days	2:57	by=Miss Montreal
@@ -19144,7 +19144,7 @@ album	Various Artists	DJ Andy Smith's Jam Up Twist	2011	55:49
 	1-22	Hit, Git and Split	2:27	by=Young Jessie
 	1-23	Make Up Your Mind	3:11	by=San Francisco T.K.O.'s
 
-album	Various Artists	Drum & Bass 2022	2023	5:43	recent=2
+album	Various Artists	Drum & Bass 2022	2023	5:43	recent=1
 	1-16	Gold Dust (Fox Stevenson extended remix)	5:43	plays=35	by=DJ Fresh
 
 album	Various Artists	Electro Swing 2015	2014	60:16
@@ -19221,7 +19221,7 @@ album	Various Artists	Grand Theft Auto: Vice City, Volume 3: Emotion 98.3	2002	2
 	1-6	Waiting for a Girl Like You	4:45	plays=1	by=Foreigner
 	1-11	Keep on Loving You	3:20	by=REO Speedwagon
 
-album	Various Artists	Grand Theft Auto: Vice City, Volume 4: Flash FM	2002	32:52	recent=2
+album	Various Artists	Grand Theft Auto: Vice City, Volume 4: Flash FM	2002	32:52	recent=1
 	1-2	Out of Touch	3:53	by=Hall & Oates
 	1-4	Billie Jean	4:53	plays=3	starred	by=Michael Jackson
 	1-7	Run to You	3:49	plays=2	by=Bryan Adams
@@ -19275,7 +19275,7 @@ album	Various Artists	Hospital Mix 5 (Mixed By London Elektricity)	2009	132:43
 	1-12	Move On	6:41	plays=2	starred	by=Seba & Paradox
 	1-13	Hospital Mix 5 (Mixed By London Elektricity)	61:15
 
-album	Various Artists	Hotline Miami Soundtrack	2012	94:49	recent=2
+album	Various Artists	Hotline Miami Soundtrack	2012	94:49	recent=3
 	1-1	Horse Steppin	10:10	plays=3	by=Sun Araw
 	1-2	Hydrogen	4:49	plays=3	by=M|O|O|N
 	1-3	Paris	4:31	plays=2	by=M|O|O|N
@@ -19297,7 +19297,7 @@ album	Various Artists	Hotline Miami Soundtrack	2012	94:49	recent=2
 	1-19	Electric Dreams	4:45	by=Perturbator
 	1-20	Inner Animal	3:40	plays=1	starred	by=Scattle
 	1-21	It’s Safe Now	2:43	plays=1	starred	by=Scattle
-	1-22	To the Top	1:58	plays=8	starred	by=Scattle
+	1-22	To the Top	1:58	plays=9	starred	by=Scattle
 
 album	Various Artists	Kitsuné Maison Compilation 9: Petit Bateau Edition	2010	77:31	recent=1
 	1-1	Belong	2:55	by=Washed Out
@@ -19338,7 +19338,7 @@ album	Various Artists	Music For Films III	1988	62:26
 	1-16	Zaragoza	3:08	by=Laraaji
 	1-17	Slower and Slower	6:32	by=Roger Eno
 
-album	Various Artists	Need for Speed III: Hot Pursuit	1998	68:20	recent=2
+album	Various Artists	Need for Speed III: Hot Pursuit	1998	68:20	recent=1
 	1-1	Title	1:40	plays=2	by=Traz Damji
 	1-2	Demo 1	0:30	plays=1	by=Robert Ridihalgh, Crispin Hands, Alistair Hirst, Saki Kaskas, Matt Ragan, Rom Di Prisco & Traz Damji
 	1-3	Demo 2	0:31	plays=1	by=Robert Ridihalgh, Crispin Hands, Alistair Hirst, Saki Kaskas, Matt Ragan, Rom Di Prisco & Traz Damji
@@ -19362,7 +19362,7 @@ album	Various Artists	Need for Speed III: Hot Pursuit	1998	68:20	recent=2
 	1-21	Warped	6:12	by=Alistair Hirst
 	1-22	Win	0:41	by=Robert Ridihalgh, Crispin Hands, Alistair Hirst, Saki Kaskas, Matt Ragan, Rom Di Prisco & Traz Damji
 
-album	Various Artists	Need For Speed: High Stakes	1999	76:39	recent=2
+album	Various Artists	Need For Speed: High Stakes	1999	76:39	recent=1
 	1-1	Opening Movie	1:27	by=EA
 	1-2	Cygnus Rift	2:35	plays=10	starred	by=Rom Di Prisco
 	1-3	Paradigm Shifter (long version)	3:43	by=Rom Di Prisco
@@ -19421,7 +19421,7 @@ album	Various Artists	Need for Speed: Porsche Unleashed Soundtrack	2000	56:31
 	1-27	Victory (Win Theme)	0:30	by=Crispin Hands
 	1-28	Loser (Lose Theme)	1:00	by=Rom Di Prisco
 
-album	Various Artists	NEON GENESIS EVANGELION DECADE	2005	73:32	recent=2
+album	Various Artists	NEON GENESIS EVANGELION DECADE	2005	73:32	recent=1
 	1-1	残酷な天使のテーゼ (Director’s Edit. Version)	4:05	starred	by=高橋洋子
 	1-2	FLY ME TO THE MOON	4:32	plays=14	by=CLAIRE
 	1-3	月の迷宮	5:45	by=高橋洋子
@@ -19485,7 +19485,7 @@ album	Various Artists	Recovery	2008	81:47
 album	Various Artists	Running in the 90’s	2006	5:34
 	1-	Running in the 90’s	5:34	plays=8	starred	by=Max Coveri
 
-album	Various Artists	Science Fiction Jazz, Volume 3	1998	77:52	recent=1
+album	Various Artists	Science Fiction Jazz, Volume 3	1998	77:52
 	1-1	Heroes (Roni Size live mix)	4:04	plays=1	by=Roni Size / Reprazent
 	1-2	Dirty Harry (Grooverider remix)	6:19	plays=1	by=Adam F
 	1-3	I Am the Black Gold of the Sun (4 Hero mix)	8:27	plays=21	starred	by=Nuyorican Soul
@@ -19500,7 +19500,7 @@ album	Various Artists	Science Fiction Jazz, Volume 3	1998	77:52	recent=1
 	1-12	She's the Devil	6:08	plays=2	by=Beatless
 	1-13	Science Fiction Jazz (ultra short cut)	1:08	plays=1	by=Minus 8
 
-album	Various Artists	Science Fiction Jazz, Volume 10	2007	64:32
+album	Various Artists	Science Fiction Jazz, Volume 10	2007	64:32	recent=1
 	1-1	Stretched Out	4:39	plays=1	by=K'Bonus
 	1-2	Anything's Possible	4:58	plays=1	by=Zero dB
 	1-3	You Wish	3:04	plays=1	by=Nightmares on Wax
@@ -19513,7 +19513,7 @@ album	Various Artists	Science Fiction Jazz, Volume 10	2007	64:32
 	1-10	Listen to the Drums (Clignancourt edit)	4:30	plays=1	by=Outlines
 	1-11	Love From Outer Space	3:11	plays=1	by=Tahiti 80
 	1-12	Koop Island Blues	4:29	plays=1	by=Koop
-	1-13	Chapel Stile	4:23	plays=20	starred	by=Pretz
+	1-13	Chapel Stile	4:23	plays=21	starred	by=Pretz
 	1-14	Sail Into the Sun	4:46	plays=4	by=The Funky Lowlives
 	1-15	Heaven Knows (Interlude No. 2)	3:56	plays=2	by=Minus 8
 
@@ -19702,7 +19702,7 @@ album	Various Artists	The Music of Grand Theft Auto V, Volume 2: The Score	2013	
 	1-21	Hillbilly Crank Dealers’ Blues	5:19	by=Woody Jackson
 	1-22	Welcome to Los Santos (outro)	1:11	plays=1	by=Oh No
 
-album	Various Artists	The No.1 Ibiza Chillout Album	2005	290:13	recent=1
+album	Various Artists	The No.1 Ibiza Chillout Album	2005	290:13
 	1-1	Love on My Mind	3:47	by=Freemasons
 	1-2	American Dream	4:30	by=Jakatta
 	1-3	Put 'em High	4:16	plays=1	by=StoneBridge
@@ -20029,7 +20029,7 @@ album	Various Artists	TV Animation "STEINS;GATE 0" Original Soundtrack	2018	142:
 	2-56	Gate of Steiner (Bonus Track)	4:14	plays=2	by=佐々木恵梨
 	2-57	Monologue Drama "Puddle of Tearful Rain"	4:33	by=椎名まゆり (cv.花澤香菜)
 
-album	Various Artists	TV ANIMATION Sonny Boy soundtrack	2021	75:39	recent=8
+album	Various Artists	TV ANIMATION Sonny Boy soundtrack	2021	75:39	recent=5
 	1-1	少年少女 TV ver.	1:34	plays=20	starred	by=銀杏BOYZ
 	1-2	Broken Windows	1:42	plays=1	by=落日飛車
 	1-3	Seagull	2:33	plays=2	by=落日飛車
@@ -20052,7 +20052,7 @@ album	Various Artists	TV ANIMATION Sonny Boy soundtrack	2021	75:39	recent=8
 	1-20	Soleil	2:36	by=コーニッシュ
 	1-21	旅立ちの日に	4:54	plays=1	by=コーニッシュ
 
-album	Various Artists	Umineko no Naku Koro Ni	2010	778:19	recent=7
+album	Various Artists	Umineko no Naku Koro Ni	2010	778:19	recent=4
 	1	599 million ruins	1:32	plays=87
 	2	7 weights	6:16
 	3	About Face	1:46
@@ -20423,7 +20423,7 @@ album	Warning	Watching From a Distance	2006	49:55
 	2-4	Faces	8:31
 	2-5	Echoes	10:16
 
-album	Washed Out	Life of Leisure	2009	17:35	recent=2
+album	Washed Out	Life of Leisure	2009	17:35	recent=1
 	1-1	Get Up	3:01
 	1-2	New Theory	2:51
 	1-3	Hold Out	3:29	plays=1
@@ -20445,7 +20445,7 @@ album	Washed Out	Within and Without	2011	40:43
 album	We Are Wolves	Gran Turismo 5 Original Soundtrack	2010	2:28
 	1-8	Holding Hands	2:28
 
-album	Wet Baes	Changes	2017	28:19	recent=2
+album	Wet Baes	Changes	2017	28:19	recent=1
 	1	Overture	2:42
 	2	Changes	3:00
 	3	Secret (Love Song)	5:04
@@ -20505,7 +20505,7 @@ album	Whitesnake	Whitesnake	1987	42:23
 	1-8	Straight for the Heart	3:39
 	1-9	Don't Turn Away	5:07
 
-album	Whitey	Wrap It Up	2006	7:47	recent=2
+album	Whitey	Wrap It Up	2006	7:47
 	1-1	Wrap It Up	3:58	plays=32	starred
 	1-2	I Made Myself Invisible	3:49	plays=2
 
@@ -20535,7 +20535,7 @@ album	Wilco	Yankee Hotel Foxtrot	2002	51:50
 	2-10	Poor Places	5:18	starred
 	2-11	Reservations	7:23
 
-album	Wilco	Sky Blue Sky	2007	51:17	recent=2
+album	Wilco	Sky Blue Sky	2007	51:17	recent=1
 	1-1	Either Way	3:07	plays=1
 	1-2	You Are My Face	4:38
 	1-3	Impossible Germany	5:58	plays=5	starred
@@ -20549,8 +20549,8 @@ album	Wilco	Sky Blue Sky	2007	51:17	recent=2
 	1-11	What Light	3:36
 	1-12	On and On and On	4:01	plays=2	starred
 
-album	Wilco	I Might / I Love My Label	2011	7:25	recent=1
-	1-1	I Might	3:58	plays=1	starred
+album	Wilco	I Might / I Love My Label	2011	7:25	recent=2
+	1-1	I Might	3:58	plays=2	starred
 	1-2	I Love My Label	3:26
 
 album	Willow Beats	Alchemy	2013	20:58
@@ -20588,8 +20588,8 @@ album	witxes	A Fabric of Beliefs	2013	53:08
 	1-11	The Words	4:17	plays=1
 	1-12	The Moonlit Passage	3:00
 
-album	Wolfmother	NFS Carbon	2006	3:31
-	-	Joker & the Thief	3:31	plays=15	starred
+album	Wolfmother	NFS Carbon	2006	3:31	recent=2
+	-	Joker & the Thief	3:31	plays=17	starred
 
 album	Woob	Woob 1194	1994	72:53
 	1-1	On Earth	32:00
@@ -20762,7 +20762,7 @@ album	Yoko Kanno	Darker Than Black Original Soundtrack 5.1	2009	75:20	recent=2
 	1-25	M25-3	2:42	plays=2	starred
 	1-26	セキベツ	3:01	plays=1
 
-album	Yoko Kanno	Terror in Resonance 2: Crystalized	2014	59:54	recent=3
+album	Yoko Kanno	Terror in Resonance 2: Crystalized	2014	59:54	recent=2
 	1-1	Trigger	5:04	plays=6	by=Yuuki Ozaki (from Galileo Galilei)
 	1-2	kvak	2:59
 	1-3	crystalized	2:57
@@ -20782,7 +20782,7 @@ album	Yoko Kanno	Terror in Resonance 2: Crystalized	2014	59:54	recent=3
 	1-17	elan	2:46	plays=1
 	1-18	誰か、海を。	4:54	plays=2	starred	by=Aimer
 
-album	Yoko Kanno	残響のテロル ORIGINAL SOUNDTRACK	2014	69:20	recent=3
+album	Yoko Kanno	残響のテロル ORIGINAL SOUNDTRACK	2014	69:20
 	1-1	lolol	1:39	plays=5
 	1-2	von	6:14	plays=2	by=Yoko Kanno feat. Arnór Dan
 	1-3	ess	3:36
@@ -20839,13 +20839,13 @@ album	Youngblood Hawke	Youngblood Hawke	2012	18:02
 	1-4	Rootless	3:32
 	1-5	In Our Blood	3:02
 
-album	Younger Brother	Vaccine	2011	52:15
+album	Younger Brother	Vaccine	2011	52:15	recent=1
 	1-1	Crystalline	5:29
 	1-2	Shine	4:45
 	1-3	Pound a Rhythm	5:35	plays=1	starred
 	1-4	Safety in Numbers	5:42
 	1-5	Night Lead Me Astray	5:07	plays=1
-	1-6	Train	7:29	plays=2	starred
+	1-6	Train	7:29	plays=3	starred
 	1-7	Spinning Into Place	6:39	plays=1
 	1-8	SYS 700	6:59
 	1-9	Tetris	4:27
@@ -21056,7 +21056,7 @@ album	Zavoloka	Vedana	2011	49:30
 	1-8	Crystal	5:04
 	1-9	Moment of Serenity Flows	6:00
 
-album	Zedd	True Colors	2015	50:00	recent=1
+album	Zedd	True Colors	2015	50:00
 	1-1	Addicted to a Memory	5:03	by=Zedd feat. Bahari
 	1-2	I Want You to Know	4:00	by=Zedd feat. Selena Gomez
 	1-3	Beautiful Now	3:38	by=Zedd feat. Jon Bellion
@@ -21098,7 +21098,7 @@ album	Zero 7	When It Falls	2004	59:09	recent=1
 	1-10	Speed Dial No. 2	3:50	plays=2	starred
 	1-11	Morning Song	6:30
 
-album	Zero 7	The Garden	2006	51:17	recent=3
+album	Zero 7	The Garden	2006	51:17	recent=2
 	1-1	Futures	3:46
 	1-2	Throw It All Away	5:21	plays=5	starred
 	1-3	Seeing Things	5:10	plays=1
@@ -21221,7 +21221,7 @@ album	Мои Ракеты Вверх	Humanaut	2007	43:58
 album	ППК	Wild Gold Disc 1	2003	3:27
 	1-14	Resurrection	3:27	plays=1	starred
 
-album	공중도둑 (Mid‐Air Thief)	무너지기 (Crumbling)	2018	44:06	recent=2
+album	공중도둑 (Mid‐Air Thief)	무너지기 (Crumbling)	2018	44:06	recent=1
 	1-1	왜? (Why?)	4:41	plays=2	starred
 	1-2	쇠사슬 (Ahhhh, These Chains!)	5:07	plays=1
 	1-3	감은 듯 (Gameun Deut)	5:03	plays=3	starred
@@ -21321,12 +21321,12 @@ album	Camellia	PLANET//SHAPER	2015	67:33
 	1-13	Racemization	5:12
 	1-14	R U Still xxxx?	4:08
 
-album	Kyary Pamyu Pamyu	Invader Invader	2013	12:42	recent=1
+album	Kyary Pamyu Pamyu	Invader Invader	2013	12:42
 	1-1	Invader Invader	4:11	plays=7	starred
 	1-2	Point of View	3:34
 	1-3	Invader Invader (Extended Mix)	4:55
 
-album	Seatbelts	Cowboy Bebop remixes: music for freelance	1999	44:53	recent=2
+album	Seatbelts	Cowboy Bebop remixes: music for freelance	1999	44:53
 	1-1	radio free mars talk 1	1:13	plays=1	by=Peter Duimstra
 	1-2	Tank! (Luke Vibert remix)	3:37
 	1-3	radio free mars talk 2	0:39	by=Peter Duimstra
@@ -21648,7 +21648,7 @@ album	稲葉曇	アンチサイクロン	2019	48:40
 	1-13	ノンユース	3:33	plays=2	starred	by=稲葉曇 Vo. 歌愛ユキ & 初音ミク
 	1-14	秘密音楽	3:00	by=稲葉曇 Vo. 歌愛ユキ
 
-album	稲葉曇	ウェザーステーション	2022	38:08	recent=1
+album	稲葉曇	ウェザーステーション	2022	38:08
 	1-1	ひみつの小学生	3:23	plays=1
 	1-2	ハローマリーナ	3:22
 	1-3	レイニーブーツ	3:14
@@ -21755,7 +21755,7 @@ album	Takeshi Abo	STEINS;GATE Future Gadget Compact Disc 8 Soundtrack II "Event 
 	1-21	Last Mission	1:47	by=村上純
 	1-22	AnotherHeaven ~orchestra~	2:14	by=須田悦弘
 
-album	Takeshi Abo	STEINS;GATE 線形拘束のフェノグラム サウンドトラック +6	2013	75:28	recent=1
+album	Takeshi Abo	STEINS;GATE 線形拘束のフェノグラム サウンドトラック +6	2013	75:28
 	1-1	フェノグラム (short ver)	2:04	by=彩音
 	1-2	GATE OF PHENOGRAM	4:26
 	1-3	Whisper of gaia	2:11
@@ -21970,7 +21970,7 @@ album	高田雅史	ダンガンロンパ オリジナルサウンドトラック
 	2-62	フェイズリザルト	0:06
 	2-63	チャプターリザルト	0:07
 
-album	高田雅史	スーパーダンガンロンパ2 オリジナルサウンドトラック	2012	200:39	recent=2
+album	高田雅史	スーパーダンガンロンパ2 オリジナルサウンドトラック	2012	200:39	recent=1
 	1-1	DANGANRONPA SUPER MIX	1:39
 	1-2	だんだんだんがんろんぱ!	1:36	plays=1
 	1-3	ウサミミミミ!	0:19
@@ -22133,7 +22133,7 @@ album	高田雅史	ニューダンガンロンパV3オリジナルサウンド�
 	3-56	Let's コロシアイ放送	2:18
 	3-57	試練END	5:09	plays=1
 
-album	高田雅史	ニューダンガンロンパV3オリジナルサウンドトラック シロ	2017	147:12	recent=4
+album	高田雅史	ニューダンガンロンパV3オリジナルサウンドトラック シロ	2017	147:12	recent=1
 	1-1	DANGANRONPA V3	1:57
 	1-2	だんがんろんぱ!ぶいすりー!	1:36	plays=1
 	1-3	Rise of the Ultimate	3:56	plays=1
