@@ -11,17 +11,16 @@ use paxhtml::bumpalo::Bump;
 use paxsite_content::{
     DocumentType, HERO_IMAGE, HERO_TEXT, Location, Stream, Tag, about_path, credits_path,
 };
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, Level, Query};
 
 use super::{
     Dir, Head, Settings, Stamp,
     documents::{DocumentBody, Raw},
     files::Text,
-    level,
-    links::{RedirectTarget, resolve},
+    links::{RESOLVE_LEVEL, RedirectTarget, resolve},
     listings::{
-        Collection, DocumentPaths, NoteChildren, NoteFolders, NotePaths, RailTree, RecentNotes,
-        TagIndex, TagMembers, listed, redirects,
+        Collection, DocumentPaths, LISTED_LEVEL, NoteChildren, NoteFolders, NotePaths, RailTree,
+        RecentNotes, TagIndex, TagMembers, listed, redirects,
     },
     music::MostListened,
     summaries::{CanonicalTag, DocumentSummary, TagDescription, TagsFile},
@@ -64,7 +63,13 @@ pub struct Pages;
 
 impl Query for Pages {
     type Output = BTreeMap<PathBuf, Page>;
-    const LEVEL: u32 = level::LIST + 2;
+    const LEVEL: Level = Level::above(&[
+        DocumentPaths::LEVEL,
+        TagIndex::LEVEL,
+        TagsFile::LEVEL,
+        NotePaths::LEVEL,
+        DocumentSummary::LEVEL,
+    ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let paths = cx.get(DocumentPaths).await;
@@ -139,7 +144,25 @@ pub struct Rendered {
 
 impl Query for Page {
     type Output = Rendered;
-    const LEVEL: u32 = level::PAGE;
+    const LEVEL: Level = Level::above(&[
+        TagIndex::LEVEL,
+        TagMembers::LEVEL,
+        TagDescription::LEVEL,
+        CanonicalTag::LEVEL,
+        RedirectTarget::LEVEL,
+        Collection::LEVEL,
+        MostListened::LEVEL,
+        RecentNotes::LEVEL,
+        DocumentBody::LEVEL,
+        DocumentSummary::LEVEL,
+        Raw::LEVEL,
+        Text::LEVEL,
+        RailTree::LEVEL,
+        NoteChildren::LEVEL,
+        NoteFolders::LEVEL,
+        LISTED_LEVEL,
+        RESOLVE_LEVEL,
+    ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         match self {

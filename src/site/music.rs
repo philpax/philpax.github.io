@@ -3,10 +3,10 @@
 use std::{path::PathBuf, sync::Arc};
 
 use chrono::{DateTime, Utc};
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, Level, Query};
 use paxsite_music::MusicLibrary;
 
-use super::{documents::UsesMusicLibrary, files::Text, level, listings::NotePaths};
+use super::{documents::UsesMusicLibrary, files::Text, listings::NotePaths};
 use crate::views::data::Listening;
 
 /// Written by `music-export`.
@@ -20,7 +20,7 @@ pub struct Music;
 
 impl Query for Music {
     type Output = Result<Arc<MusicLibrary>, String>;
-    const LEVEL: u32 = level::RAW;
+    const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let text = cx.get(Text(music_path())).await;
@@ -40,7 +40,7 @@ pub struct MusicDate;
 
 impl Query for MusicDate {
     type Output = Option<DateTime<Utc>>;
-    const LEVEL: u32 = level::RAW;
+    const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let text = cx.get(Text(music_path())).await;
@@ -54,7 +54,7 @@ pub struct MostListened;
 
 impl Query for MostListened {
     type Output = Listening;
-    const LEVEL: u32 = level::LIST;
+    const LEVEL: Level = Level::above(&[Music::LEVEL, NotePaths::LEVEL, UsesMusicLibrary::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let Ok(library) = &*cx.get(Music).await else {

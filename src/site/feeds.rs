@@ -1,12 +1,11 @@
 //! The RSS feeds.
 
 use paxsite_content::Stream;
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, Level, Query};
 
 use super::{
     documents::Description,
-    level,
-    links::resolve,
+    links::{RESOLVE_LEVEL, resolve},
     listings::Collection,
     pages::{Rendered, generation_date},
     summaries::DocumentSummary,
@@ -22,7 +21,12 @@ pub struct Feed(pub Stream);
 
 impl Query for Feed {
     type Output = Rendered;
-    const LEVEL: u32 = level::PAGE;
+    const LEVEL: Level = Level::above(&[
+        Collection::LEVEL,
+        DocumentSummary::LEVEL,
+        Description::LEVEL,
+        RESOLVE_LEVEL,
+    ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let paths = cx.get(Collection(self.0)).await;

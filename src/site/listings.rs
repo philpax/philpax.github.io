@@ -11,12 +11,11 @@ use paxsite_content::{
     Location, MD_EXTENSION, RedirectNode, Stream, Tag, about_path, bluesky::ARCHIVE_DIRECTORY,
     credits_path, notes_dir,
 };
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, Level, Query};
 
 use super::{
     Dir, EntryKind, Settings, Stamp,
     documents::{Embeds, Raw, Source},
-    level,
     summaries::DocumentSummary,
 };
 use crate::{
@@ -31,7 +30,7 @@ pub struct Collection(pub Stream);
 
 impl Query for Collection {
     type Output = Vec<PathBuf>;
-    const LEVEL: u32 = level::COLLECTION;
+    const LEVEL: Level = Level::above(&[DocumentSummary::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let drafts = cx.input(Settings).is_some_and(|settings| settings.drafts);
@@ -78,7 +77,7 @@ impl HasLocation for NoteFile {
 
 impl Query for NotePaths {
     type Output = DocumentFolderNode<NoteFile>;
-    const LEVEL: u32 = level::TREE;
+    const LEVEL: Level = Level::above(&[IsRedirect::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let mut files = Vec::new();
@@ -99,7 +98,7 @@ struct IsRedirect(PathBuf);
 
 impl Query for IsRedirect {
     type Output = bool;
-    const LEVEL: u32 = level::RAW + 1;
+    const LEVEL: Level = Level::above(&[Raw::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         matches!(&*cx.get(Raw(self.0)).await, Ok(Source::Redirect(_)))
@@ -112,7 +111,7 @@ struct NoteIds;
 
 impl Query for NoteIds {
     type Output = HashSet<DocumentId>;
-    const LEVEL: u32 = level::TREE + 1;
+    const LEVEL: Level = Level::above(&[NotePaths::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let paths = cx.get(NotePaths).await;
@@ -127,7 +126,7 @@ pub struct NoteFolders(pub PathBuf);
 
 impl Query for NoteFolders {
     type Output = Folders;
-    const LEVEL: u32 = level::LIST;
+    const LEVEL: Level = Level::above(&[NoteIds::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         match Location::of(&self.0) {
@@ -145,7 +144,7 @@ pub struct NoteChildren(pub PathBuf);
 
 impl Query for NoteChildren {
     type Output = Vec<PathBuf>;
-    const LEVEL: u32 = level::LIST;
+    const LEVEL: Level = Level::above(&[NotePaths::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let location = match Location::of(&self.0) {
@@ -165,7 +164,7 @@ pub struct RailTree;
 
 impl Query for RailTree {
     type Output = Vec<Branch>;
-    const LEVEL: u32 = level::LIST;
+    const LEVEL: Level = Level::above(&[NotePaths::LEVEL, DocumentSummary::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let paths = cx.get(NotePaths).await;
@@ -187,7 +186,7 @@ const RECENT_NOTES: usize = 5;
 
 impl Query for RecentNotes {
     type Output = Vec<PathBuf>;
-    const LEVEL: u32 = level::LIST;
+    const LEVEL: Level = Level::above(&[NotePaths::LEVEL, DocumentSummary::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let paths = cx.get(NotePaths).await;
@@ -212,7 +211,7 @@ pub struct DocumentPaths;
 
 impl Query for DocumentPaths {
     type Output = Vec<PathBuf>;
-    const LEVEL: u32 = level::LIST;
+    const LEVEL: Level = Level::above(&[Collection::LEVEL, NotePaths::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let mut paths = Vec::new();
@@ -234,7 +233,7 @@ pub struct AllEmbeds;
 
 impl Query for AllEmbeds {
     type Output = BTreeMap<Reference, PathBuf>;
-    const LEVEL: u32 = level::LIST + 1;
+    const LEVEL: Level = Level::above(&[DocumentPaths::LEVEL, Embeds::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let paths = cx.get(DocumentPaths).await;
@@ -259,7 +258,7 @@ pub struct TagIndex;
 
 impl Query for TagIndex {
     type Output = BTreeMap<Tag, Vec<PathBuf>>;
-    const LEVEL: u32 = level::LIST + 1;
+    const LEVEL: Level = Level::above(&[DocumentPaths::LEVEL, DocumentSummary::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let paths = cx.get(DocumentPaths).await;
@@ -288,7 +287,7 @@ pub struct TagMembers(pub Tag);
 
 impl Query for TagMembers {
     type Output = Vec<PathBuf>;
-    const LEVEL: u32 = level::LIST + 2;
+    const LEVEL: Level = Level::above(&[TagIndex::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let index = cx.get(TagIndex).await;
@@ -311,6 +310,9 @@ pub fn redirects(folder: &DocumentFolderNode<NoteFile>) -> Vec<PathBuf> {
     }
     paths
 }
+
+/// What [`listed`] reads, for the queries that call it.
+pub const LISTED_LEVEL: Level = Level::above(&[DocumentSummary::LEVEL, NoteFolders::LEVEL]);
 
 /// Everything that lists show of the documents at `paths`.
 pub async fn listed<Q: Query>(cx: &Cx<Q>, paths: &[PathBuf]) -> Vec<Listed> {

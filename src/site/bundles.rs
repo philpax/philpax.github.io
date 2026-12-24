@@ -2,9 +2,9 @@
 
 use std::path::Path;
 
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, Level, Query};
 
-use super::{Dir, EntryKind, files::Text, level};
+use super::{Dir, EntryKind, files::Text};
 use crate::{diagnostics::Diagnostic, js, styles, syntax::highlighter};
 
 /// The stylesheet without its fonts' rules, or what is wrong with it.
@@ -13,7 +13,7 @@ pub struct Sheet;
 
 impl Query for Sheet {
     type Output = Result<String, Diagnostic>;
-    const LEVEL: u32 = level::RAW;
+    const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let names: Vec<String> = styles::FOLDERS
@@ -40,7 +40,7 @@ pub struct Script;
 
 impl Query for Script {
     type Output = Result<String, Diagnostic>;
-    const LEVEL: u32 = level::RAW;
+    const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let names = js::FILES.map(str::to_string).to_vec();

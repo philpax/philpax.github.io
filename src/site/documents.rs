@@ -9,9 +9,9 @@ use std::{
 use paxsite_content::{
     Location, ParsedDocument, is_document_asset, md::Node, parse_document, redirect_target,
 };
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, Level, Query};
 
-use super::{Dir, EntryKind, files::Text, level};
+use super::{Dir, EntryKind, files::Text};
 use crate::{
     markdown::{collect_heading_anchors, collect_links},
     resolved::Needs,
@@ -31,7 +31,7 @@ pub enum Source {
 
 impl Query for Raw {
     type Output = Result<Source, String>;
-    const LEVEL: u32 = level::RAW;
+    const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let location = Location::of(&self.0).ok_or("no document can be here")?;
@@ -54,7 +54,7 @@ pub struct DocumentBody(pub PathBuf);
 
 impl Query for DocumentBody {
     type Output = Body;
-    const LEVEL: u32 = level::BODY;
+    const LEVEL: Level = Level::above(&[Raw::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         match &*cx.get(Raw(self.0)).await {
@@ -73,7 +73,7 @@ pub struct Description(pub PathBuf);
 
 impl Query for Description {
     type Output = Node;
-    const LEVEL: u32 = level::FACT;
+    const LEVEL: Level = Level::above(&[DocumentBody::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         cx.get(DocumentBody(self.0)).await.description.clone()
@@ -86,7 +86,7 @@ pub struct Anchors(pub PathBuf);
 
 impl Query for Anchors {
     type Output = Option<BTreeSet<String>>;
-    const LEVEL: u32 = level::FACT;
+    const LEVEL: Level = Level::above(&[Raw::LEVEL, DocumentBody::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         cx.get(Raw(self.0.clone())).await.as_ref().as_ref().ok()?;
@@ -101,7 +101,7 @@ pub struct Links(pub PathBuf);
 
 impl Query for Links {
     type Output = Vec<String>;
-    const LEVEL: u32 = level::FACT;
+    const LEVEL: Level = Level::above(&[DocumentBody::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         collect_links(&cx.get(DocumentBody(self.0)).await.root)
@@ -114,7 +114,7 @@ pub struct Embeds(pub PathBuf);
 
 impl Query for Embeds {
     type Output = Vec<String>;
-    const LEVEL: u32 = level::FACT;
+    const LEVEL: Level = Level::above(&[DocumentBody::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let needs = needs(&cx.get(DocumentBody(self.0.clone())).await.root, &self.0);
@@ -128,7 +128,7 @@ pub struct UsesMusicLibrary(pub PathBuf);
 
 impl Query for UsesMusicLibrary {
     type Output = bool;
-    const LEVEL: u32 = level::FACT;
+    const LEVEL: Level = Level::above(&[DocumentBody::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         needs(&cx.get(DocumentBody(self.0.clone())).await.root, &self.0).music_library

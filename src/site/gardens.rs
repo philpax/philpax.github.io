@@ -6,12 +6,9 @@ use std::{
     sync::Arc,
 };
 
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, Level, Query};
 
-use super::{
-    files::{Text, files_in, sources},
-    level,
-};
+use super::files::{SOURCES_LEVEL, Text, files_in, sources};
 use crate::{
     diagnostics::Diagnostic,
     gardens::{self, Garden, Library, Names, Settings},
@@ -32,7 +29,12 @@ pub struct Plot {
 
 impl Query for Gardens {
     type Output = Plot;
-    const LEVEL: u32 = level::RAW + 2;
+    const LEVEL: Level = Level::above(&[
+        Table::LEVEL,
+        Eglantine::LEVEL,
+        GardenNames::LEVEL,
+        SOURCES_LEVEL,
+    ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let (table, library, names) = (
@@ -99,7 +101,7 @@ struct Table;
 
 impl Query for Table {
     type Output = Result<BTreeMap<String, Settings>, Diagnostic>;
-    const LEVEL: u32 = level::RAW;
+    const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let text = cx.get(Text(gardens::TABLE.into())).await;
@@ -116,7 +118,7 @@ struct Eglantine;
 
 impl Query for Eglantine {
     type Output = Result<Arc<Library>, Diagnostic>;
-    const LEVEL: u32 = level::RAW;
+    const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let root = Path::new(gardens::LIBRARY);
@@ -147,7 +149,7 @@ struct GardenNames;
 
 impl Query for GardenNames {
     type Output = Result<Names, Diagnostic>;
-    const LEVEL: u32 = level::RAW + 1;
+    const LEVEL: Level = Level::above(&[Eglantine::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let library = cx.get(Eglantine).await;

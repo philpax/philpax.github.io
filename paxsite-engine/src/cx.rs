@@ -26,14 +26,14 @@ impl<C: Query> Cx<C> {
     /// A query's value.
     /// If it panicked, so does this query.
     ///
-    /// The query must be of a lower level, or the program doesn't build:
+    /// The query must be of a lower level, or the program doesn't build. This one leaves out
+    /// what it reads, which is itself:
     ///
     /// ```compile_fail
     /// #[derive(Clone, PartialEq, Eq, Hash, Debug)]
     /// struct Loop;
     /// impl paxsite_engine::Query for Loop {
     ///     type Output = ();
-    ///     const LEVEL: u32 = 1;
     ///     async fn run(self, cx: paxsite_engine::Cx<Self>) {
     ///         cx.get(Loop).await;
     ///     }
@@ -116,8 +116,8 @@ impl<C: Query> Cx<C> {
     fn begin<Q: Query>(&self, queries: impl IntoIterator<Item = Q>) -> Vec<Begun<Q::Output>> {
         const {
             assert!(
-                Q::LEVEL < C::LEVEL,
-                "a query can only read queries of a lower level"
+                Q::LEVEL.0 < C::LEVEL.0,
+                "a query reads another that is not in its `LEVEL`: add it to `Level::above(..)`"
             )
         };
         self.stop_if_superseded();

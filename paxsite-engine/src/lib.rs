@@ -8,7 +8,7 @@
 //! Slow work whose result is worth keeping on disk is a [`Make`].
 //!
 //! ```
-//! use paxsite_engine::{Cx, Engine, Input, Limits, Query};
+//! use paxsite_engine::{Cx, Engine, Input, Level, Limits, Query};
 //!
 //! /// The text of a file.
 //! #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -21,7 +21,6 @@
 //! struct Words(&'static str);
 //! impl Query for Words {
 //!     type Output = usize;
-//!     const LEVEL: u32 = 0;
 //!     async fn run(self, cx: Cx<Self>) -> usize {
 //!         cx.input(Text(self.0)).map_or(0, |text| text.split_whitespace().count())
 //!     }
@@ -31,7 +30,7 @@
 //! struct Total;
 //! impl Query for Total {
 //!     type Output = usize;
-//!     const LEVEL: u32 = 1;
+//!     const LEVEL: Level = Level::above(&[Words::LEVEL]);
 //!     async fn run(self, cx: Cx<Self>) -> usize {
 //!         // Both are counted at once.
 //!         cx.all([Words("a"), Words("b")]).await.iter().map(|n| **n).sum()
@@ -83,10 +82,57 @@ pub trait Query: Clone + Eq + Hash + Debug + Send + Sync + 'static {
     /// Compared with the previous result, so that an equal one stops the change there.
     type Output: PartialEq + Send + Sync + 'static;
 
-    /// A query can only read queries of a lower level, which rules out cycles.
-    const LEVEL: u32;
+    /// Above the levels of the queries it reads, which rules out cycles (see [`Level::above`]).
+    /// One that reads only inputs can leave this out.
+    const LEVEL: Level = Level::above(&[]);
 
     fn run(self, cx: Cx<Self>) -> impl Future<Output = Self::Output> + Send;
+}
+
+/// How far up the graph a query is. It is never written as a number: it follows from what the
+/// query reads.
+#[derive(Debug, Clone, Copy)]
+pub struct Level(u32);
+
+impl Level {
+    /// The level of a query that reads those with the levels `reads`. A function that reads for
+    /// the queries that call it can have a level too, for them to list:
+    ///
+    /// ```
+    /// # use paxsite_engine::{Cx, Level, Query};
+    /// # #[derive(Clone, PartialEq, Eq, Hash, Debug)]
+    /// # struct Title;
+    /// # impl Query for Title {
+    /// #     type Output = ();
+    /// #     async fn run(self, _: Cx<Self>) {}
+    /// # }
+    /// const HEADING_LEVEL: Level = Level::above(&[Title::LEVEL]);
+    /// async fn heading<Q: Query>(cx: &Cx<Q>) {
+    ///     cx.get(Title).await;
+    /// }
+    ///
+    /// # #[derive(Clone, PartialEq, Eq, Hash, Debug)]
+    /// # struct Page;
+    /// impl Query for Page {
+    ///     type Output = ();
+    ///     const LEVEL: Level = Level::above(&[HEADING_LEVEL]);
+    ///     async fn run(self, cx: Cx<Self>) {
+    ///         heading(&cx).await;
+    ///     }
+    /// }
+    /// ```
+    pub const fn above(reads: &[Level]) -> Level {
+        let mut level = 0;
+        let mut n = 0;
+        // A `for` loop can't run in a constant.
+        while n < reads.len() {
+            if level <= reads[n].0 {
+                level = reads[n].0 + 1;
+            }
+            n += 1;
+        }
+        Level(level)
+    }
 }
 
 /// How much blocking work runs at once.

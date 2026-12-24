@@ -191,23 +191,3 @@ impl Scanner {
 
 /// Where slow results and remembered facts are kept, from the site root.
 pub const CACHE_DIRECTORY: &str = ".cache";
-
-/// The levels of the queries. Each can only read those of a lower level.
-mod level {
-    /// Read files, Git or nothing.
-    pub const FILE: u32 = 0;
-    pub const DATES: u32 = FILE + 1;
-    /// Read the text of one file.
-    pub const RAW: u32 = FILE + 1;
-    pub const BODY: u32 = RAW + 1;
-    /// Read one document's Markdown.
-    pub const FACT: u32 = BODY + 1;
-    /// Reads which notes there are.
-    pub const TREE: u32 = RAW + 2;
-    pub const SUMMARY: u32 = FACT + 1;
-    /// Read many documents' summaries.
-    pub const COLLECTION: u32 = SUMMARY + 1;
-    pub const LIST: u32 = COLLECTION + 1;
-    pub const PAGE: u32 = LIST + 3;
-    pub const REPORT: u32 = PAGE + 3;
-}

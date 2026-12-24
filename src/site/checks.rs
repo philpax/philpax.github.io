@@ -8,14 +8,13 @@ use std::{
 use paxsite_content::{
     INDEX_FILENAME, Location, Stream, about_path, credits_path, notes_dir, tags_path,
 };
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, Level, Query};
 
 use super::{
-    Dir, Feed, Gardens, OgImages, Output, Outputs, Pages, Script, Settings, Sheet, Stamp,
+    Dir, Feed, Gardens, OgImages, Output, Outputs, Page, Pages, Script, Settings, Sheet, Stamp,
     Unreadable,
     documents::{Anchors, Links},
     files::FileHash,
-    level,
     links::{LinkTarget, MissingMedia, RedirectTarget, linked_file},
     listings::{AllEmbeds, DocumentPaths, NotePaths, TagIndex, post_folders, redirects},
     music::{Music, music_path},
@@ -36,7 +35,16 @@ pub struct SiteReport;
 
 impl Query for SiteReport {
     type Output = Vec<Diagnostic>;
-    const LEVEL: u32 = level::REPORT;
+    const LEVEL: Level = Level::above(&[
+        SiteDiagnostics::LEVEL,
+        Pages::LEVEL,
+        Page::LEVEL,
+        Feed::LEVEL,
+        DocumentPaths::LEVEL,
+        LinkErrors::LEVEL,
+        Outputs::LEVEL,
+        FileHash::LEVEL,
+    ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let mut found = Vec::clone(&*cx.get(SiteDiagnostics).await);
@@ -82,7 +90,12 @@ pub struct LinkErrors(pub PathBuf);
 
 impl Query for LinkErrors {
     type Output = Vec<Diagnostic>;
-    const LEVEL: u32 = level::LIST + 2;
+    const LEVEL: Level = Level::above(&[
+        Links::LEVEL,
+        LinkTarget::LEVEL,
+        DocumentUrls::LEVEL,
+        Anchors::LEVEL,
+    ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let mut errors = Vec::new();
@@ -102,7 +115,20 @@ pub struct SiteDiagnostics;
 
 impl Query for SiteDiagnostics {
     type Output = Vec<Diagnostic>;
-    const LEVEL: u32 = level::LIST + 3;
+    const LEVEL: Level = Level::above(&[
+        NotePaths::LEVEL,
+        RedirectTarget::LEVEL,
+        DocumentPaths::LEVEL,
+        TagsFile::LEVEL,
+        TagIndex::LEVEL,
+        AllEmbeds::LEVEL,
+        MissingMedia::LEVEL,
+        Music::LEVEL,
+        OgImages::LEVEL,
+        Sheet::LEVEL,
+        Script::LEVEL,
+        Gardens::LEVEL,
+    ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let mut found = Vec::new();
@@ -183,7 +209,7 @@ struct DocumentUrls;
 
 impl Query for DocumentUrls {
     type Output = HashMap<String, PathBuf>;
-    const LEVEL: u32 = level::LIST + 1;
+    const LEVEL: Level = Level::above(&[DocumentPaths::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let paths = cx.get(DocumentPaths).await;
@@ -294,7 +320,7 @@ async fn tag_problems<Q: Query>(cx: &Cx<Q>) -> Vec<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::site::{Page, testing::TestSite};
+    use crate::site::testing::TestSite;
 
     /// Everything but what is found by rendering pages.
     async fn report(site: &TestSite) -> Vec<String> {

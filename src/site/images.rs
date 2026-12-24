@@ -6,10 +6,13 @@ use std::{
 };
 
 use paxsite_content::{DocumentType, Location};
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, Level, Query};
 
 use super::{
-    documents::files_beside, files::sources, level, links::NeedsPreview, listings::DocumentPaths,
+    documents::files_beside,
+    files::{SOURCES_LEVEL, sources},
+    links::NeedsPreview,
+    listings::DocumentPaths,
 };
 use crate::{
     icon::{self, Icon},
@@ -22,7 +25,7 @@ pub struct Previews;
 
 impl Query for Previews {
     type Output = BTreeMap<PathBuf, Preview>;
-    const LEVEL: u32 = level::LIST + 1;
+    const LEVEL: Level = Level::above(&[DocumentPaths::LEVEL, NeedsPreview::LEVEL, SOURCES_LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let mut images = Vec::new();
@@ -56,7 +59,7 @@ pub struct Icons;
 
 impl Query for Icons {
     type Output = BTreeMap<PathBuf, Icon>;
-    const LEVEL: u32 = level::FILE + 1;
+    const LEVEL: Level = Level::above(&[SOURCES_LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let source = sources(&cx, vec![icon::SOURCE.into()]).await.remove(0);

@@ -1,8 +1,11 @@
 //! Which characters the pages set in each face, and the stylesheet with the rules for them.
 
-use paxsite_engine::{Cx, Input, Query};
+use paxsite_engine::{Cx, Input, Level, Query};
 
-use super::{Page, Pages, Script, Sheet, files::sources, level};
+use super::{
+    Page, Pages, Script, Sheet,
+    files::{SOURCES_LEVEL, sources},
+};
 use crate::{
     diagnostics::Diagnostic,
     fonts::{self, Characters, Font},
@@ -23,7 +26,13 @@ pub struct WantedFonts;
 
 impl Query for WantedFonts {
     type Output = Vec<Font>;
-    const LEVEL: u32 = level::PAGE + 2;
+    const LEVEL: Level = Level::above(&[
+        Pages::LEVEL,
+        PageCharacters::LEVEL,
+        Sheet::LEVEL,
+        Script::LEVEL,
+        SOURCES_LEVEL,
+    ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let pages = cx.get(Pages).await;
@@ -48,7 +57,7 @@ pub struct Stylesheet;
 
 impl Query for Stylesheet {
     type Output = Result<String, Diagnostic>;
-    const LEVEL: u32 = level::RAW + 1;
+    const LEVEL: Level = Level::above(&[Sheet::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let sheet = cx.get(Sheet).await;
@@ -66,7 +75,7 @@ struct PageCharacters(Page);
 
 impl Query for PageCharacters {
     type Output = Characters;
-    const LEVEL: u32 = level::PAGE + 1;
+    const LEVEL: Level = Level::above(&[Page::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let page = cx.get(self.0).await;

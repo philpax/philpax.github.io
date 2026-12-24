@@ -6,12 +6,11 @@ use paxsite_content::{
     DocumentMetadata, DocumentType, Location, Tag, md::Node, parse_markdown, tags::TagConfig,
     tags_path,
 };
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, Level, Query};
 
 use super::{
     documents::{DocumentBody, Raw, Source, UsesMusicLibrary},
     files::{Dates, Text},
-    level,
     music::MusicDate,
 };
 use crate::views::data::Summary;
@@ -25,7 +24,14 @@ pub struct DocumentSummary(pub PathBuf);
 
 impl Query for DocumentSummary {
     type Output = Summary;
-    const LEVEL: u32 = level::SUMMARY;
+    const LEVEL: Level = Level::above(&[
+        Dates::LEVEL,
+        Raw::LEVEL,
+        UsesMusicLibrary::LEVEL,
+        MusicDate::LEVEL,
+        TagsFile::LEVEL,
+        DocumentBody::LEVEL,
+    ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let Self(path) = self;
@@ -69,7 +75,7 @@ pub struct KnownTags {
 
 impl Query for TagsFile {
     type Output = KnownTags;
-    const LEVEL: u32 = level::RAW;
+    const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let text = cx.get(Text(tags_path())).await;
@@ -95,7 +101,7 @@ pub struct CanonicalTag(pub Tag);
 
 impl Query for CanonicalTag {
     type Output = Tag;
-    const LEVEL: u32 = level::RAW + 1;
+    const LEVEL: Level = Level::above(&[TagsFile::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let tags = cx.get(TagsFile).await;
@@ -108,7 +114,7 @@ pub struct TagDescription(pub Tag);
 
 impl Query for TagDescription {
     type Output = Option<Node>;
-    const LEVEL: u32 = level::RAW + 1;
+    const LEVEL: Level = Level::above(&[TagsFile::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let tags = cx.get(TagsFile).await;

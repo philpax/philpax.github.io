@@ -10,12 +10,11 @@ use chrono::{DateTime, Utc};
 use paxsite_content::{
     CONFIG, DocumentType, HERO_IMAGE, Location, Stream, credits_path, markdown_to_plaintext,
 };
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, Level, Query};
 
 use super::{
     Dir,
-    files::{Dates, Text, sources},
-    level,
+    files::{Dates, SOURCES_LEVEL, Text, sources},
     listings::{DocumentPaths, TagIndex},
     summaries::{DocumentSummary, TagsFile},
 };
@@ -36,7 +35,15 @@ pub struct OgImages;
 
 impl Query for OgImages {
     type Output = Result<BTreeMap<PathBuf, Og>, Diagnostic>;
-    const LEVEL: u32 = level::LIST + 2;
+    const LEVEL: Level = Level::above(&[
+        Text::LEVEL,
+        SOURCES_LEVEL,
+        DocumentSummary::LEVEL,
+        DocumentPaths::LEVEL,
+        Dates::LEVEL,
+        TagsFile::LEVEL,
+        TagIndex::LEVEL,
+    ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let tokens = cx.get(Text(styles::tokens_path())).await;

@@ -211,7 +211,7 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 
 To add something:
 
-- **A query**: a struct that is the question, with an `impl Query`. Its `LEVEL` has to be above those of the queries it reads; the levels are in `src/site/mod.rs`. What it finds wrong goes into its output as a `Diagnostic`.
+- **A query**: a struct that is the question, with an `impl Query`. Its `LEVEL` lists the queries it reads, and the shared functions that read for it, such as `RESOLVE_LEVEL` for `resolve`. One that reads only inputs has none. What it finds wrong goes into its output as a `Diagnostic`.
 - **A file in the output**: an entry in `Outputs` (`outputs.rs`), which `build` writes and `serve` answers from.
 - **An error**: if rendering finds it, report it through the `ViewContext`. Otherwise add it to `SiteDiagnostics` or `LinkErrors` in `checks.rs`. An error fails a build, and the server shows it on open pages.
 - **An input**: only for what comes from outside. It is set in `inputs.rs` while scanning, and the watcher has to see it change.

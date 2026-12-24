@@ -7,13 +7,12 @@ use paxsite_content::{
     bluesky::{self, BlueskyPostData, shared_asset_path},
     normalize_path,
 };
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, Level, Query};
 
 use super::{
     Dir, Settings, Stamp,
     documents::{Raw, Source},
     files::{ImageSize, Text},
-    level,
     music::Music,
 };
 use crate::{
@@ -33,7 +32,7 @@ pub struct LinkTarget(pub PathBuf);
 
 impl Query for LinkTarget {
     type Output = Option<String>;
-    const LEVEL: u32 = level::RAW + 1;
+    const LEVEL: Level = Level::above(&[Raw::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let location = Location::of(&self.0)?;
@@ -56,7 +55,7 @@ pub struct RedirectTarget(pub PathBuf);
 
 impl Query for RedirectTarget {
     type Output = Result<Location, String>;
-    const LEVEL: u32 = level::RAW + 2;
+    const LEVEL: Level = Level::above(&[Raw::LEVEL, LinkTarget::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let Ok(Source::Redirect(target)) = &*cx.get(Raw(self.0.clone())).await else {
@@ -89,7 +88,7 @@ pub struct NeedsPreview(pub PathBuf);
 
 impl Query for NeedsPreview {
     type Output = bool;
-    const LEVEL: u32 = level::RAW;
+    const LEVEL: Level = Level::above(&[ImageSize::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let Some(directory) = self.0.parent() else {
@@ -112,7 +111,7 @@ pub struct BlueskyPost(pub Reference);
 
 impl Query for BlueskyPost {
     type Output = Embed;
-    const LEVEL: u32 = level::RAW;
+    const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let Reference { directory, url } = &self.0;
@@ -143,7 +142,7 @@ pub struct MissingMedia(pub Reference);
 
 impl Query for MissingMedia {
     type Output = Vec<PathBuf>;
-    const LEVEL: u32 = level::RAW + 1;
+    const LEVEL: Level = Level::above(&[BlueskyPost::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let post = cx.get(BlueskyPost(self.0.clone())).await;
@@ -172,7 +171,6 @@ pub struct Highlight(pub Code);
 
 impl Query for Highlight {
     type Output = Highlighted;
-    const LEVEL: u32 = level::FILE;
 
     async fn run(self, _cx: Cx<Self>) -> Self::Output {
         highlighter().highlight(&self.0.grammar, &self.0.source)
@@ -186,12 +184,21 @@ pub struct PrMetaTag(pub String);
 
 impl Query for PrMetaTag {
     type Output = Option<PrMeta>;
-    const LEVEL: u32 = level::FILE;
 
     async fn run(self, _cx: Cx<Self>) -> Self::Output {
         PrMeta::parse(&self.0)
     }
 }
+
+/// What [`resolve`] reads, for the queries that call it.
+pub const RESOLVE_LEVEL: Level = Level::above(&[
+    LinkTarget::LEVEL,
+    NeedsPreview::LEVEL,
+    BlueskyPost::LEVEL,
+    Highlight::LEVEL,
+    PrMetaTag::LEVEL,
+    Music::LEVEL,
+]);
 
 /// Looks up everything that some Markdown refers to.
 pub async fn resolve<Q: Query>(cx: &Cx<Q>, needs: Needs) -> Resolved {

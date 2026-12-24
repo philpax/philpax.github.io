@@ -7,13 +7,12 @@ use std::{
 };
 
 use paxsite_content::{CONFIG, CONTENT_DIR, DocumentType, Location, Stream, about_path};
-use paxsite_engine::{Cx, Engine, Made, Query};
+use paxsite_engine::{Cx, Engine, Level, Made, Query};
 
 use super::{
     Feed, FontCut, Gardens, Icons, OgImages, Page, Pages, Previews, SiteIo, Stamp,
     documents::{Embeds, files_beside},
     files::{FileHash, ImageSize, KnownFile, KnownFiles, files_in},
-    level,
     links::{BlueskyPost, avatar_path},
     listings::DocumentPaths,
 };
@@ -76,7 +75,16 @@ impl Artifact {
 
 impl Query for Outputs {
     type Output = BTreeMap<PathBuf, Output>;
-    const LEVEL: u32 = level::PAGE;
+    const LEVEL: Level = Level::above(&[
+        Pages::LEVEL,
+        Previews::LEVEL,
+        OgImages::LEVEL,
+        Icons::LEVEL,
+        Gardens::LEVEL,
+        DocumentPaths::LEVEL,
+        Embeds::LEVEL,
+        BlueskyPost::LEVEL,
+    ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         // Where two share a path, the first is kept: what is made for certain pages or named by
@@ -146,7 +154,7 @@ pub struct FileHashes;
 
 impl Query for FileHashes {
     type Output = KnownFiles;
-    const LEVEL: u32 = level::PAGE + 1;
+    const LEVEL: Level = Level::above(&[Outputs::LEVEL, FileHash::LEVEL, ImageSize::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let outputs = cx.get(Outputs).await;

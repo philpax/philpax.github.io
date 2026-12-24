@@ -28,7 +28,7 @@ A result is only kept if its revision is still the newest. Work for a superseded
 ## Writing a query
 
 - **Read everything through `Cx`.** The clock, the environment, the file system and anything global are invisible to the engine, and a query that reads one goes stale. What `cx.io()` reaches must be covered by an input that changes with it.
-- **Give it a level** above those of all the queries it reads. This rules out cycles, and a mistake doesn't compile.
+- **List what it reads** in its level: `const LEVEL: Level = Level::above(&[Title::LEVEL, Body::LEVEL]);`. A query can only read those of a lower level, which rules out cycles. If one that isn't lower is missing from the list, the program doesn't build. Only a build or a test finds that, not `cargo check` or Clippy. A function that reads for several queries has a level of its own, which they list. A query that reads only inputs needs none.
 - **Ask for things together.** Use `cx.all` for many of one kind, and `join!` for different ones. A loop that awaits each in turn runs one at a time, and is checked one at a time after every edit.
 - **Return as little as the readers need.** A page that reads a whole document runs again whenever the document changes. One that reads its title doesn't.
 - **Make the output deterministic.** The order of a `HashMap` differs between runs, so an equal result would look like a change.

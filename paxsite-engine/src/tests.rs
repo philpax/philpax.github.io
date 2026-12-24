@@ -14,7 +14,7 @@ use std::{
 
 use parking_lot::Mutex;
 
-use crate::{Engine, Input, Limits, Query};
+use crate::{Engine, Input, Level, Limits, Query};
 
 /// The input the tests edit, by name.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -24,15 +24,16 @@ impl Input for Number {
     type Value = u64;
 }
 
-/// Declares a query with a tuple of fields, giving `run` the query and its `Cx`.
+/// Declares a query with a tuple of fields, and the one that it reads if there is one, giving
+/// `run` the query and its `Cx`.
 macro_rules! query {
-    ($name:ident($($field:ty),*) -> $output:ty, level $level:literal, |$this:pat_param, $cx:ident| $body:expr) => {
+    ($name:ident($($field:ty),*) -> $output:ty, $(reads $read:ident,)? |$this:pat_param, $cx:ident| $body:expr) => {
         #[derive(Clone, PartialEq, Eq, Hash, Debug)]
         struct $name($($field),*);
 
         impl $crate::Query for $name {
             type Output = $output;
-            const LEVEL: u32 = $level;
+            const LEVEL: $crate::Level = $crate::Level::above(&[$($read::LEVEL)?]);
 
             async fn run(self, cx: $crate::Cx<Self>) -> $output {
                 let ($this, $cx) = (self, &cx);
@@ -170,6 +171,16 @@ fn setting_an_equal_value_is_not_a_new_revision() {
 }
 
 #[test]
+fn a_level_is_above_each_that_it_reads() {
+    let low = Level::above(&[]);
+    let middle = Level::above(&[low]);
+    for reads in [[low, middle], [middle, low], [middle, middle]] {
+        assert_eq!(Level::above(&reads).0, middle.0 + 1);
+    }
+    assert!(low.0 < middle.0);
+}
+
+#[test]
 fn simultaneous_edits_are_both_kept() {
     let engine = Arc::new(Logged::new(()));
     let names = ["a", "b", "c", "d"];
@@ -192,7 +203,7 @@ fn simultaneous_edits_are_both_kept() {
     assert_eq!(engine.input(&Number("all")).as_deref(), Some(&2000));
 }
 
-query!(Read(&'static str) -> u64, level 0, |Read(name), cx| {
+query!(Read(&'static str) -> u64, |Read(name), cx| {
     cx.input(Number(name)).map_or(0, |n| *n)
 });
 
@@ -200,7 +211,7 @@ query!(Read(&'static str) -> u64, level 0, |Read(name), cx| {
 /// would never end, but for the time limit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn queries_requested_together_run_together() {
-    query!(Meet(usize) -> bool, level 0, |_, cx| {
+    query!(Meet(usize) -> bool, |_, cx| {
         let arrived = cx.io::<AtomicUsize>();
         arrived.fetch_add(1, Ordering::SeqCst);
         let start = std::time::Instant::now();
@@ -209,7 +220,7 @@ async fn queries_requested_together_run_together() {
         }
         arrived.load(Ordering::SeqCst) == 4
     });
-    query!(Together() -> bool, level 1, |_, cx| {
+    query!(Together() -> bool, reads Meet, |_, cx| {
         cx.all((0..4).map(Meet)).await.iter().all(|met| **met)
     });
     assert!(Logged::new(AtomicUsize::new(0)).value(Together()).await);
@@ -217,7 +228,7 @@ async fn queries_requested_together_run_together() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn simultaneous_requests_share_one_run() {
-    query!(Slow() -> u64, level 0, |Slow(), _cx| {
+    query!(Slow() -> u64, |Slow(), _cx| {
         tokio::time::sleep(Duration::from_millis(20)).await;
         1
     });
@@ -231,7 +242,7 @@ async fn simultaneous_requests_share_one_run() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn edit_does_not_wait_for_a_blocked_query() {
-    query!(Held() -> u64, level 0, |Held(), cx| {
+    query!(Held() -> u64, |Held(), cx| {
         let n = cx.input(Number("a")).map_or(0, |n| *n);
         if n == 1 {
             cx.io::<Hold>().wait();
@@ -250,10 +261,10 @@ async fn edit_does_not_wait_for_a_blocked_query() {
     assert_eq!(asked.await.unwrap(), 2);
 }
 
-query!(Parity(&'static str) -> u64, level 1, |Parity(name), cx| {
+query!(Parity(&'static str) -> u64, reads Read, |Parity(name), cx| {
     *cx.get(Read(name)).await % 2
 });
-query!(Describe(&'static str) -> String, level 2, |Describe(name), cx| {
+query!(Describe(&'static str) -> String, reads Parity, |Describe(name), cx| {
     match *cx.get(Parity(name)).await {
         0 => "even".to_string(),
         _ => "odd".to_string(),
@@ -301,11 +312,11 @@ async fn stale_query_is_looked_into_once() {
     impl Input for Counted {
         type Value = u64;
     }
-    query!(Common() -> u64, level 0, |_, cx| {
+    query!(Common() -> u64, |_, cx| {
         (0..200).filter_map(|n| cx.input(Counted(n))).map(|n| *n % 2).sum()
     });
-    query!(Reader(u64) -> u64, level 1, |Reader(n), cx| *cx.get(Common()).await + n);
-    query!(Readers() -> u64, level 2, |_, cx| {
+    query!(Reader(u64) -> u64, reads Common, |Reader(n), cx| *cx.get(Common()).await + n);
+    query!(Readers() -> u64, reads Reader, |_, cx| {
         cx.all((0..200).map(Reader)).await.iter().map(|n| **n).sum()
     });
     let engine = Logged::new(());
@@ -321,7 +332,7 @@ async fn stale_query_is_looked_into_once() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn removed_input_is_noticed() {
-    query!(Known(&'static str) -> bool, level 0, |Known(name), cx| {
+    query!(Known(&'static str) -> bool, |Known(name), cx| {
         cx.input(Number(name)).is_some()
     });
     let engine = Logged::new(());
@@ -334,7 +345,7 @@ async fn removed_input_is_noticed() {
     assert!(engine.value(Known("a")).await);
 }
 
-query!(Either() -> u64, level 1, |Either(), cx| {
+query!(Either() -> u64, reads Read, |Either(), cx| {
     match *cx.get(Read("which")).await {
         0 => *cx.get(Read("a")).await,
         _ => *cx.get(Read("b")).await,
@@ -381,12 +392,12 @@ async fn dropped_reads_are_not_requested() {
 /// replace the newer one, and an edit back to it would then look like no change.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn late_result_does_not_replace_a_newer_one() {
-    query!(HeldOnce() -> u64, level 0, |HeldOnce(), cx| {
+    query!(HeldOnce() -> u64, |HeldOnce(), cx| {
         let n = *cx.input(Number("a")).unwrap();
         cx.io::<HoldOnce>().wait();
         n
     });
-    query!(ReadsHeld() -> u64, level 1, |ReadsHeld(), cx| *cx.get(HeldOnce()).await + 100);
+    query!(ReadsHeld() -> u64, reads HeldOnce, |ReadsHeld(), cx| *cx.get(HeldOnce()).await + 100);
     let (hold, holder) = hold();
     let engine = Logged::new(HoldOnce::new(hold));
     engine.edit(|edit| edit.set(Number("a"), 1));
@@ -402,7 +413,7 @@ async fn late_result_does_not_replace_a_newer_one() {
     assert_eq!(engine.value(ReadsHeld()).await, 101);
 }
 
-query!(HeldAfterReading() -> u64, level 1, |HeldAfterReading(), cx| {
+query!(HeldAfterReading() -> u64, reads Read, |HeldAfterReading(), cx| {
     let n = *cx.get(Read("a")).await;
     if n == 1 {
         cx.io::<Hold>().wait();
@@ -453,11 +464,11 @@ async fn superseded_get_answers_from_the_newest_revision() {
 /// meanwhile must empty that queue rather than work through it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn queued_superseded_queries_never_run() {
-    query!(Queued(u64) -> u64, level 0, |Queued(n), cx| {
+    query!(Queued(u64) -> u64, |Queued(n), cx| {
         cx.io::<HoldOnce>().wait();
         n
     });
-    query!(Queue() -> u64, level 1, |Queue(), cx| {
+    query!(Queue() -> u64, reads Queued, |Queue(), cx| {
         cx.all((0..200).map(Queued)).await.iter().map(|n| **n).sum()
     });
     let (hold, holder) = hold();
@@ -473,7 +484,7 @@ async fn queued_superseded_queries_never_run() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn blocking_limit_counts_cancelled_work() {
-    query!(Blocks() -> u64, level 0, |Blocks(), cx| {
+    query!(Blocks() -> u64, |Blocks(), cx| {
         let n = *cx.input(Number("a")).unwrap();
         if n == 1 {
             let hold = Arc::clone(cx.io::<Arc<Hold>>());
@@ -508,12 +519,12 @@ async fn blocking_limit_counts_cancelled_work() {
     assert!(started.load(Ordering::SeqCst));
 }
 
-query!(Checked(&'static str) -> u64, level 0, |Checked(name), cx| {
+query!(Checked(&'static str) -> u64, |Checked(name), cx| {
     let n = cx.input(Number(name)).map_or(0, |n| *n);
     assert!(n != 13, "unlucky");
     n
 });
-query!(ReadsChecked(&'static str) -> u64, level 1, |ReadsChecked(name), cx| {
+query!(ReadsChecked(&'static str) -> u64, reads Checked, |ReadsChecked(name), cx| {
     *cx.get(Checked(name)).await + 1
 });
 
@@ -531,7 +542,7 @@ async fn panic_reaches_the_caller() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn panicked_query_runs_again() {
-    query!(FailsOnce() -> u64, level 0, |FailsOnce(), cx| {
+    query!(FailsOnce() -> u64, |FailsOnce(), cx| {
         assert!(cx.io::<AtomicBool>().swap(true, Ordering::SeqCst), "the first time");
         1
     });
@@ -542,7 +553,7 @@ async fn panicked_query_runs_again() {
     assert_eq!(engine.ran(), ["FailsOnce", "FailsOnce"]);
 }
 
-query!(CountFailures() -> usize, level 1, |CountFailures(), cx| {
+query!(CountFailures() -> usize, reads Checked, |CountFailures(), cx| {
     let all = cx.try_all([Checked("a"), Checked("b"), Checked("c")]).await;
     all.iter().filter(|value| value.is_err()).count()
 });
@@ -595,7 +606,7 @@ async fn panic_outside_the_query_reaches_the_caller() {
             panic!("not comparable")
         }
     }
-    query!(Compared() -> Incomparable, level 0, |_, cx| {
+    query!(Compared() -> Incomparable, |_, cx| {
         cx.input(Number("a"));
         Incomparable
     });
@@ -610,7 +621,7 @@ async fn panic_outside_the_query_reaches_the_caller() {
 
 #[test]
 fn get_ends_when_its_runtime_does() {
-    query!(Forever() -> u64, level 0, |_, _cx| std::future::pending().await);
+    query!(Forever() -> u64, |_, _cx| std::future::pending().await);
     let engine = Logged::new(());
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let handle = runtime.handle().clone();

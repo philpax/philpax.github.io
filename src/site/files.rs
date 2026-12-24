@@ -8,11 +8,11 @@ use std::{
 
 use chrono::DateTime;
 use paxsite_content::FileDates;
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, Level, Query};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use super::{Dir, EntryKind, FileStamp, FileState, HashIndex, Head, SiteIo, Stamp, level};
+use super::{Dir, EntryKind, FileStamp, FileState, HashIndex, Head, SiteIo, Stamp};
 use crate::artifacts::{Source, hex};
 
 /// The text of a file, or why there is none.
@@ -21,7 +21,6 @@ pub struct Text(pub PathBuf);
 
 impl Query for Text {
     type Output = Result<String, String>;
-    const LEVEL: u32 = level::FILE;
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         if cx.input(Stamp(self.0.clone())).is_none() {
@@ -38,7 +37,6 @@ pub struct FileHash(pub PathBuf);
 
 impl Query for FileHash {
     type Output = Option<String>;
-    const LEVEL: u32 = level::FILE;
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let stamp = cx.input(Stamp(self.0.clone()))?;
@@ -76,6 +74,9 @@ pub fn files_in<Q: Query>(cx: &Cx<Q>, directory: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// What [`sources`] reads, for the queries that call it.
+pub const SOURCES_LEVEL: Level = Level::above(&[FileHash::LEVEL]);
+
 /// Files for slow work to read. One that isn't there is only an error once it is read.
 pub async fn sources<Q: Query>(cx: &Cx<Q>, paths: Vec<PathBuf>) -> Vec<Source> {
     let hashes = cx.all(paths.iter().cloned().map(FileHash)).await;
@@ -95,7 +96,6 @@ pub struct ImageSize(pub PathBuf);
 
 impl Query for ImageSize {
     type Output = Option<(u32, u32)>;
-    const LEVEL: u32 = level::FILE;
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let format = image::ImageFormat::from_path(&self.0).ok()?;
@@ -129,7 +129,6 @@ pub struct GitDates(pub PathBuf);
 
 impl Query for GitDates {
     type Output = Option<FileDates>;
-    const LEVEL: u32 = level::FILE;
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         // Not whatever is checked out by now, which can be something else for a moment.
@@ -147,7 +146,7 @@ pub struct Dates(pub PathBuf);
 
 impl Query for Dates {
     type Output = FileDates;
-    const LEVEL: u32 = level::DATES;
+    const LEVEL: Level = Level::above(&[GitDates::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         if let Some(dates) = &*cx.get(GitDates(self.0.clone())).await {

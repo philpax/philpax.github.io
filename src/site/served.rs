@@ -6,14 +6,13 @@ use std::{
     sync::Arc,
 };
 
-use paxsite_engine::{Cx, Query, artifact_hash};
+use paxsite_engine::{Cx, Level, Query, artifact_hash};
 
 use super::{
     FileHashes, Gardens, OgImages, Output, Outputs, Page, Pages, Script, SiteReport, Stylesheet,
     Unreadable, WantedFonts,
     documents::Raw,
     files::{FileHash, KnownFiles},
-    level,
     links::BlueskyPost,
     listings::{AllEmbeds, DocumentPaths},
     outputs::Artifact,
@@ -66,7 +65,12 @@ impl ServedPage {
 
 impl Query for Served {
     type Output = ServedPage;
-    const LEVEL: u32 = level::PAGE + 3;
+    const LEVEL: Level = Level::above(&[
+        Pages::LEVEL,
+        Page::LEVEL,
+        BundleVersion::LEVEL,
+        FileVersion::LEVEL,
+    ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let page = cx.get(Pages).await.get(&self.0).cloned();
@@ -120,7 +124,7 @@ impl FilesVersion {
 
 impl Query for FilesVersion {
     type Output = String;
-    const LEVEL: u32 = level::PAGE + 2;
+    const LEVEL: Level = Level::above(&[FileVersion::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let mut version = Version::default();
@@ -149,7 +153,15 @@ pub struct SiteState {
 
 impl Query for WholeSite {
     type Output = SiteState;
-    const LEVEL: u32 = level::REPORT + 1;
+    const LEVEL: Level = Level::above(&[
+        AllEmbeds::LEVEL,
+        BlueskyPost::LEVEL,
+        Outputs::LEVEL,
+        SiteReport::LEVEL,
+        IsIncomplete::LEVEL,
+        WantedFonts::LEVEL,
+        FileHashes::LEVEL,
+    ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let missing_posts = async {
@@ -189,7 +201,13 @@ pub struct IsIncomplete;
 
 impl Query for IsIncomplete {
     type Output = bool;
-    const LEVEL: u32 = level::LIST + 3;
+    const LEVEL: Level = Level::above(&[
+        DocumentPaths::LEVEL,
+        Raw::LEVEL,
+        TagsFile::LEVEL,
+        Gardens::LEVEL,
+        OgImages::LEVEL,
+    ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let paths = cx.get(DocumentPaths).await;
@@ -211,7 +229,7 @@ struct BundleVersion;
 
 impl Query for BundleVersion {
     type Output = String;
-    const LEVEL: u32 = level::PAGE + 2;
+    const LEVEL: Level = Level::above(&[Stylesheet::LEVEL, Script::LEVEL, FileVersion::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let mut version = Version::default();
@@ -234,7 +252,7 @@ struct FileVersion(PathBuf);
 
 impl Query for FileVersion {
     type Output = Option<String>;
-    const LEVEL: u32 = level::PAGE + 1;
+    const LEVEL: Level = Level::above(&[Outputs::LEVEL, FileHash::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         match cx.get(Outputs).await.get(&self.0)? {

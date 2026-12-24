@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{Cx, Engine, Input, Limits, Panicked, Query, Revision};
+use crate::{Cx, Engine, Input, Level, Limits, Panicked, Query, Revision};
 
 const INPUTS: u64 = 6;
 const LEVELS: u64 = 4;
@@ -226,7 +226,7 @@ macro_rules! cells {
 
         impl Query for $name {
             type Output = u64;
-            const LEVEL: u32 = $level;
+            const LEVEL: Level = Level::above(&[$($lower::LEVEL),*]);
 
             async fn run(self, cx: Cx<Self>) -> u64 {
                 let seed = cx.io::<Seed>().0;
