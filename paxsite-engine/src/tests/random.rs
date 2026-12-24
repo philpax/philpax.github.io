@@ -240,8 +240,7 @@ macro_rules! cells {
                         }
                         Step::All(of, _cells) => match of {
                             $($below => {
-                                let cells = _cells.into_iter().map($lower).collect();
-                                for value in cx.all(cells).await {
+                                for value in cx.all(_cells.into_iter().map($lower)).await {
                                     read = mix(&[read, *value]);
                                 }
                             })*
@@ -249,8 +248,7 @@ macro_rules! cells {
                         },
                         Step::TryAll(of, _cells) => match of {
                             $($below => {
-                                let cells = _cells.into_iter().map($lower).collect();
-                                for value in cx.try_all(cells).await {
+                                for value in cx.try_all(_cells.into_iter().map($lower)).await {
                                     read = mix(&[read, value.map_or(FAILED, |n| *n)]);
                                 }
                             })*

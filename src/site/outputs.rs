@@ -156,8 +156,8 @@ impl Query for FileHashes {
             Output::File(path) => Some(path.clone()),
             _ => None,
         }));
-        let hashes = cx.all(paths.iter().cloned().map(FileHash).collect()).await;
-        let sizes = cx.all(paths.iter().cloned().map(ImageSize).collect()).await;
+        let hashes = cx.all(paths.iter().cloned().map(FileHash)).await;
+        let sizes = cx.all(paths.iter().cloned().map(ImageSize)).await;
         let known = paths.into_iter().zip(hashes.iter().zip(sizes));
         known
             .filter_map(|(path, (hash, image_size))| {
@@ -185,7 +185,7 @@ impl Query for FileHashes {
 /// the output, and the file.
 async fn document_files<Q: Query>(cx: &Cx<Q>) -> Vec<(PathBuf, PathBuf)> {
     let paths = cx.get(DocumentPaths).await;
-    let embeds = cx.all(paths.iter().cloned().map(Embeds).collect()).await;
+    let embeds = cx.all(paths.iter().cloned().map(Embeds)).await;
 
     let mut files = Vec::new();
     for (path, embeds) in paths.iter().zip(embeds) {
@@ -196,7 +196,7 @@ async fn document_files<Q: Query>(cx: &Cx<Q>) -> Vec<(PathBuf, PathBuf)> {
                 url: url.clone(),
             })
         });
-        let posts = cx.all(posts.collect()).await;
+        let posts = cx.all(posts).await;
         let posts = posts.iter().filter_map(|post| match &**post {
             Embed::Archived(post) => Some(&**post),
             _ => None,

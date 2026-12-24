@@ -26,11 +26,10 @@ impl Query for Feed {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let paths = cx.get(Collection(self.0)).await;
-        let summaries = paths.iter().cloned().map(DocumentSummary).collect();
-        let mut summaries = cx.all(summaries).await;
+        let mut summaries = cx.all(paths.iter().cloned().map(DocumentSummary)).await;
         summaries.retain(|summary| !summary.draft);
         let descriptions = summaries.iter().map(|s| Description(s.source_path.clone()));
-        let descriptions = cx.all(descriptions.collect()).await;
+        let descriptions = cx.all(descriptions).await;
         let items: Vec<_> = summaries
             .into_iter()
             .zip(descriptions)

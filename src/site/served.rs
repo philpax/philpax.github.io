@@ -154,7 +154,7 @@ impl Query for WholeSite {
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let missing_posts = async {
             let embeds = cx.get(AllEmbeds).await;
-            let posts = cx.all(embeds.keys().cloned().map(BlueskyPost).collect());
+            let posts = cx.all(embeds.keys().cloned().map(BlueskyPost));
             let posts = embeds.iter().zip(posts.await);
             let missing = posts.filter(|(_, post)| **post == Embed::Missing);
             missing
@@ -193,7 +193,7 @@ impl Query for IsIncomplete {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let paths = cx.get(DocumentPaths).await;
-        let documents = cx.all(paths.iter().cloned().map(Raw).collect()).await;
+        let documents = cx.all(paths.iter().cloned().map(Raw)).await;
         cx.input(Unreadable).is_some()
             || documents.iter().any(|document| document.is_err())
             || cx.get(TagsFile).await.error.is_some()
@@ -262,7 +262,7 @@ impl Version {
     }
 
     async fn add_files<Q: Query>(&mut self, cx: &Cx<Q>, files: BTreeSet<PathBuf>) {
-        let versions = cx.all(files.into_iter().map(FileVersion).collect()).await;
+        let versions = cx.all(files.into_iter().map(FileVersion)).await;
         for version in versions {
             self.add(version.as_deref().unwrap_or_default());
         }

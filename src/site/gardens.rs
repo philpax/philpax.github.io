@@ -128,7 +128,7 @@ impl Query for Eglantine {
         if paths.is_empty() {
             return Err(Diagnostic::error(root, MISSING));
         }
-        let texts = cx.all(paths.iter().cloned().map(Text).collect()).await;
+        let texts = cx.all(paths.iter().cloned().map(Text)).await;
         let mut library = BTreeMap::new();
         for (path, text) in paths.iter().zip(texts) {
             let text = text.as_ref().clone();

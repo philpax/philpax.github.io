@@ -42,9 +42,9 @@ impl Query for SiteReport {
         let mut found = Vec::clone(&*cx.get(SiteDiagnostics).await);
 
         let pages = cx.get(Pages).await;
-        let feeds = Stream::ALL.map(Feed);
-        let pages = cx.try_all(pages.values().cloned().collect()).await;
-        for page in pages.into_iter().chain(cx.try_all(feeds.into()).await) {
+        let pages = cx.try_all(pages.values().cloned()).await;
+        let feeds = cx.try_all(Stream::ALL.map(Feed)).await;
+        for page in pages.into_iter().chain(feeds) {
             match page {
                 Ok(page) => found.extend(page.diagnostics.iter().cloned()),
                 Err(panicked) => found.push(Diagnostic {
@@ -56,7 +56,7 @@ impl Query for SiteReport {
         }
 
         let paths = cx.get(DocumentPaths).await;
-        let links = cx.all(paths.iter().cloned().map(LinkErrors).collect());
+        let links = cx.all(paths.iter().cloned().map(LinkErrors));
         found.extend(links.await.iter().flat_map(|errors| errors.iter().cloned()));
 
         let outputs = cx.get(Outputs).await;
@@ -65,13 +65,9 @@ impl Query for SiteReport {
             _ => None,
         });
         let files: BTreeSet<_> = files.collect();
-        let hashes = cx.all(
-            files
-                .iter()
-                .map(|path| FileHash(PathBuf::clone(path)))
-                .collect(),
-        );
-        for (path, hash) in files.into_iter().zip(hashes.await) {
+        let hashes = files.iter().map(|path| FileHash(PathBuf::clone(path)));
+        let hashes = cx.all(hashes).await;
+        for (path, hash) in files.into_iter().zip(hashes) {
             if hash.is_none() {
                 found.push(Diagnostic::error(path, "it can't be read"));
             }
@@ -149,7 +145,7 @@ impl Query for SiteDiagnostics {
         found.extend(tag_problems(&cx).await);
 
         let embeds = cx.get(AllEmbeds).await;
-        let media = cx.all(embeds.keys().cloned().map(MissingMedia).collect());
+        let media = cx.all(embeds.keys().cloned().map(MissingMedia));
         for ((post, document), missing) in embeds.iter().zip(media.await) {
             for file in missing.iter() {
                 let (url, file) = (&post.url, file.display());

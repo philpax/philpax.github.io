@@ -63,10 +63,7 @@ impl Query for MostListened {
         // The first note that shows the library is its page.
         let paths = cx.get(NotePaths).await;
         let notes = paths.all_documents();
-        let uses = notes
-            .iter()
-            .map(|note| UsesMusicLibrary(note.path.clone()))
-            .collect();
+        let uses = notes.iter().map(|note| UsesMusicLibrary(note.path.clone()));
         let uses = cx.all(uses).await;
         let page = notes.iter().zip(uses).find(|(_, uses)| **uses);
         let href = page.map(|(note, _)| note.location.url_path());

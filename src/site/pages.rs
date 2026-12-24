@@ -71,9 +71,7 @@ impl Query for Pages {
         let tags = cx.get(TagIndex).await;
         let aliases = &cx.get(TagsFile).await.config.aliases;
         let note_redirects = redirects(&*cx.get(NotePaths).await);
-        let summaries = cx
-            .all(paths.iter().cloned().map(DocumentSummary).collect())
-            .await;
+        let summaries = cx.all(paths.iter().cloned().map(DocumentSummary)).await;
 
         // Where two share a path, the first is kept. A redirect must not take the place of
         // what it could lead to.
@@ -284,7 +282,7 @@ async fn document_page<Q: Query>(
     hero_alt: Option<String>,
 ) -> DocumentPage {
     let children = cx.get(NoteChildren(path.clone())).await;
-    let children = children.iter().cloned().map(DocumentSummary).collect();
+    let children = children.iter().cloned().map(DocumentSummary);
     DocumentPage {
         summary: cx.get(DocumentSummary(path.clone())).await,
         body: cx.get(DocumentBody(path.clone())).await,

@@ -39,8 +39,7 @@ impl Query for Collection {
             .into_iter()
             .map(|folder| folder.join(INDEX_FILENAME))
             .filter(|index| cx.input(Stamp(index.clone())).is_some())
-            .map(DocumentSummary)
-            .collect();
+            .map(DocumentSummary);
         let mut posts = cx.all(paths).await;
         posts.retain(|post| drafts || !post.draft);
         posts.sort_by(|a, b| {
@@ -84,9 +83,7 @@ impl Query for NotePaths {
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let mut files = Vec::new();
         note_files(&cx, &notes_dir(), &mut files);
-        let redirects = cx
-            .all(files.iter().cloned().map(IsRedirect).collect())
-            .await;
+        let redirects = cx.all(files.iter().cloned().map(IsRedirect)).await;
         let redirects: HashSet<&PathBuf> = files
             .iter()
             .zip(redirects)
@@ -175,7 +172,7 @@ impl Query for RailTree {
         let notes = paths.all_documents().into_iter();
         let summaries = notes.map(|note| DocumentSummary(note.path.clone()));
         // In the order that `all_documents` gives.
-        let mut summaries = cx.all(summaries.collect()).await.into_iter();
+        let mut summaries = cx.all(summaries).await.into_iter();
         let tree = DocumentFolderNode::clone(&paths)
             .map_documents(&mut |_| summaries.next().expect("one summary for each note"));
         branches(&tree, &[])
@@ -199,7 +196,7 @@ impl Query for RecentNotes {
             // The section's own page is the index, not a note.
             .filter(|note| !note.location.id.is_empty())
             .map(|note| DocumentSummary(note.path.clone()));
-        let mut summaries = cx.all(summaries.collect()).await;
+        let mut summaries = cx.all(summaries).await;
         summaries.sort_by_key(|note| std::cmp::Reverse(note.date()));
         summaries
             .iter()
@@ -218,9 +215,8 @@ impl Query for DocumentPaths {
     const LEVEL: u32 = level::LIST;
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let collections = Stream::ALL.map(Collection);
         let mut paths = Vec::new();
-        for collection in cx.all(collections.to_vec()).await {
+        for collection in cx.all(Stream::ALL.map(Collection)).await {
             paths.extend(collection.iter().cloned());
         }
         let pages = [about_path(), credits_path()].into_iter();
@@ -242,7 +238,7 @@ impl Query for AllEmbeds {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let paths = cx.get(DocumentPaths).await;
-        let embeds = cx.all(paths.iter().cloned().map(Embeds).collect()).await;
+        let embeds = cx.all(paths.iter().cloned().map(Embeds)).await;
         let mut all = BTreeMap::new();
         for (path, urls) in paths.iter().zip(embeds) {
             for url in urls.iter() {
@@ -270,7 +266,7 @@ impl Query for TagIndex {
         let documents = (paths.iter()).filter(|path| {
             Location::of(path).is_some_and(|at| at.document_type != DocumentType::Page)
         });
-        let summaries = documents.cloned().map(DocumentSummary).collect();
+        let summaries = documents.cloned().map(DocumentSummary);
         let mut index = BTreeMap::<Tag, Vec<PathBuf>>::new();
         for summary in cx.all(summaries).await {
             for tag in summary.tags.iter().flatten() {
@@ -318,9 +314,9 @@ pub fn redirects(folder: &DocumentFolderNode<NoteFile>) -> Vec<PathBuf> {
 
 /// Everything that lists show of the documents at `paths`.
 pub async fn listed<Q: Query>(cx: &Cx<Q>, paths: &[PathBuf]) -> Vec<Listed> {
-    let summaries = cx.all(paths.iter().cloned().map(DocumentSummary).collect());
+    let summaries = cx.all(paths.iter().cloned().map(DocumentSummary));
     let summaries = summaries.await;
-    let folders = cx.all(paths.iter().cloned().map(NoteFolders).collect());
+    let folders = cx.all(paths.iter().cloned().map(NoteFolders));
     let folders = folders.await;
     summaries
         .into_iter()

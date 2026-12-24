@@ -1,13 +1,13 @@
 //! What a running query reads through.
 
-use std::{marker::PhantomData, sync::Arc};
+use std::{marker::PhantomData, panic::resume_unwind, sync::Arc};
 
 use parking_lot::Mutex;
 
 use crate::{
     Input, Query, Shared,
     inputs::Snapshot,
-    node::{Outcome, Panicked, Read, Reads, stop},
+    node::{Begun, Outcome, Panicked, Read, Reads, stop},
 };
 
 /// The world as the query `C` sees it: the inputs and the other queries, all in one
@@ -44,24 +44,17 @@ impl<C: Query> Cx<C> {
     /// runtime.block_on(engine.get(Loop));
     /// ```
     pub async fn get<Q: Query>(&self, query: Q) -> Arc<Q::Output> {
-        let mut values = self.all(vec![query]).await;
+        let mut values = self.all([query]).await;
         values.pop().expect("one value for one query")
     }
 
     /// The values of several queries, in order. They all start at once.
-    pub async fn all<Q: Query>(&self, queries: Vec<Q>) -> Vec<Arc<Q::Output>> {
-        let mut values = Vec::with_capacity(queries.len());
+    pub async fn all<Q: Query>(&self, queries: impl IntoIterator<Item = Q>) -> Vec<Arc<Q::Output>> {
+        let mut values = Vec::new();
         for begun in self.begin(queries) {
-            match begun.outcome().await {
-                Outcome::Ready { value, .. } => values.push(value),
-                // Not reported a second time: the panic hook ran for the original.
-                Outcome::Panicked(panicked) => {
-                    // For a query that catches this and gives a value all the same.
-                    self.reads.lock().saw_panic = true;
-                    std::panic::resume_unwind(Box::new(panicked))
-                }
-                Outcome::Superseded => stop(),
-            }
+            let value = self.finish(begun).await;
+            // Not reported a second time: the panic hook ran for the original.
+            values.push(value.unwrap_or_else(|panicked| resume_unwind(Box::new(panicked))));
         }
         values
     }
@@ -70,18 +63,11 @@ impl<C: Query> Cx<C> {
     /// then runs again in the next revision, whatever changes.
     pub async fn try_all<Q: Query>(
         &self,
-        queries: Vec<Q>,
+        queries: impl IntoIterator<Item = Q>,
     ) -> Vec<Result<Arc<Q::Output>, Panicked>> {
-        let mut values = Vec::with_capacity(queries.len());
+        let mut values = Vec::new();
         for begun in self.begin(queries) {
-            values.push(match begun.outcome().await {
-                Outcome::Ready { value, .. } => Ok(value),
-                Outcome::Panicked(panicked) => {
-                    self.reads.lock().saw_panic = true;
-                    Err(panicked)
-                }
-                Outcome::Superseded => stop(),
-            });
+            values.push(self.finish(begun).await);
         }
         values
     }
@@ -127,7 +113,7 @@ impl<C: Query> Cx<C> {
     }
 
     /// Starts each query that has no current value.
-    fn begin<Q: Query>(&self, queries: Vec<Q>) -> Vec<crate::node::Begun<Q::Output>> {
+    fn begin<Q: Query>(&self, queries: impl IntoIterator<Item = Q>) -> Vec<Begun<Q::Output>> {
         const {
             assert!(
                 Q::LEVEL < C::LEVEL,
@@ -136,8 +122,8 @@ impl<C: Query> Cx<C> {
         };
         self.stop_if_superseded();
         let nodes: Vec<_> = queries
-            .iter()
-            .map(|query| self.shared.nodes.get(query))
+            .into_iter()
+            .map(|query| self.shared.nodes.get(&query))
             .collect();
         // Recorded before they are awaited, in the order they were asked for.
         self.reads.lock().list.push(Read::queries(&nodes));
@@ -145,6 +131,18 @@ impl<C: Query> Cx<C> {
             .iter()
             .map(|node| node.begin(&self.shared, &self.snapshot))
             .collect()
+    }
+
+    /// Waits for a query. If it panicked, that is on record even if this one goes on without it.
+    async fn finish<O>(&self, begun: Begun<O>) -> Result<Arc<O>, Panicked> {
+        match begun.outcome().await {
+            Outcome::Ready { value, .. } => Ok(value),
+            Outcome::Panicked(panicked) => {
+                self.reads.lock().saw_panic = true;
+                Err(panicked)
+            }
+            Outcome::Superseded => stop(),
+        }
     }
 
     fn stop_if_superseded(&self) {

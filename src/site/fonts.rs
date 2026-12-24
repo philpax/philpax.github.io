@@ -27,7 +27,7 @@ impl Query for WantedFonts {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let pages = cx.get(Pages).await;
-        let pages = pages.values().cloned().map(PageCharacters).collect();
+        let pages = pages.values().cloned().map(PageCharacters);
         let mut characters = Characters::default();
         // One that panics is reported where pages are asked for.
         for page in cx.try_all(pages).await.into_iter().flatten() {

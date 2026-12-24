@@ -34,7 +34,7 @@
 //!     const LEVEL: u32 = 1;
 //!     async fn run(self, cx: Cx<Self>) -> usize {
 //!         // Both are counted at once.
-//!         cx.all(vec![Words("a"), Words("b")]).await.iter().map(|n| **n).sum()
+//!         cx.all([Words("a"), Words("b")]).await.iter().map(|n| **n).sum()
 //!     }
 //! }
 //!

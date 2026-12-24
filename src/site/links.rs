@@ -199,7 +199,7 @@ pub async fn resolve<Q: Query>(cx: &Cx<Q>, needs: Needs) -> Resolved {
 
     let links: Vec<_> = needs.links.into_iter().collect();
     let targets = links.iter().map(|link| LinkTarget(linked_file(link)));
-    let targets = cx.all(targets.collect()).await;
+    let targets = cx.all(targets).await;
     for (link, target) in links.into_iter().zip(targets) {
         let url = target.as_ref().as_ref().map(|page| {
             let fragment = link.url.split_once('#').map(|(_, fragment)| fragment);
@@ -210,25 +210,25 @@ pub async fn resolve<Q: Query>(cx: &Cx<Q>, needs: Needs) -> Resolved {
 
     let images: Vec<_> = needs.images.into_iter().collect();
     let previews = images.iter().map(|image| NeedsPreview(linked_file(image)));
-    let previews = cx.all(previews.collect()).await;
+    let previews = cx.all(previews).await;
     for (image, has_preview) in images.into_iter().zip(previews) {
         resolved.previews.insert(image, *has_preview);
     }
 
     let embeds: Vec<_> = needs.embeds.into_iter().collect();
-    let posts = cx.all(embeds.iter().cloned().map(BlueskyPost).collect());
+    let posts = cx.all(embeds.iter().cloned().map(BlueskyPost));
     for (embed, post) in embeds.iter().zip(posts.await) {
         resolved.embeds.insert(embed.clone(), post);
     }
 
     let code: Vec<_> = needs.code.into_iter().collect();
-    let highlighted = cx.all(code.iter().cloned().map(Highlight).collect());
+    let highlighted = cx.all(code.iter().cloned().map(Highlight));
     for (code, html) in code.iter().zip(highlighted.await) {
         resolved.insert_code(code.clone(), html);
     }
 
     let tags: Vec<_> = needs.pr_metas.into_iter().collect();
-    let metas = cx.all(tags.iter().cloned().map(PrMetaTag).collect()).await;
+    let metas = cx.all(tags.iter().cloned().map(PrMetaTag)).await;
     resolved.pr_metas = tags.into_iter().zip(metas).collect();
 
     if needs.music_library {

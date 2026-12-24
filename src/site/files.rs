@@ -78,7 +78,7 @@ pub fn files_in<Q: Query>(cx: &Cx<Q>, directory: &Path) -> Vec<PathBuf> {
 
 /// Files for slow work to read. One that isn't there is only an error once it is read.
 pub async fn sources<Q: Query>(cx: &Cx<Q>, paths: Vec<PathBuf>) -> Vec<Source> {
-    let hashes = cx.all(paths.iter().cloned().map(FileHash).collect()).await;
+    let hashes = cx.all(paths.iter().cloned().map(FileHash)).await;
     paths
         .into_iter()
         .zip(hashes)

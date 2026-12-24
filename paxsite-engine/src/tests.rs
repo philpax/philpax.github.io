@@ -210,7 +210,7 @@ async fn queries_requested_together_run_together() {
         arrived.load(Ordering::SeqCst) == 4
     });
     query!(Together() -> bool, level 1, |_, cx| {
-        cx.all((0..4).map(Meet).collect()).await.iter().all(|met| **met)
+        cx.all((0..4).map(Meet)).await.iter().all(|met| **met)
     });
     assert!(Logged::new(AtomicUsize::new(0)).value(Together()).await);
 }
@@ -306,7 +306,7 @@ async fn stale_query_is_looked_into_once() {
     });
     query!(Reader(u64) -> u64, level 1, |Reader(n), cx| *cx.get(Common()).await + n);
     query!(Readers() -> u64, level 2, |_, cx| {
-        cx.all((0..200).map(Reader).collect()).await.iter().map(|n| **n).sum()
+        cx.all((0..200).map(Reader)).await.iter().map(|n| **n).sum()
     });
     let engine = Logged::new(());
     engine.edit(|edit| edit.set(Counted(199), 0));
@@ -458,7 +458,7 @@ async fn queued_superseded_queries_never_run() {
         n
     });
     query!(Queue() -> u64, level 1, |Queue(), cx| {
-        cx.all((0..200).map(Queued).collect()).await.iter().map(|n| **n).sum()
+        cx.all((0..200).map(Queued)).await.iter().map(|n| **n).sum()
     });
     let (hold, holder) = hold();
     let engine = Logged::new(HoldOnce::new(hold));
@@ -543,7 +543,7 @@ async fn panicked_query_runs_again() {
 }
 
 query!(CountFailures() -> usize, level 1, |CountFailures(), cx| {
-    let all = cx.try_all(vec![Checked("a"), Checked("b"), Checked("c")]).await;
+    let all = cx.try_all([Checked("a"), Checked("b"), Checked("c")]).await;
     all.iter().filter(|value| value.is_err()).count()
 });
 

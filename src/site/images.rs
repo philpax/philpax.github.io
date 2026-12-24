@@ -35,7 +35,7 @@ impl Query for Previews {
             }
         }
         let needed = images.iter().map(|(_, image)| NeedsPreview(image.clone()));
-        let needed = cx.all(needed.collect()).await;
+        let needed = cx.all(needed).await;
         let mut needed = needed.into_iter();
         images.retain(|_| *needed.next().expect("one answer for each image"));
 

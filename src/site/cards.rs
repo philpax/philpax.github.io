@@ -132,7 +132,7 @@ async fn document_cards<Q: Query>(cx: &Cx<Q>) -> Vec<(Route, Card)> {
     let paths = paths
         .iter()
         .filter(|path| Location::of(path).is_some_and(|at| at.document_type != DocumentType::Page));
-    let summaries = cx.all(paths.cloned().map(DocumentSummary).collect()).await;
+    let summaries = cx.all(paths.cloned().map(DocumentSummary)).await;
     let mut cards = Vec::new();
     for summary in &summaries {
         let directory = summary.source_path.parent().unwrap_or(Path::new(""));

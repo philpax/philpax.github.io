@@ -57,7 +57,7 @@ async fn read<Q: Query>(
     names: Vec<String>,
 ) -> Result<Vec<(String, String)>, Diagnostic> {
     let path = |name: &String| Path::new(directory).join(name);
-    let texts = cx.all(names.iter().map(|name| Text(path(name))).collect());
+    let texts = cx.all(names.iter().map(|name| Text(path(name))));
     let mut files = Vec::new();
     for (name, text) in names.iter().zip(texts.await) {
         match &*text {
