@@ -2,13 +2,14 @@
 
 use std::path::Path;
 
-use anyhow::Context;
+use chrono::NaiveTime;
 use inquire::{Select, Text};
-use paxsite_content::{FrontMatter, Stream, Tag, note_path, slugify};
+use paxsite_content::{FrontMatter, Stream, note_path, slugify};
 
 use crate::{
-    content::Content,
+    content::{Content, read_tags},
     notes::{ensure_note_folder_indices, select_note_folder},
+    prompts,
     util::open_in_editor,
 };
 
@@ -34,38 +35,9 @@ fn create_post(root: &Path, stream: Stream) -> anyhow::Result<()> {
     let title = Text::new("Title:").prompt()?;
     let short = Text::new("Short description:").prompt()?;
 
-    let today = chrono::Utc::now().format("%Y-%m-%dT00:00:00Z").to_string();
-    let datetime_str = Text::new("Date (YYYY-MM-DDTHH:MM:SSZ):")
-        .with_default(&today)
-        .prompt()?;
-    let datetime = chrono::DateTime::parse_from_rfc3339(&datetime_str)
-        .or_else(|_| {
-            chrono::NaiveDateTime::parse_from_str(&datetime_str, "%Y-%m-%dT%H:%M:%S")
-                .map(|ndt| ndt.and_utc().fixed_offset())
-        })
-        .context("Invalid datetime format")?
-        .with_timezone(&chrono::Utc);
-
-    let content = Content::read(root)?;
-    let existing_tags: Vec<Tag> = content.tags.descriptions.keys().cloned().collect();
-    let mut selected_tags: Vec<Tag> = if !existing_tags.is_empty() {
-        inquire::MultiSelect::new("Select tags:", existing_tags).prompt()?
-    } else {
-        vec![]
-    };
-
-    let additional = Text::new("Additional new tags (comma-separated):")
-        .with_default("")
-        .prompt()?;
-    for tag in additional
-        .split(',')
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-    {
-        if !selected_tags.contains(&tag.to_string()) {
-            selected_tags.push(tag.to_string());
-        }
-    }
+    let today = chrono::Utc::now().date_naive().and_time(NaiveTime::MIN);
+    let datetime = prompts::datetime(today.and_utc())?;
+    let tags = prompts::tags(&read_tags(root)?, &[])?;
 
     let path = root.join(stream.post_path(&slugify(&title)));
 
@@ -81,7 +53,7 @@ fn create_post(root: &Path, stream: Stream) -> anyhow::Result<()> {
     post.set_short(Some(&short));
     post.set_datetime(datetime);
     post.set_draft(true);
-    post.set_tags(&selected_tags)?;
+    post.set_tags(&tags)?;
     std::fs::write(&path, post.to_string())?;
 
     println!("Created {}", path.display());

@@ -4,11 +4,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use inquire::{Select, Text};
-use paxsite_content::{Tag, note_folder, note_path, notes_dir};
+use paxsite_content::{note_folder, note_path, notes_dir};
 
 use crate::{
     content::{Content, Document},
     notes::{ensure_note_folder_indices, select_note_folder},
+    prompts,
     util::{edit_frontmatter, open_in_editor},
 };
 
@@ -47,82 +48,29 @@ pub(crate) fn edit_content(root: &Path) -> anyhow::Result<()> {
 }
 
 fn edit_metadata(root: &Path, content: &Content, post: &Document) -> anyhow::Result<()> {
-    let mut metadata = post.parsed.metadata.clone();
-
+    let metadata = &post.parsed.metadata;
     let title = Text::new("Title:").with_default(&metadata.title).prompt()?;
-    metadata.title = title;
-
     let short = Text::new("Short description:")
         .with_default(metadata.short.as_deref().unwrap_or(""))
         .prompt()?;
-    metadata.short = if short.is_empty() { None } else { Some(short) };
-
-    if let Some(dt) = metadata.datetime {
-        let dt_str = dt.format("%Y-%m-%dT%H:%M:%SZ").to_string();
-        let new_dt_str = Text::new("Date (YYYY-MM-DDTHH:MM:SSZ):")
-            .with_default(&dt_str)
-            .prompt()?;
-        metadata.datetime = Some(
-            chrono::DateTime::parse_from_rfc3339(&new_dt_str)
-                .or_else(|_| {
-                    chrono::NaiveDateTime::parse_from_str(&new_dt_str, "%Y-%m-%dT%H:%M:%S")
-                        .map(|ndt| ndt.and_utc().fixed_offset())
-                })
-                .context("Invalid datetime format")?
-                .with_timezone(&chrono::Utc),
-        );
-    }
-
-    let existing_tags: Vec<Tag> = content.tags.descriptions.keys().cloned().collect();
-    let current_tags: Vec<Tag> = metadata
-        .taxonomies
-        .as_ref()
-        .map(|t| t.tags.clone())
-        .unwrap_or_default();
-
-    let defaults: Vec<bool> = existing_tags
-        .iter()
-        .map(|t| current_tags.contains(t))
-        .collect();
-
-    let mut selected_tags: Vec<Tag> = if !existing_tags.is_empty() {
-        inquire::MultiSelect::new("Select tags:", existing_tags)
-            .with_default(
-                &defaults
-                    .iter()
-                    .enumerate()
-                    .filter(|&(_, v)| *v)
-                    .map(|(i, _)| i)
-                    .collect::<Vec<_>>(),
-            )
-            .prompt()?
-    } else {
-        vec![]
+    let datetime = metadata.datetime.map(prompts::datetime).transpose()?;
+    let current_tags = match &metadata.taxonomies {
+        Some(taxonomies) => &taxonomies.tags[..],
+        None => &[],
     };
-
-    let additional = Text::new("Additional new tags (comma-separated):")
-        .with_default("")
-        .prompt()?;
-    for tag in additional
-        .split(',')
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-    {
-        if !selected_tags.contains(&tag.to_string()) {
-            selected_tags.push(tag.to_string());
-        }
-    }
+    let tags = prompts::tags(&content.tags, current_tags)?;
 
     edit_frontmatter(&root.join(&post.path), |post| {
-        post.set_title(&metadata.title);
-        post.set_short(metadata.short.as_deref());
-        if let Some(datetime) = metadata.datetime {
+        post.set_title(&title);
+        post.set_short(Some(short.as_str()).filter(|short| !short.is_empty()));
+        if let Some(datetime) = datetime.filter(|_| datetime != metadata.datetime) {
             post.set_datetime(datetime);
         }
-        match selected_tags == current_tags {
-            true => Ok(()),
-            false => post.set_tags(&selected_tags),
+        // The file can have old names for them.
+        if tags != current_tags {
+            post.set_tags(&tags)?;
         }
+        Ok(())
     })?;
     println!("Updated {}", post.path.display());
 

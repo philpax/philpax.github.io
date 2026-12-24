@@ -12,6 +12,7 @@ mod content;
 mod create;
 mod edit;
 mod notes;
+mod prompts;
 mod publish;
 #[cfg(test)]
 mod test_site;

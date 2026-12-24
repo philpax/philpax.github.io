@@ -29,7 +29,7 @@ pub(crate) struct Document {
 impl Content {
     /// Reads everything in the site at `root`.
     pub fn read(root: &Path) -> anyhow::Result<Self> {
-        let tags = TagConfig::read(&root.join(tags_path()))?;
+        let tags = read_tags(root)?;
         let mut paths = vec![];
         for directory in Stream::ALL.map(Stream::content_dir) {
             find(root, &directory, &mut paths)?;
@@ -117,6 +117,14 @@ impl Document {
     pub fn type_name(&self) -> &'static str {
         self.location.document_type.dir_name().unwrap_or("pages")
     }
+}
+
+/// The tags' descriptions and old names.
+pub(crate) fn read_tags(root: &Path) -> anyhow::Result<TagConfig> {
+    let path = tags_path();
+    let text = std::fs::read_to_string(root.join(&path));
+    let text = text.with_context(|| format!("failed to read {}", path.display()))?;
+    TagConfig::parse(&text).with_context(|| format!("invalid {}", path.display()))
 }
 
 // --- Private implementation details ---

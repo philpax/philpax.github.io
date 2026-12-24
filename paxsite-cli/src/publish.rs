@@ -5,14 +5,13 @@ use std::path::Path;
 use anyhow::Context;
 use inquire::{Confirm, Select};
 use paxsite_content::{
-    CONFIG, TagConfig,
+    CONFIG,
     standard_site::{PUBLICATION_RKEY, Record, publication_uri},
-    tags_path,
 };
 
 use crate::{
     atproto::{self, Datetime, Document as PdsDocument, Publication, Str, UriValue},
-    content::{Content, Document},
+    content::{Content, Document, read_tags},
     util::edit_frontmatter,
 };
 
@@ -45,8 +44,7 @@ async fn publish_doc(root: &Path, doc: &Document) -> anyhow::Result<()> {
     // document so the record reflects the just-written publish date.
     if publication_uri().is_some() {
         let session = StandardSiteSession::open(root).await?;
-        let tags = TagConfig::read(&root.join(tags_path()))?;
-        let doc = Document::read(root, doc.path.clone(), &tags)?;
+        let doc = Document::read(root, doc.path.clone(), &read_tags(root)?)?;
         let doc = doc.context("the post is gone")?;
         session.publish_document(root, &doc).await?;
     }

@@ -1,9 +1,7 @@
-use std::{
-    collections::{BTreeMap, HashSet},
-    path::Path,
-};
+//! The tags that documents can have.
 
-use anyhow::Context;
+use std::collections::{BTreeMap, HashSet};
+
 use serde::Deserialize;
 
 pub type Tag = String;
@@ -19,17 +17,11 @@ pub struct TagConfig {
 }
 
 impl TagConfig {
-    pub fn read(path: &Path) -> anyhow::Result<Self> {
-        let source = std::fs::read_to_string(path)
-            .with_context(|| format!("failed to read {}", path.display()))?;
-        Self::parse(&source).with_context(|| format!("invalid {}", path.display()))
-    }
-
     /// Resolves alias chains to described tags and rejects ambiguous routes.
     pub fn parse(source: &str) -> anyhow::Result<Self> {
         let mut config: Self = toml::from_str(source)?;
         for tag in config.descriptions.keys().chain(config.aliases.keys()) {
-            validate_tag_name(tag)?;
+            Self::validate_name(tag)?;
         }
         let mut aliases = BTreeMap::new();
         for alias in config.aliases.keys() {
@@ -53,6 +45,19 @@ impl TagConfig {
         Ok(config)
     }
 
+    /// Whether a tag can be called `tag`, which is also its address.
+    pub fn validate_name(tag: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !tag.is_empty()
+                && tag
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+                && tag != "index",
+            "tag {tag:?} must use lowercase ASCII letters, digits or hyphens, and cannot be index"
+        );
+        Ok(())
+    }
+
     /// Puts the tags that old names stand for in their place, and leaves out duplicates.
     pub fn canonicalize(&self, tags: &mut Vec<Tag>) {
         for tag in tags.iter_mut() {
@@ -63,20 +68,6 @@ impl TagConfig {
         let mut seen = HashSet::new();
         tags.retain(|tag| seen.insert(tag.clone()));
     }
-}
-
-// --- Private implementation details ---
-
-fn validate_tag_name(tag: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        !tag.is_empty()
-            && tag
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-            && tag != "index",
-        "tag {tag:?} must use lowercase ASCII letters, digits or hyphens, and cannot be index"
-    );
-    Ok(())
 }
 
 #[cfg(test)]
