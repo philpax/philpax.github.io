@@ -18,7 +18,8 @@ use tokio::{
 
 use crate::{
     git,
-    site::{ROOTS, concerns_sources},
+    layout::{ROOTS, source_directories},
+    site::concerns_sources,
 };
 
 /// What to look at again.
@@ -67,7 +68,7 @@ impl Changes {
                 .watch(directory, RecursiveMode::NonRecursive)
                 .with_context(|| format!("failed to watch {directory:?}"))?;
         }
-        for directory in WATCHED {
+        for directory in source_directories() {
             changes.watch_tree(&root.join(directory))?;
         }
         Ok(changes)
@@ -97,9 +98,6 @@ impl Changes {
 
 // --- Private implementation details ---
 
-/// The directories with sources in them, in the site's root.
-const WATCHED: [&str; 3] = ["content", "static", "assets"];
-
 /// A link. What it leads to, and everything in there if that is a directory, has another name
 /// through it, and an event only ever has one.
 struct Link {
@@ -115,7 +113,7 @@ impl Changes {
             // Some events were lost, so anything can have changed, and new directories be there
             // that nobody watches.
             Ok(_) => {
-                for directory in WATCHED {
+                for directory in source_directories() {
                     if let Err(error) = self.watch_tree(&self.root.join(directory)) {
                         eprintln!("warning: {error:#}");
                     }
@@ -172,7 +170,8 @@ impl Changes {
 
     /// Keeps up with what came to be at a path, or is gone from there.
     fn follow(&mut self, path: &Path) {
-        if WATCHED.iter().any(|name| *path == self.root.join(name)) {
+        let is_whole = |name| *path == self.root.join(name);
+        if source_directories().into_iter().any(is_whole) {
             if let Err(error) = self.watch_tree(path) {
                 eprintln!("warning: {error:#}");
             }
@@ -204,8 +203,8 @@ impl Changes {
             return;
         };
         // What is in the site is watched by its own name.
-        let is_inside = WATCHED
-            .iter()
+        let is_inside = source_directories()
+            .into_iter()
             .any(|name| target.starts_with(self.root.join(name)));
         if !is_inside && let Err(error) = self.watcher.watch(path, RecursiveMode::Recursive) {
             eprintln!("warning: failed to watch {path:?}: {error}");
@@ -342,7 +341,7 @@ mod tests {
     fn site() -> (TestDir, PathBuf, Changes) {
         let directory = TestDir::new("watcher");
         let root = directory.path().canonicalize().unwrap().join("site");
-        for made in WATCHED.map(|name| root.join(name)) {
+        for made in ROOTS.iter().map(|name| root.join(name)) {
             std::fs::create_dir_all(made).unwrap();
         }
         std::fs::create_dir(root.join("content/notes")).unwrap();
@@ -374,6 +373,19 @@ mod tests {
         assert_eq!(reported(&mut changes).await, paths([]));
         std::fs::write(root.join("content/notes/A.md"), "more").unwrap();
         assert_eq!(reported(&mut changes).await, paths(["content/notes/A.md"]));
+    }
+
+    #[tokio::test]
+    async fn every_root_is_watched() {
+        let (_directory, root, mut changes) = site();
+        let files: BTreeSet<_> = ROOTS
+            .iter()
+            .map(|name| Path::new(name).join("new"))
+            .collect();
+        for file in &files {
+            std::fs::write(root.join(file), "").unwrap();
+        }
+        assert_eq!(reported(&mut changes).await, files);
     }
 
     #[tokio::test]

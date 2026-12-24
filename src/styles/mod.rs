@@ -10,20 +10,17 @@ use lightningcss::{
     stylesheet::{MinifyOptions, ParserOptions, PrinterOptions, StyleSheet},
 };
 
-use crate::{diagnostics::Diagnostic, syntax::SyntaxHighlighter};
-
-/// Where the sheet's source files are, from the site root.
-pub const DIRECTORY: &str = "assets/styles";
+use crate::{diagnostics::Diagnostic, layout::STYLES, syntax::SyntaxHighlighter};
 
 /// The sheet's design tokens, from the site root. The preview images are drawn with them too.
 pub fn tokens_path() -> PathBuf {
-    Path::new(DIRECTORY).join("site/tokens.css")
+    Path::new(STYLES).join("site/tokens.css")
 }
 
-/// The sheet's source files, by path from [`DIRECTORY`].
+/// The sheet's source files, by path from [`STYLES`].
 pub type Sources = BTreeMap<String, String>;
 
-/// Where in [`DIRECTORY`] there are source files.
+/// Where in [`STYLES`] there are source files.
 pub const FOLDERS: [&str; 2] = ["", "site/"];
 
 /// Bundles the document styles, `site/` (with its `@import`s) and the highlighter's token
@@ -94,7 +91,7 @@ impl Files<'_> {
 struct NoSuchFile(String);
 impl std::fmt::Display for NoSuchFile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "no such file: {DIRECTORY}/{}", self.0)
+        write!(f, "no such file: {STYLES}/{}", self.0)
     }
 }
 impl std::error::Error for NoSuchFile {}
@@ -175,10 +172,10 @@ fn unreadable_media(rules: &CssRuleList) -> Option<Location> {
 fn diagnostic(message: String, location: Option<ErrorLocation>) -> Diagnostic {
     match location.filter(|at| ![ENTRY, SYNTAX].contains(&at.filename.as_str())) {
         Some(at) => Diagnostic::error(
-            Path::new(DIRECTORY).join(at.filename),
+            Path::new(STYLES).join(at.filename),
             format!("line {}, column {}: {message}", at.line + 1, at.column),
         ),
-        None => Diagnostic::error(DIRECTORY, message),
+        None => Diagnostic::error(STYLES, message),
     }
 }
 
@@ -258,7 +255,7 @@ mod tests {
 
     /// The site's own.
     fn site_sources() -> Sources {
-        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(DIRECTORY);
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(STYLES);
         let mut sources = Sources::new();
         for folder in FOLDERS {
             for entry in std::fs::read_dir(directory.join(folder)).unwrap() {

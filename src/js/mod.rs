@@ -10,10 +10,7 @@ use oxc::{
     span::SourceType,
 };
 
-use crate::diagnostics::Diagnostic;
-
-/// Where the scripts are, from the site root.
-pub const DIRECTORY: &str = "assets/scripts";
+use crate::{diagnostics::Diagnostic, layout::SCRIPTS};
 
 /// The scripts on every page, in the order they run.
 pub const FILES: [&str; 3] = ["website.js", "bluesky.js", "shader.js"];
@@ -85,7 +82,7 @@ fn parse<'a>(
         format!("line {line}, column {column}: ")
     });
     Err(Diagnostic::error(
-        Path::new(DIRECTORY).join(name),
+        Path::new(SCRIPTS).join(name),
         format!("{}{}", place.unwrap_or_default(), error.message),
     ))
 }
@@ -151,7 +148,7 @@ mod tests {
 
     #[test]
     fn the_sites_scripts_bundle() {
-        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(DIRECTORY);
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(SCRIPTS);
         let scripts = FILES.map(|file| {
             let source = std::fs::read_to_string(directory.join(file)).unwrap();
             (file.to_string(), source)

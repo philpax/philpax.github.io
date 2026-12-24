@@ -42,6 +42,7 @@ use listings::AllEmbeds;
 
 use crate::{
     diagnostics::Diagnostic,
+    layout,
     markdown::{Embed, Reference},
 };
 
@@ -54,8 +55,8 @@ pub use fonts::{FontCut, Stylesheet, WantedFonts};
 pub use gardens::Gardens;
 pub use images::{Icons, Previews};
 pub use inputs::{
-    Dir, EntryKind, FileStamp, FileState, HashIndex, Head, HeadCommit, ROOTS, Settings,
-    SiteSettings, Stamp, Unreadable, concerns_sources,
+    Dir, EntryKind, FileStamp, FileState, HashIndex, Head, HeadCommit, Settings, SiteSettings,
+    Stamp, Unreadable, concerns_sources,
 };
 #[cfg(test)]
 pub use io::Readable;
@@ -85,13 +86,13 @@ impl Site {
         let engine = Engine::new(
             SiteIo(Arc::clone(&io)),
             root.to_path_buf(),
-            root.join(CACHE_DIRECTORY),
+            root.join(layout::CACHE),
             limits,
         )
         .with_hook(on_query);
         engine.edit(|edit| {
             edit.set(Settings, settings);
-            let roots = inputs::ROOTS.iter().map(PathBuf::from);
+            let roots = layout::ROOTS.iter().map(PathBuf::from);
             inputs::rescan(&engine, &*io, roots, false, edit);
         });
         let mut scanner = Scanner {
@@ -175,6 +176,3 @@ impl Scanner {
         self.engine.edit(|edit| edit.update(Head, |_| head))
     }
 }
-
-/// Where slow results and remembered facts are kept, from the site root.
-pub const CACHE_DIRECTORY: &str = ".cache";

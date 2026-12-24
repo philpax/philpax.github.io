@@ -5,7 +5,13 @@ use std::path::Path;
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{Dir, EntryKind, files::Text};
-use crate::{diagnostics::Diagnostic, js, styles, syntax::highlighter};
+use crate::{
+    diagnostics::Diagnostic,
+    js,
+    layout::{SCRIPTS, STYLES},
+    styles,
+    syntax::highlighter,
+};
 
 /// The stylesheet without its fonts' rules, or what is wrong with it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -19,7 +25,7 @@ impl Query for Sheet {
         let names: Vec<String> = styles::FOLDERS
             .iter()
             .flat_map(|folder| {
-                let directory = Path::new(styles::DIRECTORY).join(folder);
+                let directory = Path::new(STYLES).join(folder);
                 let entries = cx.input(Dir(directory)).unwrap_or_default();
                 let files = entries
                     .iter()
@@ -29,7 +35,7 @@ impl Query for Sheet {
                     .collect::<Vec<_>>()
             })
             .collect();
-        let sources = read(&cx, styles::DIRECTORY, names).await?;
+        let sources = read(&cx, STYLES, names).await?;
         styles::bundle(&sources.into_iter().collect(), highlighter())
     }
 }
@@ -44,7 +50,7 @@ impl Query for Script {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let names = js::FILES.map(str::to_string).to_vec();
-        js::bundle(&read(&cx, js::DIRECTORY, names).await?)
+        js::bundle(&read(&cx, SCRIPTS, names).await?)
     }
 }
 

@@ -13,7 +13,7 @@ use paxsite_engine::{Edit, Engine, Input};
 use serde::{Deserialize, Serialize};
 
 use super::{files::KnownFiles, io::Io};
-use crate::gardens;
+use crate::{gardens, layout::ROOTS};
 
 /// The entries of a directory, given from the site root.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -103,16 +103,6 @@ pub struct HashIndex;
 impl Input for HashIndex {
     type Value = KnownFiles;
 }
-
-/// The directories that the site is made from.
-pub const ROOTS: &[&str] = &[
-    "content",
-    "static",
-    "assets/baked",
-    "assets/styles",
-    "assets/scripts",
-    "assets/source",
-];
 
 /// Whether a path is one that the site is made from. Editors leave files of their own beside
 /// the ones being edited, and an interrupted write can leave part of one.

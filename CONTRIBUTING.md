@@ -173,6 +173,7 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 | `src/fonts/` | Font subsetting: characters from the built pages, HarfBuzz instancing, WOFF2, cache, `@font-face` rules |
 | `src/main.rs` | Commands |
 | `src/build.rs` | `build` and `check` |
+| `src/layout.rs` | Where the sources, the cache and the output are in the site's directory |
 | `src/output.rs` | Which directories the builder may write to and delete from, and writing only what differs |
 | `src/cache.rs` | What is remembered between runs, such as the hashes of files |
 
@@ -218,6 +219,7 @@ To add something:
 - **A file in the output**: an entry in `Outputs` (`outputs.rs`), which `build` writes and `serve` answers from.
 - **An error**: if rendering finds it, report it through the `ViewContext`. Otherwise add it to `SiteDiagnostics` or `LinkErrors` in `checks.rs`. An error fails a build, and the server shows it on open pages.
 - **An input**: only for what comes from outside. It is set in `inputs.rs` while scanning, and the watcher has to see it change.
+- **A directory of sources**: an entry in `ROOTS` (`src/layout.rs`). It is then scanned and watched, and nothing is ever built into it.
 - **Slow work**, from a tenth of a second on: an `impl Make`, like `src/icon.rs`. Its result is kept in `.cache/artifacts/` by the hash of its value and its `version()`, which should cover the code that makes it. The files it reads go into the value as `Source`s.
 
 Two kinds of test guard the output. `tests/golden.rs` builds the small site in `tests/fixture/` and compares it with `tests/golden/`; run it with `PAXSITE_BLESS=1` after a change that is meant to alter pages, and look at the difference. `src/site/random.rs` changes that site at random and checks that every output is what a new graph gives. It is slow and doesn't run by itself, so after a change to a query or the engine, run it with `cargo test --release -- --ignored incremental_matches_clean`. A mistake that it would find shows as something stale in `cargo serve` or in a second build, but never on the live site, which is always built from nothing. If you add a kind of page or component, add it to the fixture, so that both cover it.

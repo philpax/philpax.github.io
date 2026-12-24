@@ -266,8 +266,7 @@ mod tests {
 
     fn tokens() -> String {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        std::fs::read_to_string(root.join(crate::styles::DIRECTORY).join("site/tokens.css"))
-            .unwrap()
+        std::fs::read_to_string(root.join(crate::layout::STYLES).join("site/tokens.css")).unwrap()
     }
 
     #[test]

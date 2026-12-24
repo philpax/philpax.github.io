@@ -12,6 +12,7 @@ mod gardens;
 mod git;
 mod icon;
 mod js;
+mod layout;
 mod markdown;
 mod notes_tree;
 mod og_image;
@@ -43,7 +44,7 @@ enum Command {
     Build {
         /// The directory to build into. The builder deletes anything else in it, so it must
         /// be empty, or one that paxsite built into before.
-        #[arg(long, value_name = "DIR", default_value = output::DEFAULT)]
+        #[arg(long, value_name = "DIR", default_value = layout::OUTPUT)]
         out: PathBuf,
         /// Include drafts.
         #[arg(long)]
@@ -71,7 +72,7 @@ enum Command {
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command.unwrap_or(Command::Build {
-        out: output::DEFAULT.into(),
+        out: layout::OUTPUT.into(),
         drafts: false,
     }) {
         Command::Build { out, drafts } => build::build(&out, drafts, cli.verbose),

@@ -6,7 +6,7 @@ use std::path::Path;
 use anyhow::Context as _;
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::site::CACHE_DIRECTORY;
+use crate::layout::CACHE;
 
 /// See [`crate::site::HashIndex`].
 pub const HASHES: &str = "hashes.json";
@@ -15,12 +15,12 @@ pub const FONTS: &str = "fonts.json";
 
 /// What was saved as `name`, if there is anything that can still be read.
 pub fn load<T: DeserializeOwned>(root: &Path, name: &str) -> Option<T> {
-    let json = std::fs::read(root.join(CACHE_DIRECTORY).join(name)).ok()?;
+    let json = std::fs::read(root.join(CACHE).join(name)).ok()?;
     serde_json::from_slice(&json).ok()
 }
 
 pub fn save(root: &Path, name: &str, value: &impl Serialize) -> anyhow::Result<()> {
-    let directory = root.join(CACHE_DIRECTORY);
+    let directory = root.join(CACHE);
     let path = directory.join(name);
     // Renamed into place, so that a run that is stopped halfway leaves the old one.
     let temporary = directory.join(format!("{name}.{}.tmp", std::process::id()));
@@ -47,7 +47,7 @@ mod tests {
         assert_eq!(load(), None);
         save(directory.path(), "numbers.json", &[1, 2]).unwrap();
         assert_eq!(load(), Some(vec![1, 2]));
-        let path = directory.path().join(CACHE_DIRECTORY).join("numbers.json");
+        let path = directory.path().join(CACHE).join("numbers.json");
         std::fs::write(&path, "[1,").unwrap();
         assert_eq!(load(), None);
 

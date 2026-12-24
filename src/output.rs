@@ -14,7 +14,10 @@ use futures_util::future::join_all;
 use paxsite_engine::Engine;
 use sha2::{Digest as _, Sha256};
 
-use crate::artifacts;
+use crate::{
+    artifacts,
+    layout::{OUTPUT, ROOTS, source_directories},
+};
 
 /// Marks a directory the builder created, or claimed while it was empty. It is not part
 /// of the site, but it is kept.
@@ -38,17 +41,17 @@ pub fn claim_directory(root: &Path, out: &Path) -> anyhow::Result<OutputDir> {
     let root = root
         .canonicalize()
         .with_context(|| format!("failed to find the site root {root:?}"))?;
-    anyhow::ensure!(
-        root.join(SITE_FILE).is_file(),
-        "{root:?} is not the site's root: it has no {SITE_FILE}"
-    );
+    // Some of them would not do: a Hugo site has `content`, `static` and `assets` too.
+    if let Some(missing) = ROOTS.iter().find(|name| !root.join(name).is_dir()) {
+        anyhow::bail!("{root:?} is not the site's root: it has no {missing}");
+    }
     let path = resolve(&root.join(out))?;
 
     anyhow::ensure!(
         !root.starts_with(&path),
         "refusing to build into {path:?}: it contains the site"
     );
-    for source in ["content", "static", "assets", ".git"] {
+    for source in source_directories().into_iter().chain([".git"]) {
         let directory = root.join(source);
         anyhow::ensure!(
             !path.starts_with(directory.canonicalize().unwrap_or(directory)),
@@ -56,7 +59,7 @@ pub fn claim_directory(root: &Path, out: &Path) -> anyhow::Result<OutputDir> {
         );
     }
 
-    if path == root.join(DEFAULT) {
+    if path == root.join(OUTPUT) {
         anyhow::ensure!(
             path.is_dir() || !path.exists(),
             "{path:?} is not a directory"
@@ -80,9 +83,6 @@ pub fn claim_directory(root: &Path, out: &Path) -> anyhow::Result<OutputDir> {
         is_public: false,
     })
 }
-
-/// Where the site is built unless told otherwise, from the site root.
-pub const DEFAULT: &str = "public";
 
 impl OutputDir {
     #[cfg(test)]
@@ -187,10 +187,6 @@ impl Drop for DirectoryLock {
         _ = self.0.unlock();
     }
 }
-
-/// A file only this site has. Directory names would not do: `content`, `static`, `assets`
-/// and `public` are also a Hugo site's.
-const SITE_FILE: &str = "assets/styles/site/site.css";
 
 /// The directories that `files` are in, each after the one it is in itself.
 fn directories_of(files: &BTreeMap<PathBuf, Contents>) -> anyhow::Result<BTreeSet<PathBuf>> {
@@ -430,12 +426,10 @@ mod tests {
     /// A site root with the directories that hold sources.
     fn site() -> TestDir {
         let dir = TestDir::new("output");
-        for source in ["content", "static", "assets", ".git", "src"] {
+        for source in ROOTS.iter().chain(&[".git", "src"]) {
             std::fs::create_dir_all(dir.path().join("site").join(source)).unwrap();
         }
         std::fs::write(dir.path().join("site/src/main.rs"), "").unwrap();
-        std::fs::create_dir_all(dir.path().join("site/assets/styles/site")).unwrap();
-        std::fs::write(dir.path().join("site").join(SITE_FILE), "").unwrap();
         dir
     }
 
@@ -460,6 +454,12 @@ mod tests {
         }
         assert!(claim_directory(&root, dir.path()).is_err());
         assert!(!root.join("content/blog").exists());
+        for source in ROOTS {
+            for out in [root.join(source), root.join(source).join("new")] {
+                let error = claim_directory(&root, &out).unwrap_err().to_string();
+                assert!(error.contains("it is inside"), "{error}");
+            }
+        }
     }
 
     #[test]
@@ -470,7 +470,7 @@ mod tests {
             std::fs::create_dir_all(other.join(name)).unwrap();
         }
         std::fs::write(other.join("public/important"), "keep").unwrap();
-        let error = claim_directory(&other, Path::new(DEFAULT)).unwrap_err();
+        let error = claim_directory(&other, Path::new(OUTPUT)).unwrap_err();
         assert!(error.to_string().contains("not the site's root"), "{error}");
         assert!(other.join("public/important").exists());
     }
@@ -523,7 +523,7 @@ mod tests {
 
         std::fs::create_dir(root.join("public")).unwrap();
         std::fs::write(root.join("public/old.html"), "").unwrap();
-        let public = claim_directory(&root, Path::new(DEFAULT)).unwrap();
+        let public = claim_directory(&root, Path::new(OUTPUT)).unwrap();
         assert_eq!(write(&public, &[]).await, [0, 1]);
         assert!(!public.path().join(MARKER).exists());
 
