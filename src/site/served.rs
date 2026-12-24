@@ -91,6 +91,10 @@ impl Query for Served {
             None => version.add(&format!("{:?}", rendered.diagnostics)),
         }
         version.add(&bundles);
+        if !is_there {
+            // What was here last may be served for as long as this is so.
+            version.add(&cx.get(IsIncomplete).await.to_string());
+        }
         ServedPage {
             is_there,
             rendered,

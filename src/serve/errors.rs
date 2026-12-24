@@ -15,7 +15,7 @@ use super::{Server, live::News};
 use crate::{
     diagnostics::{Diagnostic, Severity},
     resolved::Reference,
-    site::{Artifact, IsIncomplete, Output, Rendered, Served, ServedPage, SiteState},
+    site::{Artifact, IsIncomplete, Output, Outputs, Rendered, Served, ServedPage, SiteState},
 };
 
 /// Everything that is known to be wrong.
@@ -50,9 +50,16 @@ impl Server {
 
     /// Makes what is served at `path`, and remembers whether that failed.
     pub async fn make(&self, path: &Path, artifact: &Artifact) -> anyhow::Result<Made> {
-        let made = artifact.clone().make(self.site.engine()).await;
+        let engine = self.site.engine();
+        let made = artifact.clone().make(engine).await;
+        let is_wanted = async || {
+            let outputs = engine.get(Outputs).await.unwrap_or_default();
+            outputs.get(path) == Some(&Output::Artifact(artifact.clone()))
+        };
         let is_news = match &made {
             Ok(_) => self.errors.lock().failed.remove(path).is_some(),
+            // Its source can have been replaced meanwhile, and that is no error.
+            Err(_) if !is_wanted().await => false,
             Err(error) => {
                 let failure = (artifact.clone(), format!("{error:#}"));
                 let before = (self.errors.lock().failed).insert(path.to_path_buf(), failure);
@@ -85,10 +92,18 @@ impl Server {
     /// Keeps what a complete site has for when it no longer is.
     pub async fn remember_site(&self, site: &SiteState) {
         for (path, output) in site.outputs.iter() {
-            if let Output::Page(page) = output
-                && let Ok(page) = self.site.engine().get(page.clone()).await
-            {
-                self.remember_page(path, &page);
+            match output {
+                Output::Page(page) => {
+                    if let Ok(page) = self.site.engine().get(page.clone()).await {
+                        self.remember_page(path, &page);
+                    }
+                }
+                Output::Stylesheet | Output::Script | Output::Feed(_) => {
+                    if let Ok(Some(text)) = self.text(output).await {
+                        let _ = self.or_last_good(path, text);
+                    }
+                }
+                _ => {}
             }
         }
         if site.is_complete {

@@ -6,6 +6,7 @@ use std::{
     sync::Arc,
 };
 
+use anyhow::Context as _;
 use axum::{
     Router,
     body::Body,
@@ -80,42 +81,45 @@ impl Server {
             None => self.missed_output(&path).await,
             output => output.cloned(),
         };
-        let text = match output {
+        let text = match &output {
             Some(Output::Page(_)) | None => return Ok(self.page(path).await),
-
             Some(Output::Artifact(artifact)) => {
-                let made = self.make(&path, &artifact).await?;
+                let made = self.make(&path, artifact).await?;
                 return Ok(file(&path, &made.path, request).await);
             }
             Some(Output::File(source)) => {
                 return Ok(file(&path, &self.root.join(source), request).await);
             }
-
-            Some(Output::Stylesheet) => {
-                let sheet = engine.get(Stylesheet).await?;
-                sheet.as_ref().clone().map_err(|error| error.to_string())
-            }
-            Some(Output::Script) => {
-                let script = engine.get(Script).await?;
-                script.as_ref().clone().map_err(|error| error.to_string())
-            }
-            #[cfg(feature = "dump_tree")]
-            Some(Output::Tree(page)) => Ok(engine
-                .get(page.clone())
-                .await?
-                .tree
-                .clone()
-                .unwrap_or_default()),
-            Some(Output::Feed(feed)) => {
-                let feed = engine.get(feed.clone()).await?;
-                (feed.text.clone()).ok_or_else(|| "this feed has errors".to_string())
-            }
-            Some(Output::Text(text)) => Ok(text.clone()),
+            Some(output) => self.text(output).await?,
         };
+        let text = text.context("this is neither a file nor a text")?;
         let text = self.or_last_good(&path, text);
         let text = text.map_err(anyhow::Error::msg)?;
         let content_type = [(header::CONTENT_TYPE, content_type(&path))];
         Ok((NO_STORE, content_type, text).into_response())
+    }
+
+    /// What an output that is neither a page nor a file holds, or what is wrong with it. `None` if
+    /// it is one of those.
+    pub async fn text(&self, output: &Output) -> anyhow::Result<Option<Result<String, String>>> {
+        let engine = self.site.engine();
+        let bundle =
+            |bundle: &Result<String, Diagnostic>| bundle.clone().map_err(|error| error.to_string());
+        Ok(Some(match output {
+            Output::Stylesheet => bundle(&*engine.get(Stylesheet).await?),
+            Output::Script => bundle(&*engine.get(Script).await?),
+            #[cfg(feature = "dump_tree")]
+            Output::Tree(page) => {
+                let page = engine.get(page.clone()).await?;
+                Ok(page.tree.clone().unwrap_or_default())
+            }
+            Output::Feed(feed) => {
+                let feed = engine.get(feed.clone()).await?;
+                (feed.text.clone()).ok_or_else(|| "this feed has errors".to_string())
+            }
+            Output::Text(text) => Ok(text.clone()),
+            Output::Page(_) | Output::File(_) | Output::Artifact(_) => return Ok(None),
+        }))
     }
 
     /// The page at `path`, or the one that says there is none. In place of one with errors, or

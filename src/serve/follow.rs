@@ -28,7 +28,7 @@ use crate::{
     diagnostics::Diagnostic,
     fonts::{self, Font},
     resolved::Reference,
-    site::{Artifact, FontCut, Output, Scanner, SiteState, WholeSite},
+    site::{Artifact, FontCut, Output, Scanner, SiteState, Stylesheet, WholeSite},
     util::pluralize,
 };
 
@@ -184,6 +184,14 @@ impl Server {
     /// that finds them made, or waits for the rest of the same work.
     async fn cut_fonts(&self, site: &SiteState) -> Option<Vec<Font>> {
         let engine = self.site.engine();
+        if engine
+            .get(Stylesheet)
+            .await
+            .is_ok_and(|sheet| sheet.is_err())
+        {
+            // The last good one goes on being served, and names the fonts there are.
+            return None;
+        }
         let current = engine.input(&FontCut).unwrap_or_default();
         let has_errors = site.diagnostics.iter().any(Diagnostic::is_error);
         let fonts = fonts::recut(&current, &site.fonts, has_errors);

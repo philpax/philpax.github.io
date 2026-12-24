@@ -686,6 +686,17 @@ async fn work_that_fails_is_shown_until_it_is_done() {
     server.write(image, &good);
     tab.shows(&[], 0).await;
     assert_eq!(server.get(url).await.status(), StatusCode::OK);
+
+    // It can also be that nobody wants it any more.
+    server.write(image, &good[..good.len() - 20]);
+    tab.reloads().await;
+    assert_eq!(
+        server.get(url).await.status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    tab.shows(&["wide_small.png"], 0).await;
+    std::fs::remove_file(server.file(image)).unwrap();
+    tab.shows(&[], 0).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1183,4 +1194,96 @@ async fn an_error_of_fetching_goes_with_the_embed() {
         tab.shows(&[], 0).await;
     }
     assert_eq!(fetcher.asked.load(Ordering::Relaxed), 2);
+}
+
+/// It was kept because of the tags, and the note itself has nothing to say about them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_deleted_during_an_error_goes_once_it_is_mended() {
+    let server = TestServer::start().await;
+    let hammer = "content/notes/Projects/Tools/Hammer.md";
+    let mut tab = server.open("/notes/projects/tools/hammer/").await;
+    let tags = server.read("content/tags.toml");
+    server.write("content/tags.toml", "nonsense");
+    tab.shows(&["content/tags.toml"], 0).await;
+    server.settles().await;
+    let html = without_version(&tab.html);
+    std::fs::remove_file(server.file(hammer)).unwrap();
+    // The page is another now, though it looks the same.
+    tab.reloads().await;
+    assert_eq!(without_version(&tab.html), html);
+    server.write("content/tags.toml", tags);
+    tab.shows(&[], 0).await;
+    while !tab.html.contains("404") {
+        tab.reloads().await;
+    }
+    // Once the site is known to do without it, no error brings it back.
+    server.settles().await;
+    server.write("content/tags.toml", "more nonsense");
+    tab.shows(&["content/tags.toml"], 0).await;
+    let status = server.get("/notes/projects/tools/hammer/").await.status();
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// Everything there is has been looked at, whether or not anybody opened it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_good_version_is_the_last_one_there_was() {
+    let server = TestServer::start().await;
+    let sheet = "assets/styles/site/page.css";
+    let css = server.read(sheet);
+    let mut tab = server.open(POST_URL).await;
+    server.write(sheet, format!("{css}\n.newer {{ color: red; }}\n"));
+    tab.reloads().await;
+    server.replace(ENGINE, "There are some.", "There are three.");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    server.settles().await;
+
+    server.write(sheet, "@media {");
+    server.write(ENGINE, "+++\n<nonsense>\n+++\n");
+    tab.shows(&[sheet], 1).await;
+    assert!(server.text("/styles.css").await.contains(".newer"));
+    let page = server.get(ENGINE_URL).await.text().await.unwrap();
+    assert!(page.contains("There are three."));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fonts_keep_their_characters_and_names_during_errors() {
+    let server = TestServer::start().await;
+    let cut = || {
+        let cut = server.running.server.site.engine().input(&FontCut).unwrap();
+        serde_json::to_string(&*cut).unwrap()
+    };
+    let mut tab = server.open(POST_URL).await;
+    let engine = server.read(ENGINE);
+    server.write(ENGINE, engine.replace("There are some.", "There are ẞome."));
+    while !cut().contains('ẞ') {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // The only page with that character can't say so any more.
+    server.write(ENGINE, "+++\n<nonsense>\n+++\n");
+    server.write(POST, server.read(POST) + "\n\nЖ\n");
+    tab.reloads().await;
+    while !cut().contains('Ж') {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(cut().contains('ẞ'));
+
+    // The last good sheet names the fonts it was made with.
+    server.settles().await;
+    let sheet = "assets/styles/site/page.css";
+    let (css, before) = (server.read(sheet), cut());
+    server.write(sheet, "@media {");
+    server.write(POST, server.read(POST) + "\n\nЩ\n");
+    tab.shows(&[sheet], 1).await;
+    server.settles().await;
+    assert_eq!(cut(), before);
+    let served = server.text("/styles.css").await;
+    for font in served.split("url(/fonts/").skip(1) {
+        let font = font.split(')').next().unwrap();
+        let status = server.get(&format!("/fonts/{font}")).await.status();
+        assert_eq!(status, StatusCode::OK, "{font}");
+    }
+    server.write(sheet, css);
+    while !cut().contains('Щ') {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
