@@ -2,14 +2,10 @@
 
 use std::collections::HashMap;
 
-use paxhtml::{Element, html};
+use paxhtml::Element;
 use paxsite_content::md::Node;
 
-use super::{
-    Mode,
-    components::{Footnote, FootnoteProps},
-    convert::Converter,
-};
+use super::{Mode, components::footnote, convert::Converter};
 
 /// The footnotes of a document, and how far rendering has got with them.
 #[derive(Default)]
@@ -56,9 +52,7 @@ impl<'a, 'd> Converter<'a, 'd> {
         self.mode = mode;
         self.footnotes.open.pop();
 
-        html! { in self.bump;
-            <Footnote identifier={identifier} number={number}>{note}</Footnote>
-        }
+        footnote(self.bump, identifier, number, note)
     }
 
     /// Reports the `[^ident]`s left in the text. The Markdown parser keeps a reference as plain

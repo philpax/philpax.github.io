@@ -3,7 +3,7 @@ use paxsite_content::{CONFIG, slugify, tags_path};
 
 use super::{
     ViewContext,
-    components::{TagLabel, TagLabelProps, TagLink, TagLinkProps},
+    components::{tag_label, tag_link},
     data::{Listed, TagPage, TagsPage},
     listings::{index_row, page_head, section_head, summary_list},
     page::{PageInfo, narrow},
@@ -35,7 +35,7 @@ pub fn index<'a>(context: ViewContext<'a>, TagsPage(tags): &TagsPage) -> Documen
                         <ul class="tag-index">
                             #{tags.iter().map(|(tag, count)| html! { in bump;
                                 <li>
-                                    <TagLink tag={tag.clone()} />
+                                    {tag_link(bump, tag)}
                                     <span ariaHidden="true" class="tag-index-bar" style={format!("width: {:.1}%", *count as f64 / max as f64 * 100.0)}></span>
                                     <span class="tag-index-count">{count.to_string()}</span>
                                 </li>
@@ -62,7 +62,7 @@ pub fn tag<'a>(context: ViewContext<'a>, page: &TagPage) -> Document<'a> {
         (page.description.as_ref()).map(|description| context.line(description, &tags_path()));
     let content = html! { in bump;
         <>
-            {page_head(bump, html! { in bump; <TagLabel tag={tag.clone()} /> }, description)}
+            {page_head(bump, tag_label(bump, tag), description)}
             <p><A href={Route::Section(Section::Tags).url()}>"All tags →"</A></p>
             {page.documents.is_empty().then(|| html! { in bump;
                 <p class="empty-message">"nothing has this tag"</p>

@@ -1,7 +1,7 @@
 use paxhtml::{Element, bumpalo::Bump, html};
 use paxsite_content::ProjectStatus;
 
-use super::{TagList, TagListProps};
+use super::tag_list;
 use crate::{
     components::{A, AProps, display_date},
     counts::with_commas,
@@ -148,8 +148,8 @@ fn draft<'a>(bump: &'a Bump, document: &Summary) -> Option<Segment<'a>> {
 }
 
 fn tags<'a>(bump: &'a Bump, document: &Summary) -> Option<Segment<'a>> {
-    let tags = document.tags.clone().filter(|tags| !tags.is_empty())?;
-    Some(("metadata-tags", html! { in bump; <TagList tags={tags} /> }))
+    let tags = document.tags.as_ref().filter(|tags| !tags.is_empty())?;
+    Some(("metadata-tags", tag_list(bump, tags)))
 }
 
 #[cfg(test)]

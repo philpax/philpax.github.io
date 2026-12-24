@@ -4,7 +4,6 @@ mod bluesky_post;
 mod city_poster;
 mod code;
 mod footnote;
-mod inline_code;
 mod music_library;
 mod pr_meta;
 mod pr_timeline;
@@ -26,9 +25,8 @@ use music_library::music_library;
 use pr_meta::{pr_mention, pr_meta};
 use pr_timeline::pr_timeline;
 
-pub use code::{CodeBlock, CodeBlockProps};
-pub use footnote::{Footnote, FootnoteProps};
-pub use inline_code::{InlineCode, InlineCodeProps};
+pub use code::code_block;
+pub use footnote::footnote;
 
 impl<'a, 'd> Converter<'a, 'd> {
     pub fn convert_component(&mut self, component: &'d Component) -> Element<'a> {

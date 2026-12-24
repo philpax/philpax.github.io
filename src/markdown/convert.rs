@@ -7,10 +7,7 @@ use paxhtml::{Element, builder::Builder, bumpalo::Bump, html};
 use paxsite_content::md::{Image, Link, Node, plain_text};
 
 use super::{
-    Context, Mode, Origin, Url,
-    components::{CodeBlock, CodeBlockProps, InlineCode, InlineCodeProps},
-    footnotes::Footnotes,
-    headings::Anchors,
+    Context, Mode, Origin, Url, components::code_block, footnotes::Footnotes, headings::Anchors,
 };
 use crate::{
     components::{Heading, HeadingProps, destination_class},
@@ -136,11 +133,7 @@ impl<'a, 'd> Converter<'a, 'd> {
             Node::Code(c) => {
                 let language = c.language();
                 let highlighted = self.highlight(language, &c.value, CodeKind::Block);
-                html! { in bump;
-                    <CodeBlock language={highlighter().language_name(language)}>
-                        {highlighted}
-                    </CodeBlock>
-                }
+                code_block(bump, highlighter().language_name(language), highlighted)
             }
             Node::Blockquote(bq) => {
                 let children = self.convert_many(&bq.children);
@@ -153,7 +146,7 @@ impl<'a, 'd> Converter<'a, 'd> {
             Node::InlineCode(c) => {
                 let (language, code) = highlighter().parse_inline_code(&c.value);
                 let highlighted = self.highlight(language, code, CodeKind::Inline);
-                html! { in bump; <InlineCode>{highlighted}</InlineCode> }
+                b.code([])(highlighted)
             }
             Node::Image(image) => self.convert_image(image),
             Node::Link(link) => self.convert_link(link),
