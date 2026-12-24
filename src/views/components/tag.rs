@@ -1,7 +1,7 @@
 use paxhtml::{DefaultIn, bumpalo::Bump};
 
 use crate::{
-    Route,
+    route::Route,
     views::components::{A, AProps},
 };
 
@@ -27,10 +27,7 @@ impl DefaultIn<'_> for TagLinkProps {
 /// A tag as a link to its page.
 #[allow(non_snake_case)]
 pub fn TagLink<'bump>(bump: &'bump Bump, props: TagLinkProps) -> paxhtml::Element<'bump> {
-    let href = Route::Tag {
-        tag_id: props.tag.clone(),
-    }
-    .url_path();
+    let href = Route::Tag(props.tag.clone()).url();
     paxhtml::html! { in bump;
         <A href={href} class={"tag-link".to_string()} style={hue_style(&props.tag)}>
             <span class="tag-prefix" ariaHidden="true">"#"</span>

@@ -19,6 +19,7 @@ use super::{
 use crate::{
     previews,
     resolved::{Code, Embed, Highlighted, Needs, Reference, Resolved},
+    route::Route,
     syntax::highlighter,
     views::components::PrMeta,
 };
@@ -45,7 +46,7 @@ impl Query for LinkTarget {
             // One that can't be read has a page, which says why.
             Ok(Source::Document(_)) | Err(_) => {}
         }
-        Some(location.url_path())
+        Some(Route::of(&location).url())
     }
 }
 
@@ -268,7 +269,8 @@ mod tests {
         let site = TestSite::fixture();
         let target = async |path: &str| site.get(LinkTarget(path.into())).await;
         for (path, url) in [
-            ("content/about.md", Some("/about/")),
+            // Shown on the front page.
+            ("content/about.md", Some("/")),
             ("content/notes/index.md", Some("/notes/")),
             (
                 "content/notes/Projects/Engine.md",

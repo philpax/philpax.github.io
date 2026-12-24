@@ -11,8 +11,8 @@ use paxsite_engine::Make;
 use serde::Serialize;
 
 use crate::{
-    Route,
     artifacts::{self, Source},
+    route::Asset,
 };
 
 /// The original, from the site root.
@@ -30,13 +30,13 @@ pub struct Icon {
 impl Icon {
     /// Every version that is served, with the path of its file in the output.
     pub fn all(source: &Source) -> [(PathBuf, Self); 2] {
-        [(Route::Icon, SIZE, false), (Route::Favicon, 32, true)].map(|(route, size, favicon)| {
+        [(Asset::Icon, SIZE, false), (Asset::Favicon, 32, true)].map(|(asset, size, favicon)| {
             let icon = Self {
                 source: source.clone(),
                 size,
                 favicon,
             };
-            (route.route_path().file_path(Path::new("")), icon)
+            (asset.output(), icon)
         })
     }
 }

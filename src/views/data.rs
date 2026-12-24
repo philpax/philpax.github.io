@@ -9,7 +9,10 @@ use paxsite_content::{
 };
 use paxsite_music::MusicLibrary;
 
-use crate::{markdown::inner_text, resolved::Needs};
+use crate::{
+    markdown::{inner_text, plain_text},
+    resolved::Needs,
+};
 
 /// What other pages show of a document. It has no word count, which only the document's own
 /// page shows, so that most edits to a document's body leave it as it was.
@@ -17,6 +20,7 @@ use crate::{markdown::inner_text, resolved::Needs};
 pub struct Summary {
     pub source_path: PathBuf,
     pub location: Location,
+    /// Without its markup.
     pub title: String,
     pub title_markdown: Node,
     /// A post's or an update's short description.
@@ -44,10 +48,11 @@ impl Summary {
         description: &Node,
     ) -> Self {
         let is_note = location.document_type == DocumentType::Note;
+        let title = paxsite_content::parse_markdown(&metadata.title);
         Self {
             source_path,
-            title: metadata.title.clone(),
-            title_markdown: paxsite_content::parse_markdown(&metadata.title),
+            title: plain_text(&title),
+            title_markdown: title,
             short: metadata
                 .short
                 .as_deref()

@@ -18,13 +18,13 @@ use super::{
     listings::DocumentPaths,
 };
 use crate::{
-    Route,
     fonts::{self, Font},
     gardens::Garden,
     icon::{self, Icon},
     og_image::Og,
     previews::Preview,
     resolved::{Embed, Reference},
+    route::Asset,
 };
 
 /// Every file of the site, by its path from the root of the output. Nothing else says what
@@ -91,14 +91,11 @@ impl Query for Outputs {
             add(path.with_extension("json"), Output::Tree(page.clone()));
             add(path.clone(), Output::Page(page.clone()));
         }
-        for (route, output) in [
-            (Route::BlogRss, Output::Feed(Feed(Stream::Blog))),
-            (Route::UpdatesRss, Output::Feed(Feed(Stream::Updates))),
-            (Route::Styles, Output::Stylesheet),
-            (Route::Scripts, Output::Script),
-        ] {
-            add(route.route_path().file_path(Path::new("")), output);
+        for stream in Stream::ALL {
+            add(Asset::Feed(stream).output(), Output::Feed(Feed(stream)));
         }
+        add(Asset::Stylesheet.output(), Output::Stylesheet);
+        add(Asset::Script.output(), Output::Script);
         // Points at the publication's standard.site record.
         if let Some(uri) = CONFIG.publication_uri() {
             let path = ".well-known/site.standard.publication".into();
@@ -299,7 +296,7 @@ mod tests {
         let outputs = site.get(Outputs).await;
         assert_eq!(
             outputs[Path::new("blog/index.html")],
-            Output::Page(Page::Blog)
+            Output::Page(Page::Stream(Stream::Blog))
         );
         assert_eq!(
             outputs[Path::new("other/index.html")],

@@ -7,7 +7,7 @@ use paxhtml::{Element, bumpalo::Bump};
 use paxsite_content::{Document, Location, display_name_to_filename};
 
 use super::{
-    ViewContext, ViewContextBase,
+    ViewContext,
     data::{Body, DocumentPage, Summary},
 };
 use crate::{diagnostics::Diagnostics, resolved::Resolved};
@@ -78,10 +78,13 @@ fn render_any(
 ) -> (String, Vec<String>) {
     let bump = Bump::new();
     let diagnostics = Diagnostics::default();
-    let base = ViewContextBase::new(resolved, chrono::DateTime::UNIX_EPOCH);
-    let html = view(base.with_bump(&bump, &diagnostics))
-        .write_to_string()
-        .unwrap();
+    let context = ViewContext {
+        bump: &bump,
+        diagnostics: &diagnostics,
+        resolved,
+        generation_date: chrono::DateTime::UNIX_EPOCH,
+    };
+    let html = view(context).write_to_string().unwrap();
     let errors = diagnostics
         .take()
         .iter()

@@ -163,10 +163,10 @@ async fn post_title_edit_skips_notes() {
     assert_eq!(
         site.rendered().await,
         [
-            "Blog",
             "blog/first-post/index.md",
             "Feed(Blog)",
             "Front",
+            "Stream(Blog)",
             "#building",
             "#news"
         ]

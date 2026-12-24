@@ -159,13 +159,16 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 | `src/markdown.rs` | Markdown AST to HTML conversion, custom component dispatch |
 | `src/views/document.rs` | The one document renderer for posts, updates and notes (heading, meta row, contents, body) |
 | `src/views/listings.rs` | Page heads, index rows, summaries and dated rows, shared by the indexes, tag pages and front page |
-| `src/views/blog/mod.rs` | Blog index and individual post pages |
-| `src/views/updates/mod.rs` | Updates index and individual update pages |
-| `src/views/notes/mod.rs` | Note pages and the notes rail (the tree, which opens and closes with checkboxes, so it works without script; on wide pages another checkbox hides the rail and centres the note, and script remembers that choice between pages) |
+| `src/route.rs` | Every page and fixed file: its URL, its place in the output, and its preview image |
+| `src/section.rs` | The sections (blog, updates, notes, tags, credits): their names, the lines under them, their URLs and which colours they have |
+| `src/views/page.rs` | The frame around every page: its metadata, header and footer |
+| `src/views/stream.rs` | The index and the post pages of the blog and the updates |
+| `src/views/feed.rs` | Their RSS feeds |
+| `src/views/notes.rs` | Note pages and the notes rail (the tree, which opens and closes with checkboxes, so it works without script; on wide pages another checkbox hides the rail and centres the note, and script remembers that choice between pages) |
 | `src/views/components/` | Reusable UI components (Link, dates, BlueskyPost, etc.) |
 | `src/og_image/` | OpenGraph image generation (1200x630 PNG): a contour field seeded by the document's path, in its section's colours, or the document's hero image softened into the background where it has one, with the site's faces instanced from `assets/source/fonts/` |
 | `src/fonts/` | Font subsetting: characters from the built pages, HarfBuzz instancing, WOFF2, cache, `@font-face` rules |
-| `src/main.rs` | Commands and routes |
+| `src/main.rs` | Commands |
 | `src/build.rs` | `build` and `check` |
 | `src/output.rs` | Which directories the builder may write to and delete from, and writing only what differs |
 | `src/cache.rs` | What is remembered between runs, such as the hashes of files |
@@ -175,7 +178,7 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 - Uses `paxhtml` crate with `html!` macro and `bumpalo` arena allocation
   - `bump` in code examples refers to a `bumpalo::Bump` arena allocator that `paxhtml` uses for efficient memory management
   - Views receive a `ViewContext` which contains a reference to the bump allocator
-- `layout()` wraps pages with common structure and social meta tags
+- `page::page()` wraps what a page shows in the header, the footer and the metadata, which follow from its `PageInfo` and so from its `Route`. `page::narrow()` is the same for a page in one narrow column
 - `document::page()` renders a post or an update in the wide document frame; `document::article()` is the document itself, which the notes put beside their rail
 - `Option<paxhtml::Element>` resolves to `Element::Empty` when `None`, so use monadic operators instead of if-else:
   ```rust

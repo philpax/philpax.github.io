@@ -1,11 +1,14 @@
 use paxhtml::{Element, bumpalo::Bump, html};
-use paxsite_content::{DocumentType, ProjectStatus, Stream};
+use paxsite_content::ProjectStatus;
 
 use super::{A, AProps, TagList, TagListProps, display_date};
-use crate::views::{
-    ViewContext,
-    data::{Folders, Summary},
-    document::DRAFT,
+use crate::{
+    section::Section,
+    views::{
+        ViewContext,
+        data::{Folders, Summary},
+        document::DRAFT,
+    },
 };
 
 /// A document's facts and tags, with slashes between nonempty segments. A document's own
@@ -17,11 +20,9 @@ pub fn document_meta<'a>(
     folders: &Folders,
 ) -> Element<'a> {
     let bump = context.bump;
-    let kind = word_count.and(match document.document_type() {
-        DocumentType::Post(Stream::Blog) => Some("Post"),
-        DocumentType::Post(Stream::Updates) => Some("Update"),
-        DocumentType::Note | DocumentType::Page => None,
-    });
+    let section = Section::of(document.document_type());
+    let kind = section.and_then(Section::document);
+    let kind = kind.filter(|_| word_count.is_some() && !document.is_note());
     let tags = document.tags.clone().unwrap_or_default();
     let segments = [
         kind.map(|kind| ("metadata-kind", html! { in bump; <span>{kind}</span> })),
@@ -127,6 +128,8 @@ fn separator(bump: &Bump) -> Element<'_> {
 
 #[cfg(test)]
 mod tests {
+    use paxsite_content::{DocumentType, Stream};
+
     use super::*;
     use crate::views::testing;
 

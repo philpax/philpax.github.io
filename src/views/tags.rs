@@ -1,140 +1,92 @@
-use paxsite_content::{DocumentType, Stream, Tag, tags_path};
+use paxhtml::{Document, Element, html};
+use paxsite_content::{CONFIG, Tag, tags_path};
 
 use super::{
-    data::{Listed, TagPage},
-    *,
-};
-use crate::views::{
+    ViewContext,
     components::{A, AProps, TagLabel, TagLabelProps, TagLink, TagLinkProps},
-    listings::{index_row, inline_markdown, page_head, summary_list},
+    data::{Listed, TagPage},
+    listings::{index_row, inline_markdown, page_head, section_head, summary_list},
+    page::{PageInfo, narrow},
 };
-
-/// Under the page's title, here and in its preview.
-pub const LEDE: &str = "all tags across the 'site";
+use crate::{
+    route::Route,
+    section::Section,
+    util::{pluralize, slugify},
+};
 
 /// Every tag with the number of documents that have it.
-pub fn index<'a>(context: ViewContext<'a>, tags: &[(Tag, usize)]) -> paxhtml::Document<'a> {
+pub fn index<'a>(context: ViewContext<'a>, tags: &[(Tag, usize)]) -> Document<'a> {
     let bump = context.bump;
     // Most used first, then alphabetical.
     let mut tags = tags.to_vec();
     tags.sort_by(|(a, a_count), (b, b_count)| b_count.cmp(a_count).then_with(|| a.cmp(b)));
     let max = tags.iter().map(|(_, count)| *count).max().unwrap_or(1);
 
-    layout(
-        context,
-        SocialMeta {
-            title: Some("Tags".to_string()),
-            description: Some(format!("All tags on {}", context.website_name)),
-            url: Some(Route::Tags.abs_url(context.website_base_url)),
-            type_: Some("website".to_string()),
-            ..Default::default()
-        }
-        .with_preview(
-            context.website_base_url,
-            &crate::og_image::page_image_path("tags"),
-        ),
-        CurrentPage::Tags,
-        html! { in bump;
-            <div class="frame-narrow page-column">
-                {page_head(bump, html! { in bump; {CurrentPage::Tags.name()} }, Some(html! { in bump; {LEDE} }))}
-                <div class="index-groups">
-                    {index_row(
-                        bump,
-                        "subjects",
-                        html! { in bump; "Subjects" },
-                        Some(html! { in bump; {format!("{} {}", tags.len(), crate::util::pluralize("tag", tags.len()))} }),
-                        html! { in bump;
-                            <ul class="tag-index">
-                                #{tags.iter().map(|(tag, count)| html! { in bump;
-                                    <li>
-                                        <TagLink tag={tag.clone()} />
-                                        <span ariaHidden="true" class="tag-index-bar" style={format!("width: {:.1}%", *count as f64 / max as f64 * 100.0)}></span>
-                                        <span class="tag-index-count">{count.to_string()}</span>
-                                    </li>
-                                })}
-                            </ul>
-                        },
-                    )}
-                </div>
-            </div>
-        },
-    )
-}
-
-pub fn tag_alias_redirect<'a>(
-    context: ViewContext<'a>,
-    canonical_tag: &str,
-) -> paxhtml::Document<'a> {
-    let to_url = Route::Tag {
-        tag_id: canonical_tag.to_string(),
-    }
-    .url_path();
-    let og_image_url = format!(
-        "{}{}",
-        context.website_base_url,
-        crate::og_image::tag_image_path(canonical_tag),
-    );
-
-    super::redirect(
-        context.bump,
-        context.website_base_url,
-        &to_url,
-        Some(&og_image_url),
-    )
-}
-
-pub fn tag<'a>(context: ViewContext<'a>, page: &TagPage) -> paxhtml::Document<'a> {
-    let bump = context.bump;
-    let tag_id = &page.tag;
-
-    layout(
-        context,
-        SocialMeta {
-            title: Some(format!("#{tag_id}")),
-            description: Some(format!("All content tagged with {tag_id}")),
-            url: Some(
-                Route::Tag {
-                    tag_id: tag_id.to_string(),
-                }
-                .abs_url(context.website_base_url),
-            ),
-            type_: Some("website".to_string()),
-            article_tag: Some(tag_id.to_string()),
-            ..Default::default()
-        }
-        .with_preview(
-            context.website_base_url,
-            &crate::og_image::tag_image_path(tag_id),
-        ),
-        CurrentPage::Tags,
-        html! { in bump;
-            <div class="frame-narrow page-column">
-                {page_head(
+    let content = html! { in bump;
+        <>
+            {section_head(bump, Section::Tags)}
+            <div class="index-groups">
+                {index_row(
                     bump,
-                    html! { in bump; <TagLabel tag={tag_id.to_string()} /> },
-                    page.description.as_ref().map(|description| inline_markdown(context, description, &tags_path())),
+                    "subjects",
+                    html! { in bump; "Subjects" },
+                    Some(html! { in bump; {format!("{} {}", tags.len(), pluralize("tag", tags.len()))} }),
+                    html! { in bump;
+                        <ul class="tag-index">
+                            #{tags.iter().map(|(tag, count)| html! { in bump;
+                                <li>
+                                    <TagLink tag={tag.clone()} />
+                                    <span ariaHidden="true" class="tag-index-bar" style={format!("width: {:.1}%", *count as f64 / max as f64 * 100.0)}></span>
+                                    <span class="tag-index-count">{count.to_string()}</span>
+                                </li>
+                            })}
+                        </ul>
+                    },
                 )}
-                <p><A href={Route::Tags.url_path()}>"All tags →"</A></p>
-                {page.documents.is_empty().then(|| html! { in bump;
-                    <p class="empty-message">"nothing has this tag"</p>
-                })}
-                {tag_groups(context, &page.documents)}
             </div>
-        },
-    )
+        </>
+    };
+    let description = format!("All tags on {}", CONFIG.name);
+    let info = PageInfo::new(Route::Tags, Some("Tags".to_string()), description);
+    narrow(context, info, content)
 }
+
+pub fn tag<'a>(context: ViewContext<'a>, page: &TagPage) -> Document<'a> {
+    let bump = context.bump;
+    let tag = &page.tag;
+    let description = (page.description.as_ref())
+        .map(|description| inline_markdown(context, description, &tags_path()));
+    let content = html! { in bump;
+        <>
+            {page_head(bump, html! { in bump; <TagLabel tag={tag.clone()} /> }, description)}
+            <p><A href={Route::Tags.url()}>"All tags →"</A></p>
+            {page.documents.is_empty().then(|| html! { in bump;
+                <p class="empty-message">"nothing has this tag"</p>
+            })}
+            {tag_groups(context, &page.documents)}
+        </>
+    };
+    let info = PageInfo {
+        tags: Some(tag.clone()),
+        ..PageInfo::new(
+            Route::Tag(tag.clone()),
+            Some(format!("#{tag}")),
+            format!("All content tagged with {tag}"),
+        )
+    };
+    narrow(context, info, content)
+}
+
+// --- Private implementation details ---
 
 fn tag_groups<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Element<'a> {
     let bump = context.bump;
     html! { in bump;
         <div class="index-groups">
-            #{[
-                (DocumentType::Post(Stream::Blog), "Posts"),
-                (DocumentType::Post(Stream::Updates), "Updates"),
-                (DocumentType::Note, "Notes"),
-            ].into_iter().filter_map(|(kind, label)| {
+            #{Section::NAV.into_iter().filter_map(|section| {
+                let label = pluralize(section.document()?, 2);
                 let mut group: Vec<_> = documents.iter()
-                    .filter(|document| document.summary.document_type() == kind)
+                    .filter(|document| Section::of(document.summary.document_type()) == Some(section))
                     .collect();
                 group.sort_by(|a, b| {
                     let (a, b) = (&a.summary, &b.summary);
@@ -142,7 +94,7 @@ fn tag_groups<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Element<'a>
                 });
                 (!group.is_empty()).then(|| index_row(
                     bump,
-                    &crate::util::slugify(label),
+                    &slugify(&label),
                     html! { in bump; {label} },
                     None,
                     summary_list(context, group, "8"),
@@ -157,11 +109,12 @@ mod tests {
     use std::sync::Arc;
 
     use chrono::TimeZone as _;
-    use paxsite_content::parse_markdown;
+    use paxsite_content::{DocumentType, Stream, parse_markdown};
 
     use super::*;
     use crate::views::{
         data::Summary,
+        document,
         testing::{self, document_page, render, render_document},
     };
 
@@ -199,31 +152,6 @@ mod tests {
         let (html, errors) = render_document(|context| tag(context, &page));
         assert_eq!(errors, [""; 0]);
         html
-    }
-
-    #[test]
-    fn tag_alias_redirects_to_canonical_tag_with_canonical_preview() {
-        let (html, _) = render_document(|context| tag_alias_redirect(context, "canonical"));
-        let parsed = scraper::Html::parse_document(&html);
-        let attribute = |selector: &str, name: &str| {
-            let selector = scraper::Selector::parse(selector).unwrap();
-            let element = parsed.select(&selector).next().unwrap();
-            element.value().attr(name).unwrap().to_string()
-        };
-        assert_eq!(
-            attribute("meta[http-equiv='refresh']", "content"),
-            "0; url=/tags/canonical/"
-        );
-        assert_eq!(
-            attribute("meta[property='og:image']", "content"),
-            "https://philpax.me/og-images/tags/canonical.png"
-        );
-        assert_eq!(
-            attribute("link[rel='canonical']", "href"),
-            "https://philpax.me/tags/canonical/"
-        );
-        assert!(html.contains("<a href=\"/tags/canonical/\""));
-        assert!(!html.contains("class=\"frame-narrow\""));
     }
 
     #[test]

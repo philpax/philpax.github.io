@@ -262,12 +262,12 @@ impl<'a> MarkdownConverter<'a> {
                     return children;
                 }
                 let class = if url.starts_with('#') {
-                    Some("link-here")
+                    Some("link-here".to_string())
                 } else {
                     destination_class(&url)
                 };
                 let attrs = [
-                    class.map(|class| b.attr(("class", class))),
+                    class.map(|class| b.attr(("class", class.as_str()))),
                     l.title
                         .as_ref()
                         .map(|title| b.attr(("title", title.as_str()))),

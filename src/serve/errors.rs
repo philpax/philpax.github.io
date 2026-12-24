@@ -13,10 +13,10 @@ use paxsite_engine::Made;
 
 use super::{Server, live::News};
 use crate::{
-    Route,
     artifacts::sha256,
     diagnostics::{Diagnostic, Severity},
     resolved::Reference,
+    route::Asset,
     site::{
         Artifact, FilesVersion, IsIncomplete, Output, Outputs, Rendered, Script, Served,
         ServedPage, SiteState, Stylesheet,
@@ -80,11 +80,11 @@ impl Server {
             parts.push(sha256(html.as_bytes()));
             parts.push(self.files_version(FilesVersion::of_page(html, path)).await);
         }
-        for (route, bundle) in [(Route::Styles, sheet), (Route::Scripts, script)] {
+        for (asset, bundle) in [(Asset::Stylesheet, sheet), (Asset::Script, script)] {
             if bundle.is_ok_and(|bundle| bundle.is_ok()) {
                 continue;
             }
-            let path = route.route_path().file_path(Path::new(""));
+            let path = asset.output();
             let last = self.good.lock().texts.get(&path).cloned();
             if let Some(last) = last {
                 parts.push(sha256(last.as_bytes()));

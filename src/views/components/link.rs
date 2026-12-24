@@ -1,16 +1,14 @@
 use paxhtml::{DefaultIn, bumpalo::Bump};
 
-/// The class that colours a link, by the section its path starts with. `None` for
-/// anything else, including external links.
-pub fn destination_class(href: &str) -> Option<&'static str> {
-    let section = href.strip_prefix('/')?.split('/').next()?;
-    match section {
-        "blog" => Some("link-post"),
-        "updates" => Some("link-update"),
-        "notes" => Some("link-note"),
-        "tags" => Some("link-tag"),
-        _ => None,
-    }
+use crate::section::Section;
+
+/// The class that colours a link, by the section that its path starts with. `None` for anything
+/// else, including external links.
+pub fn destination_class(href: &str) -> Option<String> {
+    let directory = href.strip_prefix('/')?.split('/').next()?;
+    let mut sections = Section::NAV.into_iter();
+    let section = sections.find(|section| section.directory() == directory)?;
+    Some(format!("link-{}", section.token()))
 }
 
 pub struct AProps<'bump> {
@@ -39,7 +37,7 @@ impl DefaultIn<'_> for AProps<'_> {
 #[allow(non_snake_case)]
 pub fn A<'bump>(bump: &'bump Bump, props: AProps<'bump>) -> paxhtml::Element<'bump> {
     let external = is_external(&props.href);
-    let class = [props.class.as_deref(), destination_class(&props.href)]
+    let class = [props.class, destination_class(&props.href)]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
@@ -77,14 +75,17 @@ mod tests {
 
     #[test]
     fn destination_classes() {
-        assert_eq!(destination_class("/blog/"), Some("link-post"));
-        assert_eq!(destination_class("/blog/hello-again/"), Some("link-post"));
-        assert_eq!(destination_class("/updates/"), Some("link-update"));
-        assert_eq!(destination_class("/notes/ai/"), Some("link-note"));
-        assert_eq!(destination_class("/tags/xr/"), Some("link-tag"));
-        assert_eq!(destination_class("/credits/"), None);
-        assert_eq!(destination_class("/"), None);
-        assert_eq!(destination_class("https://example.com/blog/"), None);
-        assert_eq!(destination_class("#fn-1"), None);
+        for (href, class) in [
+            ("/blog/", "link-post"),
+            ("/blog/hello-again/", "link-post"),
+            ("/updates/", "link-update"),
+            ("/notes/ai/", "link-note"),
+            ("/tags/xr/", "link-tag"),
+        ] {
+            assert_eq!(destination_class(href).as_deref(), Some(class));
+        }
+        for href in ["/credits/", "/", "https://example.com/blog/", "#fn-1"] {
+            assert_eq!(destination_class(href), None);
+        }
     }
 }

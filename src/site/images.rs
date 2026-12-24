@@ -22,6 +22,7 @@ use crate::{
     icon::{self, Icon},
     og_image::{self, Card, Og, Style},
     previews::Preview,
+    route::Route,
     styles,
 };
 
@@ -102,19 +103,17 @@ impl Query for OgImages {
                 None => cx.get(Dates(summary.source_path.clone())).await.last_commit,
             };
             let card = Card::document(summary, Some(last_modified), hero);
-            cards.push((summary.location.og_image_path(), card));
+            cards.push((Route::of(&summary.location), card));
         }
 
         let credits = cx.get(DocumentSummary(credits_path())).await;
-        for (name, card) in Card::pages(&credits.title) {
-            cards.push((og_image::page_image_path(name), card));
-        }
+        cards.extend(Card::pages(&credits.title));
 
         let tags = cx.get(TagsFile).await;
         for tag in cx.get(TagIndex).await.keys() {
             let description = tags.config.descriptions.get(tag);
             let card = Card::tag(tag, description.map(String::as_str));
-            cards.push((og_image::tag_image_path(tag), card));
+            cards.push((Route::Tag(tag.clone()), card));
         }
 
         let tokens = cx.get(Text(styles::tokens_path())).await;
@@ -127,7 +126,8 @@ impl Query for OgImages {
         });
         cards
             .into_iter()
-            .map(|(url, card)| {
+            .map(|(route, card)| {
+                let url = route.preview_url();
                 let path = url.trim_start_matches('/').into();
                 (path, Og::new(&url, card, Arc::clone(&style)))
             })

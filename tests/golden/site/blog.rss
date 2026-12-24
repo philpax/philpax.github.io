@@ -9,7 +9,7 @@
     <generator>paxsite</generator>
     <atom:link href="https://philpax.me/blog.rss" rel="self" type="application/rss+xml"/>
     <item>
-      <title>The first post, with `code`</title>
+      <title>The first post, with code</title>
       <link>https://philpax.me/blog/first-post/</link>
       <description><![CDATA[<p>An introduction with <strong>strong</strong>, <s>struck</s> and <a href="https://example.com/bare">https://example.com/bare</a> text.</p>]]></description>
       <author>Philpax</author>

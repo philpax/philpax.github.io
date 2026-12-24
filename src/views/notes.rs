@@ -3,25 +3,20 @@
 //! does hiding the rail on wide pages; script adds the filter and note ages, and
 //! remembers whether the rail is hidden.
 
-use paxhtml::bumpalo::Bump;
-
+use paxhtml::{Document, Element, bumpalo::Bump, html};
 use paxsite_content::DocumentId;
 
 use super::{
+    ViewContext,
+    components::{A, AProps, display_timestamp},
     data::{Branch, DocumentPage},
-    *,
-};
-use crate::views::{
-    components::display_timestamp,
     document::{self, Body},
+    page::{PageInfo, page},
 };
+use crate::section::Section;
 
 /// A note beside the rail, which has `tree` in it.
-pub fn note<'a>(
-    context: ViewContext<'a>,
-    note: &DocumentPage,
-    tree: &[Branch],
-) -> paxhtml::Document<'a> {
+pub fn note<'a>(context: ViewContext<'a>, note: &DocumentPage, tree: &[Branch]) -> Document<'a> {
     let bump = context.bump;
     let summary = &note.summary;
     if !note.body.has_separator {
@@ -37,24 +32,9 @@ pub fn note<'a>(
     let body = Body::new(context, note);
     let rail = rail(context, note, tree, body.toc.clone());
 
-    layout(
+    page(
         context,
-        SocialMeta {
-            title: Some(summary.title.clone()),
-            description: Some(crate::markdown::plain_text(&note.body.description)),
-            url: Some(
-                summary
-                    .location
-                    .route_path()
-                    .abs_url(context.website_base_url),
-            ),
-            type_: Some("website".to_string()),
-            article_modified_time: summary.datetime,
-            article_tag: summary.tags.as_ref().map(|tags| tags.join(", ")),
-            ..Default::default()
-        }
-        .with_preview(context.website_base_url, &summary.location.og_image_path()),
-        CurrentPage::Notes,
+        PageInfo::of(note),
         html! { in bump;
             <div class="frame page-grid notes-layout">
                 // Wide pages only: hides the rail and centres the note. The script
@@ -84,9 +64,9 @@ fn rail<'a>(
     // Notes with child pages keep the tree open on narrow screens.
     let open = (!current.children.is_empty()).then(|| paxhtml::Attribute::boolean(bump, "checked"));
     html! { in bump;
-        <nav ariaLabel={CurrentPage::Notes.name()} class="notes-rail stack">
+        <nav ariaLabel={Section::Notes.name()} class="notes-rail stack">
             <div class="rail-heading">
-                <A href={CurrentPage::Notes.url_path()}>"Index"</A>
+                <A href={Section::Notes.route().url()}>"Index"</A>
                 <label r#for="rail-hide" class="rail-hide" title="Hide the notes index">
                     <span class="rail-icon" ariaHidden="true"></span>
                 </label>

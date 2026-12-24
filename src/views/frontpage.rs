@@ -1,20 +1,23 @@
-use paxhtml::bumpalo::Bump;
+use paxhtml::{Attribute, Document, Element, bumpalo::Bump, html};
+use paxsite_content::{CONFIG, Stream};
 
 use super::{
+    ViewContext,
+    components::{A, AProps, Heading, HeadingProps},
     data::{FrontPage, ListenedAlbum},
-    *,
+    listings::{dated_list, summary_list},
+    page::{self, PageInfo},
 };
 use crate::{
     markdown::MarkdownConverter,
-    views::{
-        components::{Heading, HeadingProps},
-        listings::{dated_list, summary_list},
-    },
+    route::{Asset, Route},
+    section::Section,
 };
 
-pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> paxhtml::Document<'a> {
+pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> Document<'a> {
     let bump = context.bump;
     let listening = &page.listening;
+    let [blog, updates, notes, _] = Section::NAV;
     // Elsewhere buttons: `(image in static/88x31, site)`.
     let list_88x31 = [
         ("philpax.png", "https://philpax.me"),
@@ -27,19 +30,9 @@ pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> paxhtml::Documen
         ("88x31.png", "https://eightyeightthirty.one"),
     ];
 
-    layout(
+    page::page(
         context,
-        SocialMeta {
-            description: Some(context.website_description.to_string()),
-            url: Some(Route::Index.abs_url(context.website_base_url)),
-            type_: Some("website".to_string()),
-            ..Default::default()
-        }
-        .with_preview(
-            context.website_base_url,
-            &crate::og_image::page_image_path("index"),
-        ),
-        CurrentPage::Home,
+        PageInfo::new(Route::Front, None, CONFIG.description),
         html! { in bump;
             <div class="frame-narrow home-page stack">
                 <section class="page-column" ariaLabel="Introduction">
@@ -49,44 +42,39 @@ pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> paxhtml::Documen
                     </div>
                 </section>
 
-                {section(bump, Section {
+                {block(bump, Block {
                     title: "Recent writing",
-                    href: Some(Route::Blog.url_path()),
-                    feed: Some(Route::BlogRss.url_path()),
-                    section: Some("blog"),
-                    tone: None,
+                    href: Some(blog.route().url()),
+                    feed: Some(Asset::Feed(Stream::Blog)),
+                    colours: Colours::Section(blog),
                 }, summary_list(context, &page.posts, "5"))}
 
-                {section(bump, Section {
-                    title: CurrentPage::Updates.name(),
-                    href: Some(Route::Updates.url_path()),
-                    feed: Some(Route::UpdatesRss.url_path()),
-                    section: Some("updates"),
-                    tone: None,
+                {block(bump, Block {
+                    title: updates.name(),
+                    href: Some(updates.route().url()),
+                    feed: Some(Asset::Feed(Stream::Updates)),
+                    colours: Colours::Section(updates),
                 }, dated_list(context, &page.updates))}
 
-                {section(bump, Section {
-                    title: CurrentPage::Notes.name(),
-                    href: Some(CurrentPage::Notes.url_path()),
+                {block(bump, Block {
+                    title: notes.name(),
+                    href: Some(notes.route().url()),
                     feed: None,
-                    section: Some("notes"),
-                    tone: None,
+                    colours: Colours::Section(notes),
                 }, dated_list(context, &page.notes))}
 
-                {(!listening.albums.is_empty()).then(|| section(bump, Section {
+                {(!listening.albums.is_empty()).then(|| block(bump, Block {
                     title: listening.title,
                     href: listening.href.clone(),
                     feed: None,
-                    section: None,
-                    tone: Some("listening"),
+                    colours: Colours::Tone("listening"),
                 }, listening_list(bump, &listening.albums)))}
 
-                {section(bump, Section {
+                {block(bump, Block {
                     title: "Elsewhere",
                     href: None,
                     feed: None,
-                    section: None,
-                    tone: Some("elsewhere"),
+                    colours: Colours::Tone("elsewhere"),
                 }, html! { in bump;
                     <ul class="button-list">
                         #{list_88x31.iter().map(|(img, url)| html! { in bump;
@@ -105,34 +93,34 @@ pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> paxhtml::Documen
 
 // --- Private implementation details ---
 
-struct Section<'s> {
+struct Block<'s> {
     title: &'s str,
-    /// The rest of the section, if there's more than shown.
+    /// Where the rest is, if there's more than shown.
     href: Option<String>,
-    /// The section's RSS feed, if any.
-    feed: Option<String>,
-    section: Option<&'static str>,
-    tone: Option<&'static str>,
+    feed: Option<Asset>,
+    colours: Colours,
 }
 
-/// A front page block: a heading in the section's colour, with feed and "rest of" links.
-fn section<'a>(bump: &'a Bump, props: Section, children: Element<'a>) -> Element<'a> {
-    let attrs = [
-        props
-            .section
-            .map(|s| paxhtml::Attribute::new(bump, "data-section", s)),
-        props
-            .tone
-            .map(|t| paxhtml::Attribute::new(bump, "data-tone", t)),
-    ];
+enum Colours {
+    Section(Section),
+    /// The stylesheet's name for the colour of a block that is no section.
+    Tone(&'static str),
+}
+
+/// A part of the front page: a heading in its own colour, with links to its feed and the rest.
+fn block<'a>(bump: &'a Bump, props: Block, children: Element<'a>) -> Element<'a> {
+    let colours = match props.colours {
+        Colours::Section(section) => Attribute::new(bump, "data-section", section.directory()),
+        Colours::Tone(tone) => Attribute::new(bump, "data-tone", tone),
+    };
     let feed = props.feed;
     html! { in bump;
-        <section {attrs.into_iter().flatten()}>
+        <section {[colours]}>
             <header>
                 <Heading level={2} id={crate::util::slugify(props.title)}>{props.title}</Heading>
                 {props.href.map(|href| html! { in bump;
                     <p>
-                        {feed.map(|feed| html! { in bump; <a href={feed}>"RSS"</a> })}
+                        {feed.map(|feed| html! { in bump; <a href={feed.url()}>"RSS"</a> })}
                         <A href={href}>"All →"</A>
                     </p>
                 })}
@@ -142,9 +130,6 @@ fn section<'a>(bump: &'a Bump, props: Section, children: Element<'a>) -> Element
     }
 }
 
-/// Stand-in for missing cover art: the album's initials on a solid hue.
-const COVER_HUES: [&str; 5] = ["post", "update", "note", "tag", "credits"];
-
 fn listening_list<'a>(bump: &'a Bump, albums: &[ListenedAlbum]) -> Element<'a> {
     html! { in bump;
         <ol class="listening-list">
@@ -153,8 +138,9 @@ fn listening_list<'a>(bump: &'a Bump, albums: &[ListenedAlbum]) -> Element<'a> {
                     Some(src) => html! { in bump;
                         <img class="listening-cover" src={src.clone()} alt="" loading="lazy" />
                     },
+                    // The album's initials, on the colour of one section after another.
                     None => html! { in bump;
-                        <span class="listening-cover" ariaHidden="true" style={format!("--cover: var(--c-{}-solid)", COVER_HUES[i % COVER_HUES.len()])}>
+                        <span class="listening-cover" ariaHidden="true" style={format!("--cover: var(--c-{}-solid)", Section::ALL[i % Section::ALL.len()].token())}>
                             {initials(&album.album)}
                         </span>
                     },

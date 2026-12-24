@@ -27,11 +27,11 @@ use super::{
     summaries::{CanonicalTag, DocumentSummary, TagDescription, TagsFile},
 };
 use crate::{
-    Route, RoutePath,
     diagnostics::{Diagnostic, Diagnostics},
     resolved::Resolved,
+    route::Route,
     views::{
-        self, ViewContext, ViewContextBase,
+        self, ViewContext,
         data::{DocumentPage, FrontPage, TagPage, needs_of_list},
     },
 };
@@ -40,8 +40,8 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Page {
     Front,
-    Blog,
-    Updates,
+    /// The list of a stream's posts.
+    Stream(Stream),
     Tags,
     Tag(Tag),
     /// Leads from an old name of a tag to the tag.
@@ -54,7 +54,7 @@ pub enum Page {
     Redirect(PathBuf),
     Credits,
     NotFound,
-    /// Leads to the front page, from where a page about the site used to be.
+    /// Leads to the front page, from [`OLD_ABOUT`].
     About,
 }
 
@@ -78,46 +78,41 @@ impl Query for Pages {
         // Where two share a path, the first is kept. A redirect must not take the place of
         // what it could lead to.
         let mut pages = BTreeMap::new();
-        let mut add = |route: RoutePath, page| {
-            let path = route.file_path(Path::new(""));
+        let mut add = |path: PathBuf, page| {
             pages.entry(path).or_insert(page);
         };
+        for stream in Stream::ALL {
+            add(Route::Stream(stream).output(), Page::Stream(stream));
+        }
         for (route, page) in [
-            (Route::Index, Page::Front),
-            (Route::Blog, Page::Blog),
-            (Route::Updates, Page::Updates),
+            (Route::Front, Page::Front),
             (Route::Tags, Page::Tags),
             (Route::Credits, Page::Credits),
             (Route::NotFound, Page::NotFound),
-            (Route::DeprecatedAbout, Page::About),
         ] {
-            add(route.route_path(), page);
+            add(route.output(), page);
         }
+        add(OLD_ABOUT.into(), Page::About);
         for tag in tags.keys() {
-            let route = Route::Tag {
-                tag_id: tag.clone(),
-            };
-            add(route.route_path(), Page::Tag(tag.clone()));
+            add(Route::Tag(tag.clone()).output(), Page::Tag(tag.clone()));
         }
         // The pages about the site and its credits are above.
         let documents =
             (summaries.iter()).filter(|summary| summary.document_type() != DocumentType::Page);
         for summary in documents.clone() {
             let page = Page::Document(summary.source_path.clone());
-            add(summary.location.route_path(), page);
+            add(Route::of(&summary.location).output(), page);
         }
 
         for (alias, tag) in aliases {
             if tags.contains_key(tag) {
-                let route = Route::Tag {
-                    tag_id: alias.clone(),
-                };
-                add(route.route_path(), Page::TagAlias(alias.clone()));
+                let route = Route::Tag(alias.clone());
+                add(route.output(), Page::TagAlias(alias.clone()));
             }
         }
         for path in note_redirects {
             if let Some(location) = Location::of(&path) {
-                add(location.route_path(), Page::Redirect(path));
+                add(Route::of(&location).output(), Page::Redirect(path));
             }
         }
         for summary in documents {
@@ -127,7 +122,7 @@ impl Query for Pages {
                     ..summary.location.clone()
                 };
                 let page = Page::Alternate(summary.source_path.clone());
-                add(alternate.route_path(), page);
+                add(Route::of(&alternate).output(), page);
             }
         }
         pages
@@ -151,8 +146,7 @@ impl Query for Page {
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         match self {
             Page::Front => front(&cx).await,
-            Page::Blog => index(&cx, Stream::Blog).await,
-            Page::Updates => index(&cx, Stream::Updates).await,
+            Page::Stream(stream) => index(&cx, stream).await,
             Page::Tags => {
                 let index = cx.get(TagIndex).await;
                 let tags: Vec<_> = (index.iter())
@@ -176,17 +170,15 @@ impl Query for Page {
             }
             Page::TagAlias(alias) => {
                 let tag = cx.get(CanonicalTag(alias)).await;
-                render(&cx, &Resolved::default(), vec![], |context| {
-                    views::tags::tag_alias_redirect(context, &tag)
-                })
+                redirect(&cx, &Route::Tag(tag.as_ref().clone()))
             }
             Page::Document(path) => document(&cx, path).await,
             Page::Alternate(path) => match Location::of(&path) {
-                Some(target) => redirect(&cx, &target),
+                Some(target) => redirect(&cx, &Route::of(&target)),
                 None => failed(Diagnostic::error(path, "no document can be here")),
             },
             Page::Redirect(path) => match &*cx.get(RedirectTarget(path.clone())).await {
-                Ok(target) => redirect(&cx, target),
+                Ok(target) => redirect(&cx, &Route::of(target)),
                 Err(error) => failed(Diagnostic::error(path, error)),
             },
             Page::Credits => {
@@ -202,10 +194,7 @@ impl Query for Page {
                 let resolved = Resolved::default();
                 render(&cx, &resolved, vec![], views::not_found::index)
             }
-            Page::About => render(&cx, &Resolved::default(), vec![], |context| {
-                let home = Route::Index.url_path();
-                views::redirect(context.bump, context.website_base_url, &home, None)
-            }),
+            Page::About => redirect(&cx, &Route::Front),
         }
     }
 }
@@ -222,13 +211,15 @@ pub fn generation_date<Q: Query>(cx: &Cx<Q>) -> DateTime<Utc> {
 
 // --- Private implementation details ---
 
+/// Where a page about the site used to be, which is now on the front page.
+const OLD_ABOUT: &str = "about/index.html";
+
 /// The list of a stream's posts.
 async fn index<Q: Query>(cx: &Cx<Q>, stream: Stream) -> Rendered {
     let documents = listed(cx, &cx.get(Collection(stream)).await).await;
     let resolved = resolve(cx, needs_of_list(&documents)).await;
-    render(cx, &resolved, vec![], |context| match stream {
-        Stream::Blog => views::blog::index(context, &documents),
-        Stream::Updates => views::updates::index(context, &documents),
+    render(cx, &resolved, vec![], |context| {
+        views::stream::index(context, stream, &documents)
     })
 }
 
@@ -281,14 +272,9 @@ async fn document<Q: Query>(cx: &Cx<Q>, path: PathBuf) -> Rendered {
                 views::notes::note(context, &page, &rail)
             })
         }
-        DocumentType::Post(Stream::Updates) => render(cx, &resolved, errors, |context| {
-            views::updates::post(context, &page)
+        DocumentType::Post(_) | DocumentType::Page => render(cx, &resolved, errors, |context| {
+            views::stream::post(context, &page)
         }),
-        DocumentType::Post(Stream::Blog) | DocumentType::Page => {
-            render(cx, &resolved, errors, |context| {
-                views::blog::post(context, &page)
-            })
-        }
     }
 }
 
@@ -326,12 +312,9 @@ fn failed(error: Diagnostic) -> Rendered {
     }
 }
 
-/// A page that leads to a document, and shows its preview image.
-fn redirect<Q: Query>(cx: &Cx<Q>, target: &Location) -> Rendered {
+fn redirect<Q: Query>(cx: &Cx<Q>, to: &Route) -> Rendered {
     render(cx, &Resolved::default(), vec![], |context| {
-        let base_url = context.website_base_url;
-        let image = format!("{base_url}{}", target.og_image_path());
-        views::redirect(context.bump, base_url, &target.url_path(), Some(&image))
+        views::page::redirect(context.bump, to)
     })
 }
 
@@ -360,8 +343,12 @@ fn render<Q: Query>(
 ) -> Rendered {
     let bump = Bump::new();
     let found = Diagnostics::default();
-    let base = ViewContextBase::new(resolved, generation_date(cx));
-    let document = view(base.with_bump(&bump, &found));
+    let document = view(ViewContext {
+        bump: &bump,
+        diagnostics: &found,
+        resolved,
+        generation_date: generation_date(cx),
+    });
     let html = document
         .write_to_string()
         .expect("writing to memory succeeds");

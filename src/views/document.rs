@@ -1,18 +1,19 @@
 //! One renderer for posts, updates and notes. A note differs in its breadcrumb, has no
 //! kind in its meta row, and sits beside the notes rail instead of its own frame.
 
-use paxhtml::bumpalo::Bump;
+use paxhtml::{Element, bumpalo::Bump, html};
 
 use super::{
+    ViewContext,
+    components::{
+        A, AProps, Heading, HeadingProps, collect_pr_entries, document_meta, notes_index,
+    },
     data::{DocumentPage, Folders},
-    *,
+    listings::{gap, inline_markdown},
 };
 use crate::{
     markdown::{HeadingHierarchy, MarkdownConverter},
-    views::{
-        components::{Heading, HeadingProps, collect_pr_entries, document_meta, notes_index},
-        listings::{gap, inline_markdown},
-    },
+    section::Section,
 };
 
 /// Heads a document's contents, in the aside, the disclosure and the notes rail.
@@ -187,7 +188,7 @@ fn breadcrumb<'a>(bump: &'a Bump, folders: &Folders) -> Element<'a> {
     html! { in bump;
         <nav ariaLabel="Breadcrumb" class="breadcrumb">
             <ol>
-                <li><A href={CurrentPage::Notes.url_path()}>{CurrentPage::Notes.name()}</A></li>
+                <li><A href={Section::Notes.route().url()}>{Section::Notes.name()}</A></li>
                 #{folders.iter().map(|(name, route)| html! { in bump;
                     <li>
                         {match route {

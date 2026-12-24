@@ -11,32 +11,23 @@ use anyhow::{Context, Result};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
 use image::ImageFormat;
-use paxsite_content::{DocumentType, Stream};
+use paxsite_content::Stream;
 use paxsite_engine::Make;
 use serde::Serialize;
 
 use crate::{
     artifacts::{self, Source},
     icon,
-    views::{self, CurrentPage, data::Summary},
+    route::Route,
+    section::Section,
+    views::{data::Summary, not_found},
 };
 
 mod field;
 mod hero;
 mod tokens;
 
-use tokens::{Palette, Section, hex};
-
-/// Preview of a non-document page, by name: `index`, `blog`, `updates`, `tags`,
-/// `credits` or `404`.
-pub fn page_image_path(page: &str) -> String {
-    format!("/og-images/pages/{page}.png")
-}
-
-/// Preview of a tag's page.
-pub fn tag_image_path(tag: &str) -> String {
-    format!("/og-images/tags/{tag}.png")
-}
+use tokens::{Palette, hex};
 
 /// A preview image.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -127,15 +118,10 @@ impl Card {
         last_modified: Option<DateTime<Utc>>,
         hero: Option<Source>,
     ) -> Self {
-        let (look, section) = match summary.document_type() {
-            DocumentType::Post(Stream::Blog) | DocumentType::Page => {
-                (Look::Post, CurrentPage::Blog)
-            }
-            DocumentType::Post(Stream::Updates) => (Look::Update, CurrentPage::Updates),
-            DocumentType::Note => (Look::Note, CurrentPage::Notes),
-        };
+        let section = Section::of(summary.document_type());
+        let look = section.map_or(Look::Post, Look::of);
         Self {
-            label: Some(section.name()),
+            label: section.map(Section::name),
             subtitle: dates(summary.datetime, last_modified),
             hero,
             ..Self::titled(look, &summary.title)
@@ -144,55 +130,36 @@ impl Card {
 
     pub fn tag(tag: &str, description: Option<&str>) -> Self {
         Self {
-            label: Some(CurrentPage::Tags.name()),
+            label: Some(Section::Tags.name()),
             prefix: Some("#"),
             subtitle: description.map(paxsite_content::markdown_to_plaintext),
             ..Self::titled(Look::Tag, tag)
         }
     }
 
-    /// The previews of the other pages, with the names that [`page_image_path`] takes.
-    pub fn pages(credits_title: &str) -> [(&'static str, Self); 6] {
-        let page = |look, title: &str, subtitle: &str| Self {
-            subtitle: Some(subtitle.to_string()),
+    /// The previews of the other pages.
+    pub fn pages(credits_title: &str) -> Vec<(Route, Self)> {
+        let page = |look, title: &str, subtitle: Option<&str>| Self {
+            subtitle: subtitle.map(ToString::to_string),
             ..Self::titled(look, title)
         };
-        let index = Self {
+        let front = Self {
             wordmark_only: true,
             ..Self::titled(Look::Post, paxsite_content::CONFIG.name)
         };
-        let credits_title = paxsite_content::markdown_to_plaintext(credits_title);
-        [
-            ("index", index),
-            (
-                "blog",
-                page(Look::Post, CurrentPage::Blog.name(), views::blog::LEDE),
-            ),
-            (
-                "updates",
-                page(
-                    Look::Update,
-                    CurrentPage::Updates.name(),
-                    views::updates::LEDE,
-                ),
-            ),
-            (
-                "tags",
-                page(Look::Tag, CurrentPage::Tags.name(), views::tags::LEDE),
-            ),
-            (
-                "credits",
-                page(Look::Credits, &credits_title, views::credits::LEDE),
-            ),
-            (
-                "404",
-                page(
-                    Look::Post,
-                    CurrentPage::NotFound.name(),
-                    views::not_found::LEDE,
-                ),
-            ),
-        ]
+        let not_found = page(Look::Post, not_found::TITLE, Some(not_found::LEDE));
+        let credits = page(Look::Credits, credits_title, Section::Credits.lede());
+        let mut pages = vec![
+            (Route::Front, front),
+            (Route::Credits, credits),
+            (Route::NotFound, not_found),
+        ];
+        let indexes = Stream::ALL.map(Section::Stream).into_iter();
+        pages.extend(indexes.chain([Section::Tags]).map(|section| {
+            let card = page(Look::of(section), section.name(), section.lede());
+            (section.route(), card)
+        }));
+        pages
     }
 
     fn titled(look: Look, title: &str) -> Self {
@@ -221,6 +188,16 @@ enum Look {
 }
 
 impl Look {
+    fn of(section: Section) -> Self {
+        match section {
+            Section::Stream(Stream::Blog) => Self::Post,
+            Section::Stream(Stream::Updates) => Self::Update,
+            Section::Notes => Self::Note,
+            Section::Tags => Self::Tag,
+            Section::Credits => Self::Credits,
+        }
+    }
+
     /// Section name in the tokens.
     fn token(self) -> &'static str {
         match self {
@@ -272,7 +249,7 @@ impl<'a> Generator<'a> {
 
     /// Draws `card` as PNG.
     fn draw(&self, root: &Path, card: &Card, seed: u64) -> Result<Vec<u8>> {
-        let section = Section::from_tokens(&self.style.tokens, card.look.token())?;
+        let section = tokens::Section::from_tokens(&self.style.tokens, card.look.token())?;
         // A hero carries its own background; the field is drawn on the canvas alone.
         let background = match &card.hero {
             Some(hero) => hero::background(&hero.read(root)?, &self.palette)
@@ -472,7 +449,7 @@ impl Generator<'_> {
     }
 
     /// Everything drawn over the field, as SVG.
-    fn svg(&self, card: &Card, section: &Section) -> String {
+    fn svg(&self, card: &Card, section: &tokens::Section) -> String {
         if card.wordmark_only {
             let height = WORDMARK_ALONE_HEIGHT;
             let width = self.wordmark_width(height);
@@ -726,7 +703,7 @@ mod tests {
             image.pixels().filter(is_near).count()
         };
         let [post, tag] = [Look::Post, Look::Tag].map(|look| {
-            let section = Section::from_tokens(&tokens, look.token()).unwrap();
+            let section = tokens::Section::from_tokens(&tokens, look.token()).unwrap();
             let og = Og::new("/a.png", Card::titled(look, "A title"), Arc::clone(&style));
             let image = image::load_from_memory(&og.make(root).unwrap()).unwrap();
             (image.to_rgba8(), section)

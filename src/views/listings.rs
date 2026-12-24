@@ -4,16 +4,24 @@
 use std::path::Path;
 
 use chrono::Datelike;
-use paxhtml::bumpalo::Bump;
+use paxhtml::{Element, bumpalo::Bump, html};
 
 use super::{
+    ViewContext,
+    components::{A, AProps, Heading, HeadingProps, document_meta, document_time, folder_path},
     data::{Listed, Summary},
-    *,
+    document,
 };
 use crate::{
     markdown::{MarkdownConverter, Node},
-    views::components::{Heading, HeadingProps, document_meta, document_time, folder_path},
+    section::Section,
 };
+
+/// The heading of a section's own page: its name and the line under it.
+pub fn section_head(bump: &Bump, section: Section) -> Element<'_> {
+    let lede = section.lede().map(|lede| html! { in bump; {lede} });
+    page_head(bump, html! { in bump; {section.name()} }, lede)
+}
 
 /// The heading that opens every index, tag page and plain page.
 pub fn page_head<'a>(bump: &'a Bump, title: Element<'a>, lede: Option<Element<'a>>) -> Element<'a> {

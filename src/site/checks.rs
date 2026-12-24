@@ -26,6 +26,7 @@ use crate::{
     fonts, gardens, icon,
     markdown::is_document_link,
     resolved::Reference,
+    route::Route,
 };
 
 /// Everything wrong with the site.
@@ -242,8 +243,9 @@ fn shared_outputs(documents: &[PathBuf], redirects: &[PathBuf]) -> Vec<Diagnosti
         let Some(location) = Location::of(path) else {
             continue;
         };
-        let preview = has_preview.then(|| location.og_image_path());
-        for output in std::iter::once(location.url_path()).chain(preview) {
+        let route = Route::of(&location);
+        let preview = has_preview.then(|| route.preview_url());
+        for output in std::iter::once(route.url()).chain(preview) {
             if let Some(owner) = owners.get(&output) {
                 let error = format!("{output} is already used by {}", owner.display());
                 errors.push(Diagnostic::error(path, error));

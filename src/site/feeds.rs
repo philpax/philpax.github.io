@@ -12,10 +12,8 @@ use super::{
     summaries::DocumentSummary,
 };
 use crate::{
-    Route,
     diagnostics::{Diagnostic, Diagnostics},
-    rss::{self, Channel, Item},
-    views::ViewContextBase,
+    views::feed::{self, Item},
 };
 
 /// The feed of a stream. It never has drafts.
@@ -42,10 +40,9 @@ impl Query for Feed {
             })
             .collect();
 
-        let resolved = resolve(&cx, rss::needs(&items)).await;
+        let resolved = resolve(&cx, feed::needs(&items)).await;
         let found = Diagnostics::default();
-        let context = ViewContextBase::new(&resolved, generation_date(&cx));
-        let xml = rss::generate(context, &channel(self.0), &items, &found);
+        let xml = feed::feed(self.0, &items, &resolved, generation_date(&cx), &found);
         let diagnostics = found.take();
         let publishable = !diagnostics.iter().any(Diagnostic::is_error);
         Rendered {
@@ -53,27 +50,6 @@ impl Query for Feed {
             diagnostics,
             ..Default::default()
         }
-    }
-}
-
-// --- Private implementation details ---
-
-fn channel(stream: Stream) -> Channel {
-    match stream {
-        Stream::Updates => Channel {
-            route: Route::UpdatesRss,
-            title_suffix: "updates",
-            description: concat!(
-                "More-frequent, less-formal updates from Philpax, ",
-                "your friendly neighbourhood polyglot programmer/engineer, ",
-                "cursed with more projects than time."
-            ),
-        },
-        Stream::Blog => Channel {
-            route: Route::BlogRss,
-            title_suffix: "blog",
-            description: paxsite_content::CONFIG.description,
-        },
     }
 }
 
