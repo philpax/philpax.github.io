@@ -50,8 +50,8 @@ impl Server {
     pub async fn tell_everyone(&self) {
         self.errors.print();
         join_all(self.browsers.paths().into_iter().map(async |path| {
-            let shown = self.shown(&path).await;
-            self.errors.tell(&self.browsers, &path, &shown.page);
+            let page = self.page_at(&path).await;
+            self.errors.tell(&self.browsers, &path, &page);
         }))
         .await;
     }

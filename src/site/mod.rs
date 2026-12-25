@@ -47,9 +47,8 @@ use paxsite_engine::{AnyQuery, Engine, Limits, Revision};
 
 use crate::layout;
 
-pub use bundles::Script;
 pub use files::{FileHash, HashIndex, KnownFiles};
-pub use fonts::{FontCut, Stylesheet, WantedFonts};
+pub use fonts::{FontCut, WantedFonts};
 pub use inputs::{Head, Settings, SiteSettings, concerns_sources};
 pub use io::{Disk, Io, SiteIo};
 #[cfg(test)]
@@ -57,7 +56,7 @@ pub use io::{FileState, Readable};
 pub use outputs::{Output, Rendered, TextOutput};
 pub use published::{FileHashes, IsComplete, Outputs};
 pub use report::SiteReport;
-pub use served::{FilesVersion, Served, ServedPage, SiteState, WholeSite};
+pub use served::{Sent, SentText, Served, ServedPage, SiteState, WholeSite};
 #[cfg(test)]
 pub use testing::TestSite;
 

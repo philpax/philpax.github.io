@@ -1,5 +1,5 @@
-//! Answers requests from the graph. What is there is looked up in [`Outputs`], and never on
-//! the file system.
+//! Answers requests from the graph. What is there is looked up in its outputs, and never on the file
+//! system.
 
 use std::{net::IpAddr, path::Path, sync::Arc};
 
@@ -18,7 +18,7 @@ use tower_http::services::ServeFile;
 use super::{Server, live};
 use crate::{
     paths::{INDEX, output_path},
-    site::{Output, Outputs, TextOutput},
+    site::{Output, TextOutput},
 };
 
 pub fn router(server: Arc<Server>) -> Router {
@@ -68,20 +68,13 @@ impl Server {
         let Some(path) = output_path(request.uri().path(), Path::new("")) else {
             return Ok(StatusCode::BAD_REQUEST.into_response());
         };
-        let engine = self.site.engine();
-        // If this panics, the page says so.
-        let outputs = engine.get(Outputs).await.unwrap_or_default();
-        let output = match outputs.get(&path) {
-            None if outputs.contains_key(&path.join(INDEX)) => {
+        let available = self.available().await;
+        let rendered = match available.get(&path) {
+            None if available.get(&path.join(INDEX)).is_some() => {
                 return Ok(to_directory(request.uri()));
             }
-            // It can be missing because of an error.
-            None if self.is_incomplete().await => self.good.output(&path),
-            output => output.cloned(),
-        };
-        let rendered = match &output {
             Some(Output::Text(TextOutput::Page(_))) | None => return Ok(self.page(&path).await),
-            Some(Output::Text(text)) => text.rendered(engine).await,
+            Some(Output::Text(text)) => text.rendered(self.site.engine()).await,
             Some(Output::Made(artifact)) => {
                 let made = self.make(&path, artifact).await?;
                 return Ok(artifact_file(&path, &made, request).await);

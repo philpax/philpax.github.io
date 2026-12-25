@@ -11,7 +11,9 @@ impl TestServer {
     /// again.
     async fn latency(&self, path: &str, url: &str, is_idle: bool) -> [Duration; 2] {
         let text = self.read(path);
-        let mut tab = self.open(url).await;
+        // Without its files, which take longer than the edit.
+        let open = async || self.connect(url, self.text(url).await).await;
+        let mut tab = open().await;
         let mut times = Vec::new();
         for n in 0..50 {
             if is_idle {
@@ -25,7 +27,7 @@ impl TestServer {
             let news = tab.news().await.unwrap();
             times.push(start.elapsed());
             assert_eq!(news["type"], "reload");
-            tab = self.open(url).await;
+            tab = open().await;
             assert!(tab.html.contains(&format!("Edit {n}.")));
         }
         self.write(path, text);

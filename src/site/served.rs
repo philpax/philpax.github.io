@@ -9,11 +9,10 @@ use std::{
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{
-    bundles::Script,
     embeds::MissingPosts,
-    files::{FileHash, KnownFiles},
-    fonts::{Stylesheet, WantedFonts},
-    outputs::{Output, Page, Rendered},
+    files::KnownFiles,
+    fonts::WantedFonts,
+    outputs::{Output, Page, Rendered, TextOutput},
     pages::Pages,
     published::{FileHashes, IsComplete, Outputs},
     report::SiteReport,
@@ -23,9 +22,7 @@ use crate::{
     paths::output_path,
 };
 
-/// The page at a path in the output, or the one that says there is none. Its version comes with
-/// it, since asking for the two apart could give an old page the version of a new one, and the
-/// browser that got it would never hear that it is out of date.
+/// The page at a path in the output, or the one that says there is none.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Served(pub PathBuf);
 
@@ -34,36 +31,29 @@ pub struct ServedPage {
     /// Whether there is a page at the path.
     pub is_there: bool,
     pub rendered: Arc<Rendered>,
+    /// Of its HTML, unless it has errors. It comes with the page, since asking for the two apart
+    /// could take an old page for a new one, and the browser that got it would never hear that it
+    /// is out of date.
+    pub sent: Option<Sent>,
     /// The document it shows, if it shows one.
     pub source: Option<PathBuf>,
-    /// Changes whenever the page looks or behaves differently: with its HTML, the stylesheet,
-    /// the script, and the local files that any of them uses. If one of them has an error, that
-    /// doesn't say what is served in its place.
-    pub version: String,
 }
 
 impl ServedPage {
     /// A page of which there is nothing but an error.
     pub fn failed(error: Diagnostic) -> Self {
-        let mut version = Version::default();
-        version.add(&error.to_string());
         Self {
             is_there: true,
             rendered: Arc::new(Rendered::failed(error)),
+            sent: None,
             source: None,
-            version: version.finish(),
         }
     }
 }
 
 impl Query for Served {
     type Output = ServedPage;
-    const LEVEL: Level = Level::above(&[
-        Pages::LEVEL,
-        Page::LEVEL,
-        BundleVersion::LEVEL,
-        FileVersion::LEVEL,
-    ]);
+    const LEVEL: Level = Level::above(&[Pages::LEVEL, Page::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let page = cx.get(Pages).await.get(&self.0).cloned();
@@ -72,57 +62,49 @@ impl Query for Served {
             Some(Page::Document(file)) => Some(file.path().to_path_buf()),
             _ => None,
         };
-        // The bundles need every output there is, which can be looked up while the page renders.
-        let (rendered, bundles) = futures_util::join!(
-            cx.get(page.unwrap_or(Page::NotFound)),
-            cx.get(BundleVersion)
-        );
-
-        let mut version = Version::default();
-        match &rendered.text {
-            Some(html) => {
-                version.add(html);
-                let directory = self.0.parent().unwrap_or(Path::new(""));
-                let files = local_files(html, &HTML_URLS, directory);
-                version.add_files(&cx, files).await;
-            }
-            None => version.add(&format!("{:?}", rendered.diagnostics)),
-        }
-        version.add(&bundles);
+        let rendered = cx.get(page.unwrap_or(Page::NotFound)).await;
+        let sent = rendered.text.as_ref().map(|html| Sent::of(html, &self.0));
         ServedPage {
             is_there,
             rendered,
+            sent,
             source,
-            version: version.finish(),
         }
     }
 }
 
-/// Identifies the contents of files in the output, for a page or a sheet that isn't the one in the
-/// graph any more.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct FilesVersion(BTreeSet<PathBuf>);
+/// What tells one text that a browser is sent from another, and what the browser asks for because
+/// of it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Sent {
+    pub hash: String,
+    /// The files of the site that it names, by their paths in the output. Links to pages are left
+    /// out.
+    pub names: BTreeSet<PathBuf>,
+}
 
-impl FilesVersion {
-    /// Of those that the page at `path` in the output uses.
-    pub fn of_page(html: &str, path: &Path) -> Self {
-        let directory = path.parent().unwrap_or(Path::new(""));
-        Self(local_files(html, &HTML_URLS, directory))
-    }
-
-    pub fn of_sheet(css: &str) -> Self {
-        Self(local_files(css, &CSS_URLS, Path::new("")))
+impl Sent {
+    /// Of a page, a stylesheet or a script at `path` in the output.
+    pub fn of(text: &str, path: &Path) -> Self {
+        Self {
+            hash: sha256(text.as_bytes()),
+            names: local_files(text, path.parent().unwrap_or(Path::new(""))),
+        }
     }
 }
 
-impl Query for FilesVersion {
-    type Output = String;
-    const LEVEL: Level = Level::above(&[FileVersion::LEVEL]);
+/// See [`Sent`]. `None` if the text, which is at this path, has errors.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SentText(pub TextOutput, pub PathBuf);
+
+impl Query for SentText {
+    type Output = Option<Sent>;
+    const LEVEL: Level = Level::above(&[TextOutput::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let mut version = Version::default();
-        version.add_files(&cx, self.0).await;
-        version.finish()
+        let rendered = cx.get(self.0).await;
+        let text = rendered.text.as_ref()?;
+        Some(Sent::of(text, &self.1))
     }
 }
 
@@ -178,87 +160,23 @@ impl Query for WholeSite {
 
 // --- Private implementation details ---
 
-/// Identifies the stylesheet and the script, with the files that the sheet uses. One that has
-/// an error is left out: the last good one goes on being served.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct BundleVersion;
-
-impl Query for BundleVersion {
-    type Output = String;
-    const LEVEL: Level = Level::above(&[Stylesheet::LEVEL, Script::LEVEL, FileVersion::LEVEL]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let mut version = Version::default();
-        if let Some(sheet) = &cx.get(Stylesheet).await.text {
-            version.add(sheet);
-            let files = local_files(sheet, &CSS_URLS, Path::new(""));
-            version.add_files(&cx, files).await;
-        }
-        if let Some(script) = &cx.get(Script).await.text {
-            version.add(script);
-        }
-        version.finish()
-    }
-}
-
-/// Identifies the contents of a file in the output, given its path there. `None` if there is no
-/// such file, or if it is one that other queries make.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct FileVersion(PathBuf);
-
-impl Query for FileVersion {
-    type Output = Option<String>;
-    const LEVEL: Level = Level::above(&[Outputs::LEVEL, FileHash::LEVEL]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        match cx.get(Outputs).await.get(&self.0)? {
-            Output::File(path) => Option::clone(&*cx.get(FileHash(path.clone())).await),
-            Output::Made(artifact) => artifact.hash().ok(),
-            _ => None,
-        }
-    }
-}
-
-/// The parts of a version, which are hashed together.
-#[derive(Default)]
-struct Version(String);
-
-impl Version {
-    fn add(&mut self, part: &str) {
-        self.0.push_str(&sha256(part.as_bytes()));
-    }
-
-    async fn add_files<Q: Query>(&mut self, cx: &Cx<Q>, files: BTreeSet<PathBuf>) {
-        let versions = cx.all(files.into_iter().map(FileVersion)).await;
-        for version in versions {
-            self.add(version.as_deref().unwrap_or_default());
-        }
-    }
-
-    fn finish(self) -> String {
-        sha256(self.0.as_bytes())[..16].to_string()
-    }
-}
-
-/// What comes before a URL, and what ends it.
-type Delimiters = (&'static str, &'static [char]);
-
-const HTML_URLS: [Delimiters; 3] = [
-    (" src=\"", &['"']),
-    (" href=\"", &['"']),
-    (" poster=\"", &['"']),
+/// What comes before a URL, and what ends it: in HTML, and in CSS.
+const URLS: [(&str, char); 4] = [
+    (" src=\"", '"'),
+    (" href=\"", '"'),
+    (" poster=\"", '"'),
+    ("url(", ')'),
 ];
-const CSS_URLS: [Delimiters; 1] = [("url(", &[')'])];
 
 /// The files of the site that `text` names, by their paths in the output, for a page or a sheet
 /// in `directory`. Links to pages are left out.
-fn local_files(text: &str, delimiters: &[Delimiters], directory: &Path) -> BTreeSet<PathBuf> {
+fn local_files(text: &str, directory: &Path) -> BTreeSet<PathBuf> {
     let mut files = BTreeSet::new();
-    for (start, end) in delimiters {
+    for (start, end) in URLS {
         // Many times quicker than `str::split`, for pages of a quarter of a megabyte.
         for at in memchr::memmem::find_iter(text.as_bytes(), start) {
             let rest = &text[at + start.len()..];
-            let url = rest.split(*end).next().unwrap_or_default();
+            let url = rest.split(end).next().unwrap_or_default();
             let url = url.trim_matches(['"', '\'']);
             let path = url.split(['?', '#']).next().unwrap_or_default();
             let name = path.rsplit('/').next().unwrap_or_default();
@@ -275,15 +193,13 @@ mod tests {
     use super::*;
     use crate::site::testing::TestSite;
 
-    const POST: &str = "blog/first-post/index.html";
-
     #[test]
     fn local_files_are_found_wherever_they_are_named() {
         let html = r#"<a href="/blog/"> <a href="wide.png"><img src="./a%20b.png" alt="c.png">
             <video poster="../x&amp;y.jpg"> <script src="/scripts.js?v=1"> <a href="notes/">
             <img src="https://example.com/no.png"> <img src="data:image/png;base64,a.b">
             <a href="../../../../top.txt">"#;
-        let files = local_files(html, &HTML_URLS, Path::new("blog/post"));
+        let files = local_files(html, Path::new("blog/post"));
         let set = |paths: &[&str]| paths.iter().map(PathBuf::from).collect::<BTreeSet<_>>();
         let expected = [
             "blog/post/a b.png",
@@ -295,45 +211,8 @@ mod tests {
         assert_eq!(files, set(&[&expected[..], &["top.txt"]].concat()));
 
         let css = "a{b:url('/margins/a.svg')}@font-face{src:url(/fonts/a.b.woff2) format('woff2')}";
-        let files = local_files(css, &CSS_URLS, Path::new(""));
+        let files = local_files(css, Path::new(""));
         assert_eq!(files, set(&["fonts/a.b.woff2", "margins/a.svg"]));
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_version_follows_everything_the_page_uses() {
-        let site = TestSite::fixture();
-        let version = async || site.get(Served(POST.into())).await.version;
-        let mut versions = vec![version().await];
-        let mut expect_new = async |what: &str, is_new: bool| {
-            let now = version().await;
-            assert_eq!(!versions.contains(&now), is_new, "{what}");
-            versions.push(now);
-        };
-        let append = |path: &str, more: &str| {
-            let text = site.io().text(path);
-            site.save(path, text + more);
-        };
-
-        append("content/notes/Projects/Tools/Hammer.md", "\n\nMore.\n");
-        expect_new("another document", false).await;
-        append("content/blog/first-post/index.md", "\n\nMore.\n");
-        expect_new("its text", true).await;
-        append("assets/styles/page.css", "\n.more { color: red; }\n");
-        expect_new("the stylesheet", true).await;
-        append("assets/scripts/website.js", "\nwindow.more = 1;\n");
-        expect_new("the script", true).await;
-        site.save("content/blog/first-post/small.png", "another image");
-        expect_new("an image", true).await;
-        let gardens = site.io().text("assets/source/gardens.toml");
-        site.save(
-            "assets/source/gardens.toml",
-            gardens.replace("0.55", "0.45"),
-        );
-        expect_new("a garden", true).await;
-        site.save("assets/scripts/website.js", "let a = ;");
-        expect_new("a broken script", true).await;
-        site.save("assets/scripts/website.js", "let a = = ;");
-        expect_new("a script that is still broken", false).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -344,6 +223,6 @@ mod tests {
         assert!(!before.is_there && before.rendered.text.is_some());
         site.save("content/notes/New.md", "Text.\n\n<!-- more -->\n");
         let after = served().await;
-        assert!(after.is_there && after.version != before.version);
+        assert!(after.is_there && after.sent != before.sent);
     }
 }

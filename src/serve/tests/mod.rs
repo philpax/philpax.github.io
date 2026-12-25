@@ -168,7 +168,37 @@ impl TestServer {
 
     async fn open(&self, path: &str) -> Tab<'_> {
         let html = self.get(path).await.text().await.unwrap();
-        self.connect(path, html).await
+        let loaded = self.load(path, &html).await;
+        let tab = self.connect(path, html).await;
+        Tab {
+            loaded: Some(loaded),
+            ..tab
+        }
+    }
+
+    /// Everything that a browser has once it shows a page: its HTML, and the files that it and the
+    /// stylesheet name, by their URLs.
+    async fn load(&self, path: &str, html: &str) -> BTreeMap<String, Vec<u8>> {
+        let page = format!("http://{}{path}", self.running.address);
+        let mut loaded = BTreeMap::from([(page, without_version(html).into_bytes())]);
+        while let Some(url) = loaded.iter().find_map(|(from, contents)| {
+            let from = reqwest::Url::parse(from).unwrap();
+            let text = String::from_utf8_lossy(contents);
+            let named = [" src=\"", " href=\"", " poster=\"", "url("]
+                .iter()
+                .flat_map(|start| text.split(start).skip(1));
+            let mut urls = named.filter_map(|rest| {
+                let url = from.join(rest.split(['"', ')', '#']).next()?).ok()?;
+                let is_file = url.path().rsplit('/').next()?.contains('.');
+                let is_loaded = is_file && !url.path().ends_with(".rss");
+                (is_loaded && url.origin() == from.origin()).then_some(url.to_string())
+            });
+            urls.find(|url| !loaded.contains_key(url))
+        }) {
+            let response = self.client.get(&url).send().await.unwrap();
+            loaded.insert(url, response.bytes().await.unwrap().into());
+        }
+        loaded
     }
 
     /// A tab that has been sent `html`, and only now runs its script.
@@ -190,6 +220,8 @@ impl TestServer {
             server: self,
             path: path.to_string(),
             html,
+            loaded: None,
+            reloaded: 0,
             socket,
             here: vec![],
             elsewhere: 0,
@@ -202,6 +234,10 @@ struct Tab<'a> {
     server: &'a TestServer,
     path: String,
     html: String,
+    /// See [`TestServer::load`]. Not known of one that was only sent the HTML.
+    loaded: Option<BTreeMap<String, Vec<u8>>>,
+    /// How often it was.
+    reloaded: usize,
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
     /// The errors it shows, and how many it says are elsewhere.
     here: Vec<String>,
@@ -249,7 +285,7 @@ impl Tab<'_> {
             match timeout(left, self.message()).await {
                 Ok(news) => {
                     if news.expect("the server hung up")["type"] == "reload" {
-                        *self = self.server.open(&self.path).await;
+                        self.reload().await;
                     }
                 }
                 Err(_) if shows(self) => return,
@@ -263,7 +299,18 @@ impl Tab<'_> {
         let news = timeout(Duration::from_secs(20), self.news()).await;
         let news = news.expect("no reload came").expect("the server hung up");
         assert_eq!(news["type"], "reload", "{news}");
-        *self = self.server.open(&self.path).await;
+        self.reload().await;
+    }
+
+    /// Opens the page again. Whoever is reading it loses their place, so there has to be something
+    /// new to see.
+    async fn reload(&mut self) {
+        let new = self.server.open(&self.path).await;
+        assert!(new.loaded != self.loaded, "{} is the same", self.path);
+        *self = Tab {
+            reloaded: self.reloaded + 1,
+            ..new
+        };
     }
 
     /// Checks that nothing is said for longer than anything waits.

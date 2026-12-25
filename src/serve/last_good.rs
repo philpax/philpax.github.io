@@ -27,10 +27,7 @@ impl LastGood {
     pub fn keep_outputs(&self, outputs: &Arc<BTreeMap<PathBuf, Output>>) {
         let mut kept = self.0.lock();
         kept.rendered.retain(|path, _| outputs.contains_key(path));
-        if kept.outputs != *outputs {
-            kept.outputs = Arc::clone(outputs);
-            kept.generation += 1;
-        }
+        kept.outputs = Arc::clone(outputs);
     }
 
     /// `rendered`, or what was at its path before it had errors. If there is nothing, its errors
@@ -48,13 +45,8 @@ impl LastGood {
         self.0.lock().rendered.get(path).cloned()
     }
 
-    pub fn output(&self, path: &Path) -> Option<Output> {
-        self.0.lock().outputs.get(path).cloned()
-    }
-
-    /// How many times there have been other outputs than before.
-    pub fn generation(&self) -> u64 {
-        self.0.lock().generation
+    pub fn outputs(&self) -> Arc<BTreeMap<PathBuf, Output>> {
+        Arc::clone(&self.0.lock().outputs)
     }
 }
 
@@ -64,5 +56,4 @@ impl LastGood {
 struct Kept {
     rendered: HashMap<PathBuf, Arc<Rendered>>,
     outputs: Arc<BTreeMap<PathBuf, Output>>,
-    generation: u64,
 }
