@@ -87,11 +87,6 @@ pub fn claim_directory(root: &Path, out: &Path) -> anyhow::Result<OutputDir> {
 }
 
 impl OutputDir {
-    #[cfg(test)]
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
     /// Makes the directory hold `files`, by their paths in it, and nothing else. `blocking` runs
     /// the work on each of them, which waits for the disk.
     pub async fn write(
@@ -289,7 +284,7 @@ mod tests {
         std::fs::write(root.join("public/old.html"), "").unwrap();
         let public = claim_directory(&root, Path::new(OUTPUT)).unwrap();
         assert_eq!(write(&public, &[]).await, [0, 1]);
-        assert!(!public.path().join(MARKER).exists());
+        assert!(!public.path.join(MARKER).exists());
 
         for out in ["out", "new/nested"] {
             let path = dir.path().join(out);
@@ -335,8 +330,8 @@ mod tests {
     async fn what_was_put_there_during_the_build_is_kept() {
         let dir = site();
         let output = output(&dir);
-        let theirs = output.path().join("important");
-        std::fs::create_dir_all(output.path()).unwrap();
+        let theirs = output.path.join("important");
+        std::fs::create_dir_all(&output.path).unwrap();
         std::fs::write(&theirs, "keep").unwrap();
         assert!(write_all(&output, BTreeMap::new()).await.is_err());
         assert!(theirs.exists());
@@ -348,10 +343,10 @@ mod tests {
         let dir = site();
         let output = output(&dir);
         write(&output, &[("file", "text")]).await;
-        let output = claim_directory(&dir.path().join("site"), output.path()).unwrap();
-        std::fs::remove_dir_all(output.path()).unwrap();
-        std::fs::create_dir(output.path()).unwrap();
-        let theirs = output.path().join("important");
+        let output = claim_directory(&dir.path().join("site"), &output.path).unwrap();
+        std::fs::remove_dir_all(&output.path).unwrap();
+        std::fs::create_dir(&output.path).unwrap();
+        let theirs = output.path.join("important");
         std::fs::write(&theirs, "keep").unwrap();
         assert!(write_all(&output, BTreeMap::new()).await.is_err());
         assert!(theirs.exists());
@@ -364,12 +359,12 @@ mod tests {
         let output = output(&dir);
         write(&output, &[("file", "text")]).await;
 
-        let other = File::open(output.path()).unwrap();
+        let other = File::open(&output.path).unwrap();
         other.try_lock().unwrap();
-        let output = claim_directory(&dir.path().join("site"), output.path()).unwrap();
+        let output = claim_directory(&dir.path().join("site"), &output.path).unwrap();
         let error = write_all(&output, BTreeMap::new()).await.unwrap_err();
         assert!(error.to_string().contains("another build"), "{error}");
-        assert!(output.path().join("file").exists());
+        assert!(output.path.join("file").exists());
         other.unlock().unwrap();
         assert_eq!(write(&output, &[]).await, [0, 1]);
     }

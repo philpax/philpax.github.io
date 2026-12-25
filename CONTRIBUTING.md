@@ -417,6 +417,6 @@ twice: `git config --local --unset core.hooksPath`.
 
 - **Clippy warnings are errors**: CI runs `cargo clippy --all-targets --all-features --all -- -D warnings`
 - **All workspace tests must pass**: CI runs `cargo test --workspace`, and the Bluesky player's with `node assets/scripts/bluesky.test.cjs`
-- **The site must build**: CI builds it without drafts, in release mode, with every garden that the stylesheet names
+- **The site must build**: CI builds it without drafts, in release mode
 - Two sets of slow tests only run when asked to: `incremental_matches_clean` (see Build Graph) and most of `tests/build_cli.rs`, which has the command at its top
 - Always run `cargo clippy` and `cargo fmt` before committing

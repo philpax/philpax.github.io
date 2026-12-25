@@ -57,7 +57,7 @@ impl FixtureSite {
         out
     }
 
-    pub fn commit(&self, date: &str) {
+    fn commit(&self, date: &str) {
         git_at(&self.root(), date, &["add", "-A"]);
         git_at(&self.root(), date, &["commit", "-q", "-m", "Fixture"]);
     }

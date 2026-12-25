@@ -11,6 +11,8 @@ use crate::{resize, route::Asset};
 
 /// The original, from the site root.
 pub const SOURCE: &str = "assets/source/icon.png";
+/// The width of the icon as pages show it.
+pub const SIZE: u32 = 128;
 
 /// The icon, resized.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -57,9 +59,6 @@ impl Make for Icon {
             .context("failed to read the icon")
     }
 }
-
-/// The width of the icon as pages show it.
-pub const SIZE: u32 = 128;
 
 #[cfg(test)]
 mod tests {

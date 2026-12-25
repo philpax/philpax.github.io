@@ -14,7 +14,17 @@ pub enum CodeKind {
 
 /// The highlighter, shared because loading its grammars takes far longer than using them.
 pub fn highlighter() -> &'static SyntaxHighlighter {
-    static HIGHLIGHTER: LazyLock<SyntaxHighlighter> = LazyLock::new(Default::default);
+    static HIGHLIGHTER: LazyLock<SyntaxHighlighter> = LazyLock::new(|| {
+        let config = Config {
+            html_format: HtmlFormat::CustomElements,
+            ..Default::default()
+        };
+        let highlighter = Highlighter::with_config(config.clone());
+        SyntaxHighlighter {
+            store: highlighter.store().clone(),
+            config,
+        }
+    });
     &HIGHLIGHTER
 }
 
@@ -22,44 +32,24 @@ pub struct SyntaxHighlighter {
     store: Arc<GrammarStore>,
     config: Config,
 }
-impl Default for SyntaxHighlighter {
-    fn default() -> Self {
-        let config = Config {
-            html_format: HtmlFormat::CustomElements,
-            ..Default::default()
-        };
-        let highlighter = Highlighter::with_config(config.clone());
-        Self {
-            store: highlighter.store().clone(),
-            config,
-        }
-    }
-}
+
 impl SyntaxHighlighter {
-    fn normalize_language(language: Option<&str>) -> &str {
+    /// Display name for a language: canonical name, or `text`.
+    pub fn language_name<'a>(&self, language: Option<&'a str>) -> &'a str {
         match language {
-            Some(lang) => arborium::detect_language(lang).unwrap_or(lang),
+            Some(language) => arborium::detect_language(language).unwrap_or(language),
             None => "text",
         }
     }
 
-    fn highlight_language(language: &str) -> &str {
-        match language {
+    /// The grammar that highlights a language, if there is one.
+    pub fn grammar<'a>(&self, language: Option<&'a str>) -> Option<&'a str> {
+        let grammar = match self.language_name(language) {
             "crystal" => "ruby",
             // Fences are commonly tagged `re`; arborium only knows `regex`.
             "re" => "regex",
-            lang => lang,
-        }
-    }
-
-    /// Display name for a language: canonical name, or `text`.
-    pub fn language_name<'a>(&self, language: Option<&'a str>) -> &'a str {
-        Self::normalize_language(language)
-    }
-
-    /// The grammar that highlights a language, if there is one.
-    pub fn grammar<'a>(&self, language: Option<&'a str>) -> Option<&'a str> {
-        let grammar = Self::highlight_language(Self::normalize_language(language));
+            name => name,
+        };
         self.store.get(grammar).is_some().then_some(grammar)
     }
 
@@ -90,13 +80,13 @@ impl SyntaxHighlighter {
 
 #[cfg(test)]
 mod tests {
-    use super::SyntaxHighlighter;
+    use super::highlighter;
 
     /// A colon only introduces a language when a grammar actually exists for it;
     /// otherwise the text is prose that merely contains a colon.
     #[test]
     fn inline_code_language_prefix_requires_a_grammar() {
-        let syntax = SyntaxHighlighter::default();
+        let syntax = highlighter();
 
         assert_eq!(syntax.parse_inline_code("c:JOIN"), (Some("c"), "JOIN"));
         assert_eq!(
@@ -117,7 +107,7 @@ mod tests {
     /// Fence tags the content uses must resolve to a grammar we have compiled in.
     #[test]
     fn fence_language_aliases_resolve_to_a_grammar() {
-        let syntax = SyntaxHighlighter::default();
+        let syntax = highlighter();
 
         assert!(syntax.grammar(Some("re")).is_some());
         assert!(syntax.grammar(Some("regex")).is_some());

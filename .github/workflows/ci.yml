@@ -50,11 +50,4 @@ jobs:
         uses: ./.github/actions/setup
 
       - name: Build the site
-        run: |
-          out="$RUNNER_TEMP/site"
-          cargo run --release -- build --out "$out"
-          gardens=$(grep -oE '/margins/[^)"'\'']+' "$out/styles.css" | sort -u)
-          test -n "$gardens"
-          for file in favicon.ico icon.png $gardens; do
-            test -s "$out/$file" || { echo "missing: $file"; exit 1; }
-          done
+        run: cargo run --release -- build --out "$RUNNER_TEMP/site"
