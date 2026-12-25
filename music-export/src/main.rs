@@ -25,7 +25,6 @@ use serde::{Deserialize, Serialize};
 const UNKNOWN_ALBUM: &str = "[Unknown Album]";
 /// Front page covers display at 2.5rem; this covers a 3x screen.
 const COVER_SIZE: usize = 128;
-/// JPEG quality for the covers.
 const COVER_QUALITY: u8 = 85;
 
 #[tokio::main]

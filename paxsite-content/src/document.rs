@@ -74,8 +74,7 @@ pub struct DocumentMetadata {
     pub status: Option<ProjectStatus>,
     pub taxonomies: Option<DocumentTaxonomies>,
     /// Present once this document has been published as a `site.standard.document`
-    /// record on the PDS. Drives the `<link rel="site.standard.document">` tag and
-    /// the staleness check in the pre-push hook.
+    /// record on the PDS.
     #[serde(default)]
     pub standard_site: Option<StandardSite>,
 }

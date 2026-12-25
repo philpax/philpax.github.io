@@ -79,9 +79,9 @@ impl MusicLibrary {
     }
 
     /// The `n` most listened albums by [`Album::recent_plays`], ties broken by
-    /// lifetime plays, as their indices in [`Self::albums`]. Falls back to
-    /// lifetime plays if nothing was played recently;
-    /// [`Self::has_recent_plays`] says which applies.
+    /// lifetime plays and then by library order, as their indices in
+    /// [`Self::albums`]. Falls back to lifetime plays if nothing was played
+    /// recently; [`Self::has_recent_plays`] says which applies.
     pub fn most_listened(&self, n: usize) -> Vec<usize> {
         let recent = self.has_recent_plays();
         let plays = |album: &Album| (album.recent_plays, album.play_count());
@@ -91,7 +91,6 @@ impl MusicLibrary {
                 false => lifetime > 0,
             })
             .collect();
-        // Stable: ties keep library order.
         albums.sort_by_key(|&(_, plays)| std::cmp::Reverse(plays));
         albums.truncate(n);
         albums.into_iter().map(|(index, _)| index).collect()
@@ -158,6 +157,8 @@ impl Anchors {
         self.artists.get(artist).map(String::as_str)
     }
 }
+
+// --- Private implementation details ---
 
 /// In the directory at [`STATIC_PATH`], and so at the root of the site.
 const COVERS_DIR: &str = "music-covers";

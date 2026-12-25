@@ -70,7 +70,8 @@ fn rename_note(root: &Path, content: &Content, note: &Document) -> anyhow::Resul
 }
 
 /// Moves a note to where it is shown as `to`, and gives the old path and the new one. The page
-/// of a folder takes the folder along, with everything in it. `None` if it is there already.
+/// of a folder takes the folder along, with everything in it. Folders that this leaves empty go.
+/// `None` if it is there already.
 fn move_note(
     root: &Path,
     note: &Document,
@@ -94,7 +95,6 @@ fn move_note(
     ensure_note_folder_indices(root, &to[..to.len() - 1])?;
     std::fs::rename(root.join(old), root.join(&new))?;
 
-    // Clean up empty parent directories
     for directory in old
         .ancestors()
         .skip(1)

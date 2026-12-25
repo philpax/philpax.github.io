@@ -71,8 +71,7 @@ impl Publisher {
     /// Logs in to the account `did`. The session is kept at `store_path`, and the browser is only
     /// needed if there is none that still works.
     pub async fn log_in(store_path: &Path, did: &str) -> Result<Self> {
-        // `atproto` (required) plus write access limited to the two standard.site
-        // collections — the entire blast radius of the grant.
+        // Every client has to ask for `atproto`.
         let scopes = format!("atproto repo:{PUBLICATION_NSID} repo:{DOCUMENT_NSID}");
         let scopes = Scopes::<Str>::new(Str::from(scopes)).context("invalid scope string")?;
         let oauth = OAuthClient::new(
@@ -205,7 +204,7 @@ async fn restore(oauth: &Client, sidecar_path: &Path) -> Result<Session> {
 }
 
 impl Publisher {
-    /// Writes the record at `nsid/rkey`, whether or not there is one, and gives its AT-URI.
+    /// Writes the record at `collection/rkey`, whether or not there is one, and gives its AT-URI.
     async fn put_record(&self, collection: &str, rkey: &str, data: Data<Str>) -> Result<String> {
         let request = PutRecord::new()
             .collection(nsid(collection)?)
@@ -289,9 +288,6 @@ mod tests {
 
     use super::*;
 
-    /// The publication rkey is a hand-written constant and a PDS rejects any key
-    /// that isn't a valid TID, so keep it honest. TIDs are base32-sortable, which
-    /// rules out `0`, `1`, `8` and `9` — an easy slip when writing one by hand.
     #[test]
     fn publication_rkey_is_a_valid_tid() {
         Tid::new(PUBLICATION_RKEY).expect("publication rkey must be a valid TID");

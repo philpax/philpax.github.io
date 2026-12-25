@@ -129,8 +129,9 @@ pub(super) fn asset_name(post: PostUrl, file: &str) -> String {
     format!("{ARCHIVE_DIRECTORY}/{}/{file}", post.rkey)
 }
 
-/// Stores an author's picture in the site at `root`, and gives its URL. The name is a hash of what is in it, so equal
-/// ones share a file, and an old one stays for the posts that were archived with it.
+/// Stores an author's picture in the site at `root`, and gives its URL. The name is a hash of what
+/// is in it, so equal ones share a file, and an old one stays for the posts that were archived with
+/// it.
 pub(super) fn store_avatar(
     root: &Path,
     handle: &str,

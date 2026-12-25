@@ -1,8 +1,4 @@
 //! What is published to [standard.site](https://standard.site/): where, and what of a post.
-//!
-//! Site identity lives in [`CONFIG`]; there is no on-disk standard.site
-//! config. The publication is a singleton at a fixed rkey, so its AT-URI is
-//! derived from the (hardcoded) DID alone — nothing needs to be persisted.
 
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};

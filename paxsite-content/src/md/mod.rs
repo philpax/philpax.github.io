@@ -1,6 +1,5 @@
-//! Shared markdown helpers: the syntax tree documents are parsed into, and the plain text
-//! derived from it. These live in the content layer so that both the site generator and the
-//! CLI derive plain text the same way (no desync).
+//! The syntax tree that Markdown is parsed into, and its plain text. That is published, so the
+//! site and the CLI have to agree on it.
 
 mod component;
 
@@ -205,7 +204,6 @@ fn write_inner_text(node: &Node, ignore_node: Option<fn(&Node) -> bool>, text: &
         Node::InlineCode(code) => text.push_str(&code.value),
         Node::Break => text.push('\n'),
         _ => {
-            // A blank line before headings, so that sections read as separate.
             if matches!(node, Node::Heading(_)) {
                 text.push('\n');
             }

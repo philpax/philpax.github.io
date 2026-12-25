@@ -47,7 +47,7 @@ impl Content {
             (
                 location.document_type,
                 Reverse(document.parsed.metadata.datetime),
-                // The page of all notes is not called what it is shown as.
+                // The page of all notes comes first, whatever it is called.
                 !location.id.is_empty(),
                 location.display_path.clone(),
             )
