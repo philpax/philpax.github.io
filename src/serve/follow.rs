@@ -29,7 +29,7 @@ use crate::{
     icon::Icon,
     markdown::Reference,
     session::{Memory, NewFonts, recut},
-    site::{Output, Scanner, SiteState, Stylesheet, WholeSite},
+    site::{Output, Scanner, SiteState, TextOutput, WholeSite},
 };
 
 /// What only one task has, which follows the files. Nothing else edits the graph.
@@ -186,9 +186,8 @@ impl Server {
     /// Keeps what a site has for when it no longer does.
     pub async fn remember_site(&self, site: &SiteState) {
         for (path, output) in site.outputs.iter() {
-            if let Output::Text(text) = output
-                && let Ok(rendered) = text.rendered(self.site.engine()).await
-            {
+            if let Output::Text(text) = output {
+                let rendered = text.rendered(self.site.engine()).await;
                 self.good.keep(path, &rendered);
             }
         }
@@ -200,8 +199,9 @@ impl Server {
     /// Cuts the fonts again if the pages need others. What goes wrong is told on every page.
     async fn cut_fonts(&self, site: &SiteState) -> Option<NewFonts> {
         let engine = self.site.engine();
-        let sheet = engine.get(Stylesheet).await;
-        if sheet.is_ok_and(|sheet| sheet.text.is_none()) {
+        let sheet = TextOutput::Stylesheet.rendered(engine).await;
+        let is_broken = sheet.text.is_none();
+        if is_broken {
             // The last good one goes on being served, and names the fonts there are.
             return None;
         }

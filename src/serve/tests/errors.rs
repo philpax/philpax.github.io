@@ -176,7 +176,9 @@ async fn failing_page_does_not_reload_in_a_loop() {
 async fn panicking_page_leaves_others_reloading() {
     let server = TestServer::start().await;
     let mut other = server.open(ENGINE_URL).await;
-    server.write(PANICS, "Text.\n\n<!-- more -->\n");
+    let panics = "content/notes/Panics.md";
+    *server.running.panics.lock() = format!("Document({panics:?})");
+    server.write(panics, "Text.\n\n<!-- more -->\n");
     other.shows(&["panicked: this is a test"], 0).await;
     let mut tab = server.open("/notes/panics/").await;
     tab.shows(&["panicked: this is a test"], 0).await;
@@ -187,9 +189,37 @@ async fn panicking_page_leaves_others_reloading() {
     server.replace(ENGINE, "There are some.", "There are three.");
     other.reloads().await;
     assert!(other.html.contains("There are three."));
-    std::fs::remove_file(server.file(PANICS)).unwrap();
+    std::fs::remove_file(server.file(panics)).unwrap();
     other.shows(&[], 0).await;
     tab.shows(&[], 0).await;
+}
+
+/// Also if it is a mistake in the code that breaks it. The fonts it names are there as well.
+#[tokio::test(flavor = "multi_thread")]
+async fn panicking_sheet_keeps_the_last_good_one() {
+    let server = TestServer::start().await;
+    let mut tab = server.open(ENGINE_URL).await;
+    let before = server.text("/styles.css").await;
+    let sheet = "assets/styles/page.css";
+    let css = server.read(sheet) + "\n.newer { color: red; }\n";
+    *server.running.panics.lock() = "Stylesheet".to_string();
+    server.write(sheet, &css);
+    // One character that no font has been cut for.
+    server.replace(POST, "\n+++\n", "\n+++\n\nЖ\n");
+    tab.shows(&["panicked: this is a test"], 0).await;
+    server.settles().await;
+    assert_eq!(server.text("/styles.css").await, before);
+    for font in before.split("url(/fonts/").skip(1) {
+        let font = font.split(')').next().unwrap();
+        let status = server.get(&format!("/fonts/{font}")).await.status();
+        assert_eq!(status, StatusCode::OK, "{font}");
+    }
+
+    server.running.panics.lock().clear();
+    server.write(sheet, css);
+    tab.shows(&[], 0).await;
+    server.settles().await;
+    assert!(server.text("/styles.css").await.contains(".newer"));
 }
 
 /// The gardens in the table are served for as long as it can't be read, or asks for a plant

@@ -48,14 +48,21 @@ struct Running {
     server: Arc<Server>,
     /// The newest revision with nothing left to do.
     settled: watch::Receiver<Option<Revision>>,
+    /// The query that panics, as it is printed. It stands in for a mistake in one.
+    panics: Arc<Mutex<String>>,
     _tasks: JoinSet<anyhow::Result<()>>,
 }
 
 impl Running {
     async fn start(io: Arc<dyn Io>, options: Options) -> Self {
         let (sender, settled) = watch::channel(None);
+        let panics = Arc::<Mutex<String>>::default();
+        let panicking = Arc::clone(&panics);
         let hooks = Hooks {
-            on_query: Box::new(panic_at_note),
+            on_query: Box::new(move |query| {
+                let is_it = format!("{query:?}") == *panicking.lock();
+                assert!(!is_it, "this is a test");
+            }),
             on_settled: Box::new(move |revision| _ = sender.send_replace(Some(revision))),
         };
         let listener = listen(&options).await.unwrap();
@@ -65,6 +72,7 @@ impl Running {
             address,
             server: Arc::clone(&server),
             settled,
+            panics,
             _tasks: run(server, listener, follower),
         }
     }
@@ -277,16 +285,6 @@ fn without_version(html: &str) -> String {
         .next()
         .unwrap()
         .to_string()
-}
-
-/// The name of a note whose page panics in these tests.
-const PANICS: &str = "content/notes/Panics.md";
-
-/// Stands in for a mistake in a query.
-fn panic_at_note(query: &dyn Debug) {
-    if format!("{query:?}") == format!("Document({PANICS:?})") {
-        panic!("this is a test");
-    }
 }
 
 /// The site on disk, with posts that can be fetched without a network.

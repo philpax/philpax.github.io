@@ -12,7 +12,7 @@ use std::{
 
 use futures_util::{FutureExt as _, future::join_all};
 use paxsite_content::standard_site;
-use paxsite_engine::{Cx, Engine, Level, Panicked, Query};
+use paxsite_engine::{Cx, Engine, Level, Query};
 
 use super::{
     attachments::Attachments,
@@ -103,9 +103,12 @@ impl Query for TextOutput {
 }
 
 impl TextOutput {
-    pub async fn rendered(&self, engine: &Engine) -> Result<Arc<Rendered>, Panicked> {
-        let rendered = engine.get(self.clone()).await?;
-        Ok(Arc::clone(&rendered))
+    /// What it says now. If a query panicked, that is what is wrong with it.
+    pub async fn rendered(&self, engine: &Engine) -> Arc<Rendered> {
+        match engine.get(self.clone()).await {
+            Ok(rendered) => Arc::clone(&rendered),
+            Err(panicked) => Arc::new(Rendered::failed(Diagnostic::general(panicked))),
+        }
     }
 }
 

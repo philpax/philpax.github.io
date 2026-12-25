@@ -134,7 +134,7 @@ fn report(found: &[Diagnostic]) -> anyhow::Result<()> {
 async fn contents(engine: &Engine, output: Output) -> anyhow::Result<Contents> {
     Ok(match output {
         Output::Text(text) => {
-            let text = text.rendered(engine).await?.text.clone();
+            let text = text.rendered(engine).await.text.clone();
             // The report has come first, with every error there can be.
             Contents::Text(text.context("it has errors")?)
         }

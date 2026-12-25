@@ -81,7 +81,7 @@ impl Server {
         };
         let rendered = match &output {
             Some(Output::Text(TextOutput::Page(_))) | None => return Ok(self.page(&path).await),
-            Some(Output::Text(text)) => text.rendered(engine).await?,
+            Some(Output::Text(text)) => text.rendered(engine).await,
             Some(Output::Made(artifact)) => {
                 let made = self.make(&path, artifact).await?;
                 return Ok(artifact_file(&path, &made, request).await);
