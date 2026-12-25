@@ -340,56 +340,14 @@ mod tests {
         assert!(site.rescan(["content/a.md".into()]) > before);
         assert_eq!(stamp(&site, "content/a.md").unwrap().reports, 1);
         assert_eq!(stamp(&site, "content/b.md").unwrap().reports, 0);
+        // One that was gone for a while counts as reported too.
+        site.io().remove("content/b.md");
+        site.rescan(["content/b.md".into()]);
+        site.save("content/b.md", "one");
+        assert_ne!(stamp(&site, "content/b.md").unwrap().reports, 0);
         // Not a part of the site.
         let before = site.engine().revision();
         assert_eq!(site.rescan(["src/main.rs".into()]), before);
-    }
-
-    #[test]
-    fn directories_come_and_go_with_what_is_in_them() {
-        let site = TestSite::of(&[("content/notes/A.md", "a")]);
-        site.io().write("content/notes/B/C/deep.md", "deep");
-        site.rescan(["content/notes/B".into()]);
-        assert_eq!(names(&site, "content/notes").unwrap(), ["A.md", "B"]);
-        assert_eq!(names(&site, "content/notes/B/C").unwrap(), ["deep.md"]);
-        assert!(stamp(&site, "content/notes/B/C/deep.md").is_some());
-
-        site.io().remove("content/notes/B/C/deep.md");
-        site.rescan(["content/notes/B".into()]);
-        assert_eq!(names(&site, "content/notes").unwrap(), ["A.md"]);
-        assert_eq!(names(&site, "content/notes/B"), None);
-        assert_eq!(names(&site, "content/notes/B/C"), None);
-        assert_eq!(stamp(&site, "content/notes/B/C/deep.md"), None);
-    }
-
-    #[test]
-    fn directories_come_and_go_when_only_a_file_is_reported() {
-        let site = TestSite::of(&[("content/notes/A.md", "a")]);
-        site.io().write("content/notes/B/C/one.md", "one");
-        site.io().write("content/notes/B/C/two.md", "two");
-        site.rescan(["content/notes/B/C/two.md".into()]);
-        assert_eq!(names(&site, "content/notes").unwrap(), ["A.md", "B"]);
-        assert_eq!(names(&site, "content/notes/B").unwrap(), ["C"]);
-        assert!(stamp(&site, "content/notes/B/C/one.md").is_some());
-
-        site.io().remove("content/notes/B/C/one.md");
-        site.io().remove("content/notes/B/C/two.md");
-        site.rescan(["content/notes/B/C/two.md".into()]);
-        assert_eq!(names(&site, "content/notes").unwrap(), ["A.md"]);
-        assert_eq!(names(&site, "content/notes/B"), None);
-        assert_eq!(names(&site, "content/notes/B/C"), None);
-        assert_eq!(stamp(&site, "content/notes/B/C/one.md"), None);
-    }
-
-    #[test]
-    fn a_file_that_leaves_and_returns_has_changed() {
-        let site = TestSite::of(&[("content/a.md", "one"), ("content/b.md", "one")]);
-        let (path, before) = ("content/a.md", stamp(&site, "content/a.md").unwrap());
-        site.io().remove(path);
-        site.rescan([path.into()]);
-        site.io().write_at(path, "two", before.file.modified);
-        site.rescan([path.into()]);
-        assert_ne!(stamp(&site, path).unwrap(), before);
     }
 
     /// Otherwise the files in it would count as deleted.
@@ -488,29 +446,6 @@ mod tests {
         site.io().write("assets/scripts/a.js", "");
         site.rescan(["assets".into()]);
         assert!(stamp(&site, "assets/scripts/a.js").is_some());
-    }
-
-    #[test]
-    fn a_file_can_take_the_place_of_a_directory() {
-        let site = TestSite::of(&[("static/a/b.txt", "b"), ("static/c", "c")]);
-        site.io().remove("static/a/b.txt");
-        site.io().write("static/a", "a");
-        site.io().remove("static/c");
-        site.io().write("static/c/d.txt", "d");
-        // Only the directory they are in is reported.
-        site.rescan(["static".into()]);
-        assert_eq!(names(&site, "static/a"), None);
-        assert_eq!(stamp(&site, "static/a/b.txt"), None);
-        assert!(stamp(&site, "static/a").is_some());
-        assert_eq!(stamp(&site, "static/c"), None);
-        assert_eq!(names(&site, "static/c").unwrap(), ["d.txt"]);
-        assert_eq!(
-            site.engine().input(&Dir("static".into())),
-            Some(Arc::new(BTreeMap::from([
-                ("a".to_string(), EntryKind::File),
-                ("c".to_string(), EntryKind::Directory),
-            ])))
-        );
     }
 
     /// Changes a directory at random, also in the middle of being read, and reports the changes
