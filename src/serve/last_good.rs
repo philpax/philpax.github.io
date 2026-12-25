@@ -1,4 +1,4 @@
-//! What there was before something went wrong, to serve until it is mended.
+//! The last versions without errors, which are served until the errors are mended.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -14,7 +14,7 @@ use crate::site::{Output, Rendered};
 pub struct LastGood(Mutex<Kept>);
 
 impl LastGood {
-    /// Keeps what a page, a feed, the stylesheet or the script is now, unless it has errors.
+    /// Does nothing if `rendered` has errors.
     pub fn keep(&self, path: &Path, rendered: &Arc<Rendered>) {
         if rendered.text.is_some() {
             let rendered = Arc::clone(rendered);
@@ -22,16 +22,16 @@ impl LastGood {
         }
     }
 
-    /// Keeps which outputs there are, now that none is missing because of an error, and forgets
-    /// what was at any other path.
+    /// Keeps which outputs there are, and forgets what was at any other path. None may be missing
+    /// because of an error.
     pub fn keep_outputs(&self, outputs: &Arc<BTreeMap<PathBuf, Output>>) {
         let mut kept = self.0.lock();
         kept.rendered.retain(|path, _| outputs.contains_key(path));
         kept.outputs = Arc::clone(outputs);
     }
 
-    /// `rendered`, or what was at its path before it had errors. If there is nothing, its errors
-    /// are all there is.
+    /// `rendered`, or if it has errors, the last at its path without. If there is none, `rendered`
+    /// as it is.
     pub fn keep_or_last(&self, path: &Path, rendered: Arc<Rendered>) -> Arc<Rendered> {
         self.keep(path, &rendered);
         match rendered.text {
@@ -40,7 +40,7 @@ impl LastGood {
         }
     }
 
-    /// The last at a path without errors. It always has a text.
+    /// The last at a path without errors, so it always has a text.
     pub fn rendered(&self, path: &Path) -> Option<Arc<Rendered>> {
         self.0.lock().rendered.get(path).cloned()
     }

@@ -1,4 +1,4 @@
-//! What is wrong with the site, as the terminal and the open pages are told of it.
+//! The errors of the site, which are printed and shown on open pages.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -17,14 +17,14 @@ use crate::{
     site::{Output, ServedPage, SiteState},
 };
 
-/// Everything that is known to be wrong. Whatever finds an error only adds it here, and it is
+/// Every known error. Whatever finds one adds it here instead of printing it, so that it is
 /// printed once, with the rest.
 #[derive(Default)]
 pub struct Errors(Mutex<Known>);
 
 impl Errors {
-    /// Takes in what a check of the whole site found, and forgets the failures that no longer
-    /// concern it.
+    /// Replaces what the last check of the site found, and forgets failures that no longer concern
+    /// it.
     pub fn checked(&self, site: &SiteState) {
         let mut known = self.0.lock();
         known.site = Arc::clone(&site.diagnostics);
@@ -32,17 +32,16 @@ impl Errors {
         (known.posts).retain(|post, _| site.missing_posts.contains_key(post));
     }
 
-    /// Takes in that the site couldn't be checked.
     pub fn not_checked(&self, error: Diagnostic) {
         self.0.lock().site = Arc::new(vec![error]);
     }
 
-    /// Takes in that the slow work for an output was done. Gives whether that is news.
+    /// Forgets that the output at `path` failed. Returns whether it had.
     pub fn made(&self, path: &Path) -> bool {
         self.0.lock().failed.remove(path).is_some()
     }
 
-    /// Takes in that the slow work for an output failed. Gives whether that is news.
+    /// Returns whether this wasn't known yet.
     pub fn not_made(&self, path: &Path, artifact: &Artifact, error: &anyhow::Error) -> bool {
         let failure = (artifact.clone(), Diagnostic::failed_to_make(path, error));
         let mut known = self.0.lock();
@@ -50,12 +49,10 @@ impl Errors {
         before != Some(failure)
     }
 
-    /// Takes in why there are no new fonts, or that there is no reason any more.
     pub fn fonts_cut(&self, error: Option<Diagnostic>) {
         self.0.lock().fonts = error;
     }
 
-    /// Takes in why a Bluesky post couldn't be fetched, or that it was.
     pub fn post_fetched(&self, post: Reference, error: Option<Diagnostic>) {
         let posts = &mut self.0.lock().posts;
         match error {
@@ -64,7 +61,7 @@ impl Errors {
         };
     }
 
-    /// Prints everything, unless it is what was last printed.
+    /// Prints every error, unless they are the same as last time.
     pub fn print(&self) {
         let mut known = self.0.lock();
         let all = known.all();
@@ -81,9 +78,9 @@ impl Errors {
         known.printed = all;
     }
 
-    /// Shows what is wrong on every open copy of a page.
+    /// Shows the errors on every open copy of the page at `path`.
     pub fn tell(&self, browsers: &Browsers, path: &Path, page: &ServedPage) {
-        // Held until they have been told, or older news could come last.
+        // Held until they have been sent, or older ones could arrive last.
         let known = self.0.lock();
         browsers.tell(path, &known.about(page));
     }
@@ -103,7 +100,6 @@ struct Known {
     /// The slow work that failed, by the output it was for.
     failed: BTreeMap<PathBuf, (Artifact, Diagnostic)>,
     fonts: Option<Diagnostic>,
-    /// By the post that couldn't be fetched.
     posts: BTreeMap<Reference, Diagnostic>,
     printed: BTreeSet<Diagnostic>,
 }
@@ -118,7 +114,8 @@ impl Known {
             .collect()
     }
 
-    /// What a page says: its own errors and those of the site, and how many other documents have.
+    /// What a page shows: its own errors and those of the whole site, and how many there are in
+    /// other documents.
     fn about(&self, page: &ServedPage) -> News {
         let own: BTreeSet<_> = page.rendered.diagnostics.iter().cloned().collect();
         let is_elsewhere = |error: &&Diagnostic| {

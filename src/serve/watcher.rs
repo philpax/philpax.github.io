@@ -34,7 +34,7 @@ pub struct Change {
 
 /// The changes to a site's files, from when this was made.
 pub struct Changes {
-    /// The site's, with no symlinks in it.
+    /// With no symlinks in it.
     root: PathBuf,
     events: mpsc::UnboundedReceiver<notify::Result<Event>>,
     waiting: Waiting,
@@ -45,13 +45,13 @@ pub struct Changes {
 }
 
 impl Changes {
-    /// Watches the site in `root`, which has no symlinks in it.
+    /// `root` must have no symlinks in it.
     pub fn watch(root: &Path) -> anyhow::Result<Self> {
         let (sender, events) = mpsc::unbounded_channel();
         let config = notify::Config::default()
             .with_event_kinds(EVENTS)
             .with_follow_symlinks(false);
-        // One that comes after the last was dropped is of no use to anyone.
+        // This fails once nobody waits for events any more.
         let send = move |event| _ = sender.send(event);
         let mut changes = Self {
             root: root.to_path_buf(),
@@ -62,7 +62,7 @@ impl Changes {
             // Git adds a line to it for each commit and each switch to another.
             head_log: git::head_log(root),
         };
-        // For the directories themselves, which can go and come back.
+        // The root is watched for the source directories themselves, which can go and come back.
         let head_logs = changes.head_log.as_deref().and_then(Path::parent);
         for directory in [Some(root), head_logs].into_iter().flatten() {
             (changes.watcher)
@@ -75,14 +75,14 @@ impl Changes {
         Ok(changes)
     }
 
-    /// Waits for the next change. Nothing is lost if this is dropped before it is done.
+    /// Waits for the next change. No event is lost if this is dropped early.
     pub async fn next(&mut self) -> anyhow::Result<Change> {
         loop {
             let due = self.waiting.due.first().map(|(due, _)| *due);
             tokio::select! {
                 event = self.events.recv() => {
                     self.add(event.context("the file watcher stopped")?);
-                    // Whatever else came with it, so that all of it is one change.
+                    // Events that come together are one change.
                     while let Ok(event) = self.events.try_recv() {
                         self.add(event);
                     }
@@ -99,8 +99,8 @@ impl Changes {
 
 // --- Private implementation details ---
 
-/// A link. What it leads to, and everything in there if that is a directory, has another name
-/// through it, and an event only ever has one.
+/// A symlink. What it leads to, and everything in that, has a second name through it, but an event
+/// only gives one.
 struct Link {
     path: PathBuf,
     /// Where it leads, with no symlinks on the way.
@@ -111,8 +111,8 @@ impl Changes {
     fn add(&mut self, event: notify::Result<Event>) {
         let event = match event {
             Ok(event) if !event.need_rescan() => event,
-            // Some events were lost, so anything can have changed, and new directories be there
-            // that nobody watches.
+            // Some events were lost, so anything can have changed, and there can be new directories
+            // that aren't watched.
             Ok(_) => {
                 for directory in source_directories() {
                     if let Err(error) = self.watch_tree(&self.root.join(directory)) {
@@ -121,7 +121,7 @@ impl Changes {
                 }
                 return self.look_at_everything();
             }
-            // Watching it again could fail in the same way, without end.
+            // It isn't watched again, since that could fail in the same way for ever.
             Err(error) => {
                 warn(format!("failed to watch some files: {error}"));
                 if error.paths.is_empty() {
@@ -155,9 +155,9 @@ impl Changes {
         self.waiting.look_after(COMMITTED, Place::Head);
     }
 
-    /// Watches everything in a directory, if it is there, and in those that links in it lead to.
+    /// Watches everything in a directory, also behind links, if it is there.
     fn watch_tree(&mut self, directory: &Path) -> anyhow::Result<()> {
-        // There can have been another by this name.
+        // An earlier directory of this name can still be watched.
         let _ = self.watcher.unwatch(directory);
         self.links.retain(|link| !link.path.starts_with(directory));
         if directory.is_dir() {
@@ -169,7 +169,7 @@ impl Changes {
         Ok(())
     }
 
-    /// Keeps up with what came to be at a path, or is gone from there.
+    /// Updates what is watched after something new came to a path, or what was there is gone.
     fn follow(&mut self, path: &Path) {
         let is_whole = |name| *path == self.root.join(name);
         if source_directories().into_iter().any(is_whole) {
@@ -203,7 +203,7 @@ impl Changes {
         let Ok(target) = path.canonicalize() else {
             return;
         };
-        // What is in the site is watched by its own name.
+        // What is in the site is watched already.
         let is_inside = source_directories()
             .into_iter()
             .any(|name| target.starts_with(self.root.join(name)));
@@ -216,7 +216,7 @@ impl Changes {
         });
     }
 
-    /// Every name in the site of what an event calls `path`, from the site's root.
+    /// Every path in the site that leads to `path`, from the site's root.
     fn names(&self, path: &Path) -> BTreeSet<PathBuf> {
         let mut names = BTreeSet::from([path.to_path_buf()]);
         for link in &self.links {
@@ -256,32 +256,30 @@ const EVENTS: EventKindMask = {
     }
 };
 
-/// What has happened at a path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Happened {
     /// A file was written and closed, so it is whole.
     Written,
-    /// A part of a file was written, where its end can't be seen.
+    /// A part of a file was written, on a system that doesn't say when it is closed.
     Writing,
     /// A file or a link was made.
     Created,
-    /// A file or a link was moved there, as whole as it was before.
+    /// A file or a link was moved there, so it is whole.
     Arrived,
     /// A directory was made or moved there.
     NewDirectory,
-    /// What was there is gone.
     Gone,
 }
 
 impl Happened {
-    /// What an event says of a path, or `None` if that is nothing new.
+    /// `None` if the event changes nothing at the path.
     fn of(event: &EventKind, path: &Path) -> Option<Self> {
         match event {
             EventKind::Create(CreateKind::Folder) => Some(Self::NewDirectory),
             EventKind::Create(_) => Some(Self::Created),
             EventKind::Access(AccessKind::Close(AccessMode::Write)) => Some(Self::Written),
             EventKind::Modify(ModifyKind::Name(name)) => match name {
-                // Either name has had an event of its own.
+                // Each of the two names has an event of its own.
                 RenameMode::Both => None,
                 RenameMode::To if path.is_dir() => Some(Self::NewDirectory),
                 RenameMode::To => Some(Self::Arrived),
@@ -293,8 +291,8 @@ impl Happened {
         }
     }
 
-    /// Whether something else is at the path than before, or nothing, and not the same file with
-    /// other contents.
+    /// Whether the path now has something else or nothing, and not the same file with other
+    /// contents.
     fn is_to_another(self) -> bool {
         match self {
             Self::Written | Self::Writing => false,
@@ -302,19 +300,18 @@ impl Happened {
         }
     }
 
-    /// When to look at the path, in milliseconds from then.
+    /// When to look at the path, in milliseconds after the event.
     fn delays(self) -> &'static [u64] {
         match self {
             Self::Written | Self::Arrived => NOW,
             // After the last write.
             Self::Writing => &[10],
-            // A new file is ready once it is closed, which says so itself. But a link never is.
+            // A new file has another event once it is closed, but a link has none.
             Self::Created => &[50],
-            // It can't be watched before it is there, and what is put into it meanwhile goes
-            // unseen.
+            // What is put into it before it is watched goes unseen.
             Self::NewDirectory => &[0, 50, 500],
-            // Many editors move a file away before they write it again, and it should not be
-            // missed in between.
+            // Many editors move a file away before they write it again. It shouldn't be reported as
+            // gone in between.
             Self::Gone => &[50],
         }
     }
@@ -324,7 +321,6 @@ const NOW: &[u64] = &[0];
 /// Git writes its log before it moves the branch.
 const COMMITTED: &[u64] = &[50, 1000];
 
-/// Something to look at again.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Place {
     /// From the site root.
@@ -339,8 +335,8 @@ struct Waiting {
 }
 
 impl Waiting {
-    /// Looks at a place after each of these times, in milliseconds, and not when it was going to
-    /// before.
+    /// Looks at a place after each of these times, in milliseconds. They replace those that were
+    /// planned for it.
     fn look_after(&mut self, delays: &[u64], place: Place) {
         self.due.retain(|(_, waiting)| *waiting != place);
         let now = Instant::now();
@@ -351,7 +347,7 @@ impl Waiting {
         self.due.extend(due);
     }
 
-    /// What can be looked at by `now`.
+    /// What is due by `now`.
     fn take(&mut self, now: Instant) -> Change {
         let mut change = Change::default();
         while self.due.first().is_some_and(|(due, _)| *due <= now)

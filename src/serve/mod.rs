@@ -66,14 +66,12 @@ pub fn serve(options: Options) -> anyhow::Result<()> {
 
 // --- Private implementation details ---
 
-/// What every connection and task shares.
 struct Server {
     site: Site,
     browsers: Browsers,
-    /// When this server started, which tells its pages from those of another.
+    /// When this server started. Pages from an earlier one have another start, and reload.
     start: String,
     verbose: bool,
-    /// See [`Options`].
     is_public: bool,
     /// How many queries have run since the last change.
     queries: Arc<AtomicUsize>,
@@ -81,13 +79,13 @@ struct Server {
     good: LastGood,
 }
 
-/// What to call while a server runs. The tests look on through these.
+/// Only the tests use these, to follow what a server does.
 struct Hooks {
     on_query: OnQuery,
     on_settled: OnSettled,
 }
 
-/// Called with each query that runs, as a part of it.
+/// Called from within each query that runs, so a panic in it is one of the query.
 type OnQuery = Box<dyn Fn(&dyn Debug) + Send + Sync>;
 /// Called with each revision once there is nothing left to do for it.
 type OnSettled = Box<dyn Fn(Revision) + Send + Sync>;
@@ -112,13 +110,13 @@ async fn listen(options: &Options) -> anyhow::Result<TcpListener> {
         .with_context(|| format!("failed to listen at {address}"))
 }
 
-/// Opens the site that `io` leads to, whose root has no symlinks in it.
+/// Opens the site that `io` leads to. Its root must have no symlinks in it.
 fn open(
     io: Arc<dyn Io>,
     options: &Options,
     hooks: Hooks,
 ) -> anyhow::Result<(Arc<Server>, Follower)> {
-    // Before the files are looked at, so that no change falls in between.
+    // Before the files are scanned, so that no change in between is missed.
     let changes = Changes::watch(io.root())?;
     let queries = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&queries);
@@ -151,8 +149,8 @@ fn open(
     Ok((Arc::new(server), follower))
 }
 
-/// Answers whoever `listener` hears, and follows the files. None of the tasks ends unless
-/// something is wrong, and dropping them stops the server.
+/// Answers requests and follows the files. The tasks only end after an error, and dropping them
+/// stops the server.
 fn run(
     server: Arc<Server>,
     listener: TcpListener,

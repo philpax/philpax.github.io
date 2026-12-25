@@ -1,5 +1,4 @@
-//! Answers requests from the graph. What is there is looked up in its outputs, and never on the file
-//! system.
+//! Answers requests from the graph. Its outputs say what there is, and never the file system.
 
 use std::{net::IpAddr, path::Path, sync::Arc};
 
@@ -29,13 +28,13 @@ pub fn router(server: Arc<Server>) -> Router {
         .with_state(server)
 }
 
-/// For what is made anew by each edit.
+/// For texts, which any edit can change.
 pub const NO_STORE: [(header::HeaderName, &str); 1] = [(header::CACHE_CONTROL, "no-store")];
 
 // --- Private implementation details ---
 
-/// Refuses requests by a name that isn't this machine's, unless others are let in anyway. Any site
-/// can have its own name lead here, and would then be able to read drafts from the browser.
+/// Refuses requests by a host name that isn't this machine's, unless the server is public. Any site
+/// can have its own name lead here, and its scripts could then read drafts.
 async fn check_host(State(server): State<Arc<Server>>, request: Request, next: Next) -> Response {
     let host = request.headers().get(header::HOST);
     let host = host.and_then(|host| Authority::try_from(host.as_bytes()).ok());
@@ -54,13 +53,13 @@ async fn respond(State(server): State<Arc<Server>>, request: Request) -> Respons
     response.unwrap_or_else(|error| failure(format!("{error:#}")))
 }
 
-/// Says why there is no answer. That isn't printed, or it would be for every request: it is among
-/// the site's [errors](super::errors::Errors).
+/// Not printed, or it would be for every request. The site's [errors](super::errors::Errors) have
+/// it already.
 fn failure(error: String) -> Response {
     (StatusCode::INTERNAL_SERVER_ERROR, NO_STORE, error).into_response()
 }
 
-/// For files. Browsers may keep them, and ask each time whether theirs is still right.
+/// For files. Browsers may keep them, but have to ask each time whether theirs is still right.
 const NO_CACHE: HeaderValue = HeaderValue::from_static("no-cache");
 
 impl Server {
@@ -96,22 +95,22 @@ impl Server {
         })
     }
 
-    /// The page at `path`, with the script that reloads it.
     async fn page(&self, path: &Path) -> Response {
         let shown = self.shown(path).await;
         let html = shown.html().into_owned() + &self.script_tag(&shown.version);
         (shown.status, NO_STORE, Html(html)).into_response()
     }
 }
-/// Leads from `/foo` to `/foo/`. Not for good, since either can become something else.
+
+/// Leads from `/foo` to `/foo/`. Temporary, since either can become something else.
 fn to_directory(uri: &Uri) -> Response {
     let query = uri.query().map(|query| format!("?{query}"));
     let to = format!("{}/{}", uri.path(), query.unwrap_or_default());
     (NO_STORE, Redirect::temporary(&to)).into_response()
 }
 
-/// The file that slow work made, served as `path`. It is told apart by what it was made from. Its
-/// time doesn't say when it was made, but when it was last used.
+/// Its tag is the hash of what it was made from. The time of the file is left out, since it says
+/// when it was last used.
 async fn artifact_file(path: &Path, made: &Made, request: Request) -> Response {
     let tag = format!("\"{}\"", made.hash);
     let tag = HeaderValue::try_from(tag).expect("a hash is a header's value");
@@ -127,13 +126,11 @@ async fn artifact_file(path: &Path, made: &Made, request: Request) -> Response {
     response
 }
 
-/// The file at `source`, served as `path`. Browsers have to ask each time whether theirs is
-/// still right, since an image can be replaced.
 async fn file(path: &Path, source: &Path, request: Request) -> Response {
     let served = ServeFile::new(source).oneshot(request).await;
     let mut response = served.unwrap_or_else(|never| match never {}).map(Body::new);
     if response.status() != StatusCode::NOT_FOUND {
-        // By its own name: what slow work makes has another in the cache.
+        // By its name in the output, since a file in the cache has another.
         let content_type = content_type(path).parse();
         let content_type = content_type.expect("a media type is a header's value");
         response

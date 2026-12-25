@@ -1,4 +1,4 @@
-//! What is served, for a page and for what it names.
+//! What is served for a page and for the files that it names.
 
 use std::{
     borrow::Cow,
@@ -20,17 +20,17 @@ use crate::{
     },
 };
 
-/// What is served for a page. The page itself, unless it has errors or is missing because of one:
-/// then it is the last one without.
+/// What is served for a page: the page itself, or if it has errors or is missing because of one,
+/// the last good one.
 pub struct Shown {
     pub status: StatusCode,
     /// The same for as long as the browser would get the same: the HTML, and the contents of every
-    /// file that it and the stylesheet name. A page reloads once it isn't the one it has, so
-    /// this must be made of nothing else, and what is wrong with the site is no part of it.
+    /// file that it and the stylesheet name. An open page with another version reloads, so nothing
+    /// else may change this, such as an error.
     pub version: String,
-    /// The page as it is, which says what is wrong with it.
+    /// The page as it is now, with its errors.
     pub page: Arc<ServedPage>,
-    /// What is served in its place.
+    /// Served in its place.
     last_good: Option<Arc<Rendered>>,
 }
 
@@ -40,8 +40,8 @@ impl Shown {
     }
 }
 
-/// The outputs that there are, and those that there were for as long as some can be missing
-/// because of an error.
+/// The outputs that there are now, and the last complete ones for as long as an error can hide
+/// some.
 pub struct Available {
     now: Arc<BTreeMap<PathBuf, Output>>,
     before: Option<Arc<BTreeMap<PathBuf, Output>>>,
@@ -55,9 +55,8 @@ impl Available {
 }
 
 impl Server {
-    /// What is served for the page at a path in the output, or for one that isn't there.
+    /// `path` is in the output, and there needn't be a page.
     pub async fn shown(&self, path: &Path) -> Shown {
-        // At once, since a browser is waiting to hear of the page.
         let (page, available) = futures_util::join!(self.page_at(path), self.available());
         let has_errors = page.rendered.text.is_none();
         if page.is_there {
@@ -85,7 +84,7 @@ impl Server {
         }
     }
 
-    /// The page at a path as it is, whatever is served for it. If a query panicked, that is an
+    /// The page as it is now, even if the last good one is served. If a query panicked, that is an
     /// error of the page.
     pub async fn page_at(&self, path: &Path) -> Arc<ServedPage> {
         let page = self.site.engine().get(Served(path.to_path_buf())).await;
@@ -95,7 +94,7 @@ impl Server {
     pub async fn available(&self) -> Available {
         let engine = self.site.engine();
         let (now, is_complete) = futures_util::join!(engine.get(Outputs), engine.get(IsComplete));
-        // If even these panic, everything is missing.
+        // If these panic, everything counts as missing.
         let is_complete = is_complete.is_ok_and(|is_complete| *is_complete);
         Available {
             now: now.unwrap_or_default(),
@@ -114,7 +113,7 @@ fn html<'a>(page: &'a ServedPage, last_good: Option<&'a Rendered>) -> Cow<'a, st
     }
 }
 
-/// Stands in for a page that hasn't been without errors since the server started.
+/// For a page that has had errors ever since the server started.
 fn error_page(errors: &[Diagnostic]) -> String {
     let errors: Vec<_> = errors
         .iter()
@@ -132,7 +131,6 @@ fn escape(text: &str) -> String {
 }
 
 impl Server {
-    /// See [`Shown::version`].
     async fn version(&self, html: &Sent, available: &Available) -> String {
         let mut parts = html.hash.clone();
         let mut seen = html.names.clone();
@@ -141,7 +139,7 @@ impl Server {
             let loaded = join_all(next.iter().map(|path| self.loaded(path, available))).await;
             next.clear();
             for Sent { hash, names } in loaded {
-                // One that isn't there has none, and changes this once it is.
+                // A file that isn't there has no hash, so the version changes once it is.
                 parts.push(' ');
                 parts.push_str(&hash);
                 next.extend(names.into_iter().filter(|name| seen.insert(name.clone())));
@@ -168,7 +166,7 @@ impl Server {
                 let last = last.as_ref().and_then(|last| last.text.as_ref());
                 return last.map_or_else(Sent::default, |text| Sent::of(text, path));
             }
-            // It only links to these.
+            // Pages and feeds are only linked to.
             Some(Output::Text(_)) | None => None,
         };
         Sent {

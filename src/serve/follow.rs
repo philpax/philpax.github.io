@@ -32,7 +32,7 @@ use crate::{
     site::{Output, Scanner, SiteState, TextOutput, WholeSite},
 };
 
-/// What only one task has, which follows the files. Nothing else edits the graph.
+/// What belongs to the one task that follows the files. Nothing else edits the graph.
 pub struct Follower {
     pub changes: Changes,
     pub scanner: Scanner,
@@ -51,16 +51,16 @@ impl Server {
         } = follower;
         let mut timing = None;
         let mut fetch: Option<Fetch> = None;
-        // The posts that have been fetched or couldn't be, since a document beside them was saved.
+        // The posts not to fetch again, whether or not that worked, until a document beside them is
+        // saved.
         let mut asked = HashSet::new();
         loop {
             let may_fetch = fetch.is_none();
-            // The next change doesn't wait for the work that the last one made. It drops it, and
-            // whatever that was still doing stops.
+            // The next change drops the work that is still to be done for the last one.
             tokio::select! {
                 change = changes.next() => {
                     let change = change?;
-                    // Fetching makes files of its own in there, and is no reason to do it again.
+                    // Only documents count, since fetching writes other files beside them.
                     let documents = change.paths.iter().filter(|path| Location::of(path).is_some());
                     asked.retain(|post: &Reference| {
                         let mut directories = documents.clone().map(|path| path.parent());
@@ -78,7 +78,8 @@ impl Server {
                     Need::Fonts(fonts) => fonts.put_to_use(self.site.engine()),
                     Need::Post(post, document) => {
                         asked.insert(post.clone());
-                        // On its own, so that no change stops it. The watcher sees the files.
+                        // A task of its own, so that no change stops it. The watcher reports the
+                        // files that it writes.
                         let task = spawn_blocking(self.site.post_fetcher(post.clone()));
                         fetch = Some(Fetch { post, document, task });
                     }
@@ -87,7 +88,7 @@ impl Server {
         }
     }
 
-    /// Tells the graph of a change. `None` if there was nothing to it.
+    /// Tells the graph of a change. `None` if that makes no difference to it.
     fn apply(&self, change: Change, scanner: &mut Scanner) -> Option<Timing> {
         let start = Instant::now();
         let before = self.site.engine().revision();
@@ -103,8 +104,8 @@ impl Server {
         })
     }
 
-    /// Does everything that a change asks for, the most urgent first, and then waits. Gives what
-    /// has to be done outside of this, if anything: `asked` are the posts not to fetch again.
+    /// Does everything that a change calls for, the most urgent first, and then waits for ever.
+    /// Returns only if the loop has something to do. `asked` are the posts not to fetch again.
     async fn catch_up(
         &self,
         timing: Option<Timing>,
@@ -125,7 +126,7 @@ impl Server {
                 return Need::Fonts(fonts);
             }
             on_settled(revision);
-            // Once there has been nothing new for a while.
+            // Only once nothing has changed for a while.
             sleep(Duration::from_secs(1)).await;
             memory.tidy(&self.site, Arc::clone(&site.hashes)).await;
         }
@@ -136,7 +137,7 @@ impl Server {
     async fn update_browsers(&self, timing: Option<Timing>) {
         let reloaded = AtomicUsize::new(0);
         join_all(self.browsers.paths().into_iter().map(async |path| {
-            // Each is told as soon as its own page is there.
+            // Each reloads as soon as its own page is ready.
             let shown = self.shown(&path).await;
             let count = self.browsers.reload_others(&path, &shown.version);
             reloaded.fetch_add(count, Ordering::Relaxed);
@@ -148,8 +149,7 @@ impl Server {
         }
     }
 
-    /// Brings the rest of the site up to date, and says what is wrong with it. `None` if that is
-    /// something nobody thought of.
+    /// Brings the rest of the site up to date, and reports its errors. `None` if a query panicked.
     async fn check_site(&self) -> Option<(Revision, Arc<SiteState>)> {
         let engine = self.site.engine();
         let (revision, site) = engine.get_with_revision(WholeSite).await;
@@ -168,7 +168,7 @@ impl Server {
         self.tell_everyone().await;
         self.remember_site(&site).await;
 
-        // Every page shows these, and a garden takes a while to grow. What fails is told there.
+        // Every page shows these, and a garden takes a while to grow. `make` reports what fails.
         let on_every_page = [Icon::KIND, Garden::KIND];
         let artifacts = site
             .outputs
@@ -183,7 +183,7 @@ impl Server {
         Some((revision, site))
     }
 
-    /// Keeps what a site has for when it no longer does.
+    /// Keeps whatever has no errors, to be served in place of a later version that has some.
     pub async fn remember_site(&self, site: &SiteState) {
         for (path, output) in site.outputs.iter() {
             if let Output::Text(text) = output {
@@ -196,13 +196,13 @@ impl Server {
         }
     }
 
-    /// Cuts the fonts again if the pages need others. What goes wrong is told on every page.
+    /// Cuts new fonts if the pages need them.
     async fn cut_fonts(&self, site: &SiteState) -> Option<NewFonts> {
         let engine = self.site.engine();
         let sheet = TextOutput::Stylesheet.rendered(engine).await;
         let is_broken = sheet.text.is_none();
         if is_broken {
-            // The last good one goes on being served, and names the fonts there are.
+            // The last good one is still served, and names the fonts that there are now.
             return None;
         }
         let (fonts, error) = match recut(engine, site).await {
@@ -217,22 +217,22 @@ impl Server {
 
 // --- Private implementation details ---
 
-/// What only the loop can do for the site.
+/// What [`Server::catch_up`] leaves to the loop.
 enum Need {
-    /// To serve these fonts from now on.
     Fonts(NewFonts),
-    /// To fetch a post, which this document embeds.
+    /// To fetch a post, with a document that embeds it.
     Post(Reference, PathBuf),
 }
 
-/// A Bluesky post on its way. Only one is at a time, since posts by one author share a picture.
+/// A Bluesky post that is being fetched. Only one is at a time, since posts by one author share the
+/// file of their picture.
 struct Fetch {
     post: Reference,
     document: PathBuf,
     task: JoinHandle<anyhow::Result<()>>,
 }
 
-/// Waits until a post has been fetched, for ever if there is none. Gives what went wrong.
+/// Waits until the post has been fetched, for ever if there is none. Returns what went wrong.
 async fn finish(fetch: &mut Option<Fetch>) -> Option<String> {
     let Some(fetch) = fetch else {
         return std::future::pending().await;
@@ -242,7 +242,6 @@ async fn finish(fetch: &mut Option<Fetch>) -> Option<String> {
     fetched.err().map(|error| format!("{error:#}"))
 }
 
-/// What a change was, and how long it took.
 struct Timing {
     paths: Vec<PathBuf>,
     start: Instant,

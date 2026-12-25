@@ -27,7 +27,6 @@ use tokio::sync::mpsc;
 use super::{Server, http::NO_STORE};
 use crate::paths::output_path;
 
-/// Where pages get the script and connect to. It is told of the second by its tag.
 pub fn router() -> Router<Arc<Server>> {
     let content_type = [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")];
     let script = (NO_STORE, content_type, include_str!("live.js"));
@@ -37,8 +36,7 @@ pub fn router() -> Router<Arc<Server>> {
 }
 
 impl Server {
-    /// The part of a page that runs the script, which is added as the page is sent. The page in
-    /// the graph stays what a build writes.
+    /// Added to a page as it is sent, so that the page in the graph stays what a build writes.
     pub fn script_tag(&self, version: &str) -> String {
         let version = format!("{}-{version}", self.start);
         format!(
@@ -46,7 +44,7 @@ impl Server {
         )
     }
 
-    /// Prints what is wrong, and shows it on every open page, wherever that has changed.
+    /// Prints the errors and shows them on every open page, wherever they have changed.
     pub async fn tell_everyone(&self) {
         self.errors.print();
         join_all(self.browsers.paths().into_iter().map(async |path| {
@@ -57,17 +55,16 @@ impl Server {
     }
 }
 
-/// What the server says to a page.
+/// What the server says to `live.js`, as JSON.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum News {
-    /// Said first, once the server knows of the page.
+    /// Sent first, once the server knows of the page.
     Open,
     Reload,
-    /// What is wrong, unless it is nothing and always was. The page can stay as it is while this
-    /// changes.
+    /// Sent when the errors change, without a reload. A new page is taken to show none.
     Errors {
-        /// With the page, or with the whole site.
+        /// In the page, or in the whole site.
         here: Vec<String>,
         /// How many there are in other documents.
         elsewhere: usize,
@@ -86,13 +83,13 @@ struct OpenPage {
     path: PathBuf,
     /// What the browser has.
     version: String,
-    /// What it was last told of the errors.
+    /// The last that it was sent.
     errors: News,
     news: mpsc::UnboundedSender<News>,
 }
 
 impl Browsers {
-    /// The paths of the pages that are open.
+    /// Of the pages that are open, each once.
     pub fn paths(&self) -> Vec<PathBuf> {
         let mut paths: Vec<_> = (self.open.lock().values())
             .map(|page| page.path.clone())
@@ -102,21 +99,20 @@ impl Browsers {
         paths
     }
 
-    /// Reloads each browser that has another version of the page at `path` than this. Gives how
-    /// many that were. Each is told once, since it comes back as another.
+    /// Reloads each browser that has another version of the page at `path` than this, and returns
+    /// how many there were. They count as closed from then on, since each connects again.
     pub fn reload_others(&self, path: &Path, version: &str) -> usize {
         let is_outdated = |page: &OpenPage| page.path == path && page.version != version;
         let mut open = self.open.lock();
         let outdated: Vec<_> = open.extract_if(|_, page| is_outdated(page)).collect();
         for (_, page) in &outdated {
-            // One that has just gone needs no news.
+            // This fails if it has just gone.
             let _ = page.news.send(News::Reload);
         }
         outdated.len()
     }
 
-    /// Tells each browser with the page at `path` of errors, or that there are none any more,
-    /// unless it knows.
+    /// Sends the errors to each browser with the page at `path`, unless it has them already.
     pub fn tell(&self, path: &Path, errors: &News) {
         for page in self.open.lock().values_mut() {
             if page.path == path && page.errors != *errors {
@@ -129,12 +125,11 @@ impl Browsers {
 
 // --- Private implementation details ---
 
-/// The URLs that are the server's own, and not the site's.
 const SCRIPT: &str = "/__live.js";
 const SOCKET: &str = "/__live";
 
-/// Answers a page's request for a connection. Only the server's own pages get one: others could
-/// find out what is being written.
+/// Only the server's own pages may connect. Those of other sites could find out what is being
+/// written.
 async fn connect(
     State(server): State<Arc<Server>>,
     headers: HeaderMap,
@@ -158,7 +153,7 @@ async fn connect(
     })
 }
 
-/// What a page says first, and the only thing it says.
+/// The first and only thing that a page says.
 #[derive(Deserialize)]
 struct Hello {
     /// Of its URL.
@@ -181,8 +176,8 @@ impl Server {
 
         let (sender, mut news) = mpsc::unbounded_channel();
         let _ = sender.send(News::Open);
-        // One from another start is out of date whatever it looks like: this server could make
-        // it in another way, and doesn't have what the other one kept.
+        // A page from an earlier server is out of date even if it looks the same: this one can
+        // render it in another way, and has none of the last good versions.
         let version = hello.version.strip_prefix(&self.start);
         let version = version.and_then(|version| version.strip_prefix('-'));
         let _open = self.open(OpenPage {
@@ -194,8 +189,8 @@ impl Server {
             },
             news: sender,
         });
-        // The page can have changed on its way to the browser. Only now is it certain that the
-        // next change is not missed.
+        // The page can have changed on its way to the browser. It is compared after it was added to
+        // the open ones, so that no change in between is missed.
         let shown = self.shown(&path).await;
         self.browsers.reload_others(&path, &shown.version);
         self.errors.tell(&self.browsers, &path, &shown.page);
