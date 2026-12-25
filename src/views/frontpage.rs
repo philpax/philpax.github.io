@@ -1,5 +1,5 @@
 use paxhtml::{Attribute, Document, Element, bumpalo::Bump, html};
-use paxsite_content::{CONFIG, SitePage, Stream};
+use paxsite_content::{CONFIG, SitePage, Stream, slugify};
 
 use super::{
     ViewContext,
@@ -117,7 +117,7 @@ fn block<'a>(bump: &'a Bump, props: Block, children: Element<'a>) -> Element<'a>
     html! { in bump;
         <section {[colours]}>
             <header>
-                <Heading level={2} id={crate::util::slugify(props.title)}>{props.title}</Heading>
+                <Heading level={2} id={slugify(props.title)}>{props.title}</Heading>
                 {props.href.map(|href| html! { in bump;
                     <p>
                         {feed.map(|feed| html! { in bump; <a href={feed.url()}>"RSS"</a> })}

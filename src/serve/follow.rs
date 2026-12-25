@@ -23,13 +23,13 @@ use super::{
     watcher::{Change, Changes},
 };
 use crate::{
+    counts::pluralize,
     diagnostics::Diagnostic,
     gardens::Garden,
     icon::Icon,
     markdown::Reference,
     session::{Memory, NewFonts, recut},
     site::{Output, Scanner, SiteState, Stylesheet, WholeSite},
-    util::pluralize,
 };
 
 /// What only one task has, which follows the files. Nothing else edits the graph.

@@ -1,7 +1,7 @@
 use paxhtml::{bumpalo::Bump, html};
 use paxsite_music::{Album, MusicLibrary, Track};
 
-use crate::util;
+use crate::counts::with_commas;
 
 /// The music library, laid out like Blackbird (the player it comes from), with
 /// a likes filter. Albums and artists have fragment IDs (`MusicLibrary::anchors`)
@@ -19,8 +19,7 @@ pub fn music_library<'a>(bump: &'a Bump, library: &MusicLibrary) -> paxhtml::Ele
         .flat_map(|g| &g.tracks)
         .filter(|t| t.starred)
         .count();
-    let count = util::number_to_comma_separated_string;
-    let liked = |n: usize| (n > 0).then(|| format!(" ({} liked)", count(n)));
+    let liked = |n: usize| (n > 0).then(|| format!(" ({} liked)", with_commas(n)));
     let anchors = library.anchors();
     let mut seen_artists = std::collections::HashSet::new();
 
@@ -28,10 +27,10 @@ pub fn music_library<'a>(bump: &'a Bump, library: &MusicLibrary) -> paxhtml::Ele
         <section class="music-library embed" ariaLabel="Music library">
             <div class="music-header">
                 <div class="music-banner">
-                    {format!("{} tracks", count(track_count))}
+                    {format!("{} tracks", with_commas(track_count))}
                     {liked(liked_track_count)}
                     " | "
-                    {format!("{} albums", count(album_count))}
+                    {format!("{} albums", with_commas(album_count))}
                     {liked(liked_album_count)}
                 </div>
                 // Needs script, which reveals it.

@@ -4,8 +4,8 @@ use paxsite_content::ProjectStatus;
 use super::{TagList, TagListProps};
 use crate::{
     components::{A, AProps, display_date},
+    counts::with_commas,
     section::Section,
-    util::number_to_comma_separated_string,
     views::{
         ViewContext,
         data::{Folders, Listed, Summary},
@@ -24,7 +24,7 @@ pub fn document_meta<'a>(
     let kind = section
         .and_then(Section::document)
         .filter(|_| !document.is_note());
-    let words = format!("{} words", number_to_comma_separated_string(word_count));
+    let words = format!("{} words", with_commas(word_count));
     let segments = [
         kind.map(|kind| ("metadata-kind", html! { in bump; <span>{kind}</span> })),
         Some(date(bump, document)),

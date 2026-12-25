@@ -3,6 +3,7 @@
 
 use chrono::Datelike;
 use paxhtml::{Element, bumpalo::Bump, html};
+use paxsite_content::slugify;
 
 use super::{
     ViewContext,
@@ -103,7 +104,7 @@ pub fn summary<'a>(context: ViewContext<'a>, document: &Listed) -> Element<'a> {
     };
     html! { in bump;
         <article class="summary">
-            <Heading level={3} id={crate::util::slugify(&summary.title)} contains_link={true}>
+            <Heading level={3} id={slugify(&summary.title)} contains_link={true}>
                 <A href={summary.url_path()}>
                     <span>{title}</span>
                 </A>

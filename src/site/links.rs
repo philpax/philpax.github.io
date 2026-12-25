@@ -112,7 +112,7 @@ impl Query for LinkErrors {
 pub fn linked_file(reference: &Reference) -> PathBuf {
     let path = reference.url.split('#').next().unwrap_or_default();
     let path = percent_encoding::percent_decode_str(path).decode_utf8_lossy();
-    crate::util::normalize_path(&reference.directory.join(&*path))
+    crate::paths::normalize(&reference.directory.join(&*path))
 }
 
 // --- Private implementation details ---

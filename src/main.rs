@@ -6,6 +6,7 @@ mod artifacts;
 mod build;
 mod cache;
 mod components;
+mod counts;
 mod diagnostics;
 mod fonts;
 mod gardens;
@@ -16,6 +17,7 @@ mod layout;
 mod markdown;
 mod og_image;
 mod output;
+mod paths;
 mod previews;
 mod resize;
 mod route;
@@ -25,7 +27,6 @@ mod session;
 mod site;
 mod styles;
 mod syntax;
-mod util;
 mod views;
 
 /// Builds philpax.me.

@@ -1,5 +1,5 @@
 use paxhtml::{Document, Element, html};
-use paxsite_content::{CONFIG, tags_path};
+use paxsite_content::{CONFIG, slugify, tags_path};
 
 use super::{
     ViewContext,
@@ -10,9 +10,9 @@ use super::{
 };
 use crate::{
     components::{A, AProps},
+    counts::pluralize,
     route::Route,
     section::Section,
-    util::{pluralize, slugify},
 };
 
 pub fn index<'a>(context: ViewContext<'a>, TagsPage(tags): &TagsPage) -> Document<'a> {
@@ -88,7 +88,7 @@ fn tag_groups<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Element<'a>
     html! { in bump;
         <div class="index-groups">
             #{Section::NAV.into_iter().filter_map(|section| {
-                let label = pluralize(section.document()?, 2);
+                let label = format!("{}s", section.document()?);
                 let mut group: Vec<_> = documents.iter()
                     .filter(|document| Section::of(document.summary.document_type()) == Some(section))
                     .collect();

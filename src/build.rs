@@ -12,11 +12,11 @@ use futures_util::future::join_all;
 use paxsite_engine::Engine;
 
 use crate::{
+    counts::pluralize,
     diagnostics::Diagnostic,
     output::{self, Contents},
     session::{Purpose, Session, outputs_with_exact_fonts},
     site::{Disk, FileHash, FileHashes, Output, SiteReport},
-    util::pluralize,
 };
 
 /// Builds the site into `out`. Writes nothing if there are errors.

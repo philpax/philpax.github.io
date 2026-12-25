@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use paxhtml::{Element, html};
+use paxsite_content::slugify;
 
 use crate::{
     components::{A, AProps, Heading, HeadingProps},
@@ -24,7 +25,7 @@ pub fn notes_index<'a>(context: ViewContext<'a>, entries: &[Arc<Summary>]) -> El
                     let title = context.line(&document.title_markdown, &document.source_path);
                     html! { in bump;
                         <li class="notes-index-entry">
-                            <Heading level={3} id={crate::util::slugify(&document.title)} contains_link={true}>
+                            <Heading level={3} id={slugify(&document.title)} contains_link={true}>
                                 <A href={document.url_path()}>{title}</A>
                                 {document.status.as_ref().map(|status| html! { in bump;
                                     <span class="notes-index-status">
