@@ -3,24 +3,24 @@
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use chrono::{DateTime, Utc};
 use paxhtml::bumpalo::Bump;
-use paxsite_content::{HERO_IMAGE, HERO_TEXT, Location, SitePage, Stream, Tag};
+use paxsite_content::{HERO_IMAGE, HERO_TEXT, Location, SitePage, Stream};
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{
-    Dir, Head, Rendered, Settings, Stamp,
     catalogue::Catalogue,
     documents::{Declared, DocumentBody, DocumentFile},
     files::Text,
+    inputs::{Dir, Stamp, generation_date},
     links::RedirectTarget,
     listings::{LISTED_LEVEL, RailTree, RecentNotes, listed},
     music::MostListened,
     notes::{NoteChildren, NoteFolders},
+    outputs::{Output, Page, Part, Rank, Rendered, TextOutput},
     posts::Posts,
     resolve::{RESOLVE_LEVEL, resolve},
     summaries::DocumentSummary,
-    tags::{CanonicalTag, TagDescription, TagIndex, TagMembers, TagsFile},
+    tags::{TagDescription, TagIndex, TagMembers, TagPages},
 };
 use crate::{
     diagnostics::{Diagnostic, Diagnostics},
@@ -32,93 +32,48 @@ use crate::{
     },
 };
 
-/// A page of the site.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum Page {
-    Front,
-    /// The list of a stream's posts.
-    Stream(Stream),
-    Tags,
-    Tag(Tag),
-    /// Leads from an old name of a tag to the tag.
-    TagAlias(Tag),
-    /// A post, an update or a note.
-    Document(DocumentFile),
-    /// Leads from the address that a document's title gives to its own.
-    Alternate(DocumentFile),
-    /// A note that only redirects.
-    Redirect(DocumentFile),
-    Credits,
-    NotFound,
-    /// Leads to the front page, from [`OLD_ABOUT`].
-    About,
-}
-
-/// Every page, by the path of its file from the root of the output.
+/// Every page, by the path of its file from the root of the output. It is known before all of the
+/// other files are.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Pages;
 
 impl Query for Pages {
     type Output = BTreeMap<PathBuf, Page>;
-    const LEVEL: Level = Level::above(&[
-        Catalogue::LEVEL,
-        TagIndex::LEVEL,
-        TagsFile::LEVEL,
-        DocumentSummary::LEVEL,
-    ]);
+    const LEVEL: Level = Level::above(&[AllPages::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let documents = cx.get(Catalogue).await;
-        let tags = cx.get(TagIndex).await;
-        let aliases = &cx.get(TagsFile).await.config.aliases;
+        let pages = cx.get(AllPages).await;
+        let pages = pages.outputs().filter_map(|(path, output)| match output {
+            Output::Text(TextOutput::Page(page)) => Some((path.clone(), page.clone())),
+            _ => None,
+        });
+        pages.collect()
+    }
+}
 
-        // Where two share a path, the first is kept. A redirect must not take the place of
-        // what it could lead to.
-        let mut pages = BTreeMap::new();
-        let mut add = |path: PathBuf, page| {
-            pages.entry(path).or_insert(page);
-        };
-        for stream in Stream::ALL {
-            add(Route::Stream(stream).output(), Page::Stream(stream));
-        }
-        for (route, page) in [
-            (Route::Front, Page::Front),
-            (Route::Tags, Page::Tags),
-            (Route::Credits, Page::Credits),
-            (Route::NotFound, Page::NotFound),
-        ] {
-            add(route.output(), page);
-        }
-        add(OLD_ABOUT.into(), Page::About);
-        for tag in tags.keys() {
-            add(Route::Tag(tag.clone()).output(), Page::Tag(tag.clone()));
-        }
-        for document in &documents.in_sections {
-            let page = Page::Document(document.clone());
-            add(document.route().output(), page);
-        }
+/// The pages, before they are put together with the rest of the site.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AllPages;
 
-        for (alias, tag) in aliases {
-            if tags.contains_key(tag) {
-                let route = Route::Tag(alias.clone());
-                add(route.output(), Page::TagAlias(alias.clone()));
+impl Query for AllPages {
+    type Output = Part;
+    const LEVEL: Level = Level::above(&[DocumentPages::LEVEL, TagPages::LEVEL]);
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let (documents, tags) = futures_util::join!(cx.get(DocumentPages), cx.get(TagPages));
+        let mut pages = site_pages();
+        pages.merge(&documents);
+        pages.merge(&tags);
+        #[cfg(feature = "dump_tree")]
+        {
+            let mut trees = Part::default();
+            for (path, output) in pages.outputs() {
+                if let Output::Text(TextOutput::Page(page)) = output {
+                    let tree = Output::Text(TextOutput::Tree(page.clone()));
+                    trees.add(path.with_extension("json"), Rank::Own, tree, None);
+                }
             }
-        }
-        for redirect in &documents.redirects {
-            let page = Page::Redirect(redirect.clone());
-            add(redirect.route().output(), page);
-        }
-        let summaries = documents.in_sections.iter().cloned().map(DocumentSummary);
-        let summaries = cx.all(summaries).await;
-        for (document, summary) in documents.in_sections.iter().zip(summaries) {
-            if let Some(id) = document.location().alternate_id(&summary.title) {
-                let alternate = Location {
-                    id,
-                    ..document.location().clone()
-                };
-                let page = Page::Alternate(document.clone());
-                add(Route::of(&alternate).output(), page);
-            }
+            pages.merge(&trees);
         }
         pages
     }
@@ -130,8 +85,6 @@ impl Query for Page {
         TagIndex::LEVEL,
         TagMembers::LEVEL,
         TagDescription::LEVEL,
-        CanonicalTag::LEVEL,
-        RedirectTarget::LEVEL,
         Posts::LEVEL,
         MostListened::LEVEL,
         RecentNotes::LEVEL,
@@ -171,16 +124,7 @@ impl Query for Page {
                     views::tags::tag(context, &page)
                 })
             }
-            Page::TagAlias(alias) => {
-                let tag = cx.get(CanonicalTag(alias)).await;
-                redirect(&cx, &Route::Tag(tag.as_ref().clone()))
-            }
             Page::Document(file) => document(&cx, file).await,
-            Page::Alternate(file) => redirect(&cx, &file.route()),
-            Page::Redirect(file) => match &*cx.get(RedirectTarget(file.clone())).await {
-                Ok(target) => redirect(&cx, target),
-                Err(error) => Rendered::failed(Diagnostic::error(file.path(), error)),
-            },
             Page::Credits => {
                 let credits = DocumentFile::of_page(SitePage::Credits);
                 let page = document_page(&cx, credits.clone(), None).await;
@@ -194,22 +138,82 @@ impl Query for Page {
                 let resolved = Resolved::default();
                 render(&cx, &resolved, vec![], views::not_found::index)
             }
-            Page::About => redirect(&cx, &Route::Front),
+            Page::Moved(route) => render(&cx, &Resolved::default(), vec![], |context| {
+                views::page::redirect(context.bump, &route)
+            }),
         }
     }
 }
 
-/// When the site is from: the commit that is checked out, if there is one.
-pub fn generation_date<Q: Query>(cx: &Cx<Q>) -> DateTime<Utc> {
-    match cx.input(Head) {
-        Some(head) => head.time,
-        None => cx
-            .input(Settings)
-            .map_or(DateTime::UNIX_EPOCH, |settings| settings.started),
+// --- Private implementation details ---
+
+/// The pages that are there whatever documents there are.
+fn site_pages() -> Part {
+    let mut pages = Part::default();
+    let streams = Stream::ALL.map(|stream| (Route::Stream(stream), Page::Stream(stream)));
+    let others = [
+        (Route::Front, Page::Front),
+        (Route::Tags, Page::Tags),
+        (Route::Credits, Page::Credits),
+        (Route::NotFound, Page::NotFound),
+    ];
+    for (route, page) in streams.into_iter().chain(others) {
+        pages.add(route.output(), Rank::Own, Output::page(page), None);
     }
+    let about = Output::page(Page::Moved(Route::Front));
+    pages.add(OLD_ABOUT.into(), Rank::Own, about, None);
+    pages
 }
 
-// --- Private implementation details ---
+/// The page of each document in a section, and what leads to it from elsewhere: notes that only
+/// redirect, and the address that its title gives if that is another.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct DocumentPages;
+
+impl Query for DocumentPages {
+    type Output = Part;
+    const LEVEL: Level = Level::above(&[
+        Catalogue::LEVEL,
+        RedirectTarget::LEVEL,
+        DocumentSummary::LEVEL,
+    ]);
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let mut pages = Part::default();
+        let documents = cx.get(Catalogue).await;
+        for document in &documents.in_sections {
+            let page = Output::page(Page::Document(document.clone()));
+            let path = document.route().output();
+            pages.add(path, Rank::Own, page, Some(document.path()));
+        }
+        let targets = documents.redirects.iter().cloned().map(RedirectTarget);
+        let targets = cx.all(targets).await;
+        for (redirect, target) in documents.redirects.iter().zip(targets) {
+            match &*target {
+                Ok(target) => {
+                    let page = Output::page(Page::Moved(target.clone()));
+                    let path = redirect.route().output();
+                    pages.add(path, Rank::Own, page, Some(redirect.path()));
+                }
+                Err(error) => pages.gap(Diagnostic::error(redirect.path(), error)),
+            }
+        }
+        let summaries = documents.in_sections.iter().cloned().map(DocumentSummary);
+        let summaries = cx.all(summaries).await;
+        for (document, summary) in documents.in_sections.iter().zip(summaries) {
+            if let Some(id) = document.location().alternate_id(&summary.title) {
+                let alternate = Location {
+                    id,
+                    ..document.location().clone()
+                };
+                let path = Route::of(&alternate).output();
+                let page = Output::page(Page::Moved(document.route()));
+                pages.add(path, Rank::Alternate, page, Some(document.path()));
+            }
+        }
+        pages
+    }
+}
 
 /// Where a page about the site used to be, which is now on the front page.
 const OLD_ABOUT: &str = "about/index.html";
@@ -302,12 +306,6 @@ async fn unreadable<Q: Query>(cx: &Cx<Q>, file: &DocumentFile) -> Vec<Diagnostic
     }
 }
 
-fn redirect<Q: Query>(cx: &Cx<Q>, to: &Route) -> Rendered {
-    render(cx, &Resolved::default(), vec![], |context| {
-        views::page::redirect(context.bump, to)
-    })
-}
-
 /// The description of the image that heads a document's page, if there is one beside it.
 async fn hero_alt<Q: Query>(cx: &Cx<Q>, file: &DocumentFile) -> Result<Option<String>, Diagnostic> {
     let directory = file.directory();
@@ -353,29 +351,54 @@ fn render<Q: Query>(
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
-    use crate::site::testing::{self, TestSite, post};
+    use crate::site::{
+        Outputs,
+        testing::{TestSite, document, errors_after, post, report},
+    };
 
-    /// Each of these posts has the title that is the other's address.
+    /// Each of the first two has the title that is the other's address.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_redirect_does_not_take_the_place_of_a_page() {
-        let site = TestSite::of(&[
-            ("content/blog/a/index.md", &post("B", 1, "")),
-            ("content/blog/b/index.md", &post("A", 1, "")),
-            ("content/blog/c/index.md", &post("Another", 1, "")),
-        ]);
-        let pages = site.get(Pages).await;
-        let at = |path: &str| pages.get(Path::new(path)).cloned();
-        let document = |path: &str| Some(Page::Document(testing::document(path)));
-        assert_eq!(at("blog/a/index.html"), document("content/blog/a/index.md"));
-        assert_eq!(at("blog/b/index.html"), document("content/blog/b/index.md"));
+        let site = TestSite::fixture();
+        for (slug, title) in [("a", "B"), ("b", "A"), ("c", "Another"), ("d", "Another")] {
+            site.save(
+                format!("content/blog/{slug}/index.md"),
+                post(title, 1, "draft = true"),
+            );
+        }
+        let outputs = site.get(Outputs).await;
+        let at = |path: &str| outputs[&PathBuf::from(path)].clone();
+        let of = |slug: &str| document(&format!("content/blog/{slug}/index.md"));
+        for slug in ["a", "b"] {
+            let page = Output::page(Page::Document(of(slug)));
+            assert_eq!(at(&format!("blog/{slug}/index.html")), page);
+        }
+        let moved = Output::page(Page::Moved(of("c").route()));
+        assert_eq!(at("blog/another/index.html"), moved);
+        // Only of the two that would lead somewhere from one address is anything said.
         assert_eq!(
-            at("blog/another/index.html"),
-            Some(Page::Alternate(testing::document(
-                "content/blog/c/index.md"
-            )))
+            report(&site).await,
+            [
+                "warning: content/blog/d/index.md: /blog/another/, the address that its title gives, \
+                 already leads to content/blog/c/index.md"
+            ]
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn redirects_that_lead_nowhere() {
+        for (target, error) in [
+            ("Gone.md", "where there is no page"),
+            (
+                "Projects/Engine.md#parts",
+                "but can only lead to a whole page",
+            ),
+        ] {
+            let redirect = format!("#REDIRECT={target}");
+            let errors = errors_after(|site| site.save("content/notes/Old.md", redirect)).await;
+            let error = format!("it redirects to {target:?}, {error}");
+            assert_eq!(errors, [format!("error: content/notes/Old.md: {error}")]);
+        }
     }
 }

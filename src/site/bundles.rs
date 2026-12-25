@@ -4,11 +4,16 @@ use std::path::Path;
 
 use paxsite_engine::{Cx, Level, Query};
 
-use super::{Dir, EntryKind, Rendered, files::Text};
+use super::{
+    files::Text,
+    inputs::{Dir, EntryKind},
+    outputs::{Output, Part, Rank, Rendered, TextOutput},
+};
 use crate::{
     diagnostics::Diagnostic,
     js,
     layout::{SCRIPTS, STYLES},
+    route::Asset,
     styles,
 };
 
@@ -52,6 +57,18 @@ impl Query for Script {
         let sources = read(&cx, SCRIPTS, names).await;
         sources.and_then(|sources| js::bundle(&sources)).into()
     }
+}
+
+/// The files of both.
+pub fn part() -> Part {
+    let mut bundles = Part::default();
+    for (asset, bundle) in [
+        (Asset::Stylesheet, TextOutput::Stylesheet),
+        (Asset::Script, TextOutput::Script),
+    ] {
+        bundles.add(asset.output(), Rank::Own, Output::Text(bundle), None);
+    }
+    bundles
 }
 
 // --- Private implementation details ---

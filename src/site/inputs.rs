@@ -9,7 +9,7 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use paxsite_engine::{Edit, Engine, Input};
+use paxsite_engine::{Cx, Edit, Engine, Input, Query};
 
 use super::io::{FileState, Io};
 use crate::{gardens, git::HeadCommit, layout::ROOTS};
@@ -74,6 +74,16 @@ pub struct SiteSettings {
     pub drafts: bool,
     /// The time to give as the site's if it isn't in a repository.
     pub started: DateTime<Utc>,
+}
+
+/// When the site is from: the commit that is checked out, if there is one.
+pub fn generation_date<Q: Query>(cx: &Cx<Q>) -> DateTime<Utc> {
+    match cx.input(Head) {
+        Some(head) => head.time,
+        None => cx
+            .input(Settings)
+            .map_or(DateTime::UNIX_EPOCH, |settings| settings.started),
+    }
 }
 
 /// Whether a path is one that the site is made from. Editors leave files of their own beside

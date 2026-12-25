@@ -5,8 +5,8 @@ use paxsite_engine::{Cx, Level, Query};
 
 use super::{
     documents::Description,
-    outputs::Rendered,
-    pages::generation_date,
+    inputs::generation_date,
+    outputs::{Output, Part, Rank, Rendered, TextOutput},
     posts::Posts,
     resolve::{RESOLVE_LEVEL, resolve},
     summaries::DocumentSummary,
@@ -14,6 +14,7 @@ use super::{
 use crate::{
     diagnostics::Diagnostics,
     markdown,
+    route::Asset,
     views::feed::{self, Item},
 };
 
@@ -56,6 +57,16 @@ impl Query for Feed {
         let xml = feed::feed(self.0, &items, context, generation_date(&cx));
         Rendered::new(xml, found.take())
     }
+}
+
+/// The feed of every stream.
+pub fn part() -> Part {
+    let mut feeds = Part::default();
+    for stream in Stream::ALL {
+        let feed = Output::Text(TextOutput::Feed(stream));
+        feeds.add(Asset::Feed(stream).output(), Rank::Own, feed, None);
+    }
+    feeds
 }
 
 #[cfg(test)]

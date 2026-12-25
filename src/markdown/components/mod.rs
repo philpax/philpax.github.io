@@ -82,8 +82,8 @@ impl<'a, 'd> Converter<'a, 'd> {
                         self.warn(format!("the Bluesky post {url} has not been fetched yet"));
                         bluesky_placeholder(bump, url)
                     }
-                    Some(Embed::Invalid(error)) => {
-                        self.error(format!("the Bluesky post {url}: {error}"))
+                    Some(embed @ Embed::Invalid(_)) => {
+                        self.error(embed.error(url).unwrap_or_default())
                     }
                     None => Element::Empty,
                 }

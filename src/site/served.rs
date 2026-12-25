@@ -9,14 +9,14 @@ use std::{
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{
-    FileHashes, Gardens, OgImages, Output, Outputs, Page, Pages, Script, SiteReport, Stylesheet,
-    Unreadable, WantedFonts,
-    catalogue::Catalogue,
-    documents::Declared,
+    bundles::Script,
     embeds::MissingPosts,
     files::{FileHash, KnownFiles},
-    outputs::Rendered,
-    tags::TagsFile,
+    fonts::{Stylesheet, WantedFonts},
+    outputs::{Output, Page, Rendered},
+    pages::Pages,
+    published::{FileHashes, IsIncomplete, Outputs},
+    report::SiteReport,
 };
 use crate::{artifacts::sha256, diagnostics::Diagnostic, fonts::Font, markdown::Reference};
 
@@ -170,33 +170,6 @@ impl Query for WholeSite {
             hashes,
             missing_posts,
         }
-    }
-}
-
-/// Whether there can be outputs missing, because something that decides which there are can't be
-/// read: a directory, a document, whose tags and embeds are then not known, the tags, a garden or
-/// the colours of the preview images.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct IsIncomplete;
-
-impl Query for IsIncomplete {
-    type Output = bool;
-    const LEVEL: Level = Level::above(&[
-        Catalogue::LEVEL,
-        Declared::LEVEL,
-        TagsFile::LEVEL,
-        Gardens::LEVEL,
-        OgImages::LEVEL,
-    ]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let documents = cx.get(Catalogue).await;
-        let documents = cx.all(documents.all().cloned().map(Declared)).await;
-        cx.input(Unreadable).is_some()
-            || documents.iter().any(|document| document.is_err())
-            || cx.get(TagsFile).await.error.is_some()
-            || !cx.get(Gardens).await.errors.is_empty()
-            || cx.get(OgImages).await.is_err()
     }
 }
 

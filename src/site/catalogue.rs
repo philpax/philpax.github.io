@@ -1,9 +1,17 @@
-//! Which documents there are.
+//! Which documents there are, and what keeps any from being found or dated.
 
-use paxsite_content::{SitePage, Stream};
+use paxsite_content::{INDEX_FILENAME, SitePage, Stream, notes_dir};
 use paxsite_engine::{Cx, Level, Query};
 
-use super::{documents::DocumentFile, inputs::Stamp, notes::NoteTree, posts::Posts};
+use super::{
+    documents::{Declared, DocumentFile, metadata},
+    files::GitDates,
+    inputs::{Dir, Stamp},
+    notes::NoteTree,
+    outputs::Part,
+    posts::{Posts, post_folders},
+};
+use crate::diagnostics::Diagnostic;
 
 /// Every document of the site.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -46,5 +54,67 @@ impl Query for Catalogue {
             of_pages,
             redirects: notes.redirects().into_iter().cloned().collect(),
         }
+    }
+}
+
+/// What is wrong with that. It has no files.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CatalogueErrors;
+
+impl Query for CatalogueErrors {
+    type Output = Part;
+    const LEVEL: Level = Level::above(&[Catalogue::LEVEL, Declared::LEVEL, GitDates::LEVEL]);
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let mut found = Part::default();
+        // An empty part of the site is not an error, but losing one by accident is: the next
+        // build would delete all of its pages.
+        let directories = Stream::ALL.map(Stream::content_dir).into_iter();
+        for directory in directories.chain([notes_dir()]) {
+            if cx.input(Dir(directory.clone())).is_none() {
+                found.gap(Diagnostic::error(directory, "there is no such directory"));
+            }
+        }
+        for folder in Stream::ALL
+            .into_iter()
+            .flat_map(|stream| post_folders(&cx, stream))
+        {
+            if cx.input(Stamp(folder.join(INDEX_FILENAME))).is_none() {
+                let error = format!("there is no {INDEX_FILENAME} in it");
+                found.gap(Diagnostic::error(folder, error));
+            }
+        }
+        for page in SitePage::ALL.map(SitePage::path) {
+            if cx.input(Stamp(page.clone())).is_none() {
+                found.gap(Diagnostic::error(page, "there is no such file"));
+            }
+        }
+
+        let documents = cx.get(Catalogue).await;
+        let declared = cx.all(documents.all().cloned().map(Declared)).await;
+        for (document, declared) in documents.all().zip(declared) {
+            if let Err(error) = &*declared {
+                // Its page says so too. What else it has isn't known, such as its tags.
+                found.gap(Diagnostic::error(document.path(), error));
+            }
+            let is_post = !document.is_note() && !document.location().is_site_page();
+            let is_dated = |declared| metadata(declared).is_none_or(|it| it.datetime.is_some());
+            if is_post && !is_dated(&declared) {
+                // Until it has one, that of its file is shown.
+                let error = "no datetime in the frontmatter";
+                found.problem(Diagnostic::error(document.path(), error));
+            }
+        }
+        let paths = documents.all().map(|file| file.path().to_path_buf());
+        let dates = cx.all(paths.map(GitDates)).await;
+        for (document, dates) in documents.all().zip(dates) {
+            if let Err(error) = &*dates {
+                // Its page and its preview have the time of the file instead, which after a fresh
+                // checkout is the time of that.
+                let error = format!("its dates can't be found out: {error}");
+                found.problem(Diagnostic::error(document.path(), error));
+            }
+        }
+        found
     }
 }

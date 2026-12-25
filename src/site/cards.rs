@@ -1,16 +1,17 @@
 //! The images that stand for pages where they are shared: which page has which.
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 use chrono::{DateTime, Utc};
 use paxsite_content::{CONFIG, HERO_IMAGE, SitePage, Stream, markdown_to_plaintext};
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{
-    Dir,
     catalogue::Catalogue,
     documents::DocumentFile,
     files::{Dates, SOURCES_LEVEL, Text, sources},
+    inputs::Dir,
+    outputs::{Output, Part, Rank},
     summaries::DocumentSummary,
     tags::{TagIndex, TagsFile},
 };
@@ -24,13 +25,12 @@ use crate::{
     views::{data::Summary, not_found},
 };
 
-/// The image of every page, by the path of the file from the root of the output, or why none can
-/// be drawn.
+/// The image of every page. There are none if they can't be drawn.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct OgImages;
+pub struct Cards;
 
-impl Query for OgImages {
-    type Output = Result<BTreeMap<PathBuf, Og>, Diagnostic>;
+impl Query for Cards {
+    type Output = Part;
     const LEVEL: Level = Level::above(&[
         Text::LEVEL,
         SOURCES_LEVEL,
@@ -42,11 +42,18 @@ impl Query for OgImages {
     ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let mut images = Part::default();
         let tokens = cx.get(Text(styles::tokens_path())).await;
         let look = (tokens.as_ref().as_ref())
             .map_err(Clone::clone)
             .and_then(|tokens| Look::parse(tokens).map_err(|error| format!("{error:#}")));
-        let look = look.map_err(|error| Diagnostic::error(styles::tokens_path(), error))?;
+        let look = match look {
+            Ok(look) => look,
+            Err(error) => {
+                images.gap(Diagnostic::error(styles::tokens_path(), error));
+                return images;
+            }
+        };
         let style = Arc::new(Style {
             author: CONFIG.author.to_string(),
             theme: look.theme,
@@ -68,10 +75,10 @@ impl Query for OgImages {
                 subtitle: description.map(|description| markdown_to_plaintext(description)),
                 ..Default::default()
             };
-            cards.push((Route::Tag(tag.clone()), Card::Title(title)));
+            cards.push((Route::Tag(tag.clone()), Card::Title(title), None));
         }
 
-        let images = cards.into_iter().map(|(route, card)| {
+        for (route, card, source) in cards {
             let url = route.preview_url();
             // Outside the sections, a page has the colours of the blog.
             let section = route.section().unwrap_or(Section::Stream(Stream::Blog));
@@ -80,9 +87,9 @@ impl Query for OgImages {
                 .expect("each section has colours");
             let path = url.trim_start_matches('/').into();
             let og = Og::new(&url, card, Arc::clone(colours), Arc::clone(&style));
-            (path, og)
-        });
-        Ok(images.collect())
+            images.add(path, Rank::Own, Output::made(og), source.as_deref());
+        }
+        images
     }
 }
 
@@ -106,8 +113,11 @@ impl Look {
     }
 }
 
+/// What is on the image of a page, and the document that the page is of, if it is of one.
+type PageCard = (Route, Card, Option<PathBuf>);
+
 /// The cards of the pages that are neither a document's nor a tag's.
-fn page_cards(credits_title: &str) -> Vec<(Route, Card)> {
+fn page_cards(credits_title: &str) -> Vec<PageCard> {
     let titled = |text: &str, subtitle: Option<&str>| {
         Card::Title(Title {
             text: text.to_string(),
@@ -128,11 +138,12 @@ fn page_cards(credits_title: &str) -> Vec<(Route, Card)> {
             .chain([Section::Tags])
             .map(|section| (section.route(), titled(section.name(), section.lede()))),
     );
-    cards
+    let cards = cards.into_iter();
+    cards.map(|(route, card)| (route, card, None)).collect()
 }
 
 /// The cards of the posts, the updates and the notes.
-async fn document_cards<Q: Query>(cx: &Cx<Q>) -> Vec<(Route, Card)> {
+async fn document_cards<Q: Query>(cx: &Cx<Q>) -> Vec<PageCard> {
     let documents = cx.get(Catalogue).await;
     let documents = &documents.in_sections;
     let summaries = cx.all(documents.iter().cloned().map(DocumentSummary)).await;
@@ -159,7 +170,8 @@ async fn document_cards<Q: Query>(cx: &Cx<Q>) -> Vec<(Route, Card)> {
             hero,
             ..Default::default()
         };
-        cards.push((route, Card::Title(title)));
+        let source = document.path().to_path_buf();
+        cards.push((route, Card::Title(title), Some(source)));
     }
     cards
 }
@@ -184,13 +196,16 @@ mod tests {
         const POST: &str = "content/blog/first-post/index.md";
         let site = TestSite::fixture();
         let changed = async |change: &dyn Fn()| -> Vec<String> {
-            let before = site.get(OgImages).await.unwrap();
+            let before = site.get(Cards).await;
             change();
-            let after = site.get(OgImages).await.unwrap();
-            assert!(before.keys().eq(after.keys()));
-            let changed = after.into_iter().filter(|(path, og)| before[path] != *og);
+            let after = site.get(Cards).await;
+            let paths = |cards: &Part| cards.outputs().map(|(path, _)| path.clone()).collect();
+            let paths: [Vec<_>; 2] = [&before, &after].map(paths);
+            assert_eq!(paths[0], paths[1]);
+            let changed = before.outputs().zip(after.outputs());
             changed
-                .map(|(path, _)| path.display().to_string())
+                .filter(|(before, after)| before != after)
+                .map(|(_, (path, _))| path.display().to_string())
                 .collect()
         };
         let text = site.io().text(POST);
@@ -201,7 +216,7 @@ mod tests {
             changed(&|| site.save(POST, &retitled)).await,
             ["og-images/blog/first-post.png"]
         );
-        let all = site.get(OgImages).await.unwrap().len();
+        let all = site.get(Cards).await.outputs().count();
         assert_eq!(
             changed(&|| site.save(icon::SOURCE, "another")).await.len(),
             all
@@ -212,15 +227,14 @@ mod tests {
     async fn only_tokens_that_previews_use_draw_them_again() {
         let site = TestSite::fixture();
         let tokens = site.io().text(TOKENS);
-        let before = site.get(OgImages).await;
+        let before = site.get(Cards).await;
         site.save(TOKENS, tokens.clone() + "\n:root { --unused: 1px; }\n");
-        assert_eq!(site.get(OgImages).await, before);
+        assert_eq!(site.get(Cards).await, before);
         site.save(TOKENS, tokens.replace("--canvas-dark:", "--renamed:"));
-        let error = site.get(OgImages).await.unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            format!("error: {TOKENS}: the tokens have no --canvas-dark")
-        );
+        let cards = site.get(Cards).await;
+        let error = Diagnostic::error(TOKENS, "the tokens have no --canvas-dark");
+        assert_eq!(cards.diagnostics().collect::<Vec<_>>(), [&error]);
+        assert!(cards.outputs().next().is_none() && !cards.is_complete());
     }
 
     const TOKENS: &str = "assets/styles/site/tokens.css";

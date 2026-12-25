@@ -130,6 +130,16 @@ pub enum Embed {
     Invalid(String),
 }
 
+impl Embed {
+    /// What is wrong with the post at `url`, if anything is.
+    pub fn error(&self, url: &str) -> Option<String> {
+        match self {
+            Self::Invalid(error) => Some(format!("the Bluesky post {url}: {error}")),
+            Self::Archived(_) | Self::Missing => None,
+        }
+    }
+}
+
 /// Something for each [`Reference`].
 pub struct References<V>(HashMap<PathBuf, HashMap<String, V>>);
 

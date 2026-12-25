@@ -1,14 +1,14 @@
 //! The gardens in the margins: what is to be grown, and with what.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use paxsite_engine::{Cx, Level, Query};
 
-use super::files::{SOURCES_LEVEL, Text, files_in, sources};
+use super::{
+    bundles::Sheet,
+    files::{SOURCES_LEVEL, Text, files_in, sources},
+    outputs::{Output, Part, Rank},
+};
 use crate::{
     diagnostics::Diagnostic,
     gardens::{self, Garden, Library, Names, Settings},
@@ -18,17 +18,8 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Gardens;
 
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Plot {
-    /// By the path of the file from the root of the output.
-    pub gardens: BTreeMap<PathBuf, Garden>,
-    pub errors: Vec<Diagnostic>,
-    /// The name of every garden there should be, or `None` if the table can't be read.
-    pub names: Option<BTreeSet<String>>,
-}
-
 impl Query for Gardens {
-    type Output = Plot;
+    type Output = Part;
     const LEVEL: Level = Level::above(&[
         Table::LEVEL,
         Eglantine::LEVEL,
@@ -42,24 +33,20 @@ impl Query for Gardens {
             cx.get(Eglantine).await,
             cx.get(GardenNames).await,
         );
-        let mut plot = Plot::default();
+        let mut part = Part::default();
         if let Err(error) = &*table {
-            plot.errors.push(error.clone());
+            part.gap(error.clone());
         }
         if let (Err(error), _) | (_, Err(error)) = (&*library, &*names) {
-            plot.errors.push(error.clone());
+            part.gap(error.clone());
         }
-        let Ok(table) = &*table else {
-            return plot;
-        };
-        plot.names = Some(table.keys().cloned().collect());
-        let (Ok(library), Ok(names)) = (&*library, &*names) else {
-            return plot;
+        let (Ok(table), Ok(library), Ok(names)) = (&*table, &*library, &*names) else {
+            return part;
         };
         for (name, settings) in table {
             if let Some(error) = settings.error(name) {
                 let error = format!("{name:?}: {error}");
-                plot.errors.push(Diagnostic::error(gardens::TABLE, error));
+                part.gap(Diagnostic::error(gardens::TABLE, error));
                 continue;
             }
             let unknown = |what: &str, value: &str| {
@@ -67,26 +54,52 @@ impl Query for Gardens {
                 Diagnostic::error(gardens::TABLE, error)
             };
             if !names.plants.contains(&settings.plant) {
-                plot.errors.push(unknown("plant", &settings.plant));
+                part.gap(unknown("plant", &settings.plant));
                 continue;
             }
             let figure = match &settings.guest {
                 Some(guest) if !names.figures.contains(guest) => {
-                    plot.errors.push(unknown("figure", guest));
+                    part.gap(unknown("figure", guest));
                     continue;
                 }
                 Some(guest) => sources(&cx, vec![gardens::figure_path(guest)]).await.pop(),
                 None => None,
             };
             if let Some(figure) = figure.as_ref().filter(|figure| figure.is_missing()) {
-                plot.errors.push(Diagnostic::error(&figure.path, MISSING));
+                part.gap(Diagnostic::error(&figure.path, MISSING));
                 continue;
             }
             let library = Arc::clone(library);
             let garden = Garden::new(name.clone(), settings.clone(), figure, library);
-            plot.gardens.insert(gardens::output(name), garden);
+            let table = Some(Path::new(gardens::TABLE));
+            let garden = Output::made(garden);
+            part.add(gardens::output(name), Rank::Default, garden, table);
         }
-        plot
+        part
+    }
+}
+
+/// The gardens that the stylesheet names and nobody has described. None are known if either can't
+/// be read.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct UnknownGardens;
+
+impl Query for UnknownGardens {
+    type Output = Vec<Diagnostic>;
+    const LEVEL: Level = Level::above(&[Table::LEVEL, Sheet::LEVEL]);
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let (table, sheet) = (cx.get(Table).await, cx.get(Sheet).await);
+        let (Ok(table), Ok(sheet)) = (&*table, &*sheet) else {
+            return vec![];
+        };
+        let named = gardens::named_in(sheet).into_iter();
+        let unknown = named.filter(|name| !table.contains_key(*name));
+        let error = |name| {
+            let error = format!("the stylesheet names the garden {name:?}, which isn't here");
+            Diagnostic::error(gardens::TABLE, error)
+        };
+        unknown.map(error).collect()
     }
 }
 
@@ -161,17 +174,30 @@ impl Query for GardenNames {
 
 #[cfg(test)]
 mod tests {
-    use paxsite_engine::artifact_hash;
+    use std::path::PathBuf;
 
     use super::*;
-    use crate::site::testing::TestSite;
+    use crate::site::testing::{TestSite, errors_after};
 
     async fn keys(site: &TestSite) -> BTreeMap<PathBuf, String> {
-        let plot = site.get(Gardens).await;
-        assert_eq!(plot.errors, []);
-        let keys = plot.gardens.into_iter();
-        keys.map(|(path, garden)| (path, artifact_hash(&garden).unwrap()))
+        let gardens = site.get(Gardens).await;
+        assert_eq!(errors(&gardens), [""; 0]);
+        let hash = |output: &Output| match output {
+            Output::Made(garden) => garden.hash().unwrap(),
+            _ => panic!("a garden is made"),
+        };
+        let keys = gardens.outputs();
+        keys.map(|(path, garden)| (path.clone(), hash(garden)))
             .collect()
+    }
+
+    fn errors(gardens: &Part) -> Vec<String> {
+        gardens.diagnostics().map(ToString::to_string).collect()
+    }
+
+    fn paths(gardens: &Part) -> Vec<&str> {
+        let paths = gardens.outputs().map(|(path, _)| path.to_str().unwrap());
+        paths.collect()
     }
 
     const TWO: &str = "
@@ -223,18 +249,18 @@ mod tests {
     async fn unknown_plant_is_an_error() {
         let site = TestSite::fixture();
         site.save(gardens::TABLE, TWO.replace("du lilas", "du plastique"));
-        let plot = site.get(Gardens).await;
-        let errors: Vec<_> = plot.errors.iter().map(ToString::to_string).collect();
+        let gardens = site.get(Gardens).await;
         assert_eq!(
-            errors,
+            errors(&gardens),
             ["error: assets/source/gardens.toml: \"one\": Églantine has no plant \"du plastique\""]
         );
         // The other still grows.
-        assert!(plot.gardens.keys().eq([Path::new("margins/two.svg")]));
+        assert_eq!(paths(&gardens), ["margins/two.svg"]);
+        assert!(!gardens.is_complete());
 
         site.save(gardens::TABLE, TWO.replace("abeille", "dragon"));
-        let plot = site.get(Gardens).await;
-        assert!(plot.errors[0].message.contains("no figure \"dragon\""));
+        let errors = errors(&site.get(Gardens).await);
+        assert!(errors[0].contains("no figure \"dragon\""), "{errors:?}");
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -242,27 +268,40 @@ mod tests {
         let site = TestSite::fixture();
         site.io().remove_all(gardens::LIBRARY);
         site.rescan([gardens::LIBRARY.into()]);
-        let plot = site.get(Gardens).await;
-        assert_eq!(plot.errors.len(), 1);
-        assert!(
-            plot.errors[0]
-                .message
-                .contains("git submodule update --init")
-        );
+        let found = errors(&site.get(Gardens).await);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].contains("git submodule update --init"));
 
         // One mistake doesn't hide the other.
         site.save(gardens::TABLE, "[");
-        assert_eq!(site.get(Gardens).await.errors.len(), 2);
+        assert_eq!(errors(&site.get(Gardens).await).len(), 2);
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_missing_figure_is_an_error() {
         let site = TestSite::fixture();
         site.save(gardens::TABLE, TWO.replace("abeille", "pigeon"));
-        let plot = site.get(Gardens).await;
-        assert_eq!(plot.errors.len(), 1);
-        let path = Some(gardens::figure_path("pigeon"));
-        assert_eq!(plot.errors[0].source, path);
-        assert!(plot.gardens.keys().eq([Path::new("margins/one.svg")]));
+        let gardens = site.get(Gardens).await;
+        let sources = gardens.diagnostics().map(|error| error.source.clone());
+        let missing = gardens::figure_path("pigeon");
+        assert_eq!(sources.collect::<Vec<_>>(), [Some(missing)]);
+        assert_eq!(paths(&gardens), ["margins/one.svg"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sheet_names_only_known_gardens() {
+        let errors = errors_after(|site| {
+            let table = site.io().text(gardens::TABLE);
+            site.save(gardens::TABLE, table.replace("[lilas]", "[lilac]"));
+        })
+        .await;
+        assert_eq!(
+            errors,
+            ["error: assets/source/gardens.toml: \
+                 the stylesheet names the garden \"lilas\", which isn't here"]
+        );
+        // Then it isn't known which there should be.
+        let errors = errors_after(|site| site.save(gardens::TABLE, "[")).await;
+        assert_eq!(errors.len(), 1, "{errors:?}");
     }
 }

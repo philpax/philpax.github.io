@@ -2,10 +2,12 @@
 //! and looks at which were rendered again.
 
 use super::{
-    Feed, Output, Outputs, Page, Settings, SiteReport,
+    Output, Outputs, Settings, SiteReport,
     documents::{DocumentBody, Raw},
+    feeds::Feed,
     files::Text,
     links::LinkErrors,
+    outputs::Page,
     resolve::Highlight,
     testing::{Ran, TestSite, document, settings},
 };
@@ -134,20 +136,15 @@ async fn note_rename_reaches_rail_tags_and_parent() {
     site.io().write(renamed, text);
     site.rescan([ENGINE.into(), renamed.into()]);
     let rendered = site.rendered().await;
-    // The parent is one of them. A post links to the old name, and a note redirects to it.
+    // The parent is one of them. A post links to the old name. A note redirects to it, and has no
+    // page now.
     let (notes_rendered, others): (Vec<_>, Vec<_>) = rendered
         .into_iter()
         .partition(|page| page.starts_with("notes/"));
     assert_eq!(notes_rendered.len(), notes);
     assert_eq!(
         others,
-        [
-            "#building",
-            "Front",
-            "Redirect(\"content/notes/Projects/Motor.md\")",
-            "Tags",
-            "blog/first-post/index.md",
-        ]
+        ["#building", "Front", "Tags", "blog/first-post/index.md",]
     );
 }
 

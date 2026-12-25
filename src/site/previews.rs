@@ -1,6 +1,6 @@
 //! The smaller versions of large images that documents show in their place.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::path::PathBuf;
 
 use paxsite_engine::{Cx, Level, Query};
 
@@ -10,6 +10,7 @@ use super::{
     documents::DocumentFile,
     files::{ImageSize, SOURCES_LEVEL, sources},
     inputs::Dir,
+    outputs::{Output, Part, Rank},
 };
 use crate::previews::{self, Preview};
 
@@ -36,12 +37,12 @@ impl Query for NeedsPreview {
     }
 }
 
-/// The previews of every large image, by the path of the file from the root of the output.
+/// The previews of every large image, beside it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Previews;
 
 impl Query for Previews {
-    type Output = BTreeMap<PathBuf, Preview>;
+    type Output = Part;
     const LEVEL: Level = Level::above(&[Catalogue::LEVEL, NeedsPreview::LEVEL, SOURCES_LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
@@ -56,19 +57,20 @@ impl Query for Previews {
         images.retain(|_| *needed.next().expect("one answer for each image"));
 
         let paths = images.iter().map(|(_, image)| image.clone()).collect();
-        images
-            .into_iter()
-            .zip(sources(&cx, paths).await)
-            .flat_map(|((directory, _), image)| {
-                Preview::both(&image).map(|(name, preview)| (directory.join(name), preview))
-            })
-            .collect()
+        let mut previews = Part::default();
+        for ((directory, _), image) in images.into_iter().zip(sources(&cx, paths).await) {
+            for (name, preview) in Preview::both(&image) {
+                let (path, preview) = (directory.join(name), Output::made(preview));
+                previews.add(path, Rank::Document, preview, Some(&image.path));
+            }
+        }
+        previews
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::{collections::BTreeMap, path::Path};
 
     use super::*;
     use crate::site::{Io as _, testing::TestSite};
@@ -109,6 +111,7 @@ mod tests {
             .unwrap();
         site.save("content/notes/A/wide.png", wide.get_ref());
         let previews = site.get(Previews).await;
+        let previews: BTreeMap<_, _> = previews.outputs().collect();
         let paths: Vec<_> = previews.keys().map(|path| path.to_str().unwrap()).collect();
         assert_eq!(
             paths,
@@ -121,8 +124,8 @@ mod tests {
         );
         // Each is only made once.
         assert_eq!(
-            previews[Path::new("notes/a/one/wide_small.png")],
-            previews[Path::new("notes/a/two/wide_small.png")]
+            previews[&PathBuf::from("notes/a/one/wide_small.png")],
+            previews[&PathBuf::from("notes/a/two/wide_small.png")]
         );
     }
 }

@@ -129,6 +129,14 @@ impl TestSite {
     }
 }
 
+/// Makes one change to the fixture, and gives what is wrong with it then.
+pub async fn errors_after(change: impl FnOnce(&TestSite)) -> Vec<String> {
+    let site = TestSite::fixture();
+    assert_eq!(report(&site).await, [""; 0]);
+    change(&site);
+    report(&site).await
+}
+
 /// What is wrong with a site, apart from the one thing that is with the fixture on purpose.
 pub async fn report(site: &TestSite) -> Vec<String> {
     let found = site.get(SiteReport).await;

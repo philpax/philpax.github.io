@@ -222,10 +222,10 @@ mod tests {
     /// `cargo test --release -- --ignored grows_every_garden`.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "slow, and a build of the site grows them too"]
-    #[allow(clippy::disallowed_methods)]
     async fn grows_every_garden() {
-        use crate::site::{Disk, Gardens, Site, SiteReport};
-        use paxsite_engine::Limits;
+        use crate::site::{Disk, Output, Outputs, Site, SiteReport};
+        use paxsite_engine::{Engine, Limits};
+        use paxsite_testing::TestDir;
 
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let io = Arc::new(Disk { root: root.into() });
@@ -234,15 +234,19 @@ mod tests {
         let report = site.engine().get(SiteReport).await.unwrap();
         assert!(!report.iter().any(Diagnostic::is_error), "{report:?}");
 
-        let plot = site.engine().get(Gardens).await.unwrap();
-        assert!(plot.gardens.len() > 10);
-        let grown = plot
-            .gardens
-            .values()
-            .cloned()
-            .map(|garden| tokio::task::spawn_blocking(move || garden.make(root).unwrap()));
-        for garden in grown.collect::<Vec<_>>() {
-            let svg = String::from_utf8(garden.await.unwrap()).unwrap();
+        // Without those that are in the cache.
+        let cache = TestDir::new("gardens");
+        let limits = Limits::all_cores();
+        let engine = Engine::new((), root.into(), cache.path().into(), limits);
+        let outputs = site.engine().get(Outputs).await.unwrap();
+        let gardens = outputs.values().filter_map(|output| match output {
+            Output::Made(artifact) if artifact.kind() == Garden::KIND => Some(artifact.clone()),
+            _ => None,
+        });
+        let grown = futures_util::future::join_all(gardens.map(|garden| engine.make(garden))).await;
+        assert!(grown.len() > 10);
+        for garden in grown {
+            let svg = std::fs::read_to_string(garden.unwrap().path).unwrap();
             assert!(svg.starts_with("<svg") && svg.len() > 10_000);
         }
     }

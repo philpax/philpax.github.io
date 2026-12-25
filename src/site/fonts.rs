@@ -3,10 +3,16 @@
 use paxsite_engine::{Cx, Input, Level, Query};
 
 use super::{
-    Page, Pages, Rendered, Script, Sheet,
+    bundles::{Script, Sheet},
     files::{SOURCES_LEVEL, sources},
+    inputs::Stamp,
+    outputs::{Output, Page, Part, Rank, Rendered},
+    pages::Pages,
 };
-use crate::fonts::{self, Characters, Font};
+use crate::{
+    diagnostics::Diagnostic,
+    fonts::{self, Characters, Font},
+};
 
 /// The fonts that the stylesheet uses. An input and not a query, because it follows from every
 /// page: were it one, no page could be shown after an edit before all of them were rendered.
@@ -15,6 +21,29 @@ pub struct FontCut;
 
 impl Input for FontCut {
     type Value = Vec<Font>;
+}
+
+/// The files of the fonts that have been cut.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Fonts;
+
+impl Query for Fonts {
+    type Output = Part;
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let mut part = Part::default();
+        // Also before anything has been cut from them.
+        for path in fonts::source_paths() {
+            if cx.input(Stamp(path.clone())).is_none() {
+                part.problem(Diagnostic::error(path, "there is no such file"));
+            }
+        }
+        for font in cx.input(FontCut).unwrap_or_default().iter() {
+            let (path, source) = (font.output(), Some(&*font.source.path));
+            part.add(path, Rank::Own, Output::made(font.clone()), source);
+        }
+        part
+    }
 }
 
 /// The fonts that cover what the pages say now.

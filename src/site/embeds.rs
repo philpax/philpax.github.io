@@ -15,15 +15,81 @@ use paxsite_engine::{Cx, Level, Panicked, Query};
 
 use super::{
     Scanner, Site,
+    attachments::directory_of,
     catalogue::Catalogue,
     documents::{DocumentBody, DocumentFile, components},
     files::Text,
     inputs::Stamp,
+    outputs::{Output, Part, Rank},
 };
 use crate::{
     diagnostics::Diagnostic,
     markdown::{Embed, Reference},
 };
+
+/// The images and videos' posters of the embedded posts, beside each page that shows them, and the
+/// pictures of their authors.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EmbedMedia;
+
+impl Query for EmbedMedia {
+    type Output = Part;
+    const LEVEL: Level = Level::above(&[
+        Catalogue::LEVEL,
+        Embeds::LEVEL,
+        BlueskyPost::LEVEL,
+        MissingMedia::LEVEL,
+    ]);
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let documents = cx.get(Catalogue).await;
+        let embeds = cx.all(documents.all().cloned().map(Embeds)).await;
+        let mut posts = Vec::new();
+        for (document, embeds) in documents.all().zip(&embeds) {
+            posts.extend(embeds.iter().map(|post| (document, post)));
+        }
+        let archives = cx.all(posts.iter().map(|(_, post)| BlueskyPost((*post).clone())));
+        let archives = archives.await;
+        let missing = cx.all(posts.iter().map(|(_, post)| MissingMedia((*post).clone())));
+        let missing = missing.await;
+
+        let mut media = Part::default();
+        let mut reported = BTreeSet::new();
+        for ((document, post), (embed, missing)) in
+            posts.into_iter().zip(archives.iter().zip(missing))
+        {
+            let mut report = |error: String| {
+                // Once, however many documents in a directory embed it.
+                if reported.insert((post, error.clone())) {
+                    media.gap(Diagnostic::error(document.path(), error));
+                }
+            };
+            for file in missing.iter() {
+                let file = file.display();
+                report(format!("the archive of {} has no {file}", post.url));
+            }
+            if let Some(error) = embed.error(&post.url) {
+                report(error);
+            }
+            // One that has yet to be fetched has no media that anybody could miss.
+            let Embed::Archived(archive) = &**embed else {
+                continue;
+            };
+            let page = directory_of(document);
+            let avatar = archive.avatar_path();
+            let avatar = avatar.map(|path| (path.to_path_buf(), Path::new(CONTENT_DIR).join(path)));
+            let beside = archive.local_asset_filenames();
+            let beside = beside.map(|name| (page.join(name), document.directory().join(name)));
+            for (path, file) in beside.chain(avatar) {
+                if !missing.contains(&file) {
+                    let source = Some(document.path());
+                    media.add(path, Rank::Document, Output::File(file), source);
+                }
+            }
+        }
+        media
+    }
+}
 
 /// The Bluesky posts in a document, each once.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -188,7 +254,8 @@ impl Site {
 mod tests {
     use super::*;
     use crate::site::{
-        Io as _, Page,
+        Io as _, Outputs,
+        outputs::Page,
         testing::{TestSite, document, report},
     };
 
@@ -289,5 +356,66 @@ mod tests {
         assert_eq!(site.fetch_posts().await, []);
         let errors = report(&site).await;
         assert_eq!(errors.len(), 1, "{errors:#?}");
+    }
+
+    /// Neither of these pages is at the path of its document.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn media_of_embeds_is_where_every_page_looks_for_it() {
+        let site = TestSite::fixture();
+        for file in ["post.json", "image-0.png", "poster.png"] {
+            let archive = Path::new("_bluesky/3abcxyz").join(file);
+            let bytes = site
+                .io()
+                .read(&Path::new("content/notes/Projects").join(&archive));
+            site.save(Path::new("content").join(archive), bytes.unwrap());
+        }
+        for (document, page, directory) in [
+            ("content/about.md", Page::Front, ""),
+            ("content/credits.md", Page::Credits, "credits"),
+        ] {
+            let text = site.io().text(document);
+            let post = "https://bsky.app/profile/example.test/post/3abcxyz";
+            site.save(
+                document,
+                format!("{text}\n\n<BlueskyPost post=\"{post}\" />\n"),
+            );
+            let page = site.get(page).await;
+            assert_eq!(page.diagnostics, []);
+            assert!(
+                page.text
+                    .unwrap()
+                    .contains("\"_bluesky/3abcxyz/image-0.png")
+            );
+            let image = Path::new(directory).join("_bluesky/3abcxyz/image-0.png");
+            let file = Output::File("content/_bluesky/3abcxyz/image-0.png".into());
+            assert_eq!(site.get(Outputs).await.get(&image), Some(&file));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn media_of_embeds_stays_in_its_place() {
+        let site = TestSite::fixture();
+        let poster = "_bluesky/3abcxyz/poster.png";
+        let output = Path::new("notes/projects").join(poster);
+        let file = Output::File(Path::new("content/notes/Projects").join(poster));
+        assert_eq!(site.get(Outputs).await[&output], file);
+
+        let archive = "content/notes/Projects/_bluesky/3abcxyz/post.json";
+        let post = site.io().text(archive);
+        let image = "_bluesky/3abcxyz/image-0.png";
+        // Out of the content, only out of the archive, and into another post's.
+        for elsewhere in [
+            "../../../tags.toml",
+            "Engine.md",
+            "_bluesky/3other/image-0.png",
+        ] {
+            site.save(archive, post.replace(image, elsewhere));
+            let outputs = site.get(Outputs).await;
+            assert!(!outputs.contains_key(Path::new("notes/projects").join(image).as_path()));
+            let tags = Output::File("content/tags.toml".into());
+            assert!(outputs.values().all(|output| *output != tags));
+            let page = Page::Document(document("content/notes/Projects/index.md"));
+            assert_eq!(site.get(page).await.text, None, "{elsewhere}");
+        }
     }
 }
