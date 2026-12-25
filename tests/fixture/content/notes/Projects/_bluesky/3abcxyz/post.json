@@ -1,0 +1,18 @@
+{
+  "url": "https://bsky.app/profile/example.test/post/3abcxyz",
+  "author_display_name": "Example",
+  "author_handle": "example.test",
+  "author_avatar_filename": "/_bluesky/avatars/example.test-0123456789abcdef.png",
+  "text": "An archived post with a link",
+  "facets": [{ "byte_start": 24, "byte_end": 28, "features": [{ "Link": { "uri": "https://example.com/" } }] }],
+  "created_at": "2025-01-01T00:00:00.123Z",
+  "like_count": 3, "reply_count": 2, "repost_count": 1, "quote_count": 0,
+  "fetched_at": "2025-01-02T00:00:00Z",
+  "images": [{ "filename": "_bluesky/3abcxyz/image-0.png", "alt": "A pink square", "width": 12, "height": 8 }],
+  "video": {
+    "playlist": "https://video.bsky.app/example/playlist.m3u8", "alt": "",
+    "width": 12, "height": 8,
+    "thumbnail": { "filename": "_bluesky/3abcxyz/poster.png", "alt": "", "width": 12, "height": 8 }
+  },
+  "media_version": 1
+}

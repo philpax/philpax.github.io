@@ -1,0 +1,11 @@
+exported	2025-01-10T09:00:00Z
+
+album	Ada & the Engines	First Steps	2001	3:20	recent=7	starred	cover=first.jpg
+	1-1	Opening <1>	2:00	plays=9	starred	year=-
+	2	Closing	1:20	by=Guest	year=-
+
+album	Brook	Lottery	-	61:40	recent=3
+	-	Lottery	61:40	plays=1
+
+album	Brook	Unplayed	2010	1:00
+	1	Quiet	1:00	year=-

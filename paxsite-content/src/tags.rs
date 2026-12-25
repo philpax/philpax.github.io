@@ -1,36 +1,27 @@
-use std::{
-    collections::{HashMap, HashSet},
-    path::Path,
-};
+use std::collections::{BTreeMap, HashSet};
 
-use anyhow::Context;
 use serde::Deserialize;
 
-use crate::{Document, DocumentMetadata, Tag};
+pub type Tag = String;
 
-/// Tag descriptions and old names from `content/tags.toml`.
-#[derive(Debug, Default, Deserialize)]
+/// Tag descriptions and aliases from `content/tags.toml`. Both are sorted, so that the first error
+/// is always the same one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct TagConfig {
     #[serde(default)]
-    pub aliases: HashMap<Tag, Tag>,
+    pub aliases: BTreeMap<Tag, Tag>,
     #[serde(flatten)]
-    pub descriptions: HashMap<Tag, String>,
+    pub descriptions: BTreeMap<Tag, String>,
 }
 
 impl TagConfig {
-    pub fn read(path: &Path) -> anyhow::Result<Self> {
-        let source = std::fs::read_to_string(path)
-            .with_context(|| format!("failed to read {}", path.display()))?;
-        Self::parse(&source).with_context(|| format!("invalid {}", path.display()))
-    }
-
     /// Resolves alias chains to described tags and rejects ambiguous routes.
     pub fn parse(source: &str) -> anyhow::Result<Self> {
         let mut config: Self = toml::from_str(source)?;
         for tag in config.descriptions.keys().chain(config.aliases.keys()) {
-            validate_tag_name(tag)?;
+            Self::validate_name(tag)?;
         }
-        let mut aliases = HashMap::new();
+        let mut aliases = BTreeMap::new();
         for alias in config.aliases.keys() {
             anyhow::ensure!(
                 !config.descriptions.contains_key(alias),
@@ -52,40 +43,34 @@ impl TagConfig {
         Ok(config)
     }
 
-    /// Uses canonical names in document metadata and removes duplicate tags.
-    pub fn canonicalize_document(&self, document: &mut Document) {
-        self.canonicalize_metadata(&mut document.metadata);
+    /// Fails unless a tag can be called `tag`, which is also its address.
+    pub fn validate_name(tag: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !tag.is_empty()
+                && tag
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+                && tag != "index",
+            "tag {tag:?} must use lowercase ASCII letters, digits or hyphens, and cannot be index"
+        );
+        Ok(())
     }
 
-    pub fn canonicalize_metadata(&self, metadata: &mut DocumentMetadata) {
-        if let Some(taxonomies) = &mut metadata.taxonomies {
-            let mut seen = HashSet::new();
-            taxonomies.tags = taxonomies
-                .tags
-                .iter()
-                .map(|tag| self.aliases.get(tag).unwrap_or(tag).clone())
-                .filter(|tag| seen.insert(tag.clone()))
-                .collect();
+    /// Replaces aliases by the tags that they stand for, and removes duplicates.
+    pub fn canonicalize(&self, tags: &mut Vec<Tag>) {
+        for tag in tags.iter_mut() {
+            if let Some(canonical) = self.aliases.get(tag) {
+                tag.clone_from(canonical);
+            }
         }
+        let mut seen = HashSet::new();
+        tags.retain(|tag| seen.insert(tag.clone()));
     }
-}
-
-fn validate_tag_name(tag: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        !tag.is_empty()
-            && tag
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-            && tag != "index",
-        "tag {tag:?} must use lowercase ASCII letters, digits or hyphens, and cannot be index"
-    );
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{DocumentTaxonomies, DocumentType};
 
     #[test]
     fn flat_descriptions_remain_supported() {
@@ -124,42 +109,17 @@ mod tests {
     }
 
     #[test]
-    fn aliases_merge_and_deduplicate_document_tags_in_all_sections() {
+    fn aliases_merge_and_duplicates_go() {
         let config = TagConfig::parse(
             "jc3vr = \"VR mod\"\nother = \"Other\"\n[aliases]\njc3vrs = \"jc3vr\"\n",
         )
         .unwrap();
-        for kind in [DocumentType::Blog, DocumentType::Update, DocumentType::Note] {
-            let mut document = Document::empty();
-            document.document_type = kind;
-            document.metadata.taxonomies = Some(DocumentTaxonomies {
-                tags: vec![
-                    "jc3vrs".into(),
-                    "other".into(),
-                    "jc3vr".into(),
-                    "jc3vrs".into(),
-                ],
-            });
-            config.canonicalize_document(&mut document);
-            assert_eq!(document.tags().unwrap(), &["jc3vr", "other"]);
-        }
-        let mut document = Document::empty();
-        config.canonicalize_document(&mut document);
-        assert!(document.tags().is_none());
-    }
-
-    #[test]
-    fn raw_metadata_edits_preserve_alias_selections_and_publication_fingerprints() {
-        let config =
-            TagConfig::parse("jc3vr = \"VR mod\"\n[aliases]\njc3vrs = \"jc3vr\"\n").unwrap();
-        let mut document = Document::empty();
-        document.metadata.taxonomies = Some(DocumentTaxonomies {
-            tags: vec!["jc3vrs".into(), "jc3vr".into()],
-        });
-        config.canonicalize_metadata(&mut document.metadata);
-        assert_eq!(document.tags().unwrap(), &["jc3vr"]);
-        let fingerprint = document.standard_site_fingerprint();
-        config.canonicalize_document(&mut document);
-        assert_eq!(document.standard_site_fingerprint(), fingerprint);
+        let mut tags = ["jc3vrs", "other", "jc3vr", "jc3vrs"]
+            .map(Tag::from)
+            .to_vec();
+        config.canonicalize(&mut tags);
+        assert_eq!(tags, ["jc3vr", "other"]);
+        config.canonicalize(&mut tags);
+        assert_eq!(tags, ["jc3vr", "other"]);
     }
 }

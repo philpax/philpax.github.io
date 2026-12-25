@@ -1,0 +1,41 @@
+use chrono::NaiveDate;
+use paxhtml::{Element, bumpalo::Bump, html};
+
+/// `2025-11-06`, or `11-06` with `no_year`.
+pub fn month_day_date(bump: &Bump, date: NaiveDate, no_year: bool) -> Element<'_> {
+    let text = match no_year {
+        true => month_day(date),
+        false => display_date(date),
+    };
+    html! { in bump; <time datetime={display_date(date)}>{text}</time> }
+}
+
+pub fn month_day_date_range(
+    bump: &Bump,
+    start: NaiveDate,
+    end: NaiveDate,
+    no_year: bool,
+) -> Element<'_> {
+    html! { in bump;
+        <>
+            {month_day_date(bump, start, no_year)}
+            <span ariaHidden="true">" \u{2013} "</span>
+            {month_day_date(bump, end, no_year)}
+        </>
+    }
+}
+
+/// `2025-09-06`.
+pub fn display_date(date: NaiveDate) -> String {
+    date.format("%Y-%m-%d").to_string()
+}
+
+/// `09-06`.
+pub fn month_day(date: NaiveDate) -> String {
+    date.format("%m-%d").to_string()
+}
+
+/// `2026-09-28 21:39 UTC`.
+pub fn display_timestamp(datetime: chrono::DateTime<chrono::Utc>) -> String {
+    datetime.format("%Y-%m-%d %H:%M UTC").to_string()
+}

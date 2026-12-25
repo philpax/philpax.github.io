@@ -1,57 +1,94 @@
 use paxhtml::{Element, bumpalo::Bump, html};
 use paxsite_content::ProjectStatus;
 
-use super::{A, AProps, TagList, TagListProps, display_date};
+use super::tag_list;
 use crate::{
-    content::{Document, DocumentType},
-    views::document::DRAFT,
+    components::{A, AProps, display_date},
+    counts::with_commas,
+    section::Section,
+    views::data::{Listed, ParentFolder, Summary},
 };
 
-/// Facts shown in a full document heading or a listing summary.
-#[derive(Clone, Copy)]
-pub enum MetadataLayout {
-    Document,
-    Summary,
-}
-
-/// A document's facts and tags, with slashes between nonempty segments.
-pub fn document_meta<'a>(
-    bump: &'a Bump,
-    document: &Document,
-    layout: MetadataLayout,
-    folders: Vec<(String, Option<String>)>,
-) -> Element<'a> {
-    let full = matches!(layout, MetadataLayout::Document);
-    let kind = full
-        .then_some(match document.document_type {
-            DocumentType::Blog => Some("Post"),
-            DocumentType::Update => Some("Update"),
-            DocumentType::Note | DocumentType::Page => None,
-        })
-        .flatten();
-    let tags = document.tags().cloned().unwrap_or_default();
+/// The facts and tags under the title of a document's own page.
+pub fn document_meta<'a>(bump: &'a Bump, document: &Summary, word_count: usize) -> Element<'a> {
+    let section = Section::of(document.document_type());
+    // A note has its breadcrumb instead.
+    let kind = section
+        .and_then(Section::document)
+        .filter(|_| !document.is_note());
+    let words = format!("{} words", with_commas(word_count));
     let segments = [
         kind.map(|kind| ("metadata-kind", html! { in bump; <span>{kind}</span> })),
-        Some(("metadata-date", document_time(bump, document))),
-        document.metadata.status.as_ref()
-            .map(|status| ("metadata-status", project_status(bump, status, StatusYear::Trailing))),
-        full.then(|| ("metadata-words", html! { in bump;
-            <span>{format!("{} words", crate::util::number_to_comma_separated_string(document.word_count))}</span>
-        })),
-        document.metadata.authored_by.as_deref()
-            .map(str::trim)
-            .filter(|author| !author.is_empty())
-            .map(|author| ("metadata-author", html! { in bump; <span>"by "<em>{author}</em></span> })),
-        (!folders.is_empty()).then(|| ("metadata-folders", folder_path(bump, folders))),
-        document.metadata.draft.then(|| ("metadata-draft", html! { in bump; <em>{DRAFT}</em> })),
-        (!tags.is_empty()).then(|| ("metadata-tags", html! { in bump; <TagList tags={tags} /> })),
+        Some(date(bump, document)),
+        status(bump, document),
+        Some(("metadata-words", html! { in bump; <span>{words}</span> })),
+        author(bump, document),
+        draft(bump, document),
+        tags(bump, document),
     ];
-    let class = match layout {
-        MetadataLayout::Document => "metadata metadata-document",
-        MetadataLayout::Summary => "metadata metadata-summary",
-    };
+    row(bump, "metadata-document", segments)
+}
+
+/// The facts and tags under a document's title in a list.
+pub fn summary_meta<'a>(bump: &'a Bump, Listed { summary, folders }: &Listed) -> Element<'a> {
+    let segments = [
+        Some(date(bump, summary)),
+        status(bump, summary),
+        author(bump, summary),
+        folder_path(bump, folders).map(|path| ("metadata-folders", path)),
+        draft(bump, summary),
+        tags(bump, summary),
+    ];
+    row(bump, "metadata-summary", segments)
+}
+
+/// Publish date of a post or update, or a note's last modification date.
+pub fn document_time<'a>(bump: &'a Bump, document: &Summary) -> Element<'a> {
+    let when = document.date();
     html! { in bump;
-        <div class={class}>
+        <time datetime={when.to_rfc3339()}>{display_date(when.date_naive())}</time>
+    }
+}
+
+/// A note's parent folders, linking only to folders with an index page.
+pub fn folder_path<'a>(bump: &'a Bump, folders: &[ParentFolder]) -> Option<Element<'a>> {
+    (!folders.is_empty()).then(|| {
+        html! { in bump;
+            <span class="dated-path">
+                #{folders.iter().enumerate().map(|(i, folder)| html! { in bump;
+                    <>
+                        {(i > 0).then(|| separator(bump))}
+                        {match &folder.url {
+                            Some(url) => html! { in bump; <A href={url.clone()}>{folder.name.as_str()}</A> },
+                            None => html! { in bump; <span>{folder.name.as_str()}</span> },
+                        }}
+                    </>
+                })}
+            </span>
+        }
+    })
+}
+
+pub fn draft_label<'a>(bump: &'a Bump, document: &Summary) -> Option<Element<'a>> {
+    (document.draft).then(|| html! { in bump; <em>"draft"</em> })
+}
+
+pub fn status_class(status: &ProjectStatus) -> String {
+    format!("status status-{}", status.kind.label())
+}
+
+// --- Private implementation details ---
+
+/// The class of a segment, and what is in it.
+type Segment<'a> = (&'static str, Element<'a>);
+
+fn row<'a, const N: usize>(
+    bump: &'a Bump,
+    class: &str,
+    segments: [Option<Segment<'a>>; N],
+) -> Element<'a> {
+    html! { in bump;
+        <div class={format!("metadata {class}")}>
             #{segments.into_iter().flatten().enumerate().map(|(i, (class, segment))| html! { in bump;
                 <div class={format!("metadata-segment {class}")}>
                     {(i > 0).then(|| separator(bump))}
@@ -62,238 +99,137 @@ pub fn document_meta<'a>(
     }
 }
 
-/// Where a status's year sits relative to its state word.
-#[derive(Clone, Copy)]
-pub enum StatusYear {
-    /// `2026 | paused`, where the segments are spread across a band.
-    Leading,
-    /// `paused (2026)`, in a line of slash-separated metadata.
-    Trailing,
-}
-
-/// A project's lifecycle state, in the state's own colour, with the year in the
-/// faint ink on whichever side suits the context.
-pub fn project_status<'a>(bump: &'a Bump, status: &ProjectStatus, year: StatusYear) -> Element<'a> {
-    let kind = status.kind.label();
-    let class = format!("status status-{kind}");
-    match year {
-        StatusYear::Leading => html! { in bump;
-            <span class={class}>
-                {status.year.map(|year| html! { in bump;
-                    <>
-                        <span class="status-year">{year.to_string()}</span>
-                        <span class="status-separator" ariaHidden="true">" | "</span>
-                    </>
-                })}
-                {kind}
-            </span>
-        },
-        StatusYear::Trailing => html! { in bump;
-            <span class={class}>
-                {kind}
-                {status.year.map(|year| html! { in bump;
-                    <span class="status-year">{format!(" ({year})")}</span>
-                })}
-            </span>
-        },
-    }
-}
-
-/// Publish date of a post or update, or a note's last modification date.
-pub fn document_time<'a>(bump: &'a Bump, document: &Document) -> Element<'a> {
-    let when = match document.document_type {
-        DocumentType::Note => document
-            .metadata
-            .last_modified
-            .or(document.metadata.datetime),
-        _ => document.metadata.datetime,
-    }
-    .unwrap_or_else(|| panic!("No datetime for {document}"));
-    html! { in bump;
-        <time datetime={when.to_rfc3339()}>{display_date(when.date_naive())}</time>
-    }
-}
-
-/// A note's parent folders, linking only to folders with an index page.
-pub fn folder_path<'a>(bump: &'a Bump, folders: Vec<(String, Option<String>)>) -> Element<'a> {
-    html! { in bump;
-        <span class="dated-path">
-            #{folders.into_iter().enumerate().map(|(i, (name, route))| html! { in bump;
-                <>
-                    {(i > 0).then(|| separator(bump))}
-                    {match route {
-                        Some(route) => html! { in bump; <A href={route}>{name}</A> },
-                        None => html! { in bump; <span>{name}</span> },
-                    }}
-                </>
-            })}
-        </span>
-    }
-}
-
 fn separator(bump: &Bump) -> Element<'_> {
     html! { in bump; <span ariaHidden="true">" / "</span> }
 }
 
+fn date<'a>(bump: &'a Bump, document: &Summary) -> Segment<'a> {
+    ("metadata-date", document_time(bump, document))
+}
+
+/// A project's state and its year: `paused (2026)`.
+fn status<'a>(bump: &'a Bump, document: &Summary) -> Option<Segment<'a>> {
+    let status = document.status.as_ref()?;
+    let year = status.year.map(|year| {
+        html! { in bump; <span class="status-year">{format!(" ({year})")}</span> }
+    });
+    let status = html! { in bump;
+        <span class={status_class(status)}>{status.kind.label()}{year}</span>
+    };
+    Some(("metadata-status", status))
+}
+
+fn author<'a>(bump: &'a Bump, document: &Summary) -> Option<Segment<'a>> {
+    let author = document.authored_by.as_deref()?.trim();
+    (!author.is_empty()).then(|| {
+        (
+            "metadata-author",
+            html! { in bump; <span>"by "<em>{author}</em></span> },
+        )
+    })
+}
+
+fn draft<'a>(bump: &'a Bump, document: &Summary) -> Option<Segment<'a>> {
+    draft_label(bump, document).map(|label| ("metadata-draft", label))
+}
+
+fn tags<'a>(bump: &'a Bump, document: &Summary) -> Option<Segment<'a>> {
+    let tags = document.tags.as_ref().filter(|tags| !tags.is_empty())?;
+    Some(("metadata-tags", tag_list(bump, tags)))
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use paxsite_content::ProjectStatusKind;
+
     use super::*;
-    use chrono::TimeZone;
+    use crate::views::testing::{folder, note, post, render};
 
-    fn render(
-        document: &Document,
-        layout: MetadataLayout,
-        folders: Vec<(String, Option<String>)>,
-    ) -> String {
-        let bump = Bump::new();
-        paxhtml::Document::new(&bump, [document_meta(&bump, document, layout, folders)])
-            .write_to_string()
-            .unwrap()
-            .split_whitespace()
-            .collect()
+    /// The text of a document's row on its own page and in a list.
+    fn rows(document: &Summary, folders: &[ParentFolder]) -> [String; 2] {
+        let listed = Listed {
+            summary: Arc::new(document.clone()),
+            folders: Arc::new(folders.to_vec()),
+        };
+        let (page, _) = render(|context| document_meta(context.bump, document, 1234));
+        let (list, _) = render(|context| summary_meta(context.bump, &listed));
+        let text = |html: String| {
+            let html = scraper::Html::parse_fragment(&html);
+            let text: String = html.root_element().text().collect();
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        [page, list].map(text)
     }
 
-    fn document(kind: DocumentType) -> Document {
-        let mut document = Document::empty();
-        document.base.document_type = kind;
-        document.base.metadata.datetime =
-            Some(chrono::Utc.with_ymd_and_hms(2025, 1, 1, 0, 0, 0).unwrap());
-        document.base.metadata.last_modified =
-            Some(chrono::Utc.with_ymd_and_hms(2025, 1, 2, 0, 0, 0).unwrap());
-        document.word_count = 1234;
-        document
-    }
-
-    #[test]
-    fn document_and_summary_rows_separate_nonempty_segments() {
-        for kind in [DocumentType::Blog, DocumentType::Update, DocumentType::Note] {
-            let mut document = document(kind);
-            for layout in [MetadataLayout::Document, MetadataLayout::Summary] {
-                let html = render(&document, layout, vec![]);
-                let full = matches!(layout, MetadataLayout::Document);
-                let expected = if full {
-                    1 + usize::from(kind != DocumentType::Note)
-                } else {
-                    0
-                };
-                assert_eq!(html.matches("aria-hidden=\"true\"").count(), expected);
-                assert!(!html.contains("metadata-tags"));
-                assert_eq!(html.contains("1,234words"), full);
-                assert_eq!(
-                    html.contains("<span>Post</span>"),
-                    full && kind == DocumentType::Blog
-                );
-                assert_eq!(
-                    html.contains("<span>Update</span>"),
-                    full && kind == DocumentType::Update
-                );
-                let day = if kind == DocumentType::Note {
-                    "02"
-                } else {
-                    "01"
-                };
-                assert!(html.contains(&format!("2025-01-{day}T00:00:00+00:00")));
-            }
-            document.base.metadata.draft = true;
-            document.base.metadata.taxonomies = Some(paxsite_content::DocumentTaxonomies {
-                tags: vec!["ai".into()],
-            });
-            for layout in [MetadataLayout::Document, MetadataLayout::Summary] {
-                let html = render(&document, layout, vec![]);
-                let expected = match layout {
-                    MetadataLayout::Document => 3 + usize::from(kind != DocumentType::Note),
-                    MetadataLayout::Summary => 2,
-                };
-                assert_eq!(
-                    html.matches("aria-hidden=\"true\">/</span>").count(),
-                    expected
-                );
-                assert!(html.find("<time").unwrap() < html.find("<em>draft</em>").unwrap());
-                assert!(html.find("<em>draft</em>").unwrap() < html.find("metadata-tags").unwrap());
-                assert!(html.contains("href=\"/tags/ai/\""));
-            }
+    fn everything(document: Summary) -> Summary {
+        Summary {
+            status: Some(ProjectStatus {
+                kind: ProjectStatusKind::Paused,
+                year: Some(2019),
+            }),
+            authored_by: Some(" Someone ".into()),
+            draft: true,
+            tags: Some(vec!["ai".into(), "xr".into()]),
+            ..document
         }
     }
 
     #[test]
-    fn note_paths_appear_before_tags_and_keep_unlinked_folders() {
-        let mut note = document(DocumentType::Note);
-        note.base.metadata.taxonomies = Some(paxsite_content::DocumentTaxonomies {
-            tags: vec!["ai".into()],
-        });
-        let html = render(
-            &note,
-            MetadataLayout::Summary,
-            vec![
-                ("AI".into(), Some("/notes/ai/".into())),
-                ("Missing < &".into(), None),
-            ],
-        );
-        assert!(html.contains("href=\"/notes/ai/\""));
-        assert!(html.contains("<span>Missing&lt;&amp;</span>"));
-        assert!(html.find("<time").unwrap() < html.find("dated-path").unwrap());
-        assert!(html.find("dated-path").unwrap() < html.find("metadata-tags").unwrap());
-        assert_eq!(html.matches("aria-hidden=\"true\">/</span>").count(), 3);
-    }
-
-    #[test]
-    fn author_credits_are_escaped_and_separated_in_both_layouts() {
-        let mut note = document(DocumentType::Note);
-        note.base.metadata.authored_by = Some("Claude < & Opus".into());
-        for layout in [MetadataLayout::Document, MetadataLayout::Summary] {
-            let html = render(&note, layout, vec![]);
-            assert!(html.contains("<span>by<em>Claude&lt;&amp;Opus</em></span>"));
-            assert!(!html.contains("< &"));
-            assert!(html.find("<time").unwrap() < html.find("metadata-author").unwrap());
-            let expected = if matches!(layout, MetadataLayout::Document) {
-                2
-            } else {
-                1
-            };
-            assert_eq!(
-                html.matches("aria-hidden=\"true\">/</span>").count(),
-                expected
-            );
-        }
-        note.base.metadata.authored_by = Some(" \n ".into());
-        for layout in [MetadataLayout::Document, MetadataLayout::Summary] {
-            assert!(!render(&note, layout, vec![]).contains("metadata-author"));
+    fn a_row_has_the_facts_there_are_in_order() {
+        let folders = vec![folder("AI", Some("/notes/ai/")), folder("No page", None)];
+        for (document, folders, expected) in [
+            (
+                post("a"),
+                vec![],
+                ["Post / 2025-01-01 / 1,234 words", "2025-01-01"],
+            ),
+            (
+                everything(post("a")),
+                vec![],
+                [
+                    "Post / 2025-01-01 / paused (2019) / 1,234 words / by Someone / draft / #ai #xr",
+                    "2025-01-01 / paused (2019) / by Someone / draft / #ai #xr",
+                ],
+            ),
+            (
+                everything(note(&["AI", "No page", "A"])),
+                folders,
+                [
+                    "2025-01-02 / paused (2019) / 1,234 words / by Someone / draft / #ai #xr",
+                    "2025-01-02 / paused (2019) / by Someone / AI / No page / draft / #ai #xr",
+                ],
+            ),
+        ] {
+            assert_eq!(rows(&document, &folders), expected);
         }
     }
 
     #[test]
-    fn project_status_follows_the_date_and_precedes_the_folders() {
-        let mut note = document(DocumentType::Note);
-        note.base.metadata.status = Some(paxsite_content::ProjectStatus {
-            kind: paxsite_content::ProjectStatusKind::Paused,
-            year: Some(2019),
-        });
-        let html = render(
-            &note,
-            MetadataLayout::Document,
-            vec![("Projects".into(), Some("/notes/projects/".into()))],
-        );
-        assert!(html.contains("metadata-status"));
-        assert!(html.contains("status-paused"));
-        assert!(html.contains("status-year"));
-        assert!(html.contains("2019"));
-        assert!(
-            html.find(">paused").unwrap() < html.find("status-year").unwrap(),
-            "the metadata row puts the year after the state word: {html}"
-        );
-        assert!(html.find("<time").unwrap() < html.find("metadata-status").unwrap());
-        assert!(html.find("metadata-status").unwrap() < html.find("dated-path").unwrap());
-
-        note.base.metadata.status = None;
-        assert!(!render(&note, MetadataLayout::Document, vec![]).contains("metadata-status"));
+    fn a_blank_author_is_none() {
+        let blank = Summary {
+            authored_by: Some(" \n ".into()),
+            ..post("a")
+        };
+        assert_eq!(rows(&blank, &[]), rows(&post("a"), &[]));
     }
 
     #[test]
     fn notes_without_modification_dates_use_their_creation_date() {
-        let mut note = document(DocumentType::Note);
-        note.base.metadata.last_modified = None;
-        assert!(
-            render(&note, MetadataLayout::Summary, vec![]).contains("2025-01-01T00:00:00+00:00")
-        );
+        let unmodified = Summary {
+            last_modified: None,
+            ..note(&["a"])
+        };
+        let [_, list] = rows(&unmodified, &[]);
+        assert_eq!(list, "2025-01-01");
+    }
+
+    #[test]
+    fn only_folders_with_a_page_are_links() {
+        let folders = vec![folder("AI", Some("/notes/ai/")), folder("No page", None)];
+        let (html, _) = render(|context| folder_path(context.bump, &folders).unwrap());
+        assert!(html.contains("<a href=\"/notes/ai/\""), "{html}");
+        assert_eq!(html.matches("<a ").count(), 1, "{html}");
     }
 }

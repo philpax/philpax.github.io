@@ -1,0 +1,7 @@
+.site {
+  color: var(--ink);
+  --garden-start: url('/margins/ancolie.svg');
+}
+.prose a::after {
+  content: '\2197';
+}

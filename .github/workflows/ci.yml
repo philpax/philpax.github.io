@@ -13,23 +13,41 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
+        with:
+          submodules: true
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Set up Rust
+        uses: ./.github/actions/setup
         with:
           components: clippy
-
-      - name: Cache dependencies
-        uses: Swatinem/rust-cache@v2
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y lld
 
       - name: Run clippy
         run: cargo clippy --all-targets --all-features --all -- -D warnings
 
       - name: Run tests
         run: cargo test --workspace
+
+      # Clippy finds threads, tasks and locks outside the engine and the server (see clippy.toml),
+      # but not a library that brings its own.
+      - name: Check that only the engine decides what runs at once
+        run: "! git grep -nE '^ *rayon\\b' -- '*Cargo.toml'"
+
+      - name: Run script tests
+        run: node assets/scripts/bluesky.test.cjs
+
+  # Beside the tests, since the two share next to nothing that is compiled.
+  site:
+    name: Build the site
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          submodules: true
+
+      - name: Set up Rust
+        uses: ./.github/actions/setup
+
+      - name: Build the site
+        run: cargo run --release -- build --out "$RUNNER_TEMP/site"

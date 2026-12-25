@@ -1,0 +1,7 @@
+building = "Things **made** by hand, such as [the engine](/notes/projects/engine/)"
+music = "What is playing"
+news = "Short reports"
+
+[aliases]
+making = "building"
+older-making = "making"

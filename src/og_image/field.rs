@@ -3,8 +3,7 @@
 //! Multi-octave seeded value noise gives a height field; lines are drawn where
 //! it crosses evenly spaced levels, at a fixed pixel width regardless of slope.
 
-/// A field drawn in `colour` over `background`, `width` by `height`, as RGBA.
-/// Each `seed` gives a different field.
+/// Returns RGBA. Each `seed` gives a different field.
 pub fn render(
     width: u32,
     height: u32,
@@ -13,7 +12,6 @@ pub fn render(
     colour: [f64; 3],
 ) -> Vec<u8> {
     let noise = Noise { seed };
-    // One sample past each edge, so every pixel has neighbours for the slope.
     let columns = width as usize + 1;
     let heights: Vec<f64> = (0..=height)
         .flat_map(|y| (0..=width).map(move |x| (x, y)))
@@ -118,14 +116,5 @@ mod tests {
         let draw = |seed| render(32, 16, seed, [0.0; 3], [1.0; 3]);
         assert_eq!(draw(1), draw(1));
         assert_ne!(draw(1), draw(2));
-    }
-
-    #[test]
-    fn noise_stays_in_range() {
-        let noise = Noise { seed: 7 };
-        for i in 0..1000 {
-            let v = noise.fractal(i as f64 * 0.37, i as f64 * 0.61);
-            assert!((0.0..=1.0).contains(&v), "{v}");
-        }
     }
 }

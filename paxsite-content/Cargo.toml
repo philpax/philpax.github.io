@@ -8,9 +8,13 @@ anyhow = { workspace = true }
 serde = { workspace = true }
 chrono = { workspace = true }
 toml = { workspace = true }
+toml_edit = { workspace = true }
 toml-datetime-compat = { workspace = true }
 paxhtml = { workspace = true }
 serde_json = { workspace = true }
 reqwest = { workspace = true }
 sha2 = { workspace = true }
-markdown = { workspace = true }
+comrak = { workspace = true }
+
+[dev-dependencies]
+paxsite-testing = { path = "../paxsite-testing" }

@@ -2,55 +2,98 @@
 //! images always use the dark theme (the second `light-dark()` value).
 
 use anyhow::Context as _;
+use serde::Serialize;
 
 /// A colour as gamma-encoded sRGB channels in 0..=1.
 pub type Rgb = [f64; 3];
 
-/// What a preview image draws with.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Theme {
+    pub palette: Palette,
+    pub header: Header,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Palette {
     pub canvas: Rgb,
     pub ink: Rgb,
     pub ink_muted: Rgb,
 }
 
-/// A section's colours and mark.
-pub struct Section {
-    /// Accent for the field and text.
-    pub accent: Rgb,
-    /// Solid colour behind the wordmark and section box.
-    pub solid: Rgb,
-    /// The section's mark, as white SVG, if any.
-    pub icon_svg: Option<String>,
+/// The header's measures in CSS pixels, from the `.site-brand` and nav box
+/// tokens (`layout.css`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Header {
+    /// Wordmark text size, line height and letter-spacing (ems).
+    pub brand_size: f32,
+    pub brand_line: f32,
+    pub brand_tracking: f32,
+    /// Nav box text size and line height.
+    pub nav_size: f32,
+    pub nav_line: f32,
+    /// `--s-2` and `--s-3`: box padding and wordmark gap.
+    pub s2: f32,
+    pub s3: f32,
 }
 
-impl Palette {
-    pub fn from_tokens(css: &str) -> anyhow::Result<Self> {
+/// The colours and the mark of a section.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Colours {
+    /// The colour of the field's lines.
+    pub accent: Rgb,
+    /// Behind the wordmark and the section's box.
+    pub solid: Rgb,
+    /// As white SVG, if the section has one.
+    pub mark: Option<String>,
+}
+
+impl Theme {
+    /// Reads the text of `tokens.css`.
+    pub fn parse(css: &str) -> anyhow::Result<Self> {
+        let rem = |name| measure(css, name).map(|v| (v * 16.0) as f32);
+        let lead = measure(css, "--lead-normal")? as f32;
+        let spacing = rem("--spacing")?;
+        let (brand_size, nav_size) = (rem("--text-lg")?, rem("--text-sm")?);
         Ok(Self {
-            canvas: colour(css, "--canvas-dark")?,
-            ink: colour(css, "--ink")?,
-            ink_muted: colour(css, "--ink-muted")?,
+            palette: Palette {
+                canvas: colour(css, "--canvas-dark")?,
+                ink: colour(css, "--ink")?,
+                ink_muted: colour(css, "--ink-muted")?,
+            },
+            header: Header {
+                brand_size,
+                brand_line: brand_size * lead,
+                brand_tracking: measure(css, "--tracking-display")? as f32,
+                nav_size,
+                nav_line: nav_size * lead,
+                s2: spacing * 2.0,
+                s3: spacing * 3.0,
+            },
         })
     }
 }
 
-impl Section {
-    /// The section `name`: `post`, `update`, `note`, `tag` or `credits`.
-    pub fn from_tokens(css: &str, name: &str) -> anyhow::Result<Self> {
-        let icon_name = format!("--icon-{name}");
+impl Colours {
+    /// `token` is the section's name in the tokens, such as `post`. `css` is the text of
+    /// `tokens.css`.
+    pub fn parse(css: &str, token: &str) -> anyhow::Result<Self> {
+        let mark = format!("--icon-{token}");
         Ok(Self {
-            accent: colour(css, &format!("--c-{name}"))?,
-            solid: colour(css, &format!("--c-{name}-solid"))?,
-            icon_svg: value(css, &icon_name)
+            accent: colour(css, &format!("--c-{token}"))?,
+            solid: colour(css, &format!("--c-{token}-solid"))?,
+            mark: value(css, &mark)
                 .is_ok()
-                .then(|| icon(css, &icon_name))
+                .then(|| icon(css, &mark))
                 .transpose()?,
         })
     }
 }
 
+// --- Private implementation details ---
+
 /// A length or number token, in the unit it is written in (`1.25rem` is
 /// 1.25; `-0.021em` is -0.021).
-pub fn measure(css: &str, name: &str) -> anyhow::Result<f64> {
+fn measure(css: &str, name: &str) -> anyhow::Result<f64> {
     let value = value(css, name)?;
     let number = value
         .strip_suffix("rem")
@@ -60,14 +103,6 @@ pub fn measure(css: &str, name: &str) -> anyhow::Result<f64> {
         .parse()
         .with_context(|| format!("{name} is not a plain length: {value}"))
 }
-
-/// A colour as `#rrggbb`.
-pub fn hex(rgb: Rgb) -> String {
-    let [r, g, b] = rgb.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
-    format!("#{r:02x}{g:02x}{b:02x}")
-}
-
-// --- Private implementation details ---
 
 /// A token's value: text between `name:` and the terminating `;`.
 fn value<'a>(css: &'a str, name: &str) -> anyhow::Result<&'a str> {
@@ -90,7 +125,6 @@ fn colour(css: &str, name: &str) -> anyhow::Result<Rgb> {
         .with_context(|| format!("{name} is not in oklch()"))?
         + "oklch(".len();
     let inner = &value[start..];
-    // The oklch's closing parenthesis: the first not closing a var().
     let mut depth = 0;
     let end = inner
         .char_indices()
@@ -107,7 +141,7 @@ fn colour(css: &str, name: &str) -> anyhow::Result<Rgb> {
         .with_context(|| format!("{name}'s oklch() is not closed"))?;
     let parts: Vec<f64> = inner[..end]
         .split_whitespace()
-        .map(|part| number(css, part))
+        .map(|part| number(css, part, MAX_DEPTH))
         .collect::<anyhow::Result<_>>()
         .with_context(|| format!("failed to read {name}"))?;
     let [l, c, h] = parts[..] else {
@@ -116,10 +150,16 @@ fn colour(css: &str, name: &str) -> anyhow::Result<Rgb> {
     Ok(oklch_to_srgb(l, c, h))
 }
 
+/// How many `var()`s to follow. Without a limit, a token that names itself would never end.
+const MAX_DEPTH: usize = 8;
+
 /// A number, a percentage (as a fraction), or a `var()` naming one.
-fn number(css: &str, part: &str) -> anyhow::Result<f64> {
+fn number(css: &str, part: &str, depth: usize) -> anyhow::Result<f64> {
     if let Some(name) = part.strip_prefix("var(").and_then(|p| p.strip_suffix(')')) {
-        return number(css, value(css, name)?);
+        let depth = depth
+            .checked_sub(1)
+            .with_context(|| format!("{name} has no end"))?;
+        return number(css, value(css, name)?, depth);
     }
     match part.strip_suffix('%') {
         Some(percent) => Ok(percent.parse::<f64>()? / 100.0),
@@ -134,27 +174,8 @@ fn icon(css: &str, name: &str) -> anyhow::Result<String> {
         .strip_prefix("url(\"data:image/svg+xml,")
         .and_then(|v| v.strip_suffix("\")"))
         .with_context(|| format!("{name} is not an inline SVG"))?;
-    Ok(percent_decode(data).replace("#000", "#fff"))
-}
-
-fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && let Some(byte) = s
-                .get(i + 1..i + 3)
-                .and_then(|h| u8::from_str_radix(h, 16).ok())
-        {
-            out.push(byte);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
+    let svg = percent_encoding::percent_decode_str(data).decode_utf8_lossy();
+    Ok(svg.replace("#000", "#fff"))
 }
 
 /// OKLCH (lightness 0..=1, chroma, hue in degrees) to gamma-encoded sRGB,
@@ -183,6 +204,7 @@ fn oklch_to_srgb(l: f64, c: f64, h: f64) -> Rgb {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::og_image::layout::hex;
 
     const CSS: &str = "--hue-post: 297;\n--c-post-solid: oklch(42% 0.185 var(--hue-post));\n--c-post: light-dark(var(--c-post-solid), oklch(74% 0.115 var(--hue-post)));\n--canvas-dark: oklch(17% 0.022 297);\n--icon-post: url(\"data:image/svg+xml,%3Csvg stroke='%23000'/%3E\");";
 
@@ -196,6 +218,12 @@ mod tests {
             hex(colour(CSS, "--c-post-solid").unwrap()),
             hex(oklch_to_srgb(0.42, 0.185, 297.0))
         );
+    }
+
+    #[test]
+    fn a_token_that_names_itself_is_an_error() {
+        let css = "--a: oklch(42% 0.185 var(--b));\n--b: var(--b);";
+        assert!(colour(css, "--a").is_err());
     }
 
     #[test]

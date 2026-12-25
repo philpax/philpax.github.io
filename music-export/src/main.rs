@@ -1,4 +1,4 @@
-//! Exports the music library from a Navidrome server to `assets/baked/music.json`
+//! Exports the music library from a Navidrome server to `assets/baked/music.txt`
 //! (format in `paxsite-music`).
 //!
 //! Usage: `cargo run -p music-export [-- <output path>]`
@@ -16,15 +16,13 @@ use anyhow::Context as _;
 use blackbird_shared::config::ConfigFile;
 use blackbird_state::{CoverArtId, bs};
 use chrono::{SubsecRound as _, TimeDelta, Utc};
-use paxsite_music::{Album, COVERS_DIR, MOST_LISTENED, MusicLibrary, RECENT_PLAYS_DAYS, Track};
+use paxsite_music::{Album, LIBRARY_PATH, MusicLibrary, RECENT_PLAYS_DAYS, Track, covers_path};
 use serde::{Deserialize, Serialize};
 
-const DEFAULT_OUTPUT_PATH: &str = "assets/baked/music.json";
 /// Navidrome's album name for files with no album tag.
 const UNKNOWN_ALBUM: &str = "[Unknown Album]";
 /// Front page covers display at 2.5rem; this covers a 3x screen.
 const COVER_SIZE: usize = 128;
-/// JPEG quality for the covers.
 const COVER_QUALITY: u8 = 85;
 
 #[tokio::main]
@@ -32,7 +30,7 @@ async fn main() -> anyhow::Result<()> {
     let output_path = std::env::args()
         .nth(1)
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(DEFAULT_OUTPUT_PATH));
+        .unwrap_or_else(|| PathBuf::from(LIBRARY_PATH));
     let server = Config::load().server;
     let exported_at = Utc::now().trunc_subsecs(0);
 
@@ -90,7 +88,9 @@ async fn main() -> anyhow::Result<()> {
                     let track = &fetched.track_map[id];
                     Track {
                         title: track.title.to_string(),
-                        artist: track.artist.as_ref().map(|a| a.to_string()),
+                        artist: (track.artist.as_ref())
+                            .filter(|artist| **artist != group.artist)
+                            .map(|artist| artist.to_string()),
                         track: track.track,
                         year: track.year,
                         duration: track.duration,
@@ -121,22 +121,17 @@ async fn main() -> anyhow::Result<()> {
         exported_at,
         albums,
     };
-    let covers_dir = output_path
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join("static")
-        .join(COVERS_DIR);
+    let covers_dir = covers_path(&output_path);
     save_covers(&client, &mut library, &cover_art_ids, &covers_dir).await?;
-    for album in library.most_listened(MOST_LISTENED) {
+    for index in library.most_listened() {
+        let album = &library.albums[index];
         println!(
             "{:>5} recent plays: {} - {}",
             album.recent_plays, album.album, album.artist
         );
     }
 
-    let mut json = serde_json::to_string_pretty(&library)?;
-    json.push('\n');
-    std::fs::write(&output_path, json)
+    std::fs::write(&output_path, library.to_string())
         .with_context(|| format!("Failed to write to {}", output_path.display()))?;
     println!("Wrote {}", output_path.display());
 
@@ -169,14 +164,8 @@ async fn save_covers(
     dir: &Path,
 ) -> anyhow::Result<()> {
     std::fs::create_dir_all(dir).with_context(|| format!("Failed to create {}", dir.display()))?;
-    let shown: Vec<usize> = library
-        .most_listened(MOST_LISTENED)
-        .into_iter()
-        .filter_map(|album| library.albums.iter().position(|a| std::ptr::eq(a, album)))
-        .collect();
-
     let mut kept = HashSet::new();
-    for index in shown {
+    for index in library.most_listened() {
         let Some(id) = &cover_art_ids[index] else {
             continue;
         };
@@ -225,7 +214,6 @@ fn encode_cover(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
     Ok(jpeg)
 }
 
-/// A cover art ID as a safe file name.
 fn file_stem(id: &str) -> String {
     id.chars()
         .map(|c| {

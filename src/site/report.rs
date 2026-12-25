@@ -1,0 +1,245 @@
+use std::collections::BTreeSet;
+
+use paxsite_engine::{Cx, Level, Query};
+
+use super::{
+    catalogue::Catalogue,
+    files::FileHash,
+    gardens::UnknownGardens,
+    inputs::Stamp,
+    links::LinkErrors,
+    music::Music,
+    outputs::{Output, TextOutput},
+    published::{Outputs, PartErrors},
+};
+use crate::diagnostics::Diagnostic;
+
+/// Everything that is wrong with the site: errors first, and each once.
+///
+/// Most of it is found by going through every output and every part of the site. Only what neither
+/// of them shows is asked for by name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SiteReport;
+
+impl Query for SiteReport {
+    type Output = Vec<Diagnostic>;
+    const LEVEL: Level = Level::above(&[
+        PartErrors::LEVEL,
+        Outputs::LEVEL,
+        TextOutput::LEVEL,
+        FileHash::LEVEL,
+        Catalogue::LEVEL,
+        LinkErrors::LEVEL,
+        UnknownGardens::LEVEL,
+        Music::LEVEL,
+    ]);
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let mut found = BTreeSet::from_iter(cx.get(PartErrors).await.iter().cloned());
+
+        let outputs = cx.get(Outputs).await;
+        let texts = outputs.values().filter_map(|output| match output {
+            Output::Text(text) => Some(text.clone()),
+            Output::Made(_) | Output::File(_) => None,
+        });
+        for text in cx.try_all(texts).await {
+            match text {
+                Ok(text) => found.extend(text.diagnostics.iter().cloned()),
+                Err(panicked) => _ = found.insert(Diagnostic::general(panicked)),
+            }
+        }
+        // Anything else that is wrong with these shows only once they are made.
+        let files: BTreeSet<_> = outputs.values().flat_map(Output::sources).collect();
+        let hashes = files.iter().map(|path| FileHash(path.to_path_buf()));
+        let hashes = cx.all(hashes).await;
+        for (path, hash) in files.into_iter().zip(hashes) {
+            if hash.is_none() {
+                let error = match cx.input(Stamp(path.to_path_buf())) {
+                    Some(_) => "it can't be read",
+                    None => "there is no such file",
+                };
+                found.insert(Diagnostic::error(path, error));
+            }
+        }
+
+        let documents = cx.get(Catalogue).await;
+        let links = cx.all(documents.all().cloned().map(LinkErrors));
+        found.extend(links.await.iter().flat_map(|errors| errors.iter().cloned()));
+        found.extend(cx.get(UnknownGardens).await.iter().cloned());
+        if let Err(error) = &*cx.get(Music).await {
+            found.insert(Diagnostic::error(paxsite_music::LIBRARY_PATH, error));
+        }
+        found.into_iter().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::site::{
+        outputs::Page,
+        static_files,
+        testing::{TestSite, document, errors_after, report},
+    };
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_document_that_cannot_be_read_says_why() {
+        for (contents, error) in [
+            (
+                &b"+++\nunknown = 1\n+++\n"[..],
+                "invalid note frontmatter: ",
+            ),
+            (&[0xff], "the file is not UTF-8 text"),
+        ] {
+            let errors = errors_after(|site| site.save("content/notes/A.md", contents)).await;
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            let error = format!("error: content/notes/A.md: {error}");
+            assert!(errors[0].starts_with(&error), "{errors:?}");
+        }
+    }
+
+    fn remove(site: &TestSite, path: &str) {
+        site.io().remove(path);
+        site.rescan([path.into()]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn dates_that_git_cannot_say_are_errors_until_it_can() {
+        let site = TestSite::fixture();
+        site.io().break_git(true);
+        // Dates are only asked for again after a new commit.
+        site.io().commit(5);
+        site.rescan_head();
+        let note = "content/notes/Projects/Engine.md";
+        let error =
+            |path: &str| format!("error: {path}: its dates can't be found out: Git is broken");
+        let found = report(&site).await;
+        let documents = site.get(Catalogue).await.all().count();
+        assert_eq!(found.len(), documents, "{found:#?}");
+        assert!(found.contains(&error(note)), "{found:#?}");
+
+        // A file without commits is no error, and saving a file asks for its dates again.
+        site.io().break_git(false);
+        site.save("content/notes/New.md", "New.\n\n<!-- more -->\n");
+        site.save(note, site.io().text(note));
+        let found = report(&site).await;
+        assert_eq!(found.len(), documents - 1, "{found:#?}");
+        assert!(!found.contains(&error(note)), "{found:#?}");
+        site.io().commit(6);
+        site.rescan_head();
+        assert_eq!(report(&site).await, [""; 0]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn posts_and_pages_that_are_not_there() {
+        let errors = errors_after(|site| site.save("content/updates/empty/image.png", "")).await;
+        assert_eq!(
+            errors,
+            ["error: content/updates/empty: there is no index.md in it"]
+        );
+        // Git doesn't keep an empty directory.
+        let errors = errors_after(|site| {
+            site.io().remove_all("content/updates");
+            site.rescan(["content/updates".into()]);
+        })
+        .await;
+        assert!(
+            errors.contains(&"error: content/updates: there is no such directory".to_string()),
+            "{errors:?}"
+        );
+        for (directory, _) in static_files::DIRECTORIES {
+            let errors = errors_after(|site| {
+                site.io().remove_all(directory);
+                site.rescan([directory.into()]);
+            });
+            let error = format!("error: {directory}: there is no such directory");
+            assert_eq!(errors.await, [error]);
+        }
+        let media = "content/notes/Projects/_bluesky/3abcxyz/poster.png";
+        let errors = errors_after(|site| remove(site, media)).await;
+        assert_eq!(
+            errors,
+            [format!(
+                "error: content/notes/Projects/index.md: the archive of \
+                 https://bsky.app/profile/example.test/post/3abcxyz has no {media}"
+            )]
+        );
+        for path in [
+            "content/credits.md",
+            "assets/source/icon.png",
+            "assets/source/fonts/figtree/Figtree[wght].ttf",
+        ] {
+            let errors = errors_after(|site| remove(site, path)).await;
+            assert_eq!(errors, [format!("error: {path}: there is no such file")]);
+        }
+    }
+
+    /// Meanwhile every page shows it with the date of its file.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_post_without_a_date_is_reported_once() {
+        let site = TestSite::fixture();
+        let path = "content/updates/small-news/index.md";
+        let text = site.io().text(path);
+        let undated: Vec<_> = text
+            .lines()
+            .filter(|line| !line.starts_with("datetime"))
+            .collect();
+        site.save(path, undated.join("\n"));
+        let error = format!("error: {path}: no datetime in the frontmatter");
+        assert_eq!(report(&site).await, [error]);
+        for page in [Page::Front, Page::Document(document(path))] {
+            let html = site.get(page).await.text.unwrap();
+            assert!(html.contains("<time datetime=\"2025-01-01T00:00:00+00:00\">"));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn documents_that_share_an_output() {
+        let errors = errors_after(|site| {
+            for name in ["C++", "C", "A/B", "A-B"] {
+                site.save(format!("content/notes/{name}.md"), "<!-- more -->");
+            }
+        })
+        .await;
+        assert_eq!(
+            errors,
+            [
+                "error: content/notes/A-B.md: /og-images/notes/a-b.png is already used by \
+                 content/notes/A/B.md",
+                "error: content/notes/C++.md: /notes/c/ is already used by content/notes/C.md",
+            ]
+        );
+    }
+
+    /// A folder's own page and a note beside the folder have the same address.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_redirect_that_shares_an_address() {
+        let errors = errors_after(|site| {
+            site.save("content/notes/X/index.md", "<!-- more -->");
+            site.save("content/notes/X.md", "#REDIRECT=Projects/Engine.md");
+        })
+        .await;
+        assert_eq!(
+            errors,
+            ["error: content/notes/X.md: /notes/x/ is already used by \
+                 content/notes/X/index.md"]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn files_of_the_whole_site() {
+        for (path, contents) in [
+            // The page of the library does without it, and doesn't report it again.
+            ("assets/baked/music.txt", "{"),
+            ("assets/styles/site.css", ".x { color: red; } }"),
+            ("assets/scripts/website.js", "let a = ;"),
+        ] {
+            let errors = errors_after(|site| site.save(path, contents)).await;
+            assert_eq!(errors.len(), 1, "{path}: {errors:?}");
+            assert!(
+                errors[0].starts_with(&format!("error: {path}: ")),
+                "{errors:?}"
+            );
+        }
+    }
+}

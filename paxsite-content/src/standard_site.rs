@@ -1,8 +1,12 @@
-//! [standard.site](https://standard.site/) protocol constants.
-//!
-//! Site identity lives in [`crate::Config`]; there is no on-disk standard.site
-//! config. The publication is a singleton at a fixed rkey, so its AT-URI is
-//! derived from the (hardcoded) DID alone — nothing needs to be persisted.
+//! What is published to [standard.site](https://standard.site/): where, and what of a post.
+
+use chrono::{DateTime, Utc};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    config::CONFIG, document::ParsedDocument, location::Location, md::markdown_to_plaintext,
+    tags::Tag,
+};
 
 /// Collection NSID for the publication record.
 pub const PUBLICATION_NSID: &str = "site.standard.publication";
@@ -21,7 +25,155 @@ pub const DOCUMENT_NSID: &str = "site.standard.document";
 /// is not enough.
 pub const PUBLICATION_RKEY: &str = "3myqz2xqtxv22";
 
-/// Deterministic AT-URI of the publication record for the given DID.
-pub fn publication_uri(did: &str) -> String {
+/// The AT-URI of the publication's record.
+pub fn publication_uri() -> String {
+    let did = CONFIG.atproto_did;
     format!("at://{did}/{PUBLICATION_NSID}/{PUBLICATION_RKEY}")
+}
+
+/// What is published of a post, as a `site.standard.document` record. Both the record on the PDS
+/// and the hash that says whether that is out of date are made from this, and nothing else.
+#[derive(Debug, Clone)]
+pub struct Record<'a> {
+    /// The AT-URI of the publication that the post is in.
+    pub site: String,
+    pub title: &'a str,
+    pub published_at: Option<DateTime<Utc>>,
+    /// Gives the record its path.
+    pub location: &'a Location,
+    pub description: Option<&'a str>,
+    pub tags: &'a [Tag],
+    /// The Markdown before the separator and after it, which give the record its text.
+    pub markdown: (&'a str, Option<&'a str>),
+}
+
+impl<'a> Record<'a> {
+    /// The record of a post in the site's publication. Aliases among its tags must have been
+    /// replaced already, with [`crate::TagConfig::canonicalize`].
+    pub fn of(location: &'a Location, document: &'a ParsedDocument) -> Self {
+        let metadata = &document.metadata;
+        let tags = metadata.taxonomies.as_ref();
+        Self {
+            site: publication_uri(),
+            title: &metadata.title,
+            published_at: metadata.datetime,
+            location,
+            description: metadata.short.as_deref(),
+            tags: tags.map_or(&[], |taxonomies| &taxonomies.tags),
+            markdown: (
+                &document.description_raw,
+                document.rest_of_content_raw.as_deref(),
+            ),
+        }
+    }
+
+    pub fn text(&self) -> String {
+        let (description, rest) = self.markdown;
+        let parts = [description].into_iter().chain(rest);
+        markdown_to_plaintext(&parts.collect::<Vec<_>>().join("\n\n"))
+    }
+
+    /// Changes whenever the record would. It is kept in the post's frontmatter when the record
+    /// is written, so another one means that the record is out of date.
+    pub fn hash(&self) -> String {
+        // Every field is named, so that a new one has to be dealt with here.
+        let Self {
+            site,
+            title,
+            published_at,
+            location,
+            description,
+            tags,
+            markdown: (markdown, rest),
+        } = self;
+
+        let mut parts = vec![
+            site.to_string(),
+            title.to_string(),
+            published_at.map_or_else(String::new, |date| date.to_rfc3339()),
+            location.url_path(),
+            description.unwrap_or_default().to_string(),
+        ];
+        parts.extend(tags.iter().cloned());
+        parts.extend([String::new(), markdown.to_string()]);
+        parts.extend(rest.map(str::to_string));
+
+        let hash = Sha256::digest(parts.join("\0"));
+        hash.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::Source;
+
+    const POST: &str = "+++\ntitle = \"A post\"\nshort = \"Short\"\ndatetime = 2025-02-02T00:00:00Z\n\
+                        [taxonomies]\ntags = [\"a\", \"b\"]\n+++\n\nOne *two*.\n\n<!-- more -->\n\n\
+                        Three.\n";
+
+    fn with_record<T>(path: &str, text: &str, f: impl FnOnce(Record) -> T) -> T {
+        let location = Location::of(Path::new(path)).unwrap();
+        let Source::Document(document) = Source::parse(text, &location).unwrap() else {
+            panic!("it redirects");
+        };
+        let site = "at://a/b".to_string();
+        f(Record {
+            site,
+            ..Record::of(&location, &document)
+        })
+    }
+
+    fn hash(text: &str) -> String {
+        with_record("content/blog/a-post/index.md", text, |record| record.hash())
+    }
+
+    /// The hashes of published posts are in their frontmatter, so they can't come to be made in
+    /// another way by accident.
+    #[test]
+    fn hashes_stay_as_they_were() {
+        assert_eq!(
+            hash(POST),
+            "f3bba2c98207a9d5ef172c59024b8eebd2ef7c60b8ffd052f8d03cf2ef9e2ce2"
+        );
+        assert_eq!(
+            hash("+++\ntitle = \"A\"\n+++\n<!-- more -->"),
+            "7ec2508a101b08d1a32a1b1472a1ddffc92e46d4525024a9cc2d6dd30499de52"
+        );
+    }
+
+    #[test]
+    fn hashes_change_with_the_record() {
+        let original = hash(POST);
+        for (from, to) in [
+            ("A post", "Another"),
+            ("Short", "Brief"),
+            ("2025-02-02", "2025-02-03"),
+            ("\"b\"", "\"c\""),
+            ("two", "2"),
+            ("Three", "3"),
+        ] {
+            assert_ne!(hash(&POST.replace(from, to)), original, "{from}");
+        }
+        for elsewhere in [
+            "content/blog/another/index.md",
+            "content/updates/a-post/index.md",
+        ] {
+            let moved = with_record(elsewhere, POST, |record| record.hash());
+            assert_ne!(moved, original, "{elsewhere}");
+        }
+        let other_site = with_record("content/blog/a-post/index.md", POST, |record| {
+            let site = "at://a/c".to_string();
+            Record { site, ..record }.hash()
+        });
+        assert_ne!(other_site, original);
+        // Whether it has been published is not a part of the record.
+        let published = POST.replace(
+            "+++\n\nOne",
+            "[standard_site]\nuri = \"u\"\nhash = \"h\"\n+++\n\nOne",
+        );
+        assert_eq!(hash(&published), original);
+    }
 }

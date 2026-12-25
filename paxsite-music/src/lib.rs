@@ -1,96 +1,95 @@
-//! The music library written by `music-export` to `assets/baked/music.json` and
+//! The music library written by `music-export` to `assets/baked/music.txt` and
 //! read by the `<MusicLibrary />` component and the front page.
-use std::collections::{HashMap, HashSet};
+
+mod text;
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+};
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
 
-/// Days before the export counted by [`Album::recent_plays`].
+pub use text::{ParseError, exported_at};
+
+/// The library that the site shows, from the site root.
+pub const LIBRARY_PATH: &str = "assets/baked/music.txt";
+
+/// The directory of what is exported to be served as it is, from the site root.
+/// Its own path is not a part of the URLs.
+pub const STATIC_PATH: &str = "assets/baked/static";
+
+/// Where the covers of the library at `library` are. [`Album::cover`] names a
+/// file in there.
+pub fn covers_path(library: &Path) -> PathBuf {
+    library.with_file_name("static").join(COVERS_DIR)
+}
+
+/// Days before the export counted by [`Album::recent_plays`]. The front page
+/// calls them "this month".
 pub const RECENT_PLAYS_DAYS: i64 = 30;
 
-/// Cover art directory, under `assets/baked/static` and so the same path from
-/// the site root. [`Album::cover`] names a file in it.
-pub const COVERS_DIR: &str = "music-covers";
-
-/// Albums shown on the front page; only these get covers.
-pub const MOST_LISTENED: usize = 5;
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MusicLibrary {
-    /// When the export was made.
     pub exported_at: DateTime<Utc>,
     /// Every album, in library order (sort artist, year, album name).
     pub albums: Vec<Album>,
 }
 
 /// An album (a Blackbird group): the tracks of one album by one artist.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Album {
     pub artist: String,
     pub album: String,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
     pub year: Option<i32>,
     /// Total duration in seconds.
     pub duration: u32,
     pub tracks: Vec<Track>,
-    #[serde(skip_serializing_if = "is_false", default)]
     pub starred: bool,
     /// Scrobbles in the [`RECENT_PLAYS_DAYS`] days before
     /// [`MusicLibrary::exported_at`].
-    #[serde(skip_serializing_if = "is_zero", default)]
     pub recent_plays: u64,
-    /// File in [`COVERS_DIR`]. Only front page albums have one.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    /// File in [`covers_path`]. Only front page albums have one.
     pub cover: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Track {
     pub title: String,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    /// Only if it isn't the album's.
     pub artist: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
     pub track: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
     pub year: Option<i32>,
     /// Duration in seconds.
-    #[serde(skip_serializing_if = "Option::is_none", default)]
     pub duration: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
     pub disc_number: Option<u32>,
     /// Lifetime plays, from the server.
-    #[serde(skip_serializing_if = "is_optional_zero", default)]
     pub play_count: Option<u64>,
-    #[serde(skip_serializing_if = "is_false", default)]
     pub starred: bool,
 }
 
 impl MusicLibrary {
-    pub fn empty() -> Self {
-        Self {
-            exported_at: DateTime::<Utc>::UNIX_EPOCH,
-            albums: vec![],
-        }
-    }
-
-    /// Whether any album was played within [`RECENT_PLAYS_DAYS`] of the export.
     pub fn has_recent_plays(&self) -> bool {
         self.albums.iter().any(|a| a.recent_plays > 0)
     }
 
-    /// The `n` most listened albums by [`Album::recent_plays`], ties broken by
-    /// lifetime plays. Falls back to lifetime plays if nothing was played
+    /// The most listened albums, which the front page shows and which alone get
+    /// covers, as their indices in [`Self::albums`]. They go by
+    /// [`Album::recent_plays`], with ties broken by lifetime plays and then by
+    /// library order. Falls back to lifetime plays if nothing was played
     /// recently; [`Self::has_recent_plays`] says which applies.
-    pub fn most_listened(&self, n: usize) -> Vec<&Album> {
-        let mut albums: Vec<&Album> = if self.has_recent_plays() {
-            self.albums.iter().filter(|a| a.recent_plays > 0).collect()
-        } else {
-            self.albums.iter().filter(|a| a.play_count() > 0).collect()
-        };
-        // Stable: ties keep library order.
-        albums.sort_by_key(|a| std::cmp::Reverse((a.recent_plays, a.play_count())));
-        albums.truncate(n);
-        albums
+    pub fn most_listened(&self) -> Vec<usize> {
+        let recent = self.has_recent_plays();
+        let plays = |album: &Album| (album.recent_plays, album.play_count());
+        let mut albums: Vec<_> = (self.albums.iter().map(plays).enumerate())
+            .filter(|&(_, (recent_plays, lifetime))| match recent {
+                true => recent_plays > 0,
+                false => lifetime > 0,
+            })
+            .collect();
+        albums.sort_by_key(|&(_, plays)| std::cmp::Reverse(plays));
+        albums.truncate(MOST_LISTENED);
+        albums.into_iter().map(|(index, _)| index).collect()
     }
 
     pub fn anchors(&self) -> Anchors {
@@ -105,27 +104,22 @@ impl MusicLibrary {
             anchor
         };
         let mut artists = HashMap::new();
-        let albums = self
-            .albums
-            .iter()
-            .map(|album| {
-                if !artists.contains_key(&album.artist) {
-                    let anchor = unique(format!("artist-{}", slug(&album.artist)));
-                    artists.insert(album.artist.clone(), anchor);
-                }
-                unique(format!(
-                    "album-{}--{}",
-                    slug(&album.artist),
+        let mut albums = Vec::with_capacity(self.albums.len());
+        // An artist's albums come one after another.
+        for of_artist in self.albums.chunk_by(|a, b| a.artist == b.artist) {
+            let artist = &of_artist[0].artist;
+            let artist_slug = slug(artist);
+            if !artists.contains_key(artist) {
+                artists.insert(artist.clone(), unique(format!("artist-{artist_slug}")));
+            }
+            for album in of_artist {
+                albums.push(unique(format!(
+                    "album-{artist_slug}--{}",
                     slug(&album.album)
-                ))
-            })
-            .collect();
+                )));
+            }
+        }
         Anchors { albums, artists }
-    }
-}
-impl Default for MusicLibrary {
-    fn default() -> Self {
-        Self::empty()
     }
 }
 
@@ -133,6 +127,11 @@ impl Album {
     /// Lifetime plays: the sum of the tracks' play counts.
     pub fn play_count(&self) -> u64 {
         self.tracks.iter().filter_map(|t| t.play_count).sum()
+    }
+
+    pub fn cover_url(&self) -> Option<String> {
+        let file = self.cover.as_ref()?;
+        Some(format!("/{COVERS_DIR}/{file}"))
     }
 }
 
@@ -148,41 +147,42 @@ impl Anchors {
         &self.albums[index]
     }
 
-    /// The ID of an artist in the library.
     pub fn artist(&self, artist: &str) -> Option<&str> {
         self.artists.get(artist).map(String::as_str)
     }
 }
 
+// --- Private implementation details ---
+
+/// How many albums the front page shows.
+const MOST_LISTENED: usize = 5;
+
+/// In the directory at [`STATIC_PATH`], and so at the root of the site.
+const COVERS_DIR: &str = "music-covers";
+
 /// Lowercased name keeping letters and digits (any script), with other runs
 /// collapsed to a single hyphen.
 fn slug(name: &str) -> String {
-    let mut slug = String::new();
-    for c in name.chars().flat_map(char::to_lowercase) {
+    let mut slug = String::with_capacity(name.len());
+    let mut push = |c: char| {
         if c.is_alphanumeric() {
             slug.push(c);
         } else if !slug.is_empty() && !slug.ends_with('-') {
             slug.push('-');
         }
+    };
+    for c in name.chars() {
+        // Most characters are ASCII, and `to_lowercase` takes several times as long.
+        match c.is_ascii() {
+            true => push(c.to_ascii_lowercase()),
+            false => c.to_lowercase().for_each(&mut push),
+        }
     }
-    let trimmed = slug.trim_end_matches('-');
-    if trimmed.is_empty() {
-        "untitled".to_string()
-    } else {
-        trimmed.to_string()
+    slug.truncate(slug.trim_end_matches('-').len());
+    if slug.is_empty() {
+        slug.push_str("untitled");
     }
-}
-
-fn is_optional_zero(n: &Option<u64>) -> bool {
-    n.is_none_or(|n| n == 0)
-}
-
-fn is_zero(n: &u64) -> bool {
-    *n == 0
-}
-
-fn is_false(b: &bool) -> bool {
-    !b
+    slug
 }
 
 #[cfg(test)]
@@ -214,8 +214,21 @@ mod tests {
         }
     }
 
-    fn names<'a>(albums: &[&'a Album]) -> Vec<&'a str> {
-        albums.iter().map(|a| a.album.as_str()).collect()
+    fn names(library: &MusicLibrary) -> Vec<&str> {
+        let albums = library.most_listened().into_iter();
+        albums.map(|i| library.albums[i].album.as_str()).collect()
+    }
+
+    #[test]
+    fn covers_are_served_from_where_they_are_exported() {
+        let covers = covers_path(Path::new(LIBRARY_PATH));
+        let mut album = album("a", 0, &[]);
+        assert_eq!(album.cover_url(), None);
+        album.cover = Some("a.jpg".into());
+        assert_eq!(
+            Path::new("/").join(covers.join("a.jpg").strip_prefix(STATIC_PATH).unwrap()),
+            Path::new(&album.cover_url().unwrap())
+        );
     }
 
     #[test]
@@ -230,8 +243,7 @@ mod tests {
             ],
         };
         assert!(library.has_recent_plays());
-        assert_eq!(names(&library.most_listened(10)), ["c", "d", "a"]);
-        assert_eq!(names(&library.most_listened(2)), ["c", "d"]);
+        assert_eq!(names(&library), ["c", "d", "a"]);
     }
 
     #[test]
@@ -245,7 +257,18 @@ mod tests {
             ],
         };
         assert!(!library.has_recent_plays());
-        assert_eq!(names(&library.most_listened(5)), ["c", "a"]);
+        assert_eq!(names(&library), ["c", "a"]);
+    }
+
+    /// The front page has a fixed number of places.
+    #[test]
+    fn most_listened_leaves_out_the_rest() {
+        let plays = [1, 7, 2, 6, 3, 5, 4];
+        let library = MusicLibrary {
+            exported_at: Utc::now(),
+            albums: plays.map(|plays| album("a", plays, &[])).to_vec(),
+        };
+        assert_eq!(library.most_listened(), [1, 3, 5, 6, 4]);
     }
 
     #[test]
@@ -270,19 +293,9 @@ mod tests {
     }
 
     #[test]
-    fn round_trips_and_omits_defaults() {
-        let library = MusicLibrary {
-            exported_at: DateTime::parse_from_rfc3339("2026-09-28T12:00:00Z")
-                .unwrap()
-                .to_utc(),
-            albums: vec![album("a", 0, &[0])],
-        };
-        let json = serde_json::to_string(&library).unwrap();
-        assert_eq!(
-            json,
-            r#"{"exported_at":"2026-09-28T12:00:00Z","albums":[{"artist":"Artist","album":"a","duration":0,"tracks":[{"title":"Track"}]}]}"#
-        );
-        let reparsed: MusicLibrary = serde_json::from_str(&json).unwrap();
-        assert_eq!(serde_json::to_string(&reparsed).unwrap(), json);
+    fn slugs_keep_letters_of_any_script() {
+        assert_eq!(slug("Ärger & ÉCLAT (Live)"), "ärger-éclat-live");
+        assert_eq!(slug("ΔΕΛΤΑ  2"), "δελτα-2");
+        assert_eq!(slug("..."), "untitled");
     }
 }
