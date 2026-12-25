@@ -6,7 +6,7 @@ use crate::{
     components::{A, AProps, display_date},
     counts::with_commas,
     section::Section,
-    views::data::{Folders, Listed, Summary},
+    views::data::{Listed, ParentFolder, Summary},
 };
 
 /// The facts and tags under the title of a document's own page.
@@ -51,16 +51,16 @@ pub fn document_time<'a>(bump: &'a Bump, document: &Summary) -> Element<'a> {
 }
 
 /// A note's parent folders, linking only to folders with an index page. Nothing if it is in none.
-pub fn folder_path<'a>(bump: &'a Bump, folders: &Folders) -> Option<Element<'a>> {
+pub fn folder_path<'a>(bump: &'a Bump, folders: &[ParentFolder]) -> Option<Element<'a>> {
     (!folders.is_empty()).then(|| {
         html! { in bump;
             <span class="dated-path">
-                #{folders.iter().enumerate().map(|(i, (name, route))| html! { in bump;
+                #{folders.iter().enumerate().map(|(i, folder)| html! { in bump;
                     <>
                         {(i > 0).then(|| separator(bump))}
-                        {match route {
-                            Some(route) => html! { in bump; <A href={route.clone()}>{name.as_str()}</A> },
-                            None => html! { in bump; <span>{name.as_str()}</span> },
+                        {match &folder.url {
+                            Some(url) => html! { in bump; <A href={url.clone()}>{folder.name.as_str()}</A> },
+                            None => html! { in bump; <span>{folder.name.as_str()}</span> },
                         }}
                     </>
                 })}
@@ -147,13 +147,13 @@ mod tests {
     use paxsite_content::ProjectStatusKind;
 
     use super::*;
-    use crate::views::testing::{note, post, render};
+    use crate::views::testing::{folder, note, post, render};
 
     /// The text of a document's row on its own page and in a list.
-    fn rows(document: &Summary, folders: &Folders) -> [String; 2] {
+    fn rows(document: &Summary, folders: &[ParentFolder]) -> [String; 2] {
         let listed = Listed {
             summary: Arc::new(document.clone()),
-            folders: Arc::new(folders.clone()),
+            folders: Arc::new(folders.to_vec()),
         };
         let (page, _) = render(|context| document_meta(context.bump, document, 1234));
         let (list, _) = render(|context| summary_meta(context.bump, &listed));
@@ -180,10 +180,7 @@ mod tests {
 
     #[test]
     fn a_row_has_the_facts_there_are_in_order() {
-        let folders = vec![
-            ("AI".into(), Some("/notes/ai/".into())),
-            ("No page".into(), None),
-        ];
+        let folders = vec![folder("AI", Some("/notes/ai/")), folder("No page", None)];
         for (document, folders, expected) in [
             (
                 post("a"),
@@ -217,7 +214,7 @@ mod tests {
             authored_by: Some(" \n ".into()),
             ..post("a")
         };
-        assert_eq!(rows(&blank, &vec![]), rows(&post("a"), &vec![]));
+        assert_eq!(rows(&blank, &[]), rows(&post("a"), &[]));
     }
 
     #[test]
@@ -226,16 +223,13 @@ mod tests {
             last_modified: None,
             ..note(&["a"])
         };
-        let [_, list] = rows(&unmodified, &vec![]);
+        let [_, list] = rows(&unmodified, &[]);
         assert_eq!(list, "2025-01-01");
     }
 
     #[test]
     fn only_folders_with_a_page_are_links() {
-        let folders = vec![
-            ("AI".into(), Some("/notes/ai/".into())),
-            ("No page".into(), None),
-        ];
+        let folders = vec![folder("AI", Some("/notes/ai/")), folder("No page", None)];
         let (html, _) = render(|context| folder_path(context.bump, &folders).unwrap());
         assert!(html.contains("<a href=\"/notes/ai/\""), "{html}");
         assert_eq!(html.matches("<a ").count(), 1, "{html}");

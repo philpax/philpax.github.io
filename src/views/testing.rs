@@ -8,7 +8,7 @@ use paxsite_content::{Location, parse_markdown};
 
 use super::{
     ViewContext,
-    data::{Body, DocumentPage, Summary},
+    data::{Body, DocumentPage, ParentFolder, Summary},
 };
 use crate::{
     diagnostics::Diagnostics,
@@ -74,6 +74,14 @@ pub fn summary(source_path: PathBuf) -> Summary {
         authored_by: None,
         draft: false,
         standard_site_uri: None,
+    }
+}
+
+/// A folder that a note is in, with the URL of its page if it has one.
+pub fn folder(name: &str, url: Option<&str>) -> ParentFolder {
+    ParentFolder {
+        name: name.into(),
+        url: url.map(Into::into),
     }
 }
 

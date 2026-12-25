@@ -9,7 +9,7 @@ use paxsite_content::{DocumentId, DocumentType, Location, slugify};
 
 use crate::{
     site::documents::DocumentFile,
-    views::data::{Branch, Folders, Summary},
+    views::data::{Branch, ParentFolder, Summary},
 };
 
 /// A folder of notes.
@@ -137,9 +137,9 @@ pub fn child_notes<'a>(tree: &'a Folder, id: &DocumentId) -> Vec<&'a DocumentFil
     entries.into_iter().map(|(_, note)| note).collect()
 }
 
-/// A note's parent folders. `notes` holds the id of every note, which a folder needs one of
+/// The folders that a note is in, outermost first. `notes` holds the id of every note, which a folder needs one of
 /// for its page.
-pub fn parent_folders(location: &Location, notes: &HashSet<DocumentId>) -> Folders {
+pub fn parent_folders(location: &Location, notes: &HashSet<DocumentId>) -> Vec<ParentFolder> {
     (1..location.display_path.len())
         .map(|depth| {
             let folder = Location {
@@ -147,8 +147,10 @@ pub fn parent_folders(location: &Location, notes: &HashSet<DocumentId>) -> Folde
                 id: location.id[..depth].to_vec(),
                 display_path: location.display_path[..depth].to_vec(),
             };
-            let route = notes.contains(&folder.id).then(|| folder.url_path());
-            (folder.title(), route)
+            ParentFolder {
+                name: folder.title(),
+                url: notes.contains(&folder.id).then(|| folder.url_path()),
+            }
         })
         .collect()
 }
@@ -324,8 +326,8 @@ mod tests {
         assert_eq!(
             parent_folders(&location, &notes),
             [
-                ("AI".to_string(), Some("/notes/ai/".to_string())),
-                ("Missing".to_string(), None),
+                testing::folder("AI", Some("/notes/ai/")),
+                testing::folder("Missing", None),
             ]
         );
     }

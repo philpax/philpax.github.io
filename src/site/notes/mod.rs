@@ -16,7 +16,7 @@ use super::{
     documents::{Declaration, Declared, DocumentFile},
     inputs::{Dir, EntryKind},
 };
-use crate::views::data::Folders;
+use crate::views::data::ParentFolder;
 use tree::{Child, Leaf, child_notes, parent_folders};
 
 pub use tree::{Folder, branches};
@@ -48,13 +48,13 @@ impl Query for NoteTree {
 pub struct NoteFolders(pub DocumentFile);
 
 impl Query for NoteFolders {
-    type Output = Folders;
+    type Output = Vec<ParentFolder>;
     const LEVEL: Level = Level::above(&[NoteIds::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         match self.0.is_note() {
             true => parent_folders(self.0.location(), &*cx.get(NoteIds).await),
-            false => Folders::new(),
+            false => vec![],
         }
     }
 }
@@ -165,7 +165,10 @@ fn note_folder<Q: Query>(cx: &Cx<Q>, folder: &Path, redirects: &HashSet<&Path>) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::site::testing::{TestSite, document, post};
+    use crate::{
+        site::testing::{TestSite, document, post},
+        views::testing::folder,
+    };
 
     #[tokio::test(flavor = "multi_thread")]
     async fn notes_are_found_in_their_folders() {
@@ -197,7 +200,7 @@ mod tests {
             ]
         );
         let folders = NoteFolders(document("content/notes/Loose/Untitled_thing.md"));
-        assert_eq!(site.get(folders).await, [("Loose".to_string(), None)]);
+        assert_eq!(site.get(folders).await, [folder("Loose", None)]);
     }
 
     /// This post has the same id as the folder.

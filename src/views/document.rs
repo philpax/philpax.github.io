@@ -6,7 +6,7 @@ use paxhtml::{Element, bumpalo::Bump, html};
 use super::{
     ViewContext,
     components::{document_meta, gap, notes_index},
-    data::{DocumentPage, Folders},
+    data::{DocumentPage, ParentFolder},
 };
 use crate::{
     components::{A, AProps, Heading, HeadingProps, link_or_text},
@@ -134,13 +134,13 @@ fn toc_list<'a>(
 }
 
 /// A note's breadcrumb: the notes, then each parent folder, linking to its page if it has one.
-fn breadcrumb<'a>(bump: &'a Bump, folders: &Folders) -> Element<'a> {
+fn breadcrumb<'a>(bump: &'a Bump, folders: &[ParentFolder]) -> Element<'a> {
     html! { in bump;
         <nav ariaLabel="Breadcrumb" class="breadcrumb">
             <ol>
                 <li><A href={Route::Section(Section::Notes).url()}>{Section::Notes.name()}</A></li>
-                #{folders.iter().map(|(name, route)| html! { in bump;
-                    <li>{link_or_text(bump, route.as_deref(), name)}</li>
+                #{folders.iter().map(|folder| html! { in bump;
+                    <li>{link_or_text(bump, folder.url.as_deref(), &folder.name)}</li>
                 })}
             </ol>
         </nav>

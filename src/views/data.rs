@@ -136,16 +136,20 @@ impl Body {
     }
 }
 
-/// A note's parent folders by name, outermost first, with the URL of each one's page if it
-/// has one.
-pub type Folders = Vec<(String, Option<String>)>;
+/// A folder that a note is in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParentFolder {
+    pub name: String,
+    /// The URL of its page, if it has one.
+    pub url: Option<String>,
+}
 
 /// A document in a list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Listed {
     pub summary: Arc<Summary>,
-    /// Empty unless it's a note.
-    pub folders: Arc<Folders>,
+    /// Outermost first. Empty unless it's a note.
+    pub folders: Arc<Vec<ParentFolder>>,
 }
 
 impl Gathered for Listed {
@@ -164,7 +168,8 @@ pub struct DocumentPage {
     pub body: Arc<Body>,
     /// The description of the image that heads the page, if there is one.
     pub hero_alt: Option<String>,
-    pub folders: Arc<Folders>,
+    /// Outermost first. Empty unless it's a note.
+    pub folders: Arc<Vec<ParentFolder>>,
     /// The notes listed at its end.
     pub children: Vec<Arc<Summary>>,
 }
