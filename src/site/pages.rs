@@ -26,7 +26,6 @@ use crate::{
     diagnostics::{Diagnostic, Diagnostics},
     markdown,
     route::Route,
-    section::Section,
     views::{
         self, ViewContext,
         data::{DocumentPage, FrontPage, Gathered, NotePage, StreamPage, TagPage, TagsPage},
@@ -138,18 +137,9 @@ impl Query for Page {
 /// The pages that are there whatever documents there are.
 fn site_pages() -> Part {
     let mut pages = Part::default();
-    let streams = Stream::ALL.map(|stream| {
-        let route = Route::Section(Section::Stream(stream));
-        (route, Page::Stream(stream))
-    });
-    let others = [
-        (Route::Front, Page::Front),
-        (Route::Section(Section::Tags), Page::Tags),
-        (Route::Section(Section::Credits), Page::Credits),
-        (Route::NotFound, Page::NotFound),
-    ];
-    for (route, page) in streams.into_iter().chain(others) {
-        pages.add(route.output(), Rank::Own, Output::page(page), None);
+    let others = [Page::Front, Page::Tags, Page::Credits, Page::NotFound];
+    for page in Stream::ALL.map(Page::Stream).into_iter().chain(others) {
+        pages.add_page(page, None);
     }
     let about = Output::page(Page::Moved(Route::Front));
     pages.add(OLD_ABOUT.into(), Rank::Own, about, None);
@@ -173,9 +163,7 @@ impl Query for DocumentPages {
         let mut pages = Part::default();
         let documents = cx.get(Catalogue).await;
         for document in &documents.in_sections {
-            let page = Output::page(Page::Document(document.clone()));
-            let path = document.route().output();
-            pages.add(path, Rank::Own, page, Some(document.path()));
+            pages.add_page(Page::Document(document.clone()), Some(document.path()));
         }
         let targets = documents.redirects.iter().cloned().map(RedirectTarget);
         let targets = cx.all(targets).await;

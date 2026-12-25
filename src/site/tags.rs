@@ -30,9 +30,7 @@ impl Query for TagPages {
         let file = tags_path();
         let mut pages = Part::default();
         for tag in index.keys() {
-            let path = Route::Tag(tag.clone()).output();
-            let page = Output::page(Page::Tag(tag.clone()));
-            pages.add(path, Rank::Own, page, Some(&file));
+            pages.add_page(Page::Tag(tag.clone()), Some(&file));
         }
         for (alias, tag) in &tags.config.aliases {
             if index.contains_key(tag) {

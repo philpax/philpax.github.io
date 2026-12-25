@@ -13,6 +13,7 @@ use super::documents::DocumentFile;
 use crate::{
     diagnostics::{Diagnostic, Severity},
     route::Route,
+    section::Section,
 };
 
 /// What a file is made from.
@@ -63,6 +64,22 @@ pub enum Page {
     NotFound,
     /// Leads to another page, from an address that is not in use or not the page's own.
     Moved(Route),
+}
+
+impl Page {
+    /// Its own address. One that only leads to another page has none.
+    pub fn route(&self) -> Option<Route> {
+        Some(match self {
+            Self::Front => Route::Front,
+            Self::Stream(stream) => Route::Section(Section::Stream(*stream)),
+            Self::Tags => Route::Section(Section::Tags),
+            Self::Tag(tag) => Route::Tag(tag.clone()),
+            Self::Document(document) => document.route(),
+            Self::Credits => Route::Section(Section::Credits),
+            Self::NotFound => Route::NotFound,
+            Self::Moved(_) => return None,
+        })
+    }
 }
 
 /// The text of an output, and what was found to be wrong with it.
@@ -139,6 +156,12 @@ impl Part {
             source: source.map(Path::to_path_buf),
         };
         self.insert(path, entry);
+    }
+
+    /// Adds a page at its own address, which it must have.
+    pub fn add_page(&mut self, page: Page, source: Option<&Path>) {
+        let route = page.route().expect("the page has an address of its own");
+        self.add(route.output(), Rank::Own, Output::page(page), source);
     }
 
     /// Something is wrong, but every file that should be in this part is.

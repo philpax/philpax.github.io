@@ -214,8 +214,6 @@ mod tests {
                 "error: content/notes/A-B.md: /og-images/notes/a-b.png is already used by \
                  content/notes/A/B.md",
                 "error: content/notes/C++.md: /notes/c/ is already used by content/notes/C.md",
-                "error: content/notes/C++.md: /og-images/notes/c.png is already used by \
-                 content/notes/C.md",
             ]
         );
     }

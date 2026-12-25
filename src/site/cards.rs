@@ -1,25 +1,24 @@
 //! The images that stand for pages where they are shared: which page has which.
 
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use paxsite_content::{CONFIG, HERO_IMAGE, SitePage, Stream, markdown_to_plaintext};
+use paxsite_content::{CONFIG, HERO_IMAGE, SitePage, Stream, md::plain_text};
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{
-    catalogue::Catalogue,
     documents::DocumentFile,
     files::{Dates, SOURCES_LEVEL, Text, sources},
     inputs::Dir,
-    outputs::{Output, Part, Rank},
+    outputs::{Output, Page, Part, Rank},
+    pages::Pages,
     summaries::DocumentSummary,
-    tags::{TagIndex, TagsFile},
+    tags::TagDescription,
 };
 use crate::{
     diagnostics::Diagnostic,
     icon,
     og_image::{self, Card, Colours, Og, Style, Theme, Title},
-    route::Route,
     section::Section,
     styles,
     views::{data::Summary, not_found},
@@ -31,15 +30,7 @@ pub struct Cards;
 
 impl Query for Cards {
     type Output = Part;
-    const LEVEL: Level = Level::above(&[
-        Text::LEVEL,
-        SOURCES_LEVEL,
-        DocumentSummary::LEVEL,
-        Catalogue::LEVEL,
-        Dates::LEVEL,
-        TagsFile::LEVEL,
-        TagIndex::LEVEL,
-    ]);
+    const LEVEL: Level = Level::above(&[Text::LEVEL, SOURCES_LEVEL, Pages::LEVEL, PageCard::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let mut images = Part::default();
@@ -61,24 +52,16 @@ impl Query for Cards {
             fonts: sources(&cx, og_image::font_paths()).await,
         });
 
-        let credits = DocumentFile::of_page(SitePage::Credits);
-        let credits = cx.get(DocumentSummary(credits)).await;
-        let mut cards = page_cards(&credits.title);
-        cards.extend(document_cards(&cx).await);
-        let tags = cx.get(TagsFile).await;
-        for tag in cx.get(TagIndex).await.keys() {
-            let description = tags.config.descriptions.get(tag);
-            let title = Title {
-                text: tag.clone(),
-                label: Some(Section::Tags.name()),
-                prefix: Some("#"),
-                subtitle: description.map(|description| markdown_to_plaintext(description)),
-                ..Default::default()
+        let pages = cx.get(Pages).await;
+        let cards = cx.all(pages.values().cloned().map(PageCard)).await;
+        for (page, card) in pages.values().zip(cards) {
+            let (Some(route), Some(card)) = (page.route(), Option::clone(&card)) else {
+                continue;
             };
-            cards.push((Route::Tag(tag.clone()), Card::Title(title), None));
-        }
-
-        for (route, card, source) in cards {
+            let source = match page {
+                Page::Document(document) => Some(document.path()),
+                _ => None,
+            };
             let url = route.preview_url();
             // Outside the sections, a page has the colours of the blog.
             let section = route.section().unwrap_or(Section::Stream(Stream::Blog));
@@ -87,7 +70,7 @@ impl Query for Cards {
                 .expect("each section has colours");
             let path = url.trim_start_matches('/').into();
             let og = Og::new(&url, card, Arc::clone(colours), Arc::clone(&style));
-            images.add(path, Rank::Own, Output::made(og), source.as_deref());
+            images.add(path, Rank::Own, Output::made(og), source);
         }
         images
     }
@@ -113,66 +96,77 @@ impl Look {
     }
 }
 
-/// What is on the image of a page, and the document that the page is of, if it is of one.
-type PageCard = (Route, Card, Option<PathBuf>);
+/// What is on the image of a page. `None` only for one that leads to another, whose image it has.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct PageCard(Page);
 
-/// The cards of the pages that are neither a document's nor a tag's.
-fn page_cards(credits_title: &str) -> Vec<PageCard> {
-    let titled = |text: &str, subtitle: Option<&str>| {
-        Card::Title(Title {
-            text: text.to_string(),
-            subtitle: subtitle.map(ToString::to_string),
-            ..Default::default()
+impl Query for PageCard {
+    type Output = Option<Card>;
+    const LEVEL: Level = Level::above(&[
+        DocumentSummary::LEVEL,
+        TagDescription::LEVEL,
+        Dates::LEVEL,
+        SOURCES_LEVEL,
+    ]);
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let titled = |text: &str, subtitle: Option<&str>| {
+            Card::Title(Title {
+                text: text.to_string(),
+                subtitle: subtitle.map(ToString::to_string),
+                ..Default::default()
+            })
+        };
+        let index = |section: Section| titled(section.name(), section.lede());
+        Some(match self.0 {
+            Page::Front => Card::Wordmark,
+            Page::Stream(stream) => index(Section::Stream(stream)),
+            Page::Tags => index(Section::Tags),
+            Page::Tag(tag) => {
+                let description = cx.get(TagDescription(tag.clone())).await;
+                Card::Title(Title {
+                    text: tag,
+                    label: Some(Section::Tags.name()),
+                    prefix: Some("#"),
+                    subtitle: Option::as_ref(&description).map(plain_text),
+                    ..Default::default()
+                })
+            }
+            Page::Document(document) => document_card(&cx, document).await,
+            Page::Credits => {
+                let credits = DocumentFile::of_page(SitePage::Credits);
+                let credits = cx.get(DocumentSummary(credits)).await;
+                titled(&credits.title, Section::Credits.lede())
+            }
+            Page::NotFound => titled(not_found::TITLE, Some(not_found::LEDE)),
+            Page::Moved(_) => return None,
         })
-    };
-    let credits = titled(credits_title, Section::Credits.lede());
-    let not_found = titled(not_found::TITLE, Some(not_found::LEDE));
-    let mut cards = vec![
-        (Route::Front, Card::Wordmark),
-        (Route::Section(Section::Credits), credits),
-        (Route::NotFound, not_found),
-    ];
-    let indexes = Stream::ALL.map(Section::Stream).into_iter();
-    cards.extend(indexes.chain([Section::Tags]).map(|section| {
-        let card = titled(section.name(), section.lede());
-        (Route::Section(section), card)
-    }));
-    let cards = cards.into_iter();
-    cards.map(|(route, card)| (route, card, None)).collect()
+    }
 }
 
-/// The cards of the posts, the updates and the notes.
-async fn document_cards<Q: Query>(cx: &Cx<Q>) -> Vec<PageCard> {
-    let documents = cx.get(Catalogue).await;
-    let documents = &documents.in_sections;
-    let summaries = cx.all(documents.iter().cloned().map(DocumentSummary)).await;
-    let mut cards = Vec::new();
-    for (document, summary) in documents.iter().zip(&summaries) {
-        let directory = document.directory();
-        let beside = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
-        let hero = match beside.contains_key(HERO_IMAGE) {
-            true => sources(cx, vec![directory.join(HERO_IMAGE)]).await.pop(),
-            false => None,
-        };
-        let last_modified = match summary.last_modified {
-            Some(last_modified) => last_modified,
-            None => {
-                let dates = cx.get(Dates(document.path().to_path_buf()));
-                dates.await.last_commit
-            }
-        };
-        let route = document.route();
-        let title = Title {
-            text: summary.title.clone(),
-            label: route.section().map(Section::name),
-            subtitle: Some(dates(summary, last_modified)),
-            hero,
-            ..Default::default()
-        };
-        let source = document.path().to_path_buf();
-        cards.push((route, Card::Title(title), Some(source)));
-    }
-    cards
+/// The card of a post, an update or a note.
+async fn document_card<Q: Query>(cx: &Cx<Q>, document: DocumentFile) -> Card {
+    let summary = cx.get(DocumentSummary(document.clone())).await;
+    let directory = document.directory();
+    let beside = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
+    let hero = match beside.contains_key(HERO_IMAGE) {
+        true => sources(cx, vec![directory.join(HERO_IMAGE)]).await.pop(),
+        false => None,
+    };
+    let last_modified = match summary.last_modified {
+        Some(last_modified) => last_modified,
+        None => {
+            let dates = cx.get(Dates(document.path().to_path_buf()));
+            dates.await.last_commit
+        }
+    };
+    Card::Title(Title {
+        text: summary.title.clone(),
+        label: document.route().section().map(Section::name),
+        subtitle: Some(dates(&summary, last_modified)),
+        hero,
+        ..Default::default()
+    })
 }
 
 /// When a document was published, and when it was last changed if that was on a later day.
@@ -187,8 +181,25 @@ fn dates(summary: &Summary, last_modified: DateTime<Utc>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
-    use crate::site::testing::TestSite;
+    use crate::site::{Outputs, testing::TestSite};
+
+    /// Each view names the image by itself.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_image_that_a_page_names_is_there() {
+        let site = TestSite::fixture();
+        let outputs = site.get(Outputs).await;
+        for (path, page) in site.get(Pages).await {
+            let html = site.get(page).await.text.unwrap();
+            let named = html.split("<meta property=\"og:image\" content=\"").nth(1);
+            let url = named.expect("each page names one").split('"').next();
+            let image = url.unwrap().strip_prefix(CONFIG.base_url).unwrap();
+            let image = Path::new(image.trim_start_matches('/'));
+            assert!(outputs.contains_key(image), "{path:?}: {image:?}");
+        }
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn only_images_that_show_something_new_are_drawn_again() {
