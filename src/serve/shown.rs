@@ -9,7 +9,7 @@ use crate::{
     artifacts::sha256,
     diagnostics::Diagnostic,
     route::Asset,
-    site::{FilesVersion, IsIncomplete, Rendered, Script, Served, ServedPage, Stylesheet},
+    site::{FilesVersion, IsComplete, Rendered, Script, Served, ServedPage, Stylesheet},
 };
 
 /// What is served for a page. The page itself, unless it has errors or is missing because of one:
@@ -100,8 +100,8 @@ impl Server {
     /// Whether what isn't there can be missing because of an error.
     pub async fn is_incomplete(&self) -> bool {
         // If even this panics, something is missing.
-        let is_incomplete = self.site.engine().get(IsIncomplete).await;
-        is_incomplete.map_or(true, |is_incomplete| *is_incomplete)
+        let is_complete = self.site.engine().get(IsComplete).await;
+        !is_complete.is_ok_and(|is_complete| *is_complete)
     }
 }
 

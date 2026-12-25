@@ -52,16 +52,17 @@ impl Query for Outputs {
     }
 }
 
-/// Whether there can be outputs missing, because something that decides which there are is wrong.
+/// Whether every output that should be there is. If something that decides which there are is
+/// wrong, some can be missing.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct IsIncomplete;
+pub struct IsComplete;
 
-impl Query for IsIncomplete {
+impl Query for IsComplete {
     type Output = bool;
     const LEVEL: Level = Level::above(&[Published::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        !cx.get(Published).await.is_complete()
+        cx.get(Published).await.is_complete()
     }
 }
 
@@ -264,32 +265,32 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn the_site_knows_when_files_can_be_missing() {
         let archive = "content/notes/Projects/_bluesky/3abcxyz/post.json";
-        let is_incomplete = async |change: &dyn Fn(&TestSite)| {
+        let is_complete = async |change: &dyn Fn(&TestSite)| {
             let site = TestSite::fixture();
-            assert!(!site.get(IsIncomplete).await);
+            assert!(site.get(IsComplete).await);
             change(&site);
             assert_ne!(site.get(SiteReport).await, []);
-            site.get(IsIncomplete).await
+            site.get(IsComplete).await
         };
         for (path, text, expected) in [
             (
                 "content/blog/first-post/index.md",
                 "+++\nnonsense\n+++\n",
-                true,
+                false,
             ),
-            ("content/notes/Old.md", "#REDIRECT=Gone.md", true),
-            ("content/updates/empty/image.png", "", true),
-            ("content/tags.toml", "[", true),
-            ("assets/source/gardens.toml", "[", true),
-            ("assets/styles/tokens.css", "", true),
+            ("content/notes/Old.md", "#REDIRECT=Gone.md", false),
+            ("content/updates/empty/image.png", "", false),
+            ("content/tags.toml", "[", false),
+            ("assets/source/gardens.toml", "[", false),
+            ("assets/styles/tokens.css", "", false),
             // The images in it are missed on the last good page.
-            (archive, "{", true),
-            ("content/notes/A.md", "[gone](Gone.md)", false),
-            ("assets/baked/music.txt", "{", false),
-            ("assets/styles/site.css", "@media {", false),
-            ("assets/scripts/website.js", "let a = ;", false),
+            (archive, "{", false),
+            ("content/notes/A.md", "[gone](Gone.md)", true),
+            ("assets/baked/music.txt", "{", true),
+            ("assets/styles/site.css", "falsemedia {", true),
+            ("assets/scripts/website.js", "let a = ;", true),
         ] {
-            let found = is_incomplete(&|site| site.save(path, text)).await;
+            let found = is_complete(&|site| site.save(path, text)).await;
             assert_eq!(found, expected, "{path}");
         }
         for directory in ["static", "content/updates"] {
@@ -297,7 +298,7 @@ mod tests {
                 site.io().remove_all(directory);
                 site.rescan([directory.into()]);
             };
-            assert!(is_incomplete(&remove).await, "{directory}");
+            assert!(!is_complete(&remove).await, "{directory}");
         }
     }
 

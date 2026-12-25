@@ -55,7 +55,7 @@ pub use io::{Disk, Io, SiteIo};
 #[cfg(test)]
 pub use io::{FileState, Readable};
 pub use outputs::{Output, Rendered, TextOutput};
-pub use published::{FileHashes, IsIncomplete, Outputs};
+pub use published::{FileHashes, IsComplete, Outputs};
 pub use report::SiteReport;
 pub use served::{FilesVersion, Served, ServedPage, SiteState, WholeSite};
 #[cfg(test)]

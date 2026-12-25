@@ -15,7 +15,7 @@ use super::{
     fonts::{Stylesheet, WantedFonts},
     outputs::{Output, Page, Rendered},
     pages::Pages,
-    published::{FileHashes, IsIncomplete, Outputs},
+    published::{FileHashes, IsComplete, Outputs},
     report::SiteReport,
 };
 use crate::{
@@ -134,7 +134,7 @@ pub struct WholeSite;
 #[derive(Debug, Clone, PartialEq)]
 pub struct SiteState {
     pub diagnostics: Arc<Vec<Diagnostic>>,
-    /// See [`IsIncomplete`].
+    /// See [`IsComplete`].
     pub is_complete: bool,
     pub outputs: Arc<BTreeMap<PathBuf, Output>>,
     /// Those that the pages ask for now.
@@ -150,24 +150,24 @@ impl Query for WholeSite {
         MissingPosts::LEVEL,
         Outputs::LEVEL,
         SiteReport::LEVEL,
-        IsIncomplete::LEVEL,
+        IsComplete::LEVEL,
         WantedFonts::LEVEL,
         FileHashes::LEVEL,
     ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         // All at once, and what everything else waits for first.
-        let (outputs, diagnostics, is_incomplete, fonts, hashes, missing_posts) = futures_util::join!(
+        let (outputs, diagnostics, is_complete, fonts, hashes, missing_posts) = futures_util::join!(
             cx.get(Outputs),
             cx.get(SiteReport),
-            cx.get(IsIncomplete),
+            cx.get(IsComplete),
             cx.get(WantedFonts),
             cx.get(FileHashes),
             cx.get(MissingPosts)
         );
         SiteState {
             diagnostics,
-            is_complete: !*is_incomplete,
+            is_complete: *is_complete,
             outputs,
             fonts,
             hashes,
