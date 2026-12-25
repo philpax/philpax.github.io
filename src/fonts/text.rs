@@ -8,6 +8,8 @@ use std::{
 
 use scraper::{ElementRef, Html, Node, Selector};
 
+use crate::route::Asset;
+
 /// Which of the sheet's faces a font is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Role {
@@ -37,7 +39,7 @@ impl Characters {
                 (role, selector)
             })
         });
-        if !html.contains("/styles.css") {
+        if !html.contains(&Asset::Stylesheet.url()) {
             return Self::default();
         }
         let document = Html::parse_document(html);

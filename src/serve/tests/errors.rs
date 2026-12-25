@@ -3,49 +3,40 @@
 use super::*;
 use crate::site::{Rendered, SiteState, WholeSite};
 
-/// Breaks a document, checks that its page is still there and says what is wrong, and mends it.
-async fn keeps_last_good_page(server: &TestServer, path: &str, broken: &str, error: &str) {
-    let url = format!(
-        "/{}/",
-        path.trim_start_matches("content/")
-            .trim_end_matches("/index.md")
-    );
-    let url = match path {
-        ENGINE => ENGINE_URL,
-        _ => &url,
-    };
-    let mut tab = server.open(url).await;
-    let (text, html) = (server.read(path), without_version(&tab.html));
-    server.write(path, broken);
+/// Breaks a note, checks that its page is still there and says what is wrong, and mends it.
+async fn keeps_last_good_page(server: &TestServer, broken: &str, error: &str) {
+    let mut tab = server.open(ENGINE_URL).await;
+    let (text, html) = (server.read(ENGINE), without_version(&tab.html));
+    server.write(ENGINE, broken);
     tab.shows(&[error], 0).await;
-    let status = server.get(url).await.status();
+    let status = server.get(ENGINE_URL).await.status();
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     server.settles().await;
     tab.stays().await;
     tab.shows(&[error], 0).await;
-    assert!(tab.here[0].contains(path), "{:?}", tab.here);
+    assert!(tab.here[0].contains(ENGINE), "{:?}", tab.here);
     assert_eq!(without_version(&tab.html), html);
 
-    server.write(path, text);
+    server.write(ENGINE, text);
     tab.shows(&[], 0).await;
     assert_eq!(without_version(&tab.html), html);
     server.settles().await;
     tab.stays().await;
-    assert_eq!(server.get(url).await.status(), StatusCode::OK);
+    assert_eq!(server.get(ENGINE_URL).await.status(), StatusCode::OK);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn broken_document_keeps_last_good_page() {
     let server = TestServer::start().await;
     let broken = server.read(ENGINE) + "\n\n<PrMeta />\n";
-    keeps_last_good_page(&server, ENGINE, &broken, "PrMeta").await;
+    keeps_last_good_page(&server, &broken, "PrMeta").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn bad_frontmatter_keeps_last_good_page() {
     let server = TestServer::start().await;
     let broken = "+++\n<nonsense>\n+++\n";
-    keeps_last_good_page(&server, ENGINE, broken, "<nonsense>").await;
+    keeps_last_good_page(&server, broken, "<nonsense>").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

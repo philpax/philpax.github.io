@@ -12,6 +12,7 @@ use paxsite_engine::{Artifact, Make};
 use super::documents::DocumentFile;
 use crate::{
     diagnostics::{Diagnostic, Severity},
+    paths::INDEX,
     route::Route,
     section::Section,
 };
@@ -274,7 +275,7 @@ fn collision(url: &str, first: &Entry, second: &Entry) -> Diagnostic {
 /// The address of a file in the output.
 fn url_of(path: &Path) -> String {
     let path = path.to_string_lossy();
-    let path = match path.strip_suffix("index.html") {
+    let path = match path.strip_suffix(INDEX) {
         Some(directory) if directory.is_empty() || directory.ends_with('/') => directory,
         _ => &path,
     };
