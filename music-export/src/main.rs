@@ -16,9 +16,7 @@ use anyhow::Context as _;
 use blackbird_shared::config::ConfigFile;
 use blackbird_state::{CoverArtId, bs};
 use chrono::{SubsecRound as _, TimeDelta, Utc};
-use paxsite_music::{
-    Album, LIBRARY_PATH, MOST_LISTENED, MusicLibrary, RECENT_PLAYS_DAYS, Track, covers_path,
-};
+use paxsite_music::{Album, LIBRARY_PATH, MusicLibrary, RECENT_PLAYS_DAYS, Track, covers_path};
 use serde::{Deserialize, Serialize};
 
 /// Navidrome's album name for files with no album tag.
@@ -125,7 +123,7 @@ async fn main() -> anyhow::Result<()> {
     };
     let covers_dir = covers_path(&output_path);
     save_covers(&client, &mut library, &cover_art_ids, &covers_dir).await?;
-    for index in library.most_listened(MOST_LISTENED) {
+    for index in library.most_listened() {
         let album = &library.albums[index];
         println!(
             "{:>5} recent plays: {} - {}",
@@ -167,7 +165,7 @@ async fn save_covers(
 ) -> anyhow::Result<()> {
     std::fs::create_dir_all(dir).with_context(|| format!("Failed to create {}", dir.display()))?;
     let mut kept = HashSet::new();
-    for index in library.most_listened(MOST_LISTENED) {
+    for index in library.most_listened() {
         let Some(id) = &cover_art_ids[index] else {
             continue;
         };

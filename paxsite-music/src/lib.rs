@@ -29,9 +29,6 @@ pub fn covers_path(library: &Path) -> PathBuf {
 /// calls them "this month".
 pub const RECENT_PLAYS_DAYS: i64 = 30;
 
-/// Albums shown on the front page; only these get covers.
-pub const MOST_LISTENED: usize = 5;
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct MusicLibrary {
     /// When the export was made.
@@ -78,11 +75,12 @@ impl MusicLibrary {
         self.albums.iter().any(|a| a.recent_plays > 0)
     }
 
-    /// The `n` most listened albums by [`Album::recent_plays`], ties broken by
-    /// lifetime plays and then by library order, as their indices in
-    /// [`Self::albums`]. Falls back to lifetime plays if nothing was played
+    /// The most listened albums, which the front page shows and which alone get
+    /// covers, as their indices in [`Self::albums`]. They go by
+    /// [`Album::recent_plays`], with ties broken by lifetime plays and then by
+    /// library order. Falls back to lifetime plays if nothing was played
     /// recently; [`Self::has_recent_plays`] says which applies.
-    pub fn most_listened(&self, n: usize) -> Vec<usize> {
+    pub fn most_listened(&self) -> Vec<usize> {
         let recent = self.has_recent_plays();
         let plays = |album: &Album| (album.recent_plays, album.play_count());
         let mut albums: Vec<_> = (self.albums.iter().map(plays).enumerate())
@@ -92,7 +90,7 @@ impl MusicLibrary {
             })
             .collect();
         albums.sort_by_key(|&(_, plays)| std::cmp::Reverse(plays));
-        albums.truncate(n);
+        albums.truncate(MOST_LISTENED);
         albums.into_iter().map(|(index, _)| index).collect()
     }
 
@@ -160,6 +158,9 @@ impl Anchors {
 
 // --- Private implementation details ---
 
+/// How many albums the front page shows.
+const MOST_LISTENED: usize = 5;
+
 /// In the directory at [`STATIC_PATH`], and so at the root of the site.
 const COVERS_DIR: &str = "music-covers";
 
@@ -217,8 +218,8 @@ mod tests {
         }
     }
 
-    fn names(library: &MusicLibrary, n: usize) -> Vec<&str> {
-        let albums = library.most_listened(n).into_iter();
+    fn names(library: &MusicLibrary) -> Vec<&str> {
+        let albums = library.most_listened().into_iter();
         albums.map(|i| library.albums[i].album.as_str()).collect()
     }
 
@@ -246,8 +247,7 @@ mod tests {
             ],
         };
         assert!(library.has_recent_plays());
-        assert_eq!(names(&library, 10), ["c", "d", "a"]);
-        assert_eq!(names(&library, 2), ["c", "d"]);
+        assert_eq!(names(&library), ["c", "d", "a"]);
     }
 
     #[test]
@@ -261,7 +261,18 @@ mod tests {
             ],
         };
         assert!(!library.has_recent_plays());
-        assert_eq!(names(&library, 5), ["c", "a"]);
+        assert_eq!(names(&library), ["c", "a"]);
+    }
+
+    /// The front page has a fixed number of places.
+    #[test]
+    fn most_listened_leaves_out_the_rest() {
+        let plays = [1, 7, 2, 6, 3, 5, 4];
+        let library = MusicLibrary {
+            exported_at: Utc::now(),
+            albums: plays.map(|plays| album("a", plays, &[])).to_vec(),
+        };
+        assert_eq!(library.most_listened(), [1, 3, 5, 6, 4]);
     }
 
     #[test]

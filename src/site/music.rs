@@ -114,7 +114,7 @@ fn most_listened(library: &MusicLibrary, href: Option<String>) -> Listening {
             .map(|(href, anchor)| format!("{href}#{anchor}"))
     };
     let albums = library
-        .most_listened(paxsite_music::MOST_LISTENED)
+        .most_listened()
         .into_iter()
         .map(|index| {
             let album = &library.albums[index];
