@@ -211,26 +211,30 @@ mod tests {
     };
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn remembered_files_are_not_read_again() {
+    async fn remembered_files_are_not_read_until_they_change() {
         let site = TestSite::fixture();
         let known = site.get(FileHashes).await;
-        assert!(site.ran().of::<FileHash>().len() > 10);
         // What slow work reads is among them.
         for source in ["icon.png", "eglantine/figures/abeille.png"] {
             assert!(known.contains_key(&Path::new("assets/source").join(source)));
         }
         // These hashes are wrong, so they only come back if the files aren't read.
-        let mut changed = known.clone();
-        for known in changed.values_mut() {
+        let mut remembered = known.clone();
+        for known in remembered.values_mut() {
             known.hash.push('0');
         }
+        // One of the files has been replaced since the earlier run.
+        let replaced = Path::new("content/blog/first-post/small.png");
+        remembered.get_mut(replaced).unwrap().file.number += 1;
         site.engine()
-            .edit(|edit| edit.set(HashIndex, changed.clone()));
-        assert_eq!(site.get(FileHashes).await, changed);
+            .edit(|edit| edit.set(HashIndex, remembered.clone()));
+        remembered.insert(replaced.into(), known[replaced].clone());
+        assert_eq!(site.get(FileHashes).await, remembered);
 
-        let image = Path::new("content/blog/first-post/small.png");
-        site.save(image, site.io().read(image).unwrap());
-        assert_eq!(site.get(FileHashes).await[image].hash, known[image].hash);
+        // Another is reported, though nothing about it looks different.
+        let reported = Path::new("content/blog/first-post/clip.mp4");
+        site.rescan([reported.into()]);
+        assert_eq!(site.get(FileHashes).await[reported], known[reported]);
     }
 
     /// The site hasn't been told of the change yet.

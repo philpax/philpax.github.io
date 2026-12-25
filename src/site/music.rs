@@ -137,24 +137,3 @@ fn most_listened(library: &MusicLibrary, href: Option<String>) -> Listening {
         albums,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::site::testing::{TestSite, document};
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_document_is_as_new_as_the_library_it_shows() {
-        let site = TestSite::fixture();
-        let date = async |path: &str| site.get(ShownLibraryDate(document(path))).await;
-        let note = "content/notes/Media/Music.md";
-        assert_eq!(date("content/notes/Projects/Engine.md").await, None);
-        let before = date(note).await;
-        // What counts is the export, and not when its file was last written.
-        let library = site.io().text(LIBRARY_PATH);
-        site.save(LIBRARY_PATH, library.clone() + "\n");
-        assert_eq!(date(note).await, before);
-        site.save(LIBRARY_PATH, library.replace("2025-01-10T", "2025-03-10T"));
-        assert!(date(note).await > before);
-    }
-}

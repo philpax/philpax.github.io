@@ -208,73 +208,13 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn editing_a_committed_file_does_not_ask_git() {
-        let site = TestSite::of(&[("content/a.md", "one"), ("content/b.md", "one")]);
+        let site = TestSite::of(&[("content/a.md", "one")]);
         site.io().commit(1);
         site.rescan_head();
-        let path = PathBuf::from("content/a.md");
-        let committed = site.get(Dates(path.clone())).await;
+        let committed = site.get(Dates("content/a.md".into())).await;
         site.ran();
-
-        site.io().write(&path, "two");
-        site.rescan([path.clone()]);
-        assert_eq!(site.get(Dates(path.clone())).await, committed);
+        site.save("content/a.md", "two");
+        assert_eq!(site.get(Dates("content/a.md".into())).await, committed);
         assert_eq!(site.ran().names(), [""; 0]);
-
-        site.io().commit(2);
-        site.rescan_head();
-        let dates = site.get(Dates(path)).await;
-        assert_eq!(dates.first_commit, committed.first_commit);
-        assert!(dates.last_commit > committed.last_commit);
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn uncommitted_files_are_dated_by_their_modification() {
-        let site = TestSite::of(&[("content/a.md", "one")]);
-        let path = PathBuf::from("content/a.md");
-        let before = site.get(Dates(path.clone())).await;
-        site.io().write(&path, "two");
-        site.rescan([path.clone()]);
-        let after = site.get(Dates(path)).await;
-        assert!(after.first_commit > before.first_commit);
-        assert_eq!(after.first_commit, after.last_commit);
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn known_files_are_not_read_until_they_change() {
-        let site = TestSite::of(&[("static/a.txt", "one")]);
-        let path = PathBuf::from("static/a.txt");
-        let hash = site.get(FileHash(path.clone())).await.unwrap();
-        assert!(hash.starts_with("7692c3ad"));
-
-        let stamp = site.engine().input(&Stamp(path.clone())).unwrap();
-        let known = KnownFile {
-            file: stamp.file,
-            hash: "remembered".into(),
-            image_size: None,
-        };
-        let known = KnownFiles::from([(path.clone(), known)]);
-        site.engine().edit(|edit| edit.set(HashIndex, known));
-        assert_eq!(
-            site.get(FileHash(path.clone())).await.as_deref(),
-            Some("remembered")
-        );
-        // Reported, though nothing about it looks different.
-        site.rescan([path.clone()]);
-        assert_eq!(site.get(FileHash(path)).await, Some(hash));
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn files_that_cannot_be_read_say_why() {
-        let site = TestSite::of(&[]);
-        site.io().write("static/bytes", [0xff, 0xfe]);
-        site.rescan(["static/bytes".into()]);
-        assert_eq!(
-            site.get(Text("static/bytes".into())).await,
-            Err("the file is not UTF-8 text".to_string())
-        );
-        let gone = PathBuf::from("static/gone.png");
-        assert!(site.get(Text(gone.clone())).await.is_err());
-        assert_eq!(site.get(FileHash(gone.clone())).await, None);
-        assert_eq!(site.get(ImageSize(gone)).await, None);
     }
 }

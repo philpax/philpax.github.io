@@ -79,13 +79,18 @@ mod tests {
     async fn a_note_with_the_library_is_as_new_as_the_library() {
         let site = TestSite::fixture();
         let music = DocumentSummary(document("content/notes/Media/Music.md"));
-        let before = site.get(music.clone()).await;
+        let other = DocumentSummary(document("content/notes/Projects/Engine.md"));
+        let (before, unchanged) = (site.get(music.clone()).await, site.get(other.clone()).await);
+        // What counts is the export, and not when its file was last written.
         let path = paxsite_music::LIBRARY_PATH;
         let library = site.io().text(path);
+        site.save(path, library.clone() + "\n");
+        assert_eq!(site.get(music.clone()).await, before);
         site.save(path, library.replace("2025-01-10T", "2025-03-10T"));
         let after = site.get(music).await;
         assert!(after.last_modified > before.last_modified);
         assert_eq!(after.datetime, before.datetime);
+        assert_eq!(site.get(other).await, unchanged);
     }
 
     #[tokio::test(flavor = "multi_thread")]
