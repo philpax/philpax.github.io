@@ -33,7 +33,6 @@ pub fn grow(
     })
 }
 
-/// What the library can grow.
 pub fn names(modules: &BTreeMap<String, String>) -> anyhow::Result<Names> {
     run(modules, |driver| {
         let names: Vec<Vec<String>> = driver.get("names")?;

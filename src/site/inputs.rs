@@ -71,13 +71,12 @@ impl Input for Settings {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SiteSettings {
-    /// Whether drafts are part of the site.
     pub drafts: bool,
     /// The time to give as the site's if it isn't in a repository.
     pub started: DateTime<Utc>,
 }
 
-/// When the site is from: the commit that is checked out, if there is one.
+/// The date that the site gives as its own: that of the checked-out commit, if there is one.
 pub fn generation_date<Q: Query>(cx: &Cx<Q>) -> DateTime<Utc> {
     match cx.input(Head) {
         Some(head) => head.time,
@@ -98,20 +97,20 @@ pub fn is_source(path: &Path) -> bool {
     path.to_str().is_some() && !is_temporary(path)
 }
 
-/// Whether a change at a path can concern the site: at that of a source, or of a directory with
-/// some in it, such as `assets`.
+/// Whether a change at a path can concern the site, because it is a source or a directory that
+/// holds some, such as `assets`.
 pub fn concerns_sources(path: &Path) -> bool {
     is_source(path) || ROOTS.iter().any(|root| Path::new(root).starts_with(path))
 }
 
 /// Looks at `paths`, and at everything in those that are directories, and sets the inputs to
-/// what is there now. `again` is whether the site has been scanned before, so that a file which
-/// wasn't there has been reported. Two calls at once could each miss what the other found, which
-/// is why there is only one [`super::Scanner`].
+/// what is there now. `again` is whether the site has been scanned before: then a new file counts
+/// as reported. Two calls at once could each miss what the other found, which is why there is only
+/// one [`super::Scanner`].
 ///
 /// The inputs always describe one whole tree: each entry of a listing has an input of its own,
 /// and nothing else has one. So each path is read once, and what was read replaces everything
-/// there was at that path, whatever else happens to it meanwhile. That is reported in its turn.
+/// there was at that path. A change that happens meanwhile is reported later.
 pub fn rescan(
     engine: &Engine,
     io: &dyn Io,
@@ -179,7 +178,6 @@ pub fn rescan(
 
 type Entries = BTreeMap<String, EntryKind>;
 
-/// What there is at the paths that were looked at.
 #[derive(Default)]
 struct Found {
     files: BTreeMap<PathBuf, FileState>,
@@ -246,7 +244,7 @@ fn outermost_change(
         let is_known = is_known.entry(parent.to_path_buf()).or_insert_with(|| {
             let unreadable = engine.input(&Unreadable).unwrap_or_default();
             let mut unreadable = unreadable.keys();
-            // The entries of a directory can be what can't be read, while their names can.
+            // A directory can list its entries and still not let them be read.
             let was_read = !unreadable.any(|path| path == parent || path.parent() == Some(parent));
             engine.input(&Dir(parent.to_path_buf())).is_some()
                 && was_read
@@ -394,7 +392,7 @@ mod tests {
         assert_ne!(stamp(&site, path).unwrap(), before);
     }
 
-    /// Nothing says what is in it, which is not the same as nothing being there.
+    /// Otherwise the files in it would count as deleted.
     #[cfg(unix)]
     #[test]
     fn an_unreadable_directory_is_noted_until_it_can_be_read_or_goes() {
@@ -445,7 +443,7 @@ mod tests {
         assert_eq!(unreadable(), None);
     }
 
-    /// It would otherwise count as gone, and what it was be deleted from the site.
+    /// Otherwise the file would count as deleted, and go from the site.
     #[cfg(unix)]
     #[test]
     fn a_link_that_leads_nowhere_is_noted_and_a_name_that_is_not_text_too() {

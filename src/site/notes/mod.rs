@@ -21,7 +21,6 @@ use tree::{Child, Leaf, child_notes, parent_folders};
 
 pub use tree::{Folder, branches};
 
-/// The notes as their folders hold them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NoteTree;
 
@@ -43,7 +42,7 @@ impl Query for NoteTree {
     }
 }
 
-/// The folders a document is in, if it's a note.
+/// The folders that a note is in. Empty for any other document.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NoteFolders(pub DocumentFile);
 
@@ -59,7 +58,7 @@ impl Query for NoteFolders {
     }
 }
 
-/// The notes to list on a note's page, if it's a folder's.
+/// The notes to list on a folder's own page. Empty for any other document.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NoteChildren(pub DocumentFile);
 
@@ -94,7 +93,7 @@ impl Query for NoteIds {
     }
 }
 
-/// What a folder of notes has in it, apart from the archives of Bluesky posts.
+/// The notes and the folders in a folder, without the archives of Bluesky posts.
 fn folder_entries<Q: Query>(cx: &Cx<Q>, folder: &Path) -> Vec<(PathBuf, EntryKind)> {
     let entries = cx.input(Dir(folder.to_path_buf())).unwrap_or_default();
     entries
@@ -128,7 +127,7 @@ fn note_folder<Q: Query>(cx: &Cx<Q>, folder: &Path, redirects: &HashSet<&Path>) 
         false => Leaf::Note(file),
     };
 
-    // Its place is its folder's, even if there is none.
+    // The folder's name comes from this path, whether or not there is such a file.
     let index_file = note(&folder.join(INDEX_FILENAME));
     let mut index = None;
     let mut children = BTreeMap::new();

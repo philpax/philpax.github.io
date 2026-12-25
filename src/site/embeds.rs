@@ -71,7 +71,6 @@ impl Query for EmbedMedia {
             if let Some(error) = embed.error(&post.url) {
                 report(error);
             }
-            // One that has yet to be fetched has no media that anybody could miss.
             let Embed::Archived(archive) = &**embed else {
                 continue;
             };
@@ -91,7 +90,6 @@ impl Query for EmbedMedia {
     }
 }
 
-/// The Bluesky posts in a document, each once.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Embeds(pub DocumentFile);
 
@@ -161,9 +159,9 @@ impl Query for MissingMedia {
     }
 }
 
-/// The embedded posts without an archive, which are those to fetch, each with a document that embeds
-/// it. One whose archive is broken or has lost some of its media is an error of the site instead: an
-/// archive is never replaced.
+/// The embedded posts to fetch, which have no archive, each with a document that embeds it. One
+/// whose archive is broken or lacks media is an error of the site instead: an archive is never
+/// replaced.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct MissingPosts;
 
@@ -216,9 +214,9 @@ impl Site {
         Ok(errors)
     }
 
-    /// What fetches one post into the archive. It can take long, and is not limited like the
-    /// blocking work of queries, which would have to wait for it. The graph has to be told of the
-    /// new files.
+    /// The work of fetching one post into the archive. It can take long, so it should run outside
+    /// the engine, where the blocking work of queries would have to wait for it. The graph has to
+    /// be told of the new files.
     pub fn post_fetcher(
         &self,
         post: Reference,
@@ -339,7 +337,7 @@ mod tests {
         assert_eq!(errors.len(), 1, "{errors:#?}");
     }
 
-    /// The rest of the site is read through links, and serving it finds nothing wrong either.
+    /// A file of an archive can be a link, like any other file of the site.
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn a_build_leaves_alone_what_the_site_can_use() {

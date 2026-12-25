@@ -38,7 +38,6 @@ pub const RESOLVE_LEVEL: Level = Level::above(&[
     Music::LEVEL,
 ]);
 
-/// Looks up everything that the Markdown in `gathered` refers to.
 pub async fn resolve<Q: Query>(cx: &Cx<Q>, gathered: &impl Gathered) -> Resolved {
     let mut needs = Needs::default();
     gathered.add_needs(&mut needs);

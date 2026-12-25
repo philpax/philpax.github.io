@@ -18,8 +18,8 @@ use paxsite_engine::{Cx, Level, Query};
 use super::files::Text;
 use crate::{git::FileDates, route::Route, views::data::Body};
 
-/// The file of a document, with the place on the site that follows from its path. There is one
-/// for every path where a document can be, whether or not there is a file.
+/// The path of a document, with the place on the site that follows from it. There need not be such
+/// a file.
 #[derive(Clone)]
 pub struct DocumentFile(Arc<(PathBuf, Location)>);
 
@@ -52,13 +52,12 @@ impl DocumentFile {
         self.location().document_type == DocumentType::Note
     }
 
-    /// The page that shows it.
     pub fn route(&self) -> Route {
         Route::of(self.location())
     }
 }
 
-/// Its location says nothing that its path doesn't.
+/// By path alone, since the location follows from it.
 impl PartialEq for DocumentFile {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0) || self.path() == other.path()
@@ -106,8 +105,8 @@ impl Query for Raw {
     }
 }
 
-/// What a document's file says before its text, or why it can't be read. Few edits change this, so
-/// whatever doesn't show the text asks for it.
+/// A document's frontmatter, or why it can't be read. Few edits change it, so whatever doesn't show
+/// the text should ask for this and not for [`Raw`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Declared(pub DocumentFile);
 
@@ -132,7 +131,6 @@ impl Query for Declared {
     }
 }
 
-/// The metadata that a document declares, if it has a file that can be read.
 pub fn metadata(declared: &Result<Declaration, String>) -> Option<&DocumentMetadata> {
     match declared {
         Ok(Declaration::Document(metadata)) => Some(metadata),
@@ -140,10 +138,9 @@ pub fn metadata(declared: &Result<Declaration, String>) -> Option<&DocumentMetad
     }
 }
 
-/// When a document was published. A note doesn't say, and neither does a file that can't be read,
-/// so for them it is when the file was first committed. A post has to say, but one that doesn't
-/// keeps a place among the others in the same way: it is an error of the site, and not of every
-/// page that lists it.
+/// When a document was published, or when its file was first committed if it doesn't say. A note
+/// never does. A post has to, but one that doesn't is still listed: it is an error of the site, and
+/// not of every page that lists it.
 pub fn published(declared: &Result<Declaration, String>, dates: &FileDates) -> DateTime<Utc> {
     let datetime = metadata(declared).and_then(|metadata| metadata.datetime);
     datetime.unwrap_or(dates.first_commit)
@@ -168,7 +165,7 @@ impl Query for DocumentBody {
     }
 }
 
-/// Parses the Markdown before the separator and, if there is one, the `rest` after it.
+/// `rest` is what follows the separator, if there is one.
 pub fn body(description: &str, rest: Option<&str>) -> Body {
     let description = parse_markdown(description);
     let has_separator = rest.is_some();
@@ -214,7 +211,6 @@ impl Query for Description {
     }
 }
 
-/// Every component in some Markdown.
 pub fn components(root: &Node) -> impl Iterator<Item = &Component> {
     root.descendants().filter_map(|node| match node {
         Node::Component(component) => Some(component),

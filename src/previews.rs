@@ -95,7 +95,7 @@ impl Make for Preview {
 /// would grow, since `image` can only write it without loss: both are served as they are.
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg"];
 
-/// Returns a suffixed path for an image (e.g. `foo.png` with `_preview` -> `foo_preview.png`).
+/// `foo.png` with `_preview` is `foo_preview.png`.
 fn suffixed_path(path: &Path, suffix: &str) -> PathBuf {
     let stem = path.file_stem().unwrap().to_string_lossy();
     let ext = path.extension().unwrap().to_string_lossy();

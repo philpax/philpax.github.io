@@ -32,8 +32,8 @@ use crate::{
     },
 };
 
-/// Every page, by the path of its file from the root of the output. It is known before all of the
-/// other files are.
+/// Every page, by the path of its file from the root of the output. Unlike [`super::Outputs`], this
+/// doesn't wait for the other files.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Pages;
 
@@ -51,7 +51,7 @@ impl Query for Pages {
     }
 }
 
-/// The pages, before they are put together with the rest of the site.
+/// The pages as a part of the site, with what is wrong with them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AllPages;
 
@@ -197,7 +197,6 @@ impl Query for DocumentPages {
 /// Where a page about the site used to be, which is now on the front page.
 const OLD_ABOUT: &str = "about/index.html";
 
-/// The list of a stream's posts.
 async fn index<Q: Query>(cx: &Cx<Q>, stream: Stream) -> Rendered {
     let posts = listed(cx, &cx.get(Posts(stream)).await).await;
     let page = StreamPage { stream, posts };
@@ -229,7 +228,6 @@ async fn front<Q: Query>(cx: &Cx<Q>) -> Rendered {
     render(cx, errors, page, views::frontpage::index).await
 }
 
-/// A post's, an update's or a note's own page.
 async fn document<Q: Query>(cx: &Cx<Q>, file: DocumentFile) -> Rendered {
     let errors = unreadable(cx, &file).await;
     if !errors.is_empty() {
@@ -267,7 +265,7 @@ async fn document_page<Q: Query>(
     }
 }
 
-/// Why a document can't be read, if it's there. That one is missing is not its page's error.
+/// Why a document can't be read. None if it isn't there, which `CatalogueErrors` reports.
 async fn unreadable<Q: Query>(cx: &Cx<Q>, file: &DocumentFile) -> Vec<Diagnostic> {
     if cx.input(Stamp(file.path().to_path_buf())).is_none() {
         return vec![];
@@ -351,7 +349,7 @@ mod tests {
         }
         let moved = Output::page(Page::Moved(of("c").route()));
         assert_eq!(at("blog/another/index.html"), moved);
-        // Only of the two that would lead somewhere from one address is anything said.
+        // Only the two whose titles give the same address are reported.
         assert_eq!(
             report(&site).await,
             [

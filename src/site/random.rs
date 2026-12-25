@@ -1,4 +1,4 @@
-//! After any changes to a site, everything about it is as if it had been read for the first time.
+//! Checks that after any changes to a site, its outputs are those of a site that is read anew.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
@@ -179,7 +179,7 @@ fn random_change(site: &TestSite, original: &Files, random: &mut Random) -> (Str
                 _ => (path.parent().unwrap().to_path_buf(), true),
             };
             io.lock(&directory, lock);
-            // Sometimes all that is heard of is a file in it.
+            // Sometimes only a file in it is reported.
             let mut inside = paths.iter().filter(|path| path.starts_with(&directory));
             let reported = match random.below(2) {
                 0 => inside.next().unwrap_or(&directory).clone(),

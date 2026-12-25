@@ -90,7 +90,7 @@ async fn tag_description_edit_renders_only_that_tag() {
     assert_eq!(site.rendered().await, ["#news"]);
 }
 
-/// Its rail has titles and dates, but no excerpts.
+/// The rail beside every note has titles and dates, but no excerpts.
 #[tokio::test(flavor = "multi_thread")]
 async fn excerpt_edit_skips_other_notes_and_front_page() {
     let site = TestSite::fixture();
@@ -136,8 +136,8 @@ async fn note_rename_reaches_rail_tags_and_parent() {
     site.io().write(renamed, text);
     site.rescan([ENGINE.into(), renamed.into()]);
     let rendered = site.rendered().await;
-    // The parent is one of them. A post links to the old name. A note redirects to it, and has no
-    // page now.
+    // Each note has the rail. The post links to the old name, and so does the redirect, which
+    // has no page now.
     let (notes_rendered, others): (Vec<_>, Vec<_>) = rendered
         .into_iter()
         .partition(|page| page.starts_with("notes/"));

@@ -17,7 +17,6 @@ use super::{
 };
 use crate::{artifacts::hex, git::FileDates};
 
-/// The text of a file, or why there is none.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Text(pub PathBuf);
 
@@ -62,7 +61,6 @@ impl Query for FileHash {
     }
 }
 
-/// Every file under a directory.
 pub fn files_in<Q: Query>(cx: &Cx<Q>, directory: &Path) -> Vec<PathBuf> {
     let entries = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
     let mut files = Vec::new();
@@ -122,19 +120,17 @@ impl Input for HashIndex {
     type Value = KnownFiles;
 }
 
-/// What was found out about a file in an earlier run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnownFile {
     pub file: FileState,
     pub hash: String,
-    /// See [`ImageSize`].
     pub image_size: Option<(u32, u32)>,
 }
 
 pub type KnownFiles = HashMap<PathBuf, KnownFile>;
 
-/// When a file was first and last committed, or `None` if it never was, or why Git can't say. An
-/// edit doesn't change that, so it only asks again for a new commit.
+/// When a file was first and last committed. `None` if it never was, and an error if Git can't say.
+/// An edit can't change that, so Git is only asked again after a new commit.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct GitDates(pub PathBuf);
 
@@ -142,22 +138,22 @@ impl Query for GitDates {
     type Output = Result<Option<FileDates>, String>;
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        // Not whatever is checked out by now, which can be something else for a moment.
+        // Git is asked about this commit, and not about `HEAD`, which can have moved since.
         let Some(commit) = cx.input(Head) else {
             return Ok(None);
         };
         let (io, path) = (SiteIo::clone(cx.io()), self.0.clone());
         let dates = cx.blocking(move || io.commit_dates(&path, &commit.id));
         dates.await.map_err(|error| {
-            // Read only now, so that saving the file is enough to ask again.
+            // Only a failure depends on the file, so that saving it asks Git again.
             cx.input(Stamp(self.0));
             format!("{error:#}")
         })
     }
 }
 
-/// When a file was first and last committed. For one that never was, both are when it was
-/// last modified, and also while Git can't say, which is an error of the site.
+/// When a file was first and last committed. Both are when it was last modified if it never was,
+/// or if Git can't say, which `CatalogueErrors` reports.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Dates(pub PathBuf);
 
@@ -180,8 +176,8 @@ impl Query for Dates {
 
 // --- Private implementation details ---
 
-/// What the index says of a file, if the file is still as it was then. A file that has been
-/// reported as changed may only look the same.
+/// What the index says of a file, if the file is still as it was then. One that has been reported
+/// is not looked up, since it can have changed and look the same.
 fn known<Q: Query>(cx: &Cx<Q>, path: &Path, stamp: FileStamp) -> Option<KnownFile> {
     let index = cx.input(HashIndex)?;
     let known = index.get(path)?;
@@ -195,7 +191,7 @@ mod tests {
     use super::*;
     use crate::site::testing::{TestSite, settings};
 
-    /// Git can have moved on already, or be about to come back.
+    /// `HEAD` can have moved before the site hears of it.
     #[tokio::test(flavor = "multi_thread")]
     async fn dates_are_those_of_the_commit_the_site_knows_of() {
         let site = TestSite::fixture();

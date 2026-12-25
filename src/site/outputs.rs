@@ -17,7 +17,6 @@ use crate::{
     section::Section,
 };
 
-/// What a file is made from.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Output {
     Text(TextOutput),
@@ -36,8 +35,8 @@ impl Output {
         Self::Made(Artifact::new(make))
     }
 
-    /// The files that it is copied or made from, from the site root. What a text shows is known to
-    /// the queries that write it.
+    /// The files that it is copied or made from, from the site root. A text has none: the queries
+    /// that write it report what they can't read.
     pub fn sources(&self) -> Vec<&Path> {
         match self {
             Self::Text(_) => vec![],
@@ -50,7 +49,7 @@ impl Output {
     }
 }
 
-/// A file that is written as text. All of them are asked for in the same way, whatever they are.
+/// A file that a query writes as text.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TextOutput {
     Page(Page),
@@ -60,11 +59,10 @@ pub enum TextOutput {
     Feed(Stream),
     Stylesheet,
     Script,
-    /// This, whatever else the site has in it.
+    /// This text, which depends on nothing.
     Fixed(String),
 }
 
-/// A page of the site.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Page {
     Front,
@@ -81,7 +79,7 @@ pub enum Page {
 }
 
 impl Page {
-    /// Its own address. One that only leads to another page has none.
+    /// `None` if it only leads to another page.
     pub fn route(&self) -> Option<Route> {
         Some(match self {
             Self::Front => Route::Front,
@@ -96,7 +94,6 @@ impl Page {
     }
 }
 
-/// The text of an output, and what was found to be wrong with it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Rendered {
     /// `None` if there are errors.
@@ -108,7 +105,7 @@ pub struct Rendered {
 }
 
 impl Rendered {
-    /// `text`, unless any of what was found in making it is an error: then it can't be published.
+    /// Drops `text` if any of `diagnostics` is an error, so that it can't be published.
     pub fn new(text: String, diagnostics: Vec<Diagnostic>) -> Self {
         let has_errors = diagnostics.iter().any(Diagnostic::is_error);
         Self {
@@ -172,7 +169,7 @@ impl Part {
         self.insert(path, entry);
     }
 
-    /// Adds a page at its own address, which it must have.
+    /// Adds a page at its own address. Panics if it only leads to another page.
     pub fn add_page(&mut self, page: Page, source: Option<&Path>) {
         let route = page.route().expect("the page has an address of its own");
         self.add(route.output(), Rank::Own, Output::page(page), source);
@@ -182,7 +179,6 @@ impl Part {
         self.problems.push(diagnostic);
     }
 
-    /// Adds everything that is in another part.
     pub fn merge(&mut self, other: &Self) {
         for (path, entry) in &other.files {
             self.insert(path.clone(), entry.clone());
@@ -198,7 +194,7 @@ impl Part {
         &self.problems
     }
 
-    /// Whether every file that should be there is. With an error, any of them can be missing.
+    /// Whether no file can be missing, as any can after an error.
     pub fn is_complete(&self) -> bool {
         !self.problems.iter().any(Diagnostic::is_error)
     }
@@ -220,7 +216,7 @@ impl Part {
             MapEntry::Occupied(mut place) => match entry.rank.cmp(&place.get().rank) {
                 Ordering::Less => _ = place.insert(entry),
                 Ordering::Greater => {}
-                // Two documents can have the same file.
+                // Two documents can have the same file, such as the picture of an author.
                 Ordering::Equal if entry.output == place.get().output => {}
                 Ordering::Equal => {
                     let collision = collision(&url_of(place.key()), place.get(), &entry);
@@ -252,7 +248,6 @@ fn collision(url: &str, first: &Entry, second: &Entry) -> Diagnostic {
     }
 }
 
-/// The address of a file in the output.
 fn url_of(path: &Path) -> String {
     let path = path.to_string_lossy();
     let path = match path.strip_suffix(INDEX) {

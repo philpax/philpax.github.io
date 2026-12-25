@@ -73,7 +73,6 @@ impl Settings {
 pub struct Library {
     /// Each module by its path in the library, as the others import it.
     modules: BTreeMap<String, String>,
-    /// Identifies the modules.
     hash: String,
 }
 
@@ -104,7 +103,6 @@ impl Library {
     }
 }
 
-/// The plants and figures that the library knows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Names {
     pub plants: BTreeSet<String>,
@@ -176,7 +174,6 @@ pub fn figure_path(figure: &str) -> PathBuf {
         .join(format!("{figure}.png"))
 }
 
-/// The gardens that a stylesheet uses.
 pub fn named_in(sheet: &str) -> BTreeSet<&str> {
     sheet
         .split(&format!("/{DIRECTORY}/"))
@@ -297,7 +294,6 @@ mod tests {
         }
     }
 
-    /// The site's copy of the library.
     fn library() -> BTreeMap<String, String> {
         fn read(root: &Path, directory: &Path, sources: &mut BTreeMap<String, String>) {
             for entry in std::fs::read_dir(root.join(directory)).unwrap() {

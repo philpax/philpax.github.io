@@ -79,8 +79,7 @@ impl Query for Gardens {
     }
 }
 
-/// The gardens that the stylesheet names and nobody has described. None are known if either can't
-/// be read.
+/// The gardens that the stylesheet names and the table doesn't have. Empty if either can't be read.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct UnknownGardens;
 
@@ -108,7 +107,6 @@ impl Query for UnknownGardens {
 const MISSING: &str = "it is part of a submodule, and isn't there. \
     Run `git submodule update --init` to get it";
 
-/// The settings of each garden, by name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Table;
 
@@ -125,7 +123,6 @@ impl Query for Table {
     }
 }
 
-/// The library that grows them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Eglantine;
 
@@ -156,7 +153,7 @@ impl Query for Eglantine {
     }
 }
 
-/// What the library can grow. Asked on its own, since it takes running the library to know.
+/// What the library can grow. A query of its own, because it takes running the library to know.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct GardenNames;
 
@@ -239,7 +236,7 @@ mod tests {
         let before = keys(&site).await;
         let path = Path::new(gardens::LIBRARY).join("src/random.ts");
         let text = site.io().text(&path);
-        // Comments go with the types.
+        // A comment would make no difference: it is stripped with the types.
         site.save(&path, format!("{text}\nexport const added: number = 1;"));
         let after = keys(&site).await;
         assert!(before.iter().all(|(path, key)| after[path] != *key));
@@ -300,7 +297,7 @@ mod tests {
             ["error: assets/source/gardens.toml: \
                  the stylesheet names the garden \"lilas\", which isn't here"]
         );
-        // Then it isn't known which there should be.
+        // Nothing is said of the stylesheet's gardens if the table can't be read.
         let errors = errors_after(|site| site.save(gardens::TABLE, "[")).await;
         assert_eq!(errors.len(), 1, "{errors:?}");
     }

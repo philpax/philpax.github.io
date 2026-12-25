@@ -72,15 +72,14 @@ pub struct FileState {
     pub number: u64,
 }
 
-/// The real world.
+/// The site on disk, with its repository and the network.
 pub struct Disk {
-    /// The site root.
     pub root: PathBuf,
 }
 
 impl Disk {
-    /// The site in the current directory. Messages name its files as if they were given from
-    /// there.
+    /// The site in the current directory. The root is relative, so that messages have short
+    /// paths.
     pub fn here() -> Self {
         Self { root: ".".into() }
     }
@@ -112,7 +111,7 @@ impl Io for Disk {
         let path = self.root.join(file);
         let metadata = std::fs::metadata(&path).map_err(|error| {
             let is_link = path.symlink_metadata().is_ok_and(|link| link.is_symlink());
-            // Not a directory if a part of the way there is a file.
+            // `NotADirectory` is for a path that goes through a file.
             let is_nothing =
                 [ErrorKind::NotFound, ErrorKind::NotADirectory].contains(&error.kind());
             match is_nothing && is_link {

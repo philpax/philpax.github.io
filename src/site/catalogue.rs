@@ -13,7 +13,6 @@ use super::{
 };
 use crate::diagnostics::Diagnostic;
 
-/// Every document of the site.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Catalogue;
 
@@ -22,14 +21,14 @@ pub struct Documents {
     /// The posts, the updates and the notes. Each has a page of its own with the files beside it,
     /// can have tags, and is listed by other pages.
     pub in_sections: Vec<DocumentFile>,
-    /// Those of the pages about the site.
+    /// The introduction on the front page, and the credits.
     pub of_pages: Vec<DocumentFile>,
-    /// The notes that only lead to another one, and are none themselves.
+    /// The notes that only redirect to another one.
     pub redirects: Vec<DocumentFile>,
 }
 
 impl Documents {
-    /// Every document that has a text.
+    /// Every document but the redirects, which have no text.
     pub fn all(&self) -> impl Iterator<Item = &DocumentFile> {
         self.in_sections.iter().chain(&self.of_pages)
     }
@@ -57,7 +56,7 @@ impl Query for Catalogue {
     }
 }
 
-/// What is wrong with that. It has no files.
+/// What is wrong with the documents. This part has no files.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CatalogueErrors;
 
@@ -94,13 +93,14 @@ impl Query for CatalogueErrors {
         let declared = cx.all(documents.all().cloned().map(Declared)).await;
         for (document, declared) in documents.all().zip(declared) {
             if let Err(error) = &*declared {
-                // Its page says so too. What else it has isn't known, such as its tags.
+                // Its page has the same error. Here it also says that outputs can be missing,
+                // because the tags and the title of the document aren't known.
                 found.problem(Diagnostic::error(document.path(), error));
             }
             let is_post = matches!(document.location().document_type, DocumentType::Post(_));
             let is_dated = |declared| metadata(declared).is_none_or(|it| it.datetime.is_some());
             if is_post && !is_dated(&declared) {
-                // Until it has one, that of its file is shown.
+                // Meanwhile it is shown with the date of its file.
                 let error = "no datetime in the frontmatter";
                 found.problem(Diagnostic::error(document.path(), error));
             }
@@ -109,8 +109,8 @@ impl Query for CatalogueErrors {
         let dates = cx.all(paths.map(GitDates)).await;
         for (document, dates) in documents.all().zip(dates) {
             if let Err(error) = &*dates {
-                // Its page and its preview have the time of the file instead, which after a fresh
-                // checkout is the time of that.
+                // Its page and its preview show the time of the file instead, which after a fresh
+                // checkout is that of the checkout.
                 let error = format!("its dates can't be found out: {error}");
                 found.problem(Diagnostic::error(document.path(), error));
             }

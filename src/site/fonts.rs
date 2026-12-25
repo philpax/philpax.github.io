@@ -23,7 +23,7 @@ impl Input for FontCut {
     type Value = Vec<Font>;
 }
 
-/// The files of the fonts that have been cut.
+/// The files of the fonts in [`FontCut`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Fonts;
 
@@ -32,7 +32,7 @@ impl Query for Fonts {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let mut part = Part::default();
-        // Also before anything has been cut from them.
+        // Reported even before any font has been cut.
         for path in fonts::source_paths() {
             if cx.input(Stamp(path.clone())).is_none() {
                 part.problem(Diagnostic::error(path, "there is no such file"));
@@ -64,7 +64,7 @@ impl Query for WantedFonts {
         let pages = cx.get(Pages).await;
         let pages = pages.values().cloned().map(PageCharacters);
         let mut characters = Characters::default();
-        // One that panics is reported where pages are asked for.
+        // `SiteReport` has the error of a page that panics.
         for page in cx.try_all(pages).await.into_iter().flatten() {
             characters.merge(&page);
         }
@@ -77,7 +77,7 @@ impl Query for WantedFonts {
     }
 }
 
-/// The stylesheet.
+/// The [`Sheet`], after the rules for the fonts in [`FontCut`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Stylesheet;
 
@@ -95,7 +95,6 @@ impl Query for Stylesheet {
 
 // --- Private implementation details ---
 
-/// The characters that one page sets in each face.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct PageCharacters(Page);
 
@@ -136,7 +135,7 @@ mod tests {
         );
     }
 
-    /// Or every edit to a page would wait for all the others.
+    /// Otherwise every edit would wait for all pages to be rendered.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_stylesheet_follows_the_cut_and_not_the_pages() {
         let site = TestSite::fixture();

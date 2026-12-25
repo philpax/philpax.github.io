@@ -11,7 +11,7 @@ use crate::layout::CACHE;
 
 /// An input of the site whose value the next run can start with.
 pub trait Remembered: Input<Value: Serialize + DeserializeOwned> {
-    /// The name of the file it is kept in.
+    /// The name of its file in `.cache/`.
     const FILE: &'static str;
 }
 
@@ -30,7 +30,7 @@ pub fn save<I: Remembered>(root: &Path, value: &I::Value) -> anyhow::Result<()> 
         .and_then(|()| std::fs::write(&temporary, serde_json::to_vec(value)?))
         .and_then(|()| std::fs::rename(&temporary, &path));
     if saved.is_err() {
-        // Each run would leave another.
+        // Its name has the process's id, so each run would leave another.
         let _ = std::fs::remove_file(&temporary);
     }
     saved.with_context(|| format!("failed to write {path:?}"))

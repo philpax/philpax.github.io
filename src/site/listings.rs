@@ -55,7 +55,6 @@ impl Query for RecentNotes {
 /// What [`listed`] reads, for the queries that call it.
 pub const LISTED_LEVEL: Level = Level::above(&[DocumentSummary::LEVEL, NoteFolders::LEVEL]);
 
-/// Everything that lists show of `documents`.
 pub async fn listed<Q: Query>(cx: &Cx<Q>, documents: &[DocumentFile]) -> Vec<Listed> {
     let summaries = cx.all(documents.iter().cloned().map(DocumentSummary));
     let summaries = summaries.await;

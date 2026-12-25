@@ -32,8 +32,8 @@ pub struct TestSite {
     ran: Arc<Mutex<Vec<Box<dyn AnyQuery>>>>,
 }
 
-/// Queries that have run. They are asked for by their types, so that a test which expects one not
-/// to run doesn't go on to look for a name that no query has any more.
+/// Queries that have run. They are asked for by type: by name, a test that expects one not to run
+/// would still pass after the query is renamed.
 pub struct Ran(Vec<Box<dyn AnyQuery>>);
 
 impl Ran {
@@ -108,7 +108,6 @@ impl TestSite {
         self.site.fetch_posts(scanner).await.unwrap()
     }
 
-    /// A query's value.
     pub async fn get<Q: Query<Output: Clone>>(&self, query: Q) -> Q::Output {
         match self.engine().get(query).await {
             Ok(value) => (*value).clone(),
@@ -134,7 +133,7 @@ pub async fn errors_after(change: impl FnOnce(&TestSite)) -> Vec<String> {
     report(&site).await
 }
 
-/// What is wrong with a site, apart from the one thing that is with the fixture on purpose.
+/// What is wrong with a site, without the warning that the fixture has on purpose.
 pub async fn report(site: &TestSite) -> Vec<String> {
     let found = site.get(SiteReport).await;
     let mut found: Vec<_> = found.iter().map(Diagnostic::to_string).collect();
@@ -215,7 +214,6 @@ impl Memory {
         }
     }
 
-    /// The contents of every file.
     pub fn files(&self) -> BTreeMap<PathBuf, Arc<[u8]>> {
         let state = self.0.lock().unwrap();
         let files = state.files.iter();
@@ -236,7 +234,6 @@ impl Memory {
         self.write_at(path, contents, time);
     }
 
-    /// Like [`Self::write`], at a given time.
     pub fn write_at(
         &self,
         path: impl AsRef<Path>,
@@ -261,7 +258,6 @@ impl Memory {
         self.0.lock().unwrap().files.remove(path.as_ref());
     }
 
-    /// Removes a directory and everything in it.
     pub fn remove_all(&self, directory: impl AsRef<Path>) {
         let mut state = self.0.lock().unwrap();
         (state.files).retain(|path, _| !path.starts_with(directory.as_ref()));
@@ -287,7 +283,7 @@ impl Memory {
         state.posts.insert(url.to_string(), post.to_string());
     }
 
-    /// Makes every question about a file's commits fail, or none.
+    /// Makes [`Io::commit_dates`] fail, or work again.
     pub fn break_git(&self, broken: bool) {
         self.0.lock().unwrap().is_git_broken = broken;
     }

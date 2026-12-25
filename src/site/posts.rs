@@ -1,5 +1,3 @@
-//! The posts of the blog and the updates: which there are.
-
 use std::path::PathBuf;
 
 use paxsite_content::{INDEX_FILENAME, Stream};

@@ -1,4 +1,4 @@
-//! `paxsite build` and `paxsite check`: the whole site at once, and then the end.
+//! `paxsite build` and `paxsite check`.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -135,7 +135,7 @@ async fn contents(engine: &Engine, output: Output) -> anyhow::Result<Contents> {
     Ok(match output {
         Output::Text(text) => {
             let text = text.rendered(engine).await.text.clone();
-            // The report has come first, with every error there can be.
+            // The build has already stopped if any text has errors.
             Contents::Text(text.context("it has errors")?)
         }
         Output::Made(artifact) => Contents::Made(engine.make(artifact).await?.path),

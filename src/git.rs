@@ -15,7 +15,6 @@ pub struct HeadCommit {
     pub time: DateTime<Utc>,
 }
 
-/// When a file was committed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileDates {
     pub first_commit: DateTime<Utc>,
@@ -57,7 +56,6 @@ pub fn head_log(root: &Path) -> Option<PathBuf> {
 
 // --- Private implementation details ---
 
-/// What a Git command prints.
 fn git(root: &Path, args: impl IntoIterator<Item: AsRef<OsStr>>) -> anyhow::Result<String> {
     let output = Command::new("git")
         .args(args)

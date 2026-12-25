@@ -14,7 +14,6 @@ use super::{
 };
 use crate::views::data::{ListenedAlbum, Listening};
 
-/// The library, or why it can't be read.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Music;
 
@@ -33,8 +32,7 @@ impl Query for Music {
     }
 }
 
-/// When the library that a document shows was exported, which changes the document too. `None` if
-/// it shows none.
+/// When the library that a document shows was exported. `None` if it shows none.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ShownLibraryDate(pub DocumentFile);
 
@@ -74,7 +72,6 @@ impl Query for MostListened {
 
 // --- Private implementation details ---
 
-/// Whether a document shows the library.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct UsesMusicLibrary(DocumentFile);
 
@@ -88,8 +85,8 @@ impl Query for UsesMusicLibrary {
     }
 }
 
-/// When the library was exported, without reading the rest. The dates of its file say when that
-/// was last written, which can be for another reason.
+/// When the library was exported, according to its first line. The file's own dates won't do: it
+/// can be written again for other reasons.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct MusicDate;
 

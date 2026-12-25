@@ -28,19 +28,17 @@ pub struct Served(pub PathBuf);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ServedPage {
-    /// Whether there is a page at the path.
+    /// `false` if this is the page that says there is none.
     pub is_there: bool,
     pub rendered: Arc<Rendered>,
-    /// Of its HTML, unless it has errors. It comes with the page, since asking for the two apart
-    /// could take an old page for a new one, and the browser that got it would never hear that it
-    /// is out of date.
+    /// `None` if the page has errors. It comes with the page because an edit could fall between
+    /// two queries, and then a browser would never hear that its page is out of date.
     pub sent: Option<Sent>,
-    /// The document it shows, if it shows one.
+    /// The document that the page shows, if any.
     pub source: Option<PathBuf>,
 }
 
 impl ServedPage {
-    /// A page of which there is nothing but an error.
     pub fn failed(error: Diagnostic) -> Self {
         Self {
             is_there: true,
@@ -73,8 +71,8 @@ impl Query for Served {
     }
 }
 
-/// What tells one text that a browser is sent from another, and what the browser asks for because
-/// of it.
+/// Tells one text that a browser is sent from another, and has what the browser loads because of
+/// it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Sent {
     pub hash: String,
@@ -84,7 +82,7 @@ pub struct Sent {
 }
 
 impl Sent {
-    /// Of a page, a stylesheet or a script at `path` in the output.
+    /// `path` is that of the text in the output, where its relative URLs start.
     pub fn of(text: &str, path: &Path) -> Self {
         Self {
             hash: sha256(text.as_bytes()),
@@ -93,7 +91,7 @@ impl Sent {
     }
 }
 
-/// See [`Sent`]. `None` if the text, which is at this path, has errors.
+/// The [`Sent`] of a text at a path in the output. `None` if the text has errors.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SentText(pub TextOutput, pub PathBuf);
 
@@ -108,8 +106,8 @@ impl Query for SentText {
     }
 }
 
-/// Everything about the site. Whoever has asked for this has asked for the whole graph, apart
-/// from what is only there for pages that are open.
+/// Everything about the site. Asking for this runs every query but those that only an open page
+/// needs.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct WholeSite;
 
@@ -119,7 +117,7 @@ pub struct SiteState {
     /// See [`IsComplete`].
     pub is_complete: bool,
     pub outputs: Arc<BTreeMap<PathBuf, Output>>,
-    /// Those that the pages ask for now.
+    /// What the pages need now, whatever has been cut.
     pub fonts: Arc<Vec<Font>>,
     pub hashes: Arc<KnownFiles>,
     /// The embedded posts without an archive, each with a document that embeds it.
@@ -138,7 +136,7 @@ impl Query for WholeSite {
     ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        // All at once, and what everything else waits for first.
+        // All at once, beginning with what the others wait for.
         let (outputs, diagnostics, is_complete, fonts, hashes, missing_posts) = futures_util::join!(
             cx.get(Outputs),
             cx.get(SiteReport),
@@ -168,8 +166,7 @@ const URLS: [(&str, char); 4] = [
     ("url(", ')'),
 ];
 
-/// The files of the site that `text` names, by their paths in the output, for a page or a sheet
-/// in `directory`. Links to pages are left out.
+/// Finds [`Sent::names`] in a text that is in `directory` in the output.
 fn local_files(text: &str, directory: &Path) -> BTreeSet<PathBuf> {
     let mut files = BTreeSet::new();
     for (start, end) in URLS {

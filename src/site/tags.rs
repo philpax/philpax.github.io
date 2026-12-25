@@ -1,4 +1,4 @@
-//! The tags: what is said of them, which documents have each, and their pages.
+//! The tags: their descriptions, their documents and their pages.
 
 use std::collections::BTreeMap;
 
@@ -41,7 +41,7 @@ impl Query for TagPages {
         }
 
         if let Some(error) = &tags.error {
-            // The old names are in there too, and nothing is known of any description.
+            // Without the file, every tag would seem to lack a description.
             pages.problem(Diagnostic::error(file, error));
             return pages;
         }
@@ -69,7 +69,7 @@ impl Query for TagPages {
     }
 }
 
-/// The tags' descriptions and old names. Without either if the file can't be read.
+/// The tags' descriptions and old names. There are none if the file can't be read.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TagsFile;
 
@@ -101,8 +101,8 @@ impl Query for TagsFile {
     }
 }
 
-/// The tags of a document by their own names, whichever it gives them. `None` if it doesn't
-/// mention tags at all.
+/// The tags of a document, with old names replaced by current ones. `None` if it doesn't mention
+/// tags at all.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DocumentTags(pub DocumentFile);
 
@@ -118,7 +118,6 @@ impl Query for DocumentTags {
     }
 }
 
-/// Every tag that a document has, with those documents.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TagIndex;
 
@@ -137,7 +136,8 @@ impl Query for TagIndex {
                 members.push(document.clone());
             }
         }
-        // Not by date, which would change it more often. The tag's page sorts them itself.
+        // By path and not by date, so that fewer edits change the index. The tag's page sorts them
+        // by date.
         for members in index.values_mut() {
             members.sort();
         }
@@ -145,7 +145,6 @@ impl Query for TagIndex {
     }
 }
 
-/// The documents with a tag.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TagMembers(pub Tag);
 

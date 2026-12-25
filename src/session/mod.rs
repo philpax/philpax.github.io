@@ -17,7 +17,6 @@ use crate::{
 
 pub use fonts::{NewFonts, outputs_with_exact_fonts, recut};
 
-/// What a site is opened for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
     /// To build or check it, with nothing else to do. The fonts of an earlier run are left alone,
@@ -28,7 +27,6 @@ pub enum Purpose {
     Serve,
 }
 
-/// A site that has been opened.
 pub struct Session {
     pub site: Site,
     pub scanner: Scanner,
@@ -98,7 +96,7 @@ impl Memory {
         for error in tidied.await.into_iter().filter_map(Result::err) {
             diagnostics::warn(format!("{error:#}"));
         }
-        // Only now, since whoever waits for this can give up on it.
+        // Last, since this can be dropped while it waits for the work.
         self.saved = now;
         self.has_tidied = true;
     }

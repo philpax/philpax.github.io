@@ -1,5 +1,3 @@
-//! Everything that is wrong with the site.
-
 use std::collections::BTreeSet;
 
 use paxsite_engine::{Cx, Level, Query};
@@ -16,11 +14,10 @@ use super::{
 };
 use crate::diagnostics::Diagnostic;
 
-/// Errors first, and each once.
+/// Everything that is wrong with the site: errors first, and each once.
 ///
-/// What is wrong with a file of the output is found by going through all of them, and what is
-/// wrong with a part of the site is said by the part. Only what no file shows is asked for by
-/// name.
+/// Most of it is found by going through every output and every part of the site. Only what neither
+/// of them shows is asked for by name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SiteReport;
 
@@ -51,7 +48,7 @@ impl Query for SiteReport {
                 Err(panicked) => _ = found.insert(Diagnostic::general(panicked)),
             }
         }
-        // Anything else that is wrong with what is made shows once it is.
+        // Anything else that is wrong with these shows only once they are made.
         let files: BTreeSet<_> = outputs.values().flat_map(Output::sources).collect();
         let hashes = files.iter().map(|path| FileHash(path.to_path_buf()));
         let hashes = cx.all(hashes).await;
@@ -109,7 +106,7 @@ mod tests {
     async fn dates_that_git_cannot_say_are_errors_until_it_can() {
         let site = TestSite::fixture();
         site.io().break_git(true);
-        // Nothing asks about an old commit again.
+        // Dates are only asked for again after a new commit.
         site.io().commit(5);
         site.rescan_head();
         let note = "content/notes/Projects/Engine.md";
@@ -120,7 +117,7 @@ mod tests {
         assert_eq!(found.len(), documents, "{found:#?}");
         assert!(found.contains(&error(note)), "{found:#?}");
 
-        // One that was never committed is no error, and one is asked about again once it is saved.
+        // A file without commits is no error, and saving a file asks for its dates again.
         site.io().break_git(false);
         site.save("content/notes/New.md", "New.\n\n<!-- more -->\n");
         site.save(note, site.io().text(note));
@@ -176,7 +173,7 @@ mod tests {
         }
     }
 
-    /// However many pages list it. They have it by the date of its file meanwhile.
+    /// Meanwhile every page shows it with the date of its file.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_post_without_a_date_is_reported_once() {
         let site = TestSite::fixture();

@@ -1,5 +1,3 @@
-//! The RSS feeds.
-
 use paxsite_content::Stream;
 use paxsite_engine::{Cx, Level, Query};
 
@@ -18,7 +16,7 @@ use crate::{
     views::feed::{self, Item},
 };
 
-/// The feed of a stream. It never has drafts.
+/// An RSS feed. It never has drafts, even on a site with them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Feed(pub Stream);
 
@@ -59,7 +57,6 @@ impl Query for Feed {
     }
 }
 
-/// The feed of every stream.
 pub fn part() -> Part {
     let mut feeds = Part::default();
     for stream in Stream::ALL {

@@ -111,7 +111,6 @@ impl Gathered for Summary {
     }
 }
 
-/// A document's Markdown.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Body {
     /// All of it as one tree.
@@ -123,11 +122,10 @@ pub struct Body {
 }
 
 impl Body {
-    /// Adds what the document, which is the file at `source_path`, refers to.
     fn add_needs(&self, source_path: &Path, needs: &mut Needs) {
         let Self {
             root,
-            // A part of it.
+            // A part of `root`.
             description: _,
             has_separator: _,
             word_count: _,
@@ -136,7 +134,6 @@ impl Body {
     }
 }
 
-/// A folder that a note is in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParentFolder {
     pub name: String,
@@ -144,7 +141,6 @@ pub struct ParentFolder {
     pub url: Option<String>,
 }
 
-/// A document in a list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Listed {
     pub summary: Arc<Summary>,
@@ -162,7 +158,6 @@ impl Gathered for Listed {
     }
 }
 
-/// A document's own page.
 pub struct DocumentPage {
     pub summary: Arc<Summary>,
     pub body: Arc<Body>,
@@ -189,7 +184,6 @@ impl Gathered for DocumentPage {
     }
 }
 
-/// A note's own page.
 pub struct NotePage {
     pub note: DocumentPage,
     /// The rail beside it.
@@ -216,7 +210,6 @@ pub struct Branch {
     pub children: Vec<Branch>,
 }
 
-/// The list of a stream's posts.
 pub struct StreamPage {
     pub stream: Stream,
     pub posts: Vec<Listed>,
@@ -238,7 +231,6 @@ impl Gathered for TagsPage {
     }
 }
 
-/// A tag's page.
 pub struct TagPage {
     pub tag: Tag,
     pub description: Option<Node>,

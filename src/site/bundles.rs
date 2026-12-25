@@ -17,7 +17,7 @@ use crate::{
     styles,
 };
 
-/// The stylesheet without its fonts' rules, or what is wrong with it.
+/// The stylesheet without its `@font-face` rules.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Sheet;
 
@@ -31,7 +31,6 @@ impl Query for Sheet {
     }
 }
 
-/// The script.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Script;
 
@@ -45,7 +44,6 @@ impl Query for Script {
     }
 }
 
-/// The files of both.
 pub fn part() -> Part {
     let mut bundles = Part::default();
     for (asset, bundle) in [

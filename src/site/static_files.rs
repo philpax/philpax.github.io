@@ -14,7 +14,7 @@ use crate::{diagnostics::Diagnostic, layout};
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct StaticFiles;
 
-/// The directories that they are in, from the site root.
+/// From the site root.
 pub const DIRECTORIES: [(&str, Rank); 2] = [
     (layout::STATIC, Rank::Static),
     (paxsite_music::STATIC_PATH, Rank::Baked),

@@ -12,7 +12,6 @@ use crate::{
     views::data::{Branch, ParentFolder, Summary},
 };
 
-/// A folder of notes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Folder {
     pub name: String,
@@ -31,12 +30,11 @@ pub enum Child {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Leaf {
     Note(DocumentFile),
-    /// A note that only redirects.
     Redirect(DocumentFile),
 }
 
 impl Folder {
-    /// Every note in the folder and those in it, without redirects.
+    /// Every note at any depth, without redirects.
     pub fn notes(&self) -> Vec<&DocumentFile> {
         let mut notes: Vec<_> = self.page().into_iter().collect();
         for child in self.children.values() {
@@ -49,7 +47,6 @@ impl Folder {
         notes
     }
 
-    /// The notes that only redirect.
     pub fn redirects(&self) -> Vec<&DocumentFile> {
         fn redirect(leaf: &Leaf) -> Option<&DocumentFile> {
             match leaf {
@@ -137,8 +134,8 @@ pub fn child_notes<'a>(tree: &'a Folder, id: &DocumentId) -> Vec<&'a DocumentFil
     entries.into_iter().map(|(_, note)| note).collect()
 }
 
-/// The folders that a note is in, outermost first. `notes` holds the id of every note, which a folder needs one of
-/// for its page.
+/// The folders that a note is in, outermost first. `notes` has the id of every note, which tells
+/// whether a folder has a page to link to.
 pub fn parent_folders(location: &Location, notes: &HashSet<DocumentId>) -> Vec<ParentFolder> {
     (1..location.display_path.len())
         .map(|depth| {
@@ -158,7 +155,6 @@ pub fn parent_folders(location: &Location, notes: &HashSet<DocumentId>) -> Vec<P
 // --- Private implementation details ---
 
 impl Folder {
-    /// The note that is the folder's own page.
     fn page(&self) -> Option<&DocumentFile> {
         match &self.index {
             Some(Leaf::Note(note)) => Some(note),
@@ -189,7 +185,6 @@ mod tests {
     use super::*;
     use crate::{site::testing::document, views::testing};
 
-    /// A note at `path`, given as its folders and its name.
     fn note(path: &[&str]) -> Leaf {
         let path = testing::note(path).source_path;
         Leaf::Note(DocumentFile::at(&path).unwrap())

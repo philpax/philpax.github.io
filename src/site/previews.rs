@@ -14,7 +14,7 @@ use super::{
 };
 use crate::previews::{self, Preview};
 
-/// Whether an image has smaller versions of itself: it is large, and beside a document.
+/// Whether an image is large and beside a document, and so has previews.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NeedsPreview(pub PathBuf);
 
@@ -37,7 +37,6 @@ impl Query for NeedsPreview {
     }
 }
 
-/// The previews of every large image, beside it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Previews;
 

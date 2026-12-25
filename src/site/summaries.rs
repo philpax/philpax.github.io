@@ -15,10 +15,10 @@ use super::{
 };
 use crate::views::data::Summary;
 
-/// What other pages show of a document. Small edits rarely change it.
+/// What other pages show of a document, which few edits change.
 ///
-/// A document that can't be read still has a page, which fails, and still belongs in lists.
-/// There it goes by the name of its file or folder, and by when that was committed.
+/// A document that can't be read is still listed: by the name of its file or folder, and by when
+/// that was first committed.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DocumentSummary(pub DocumentFile);
 
@@ -39,12 +39,12 @@ impl Query for DocumentSummary {
         let metadata = metadata(&declared).cloned();
         let metadata =
             metadata.unwrap_or_else(|| DocumentMetadata::titled(file.location().title()));
-        // No other page shows the start of anything else, nor when it was changed. For a file that
-        // isn't committed yet, that is new with every edit.
+        // Other pages only show these two of notes. For anything else they are left out, because
+        // the date of a file that isn't committed yet changes with every edit.
         let (excerpt, last_modified) = match file.is_note() {
             true => {
                 let description = cx.get(Description(file.clone())).await;
-                // The library is most of the note that shows it.
+                // A new export of the library counts as a change to the note that shows it.
                 let library = *cx.get(ShownLibraryDate(file.clone())).await;
                 let last_modified = library.max(Some(dates.last_commit));
                 (note_excerpt(&description), last_modified)

@@ -20,9 +20,7 @@ use crate::{
 };
 
 /// The page that shows a document. `None` if there is no such page: nothing is there, it's a
-/// draft on a site without them, or it only redirects.
-///
-/// A published post can't link to any of those by mistake, because the link is then broken.
+/// draft on a site without them, or it only redirects. Links to any of those are broken.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LinkTarget(pub DocumentFile);
 
@@ -44,7 +42,6 @@ impl Query for LinkTarget {
     }
 }
 
-/// The page that a note redirects to, or why there is none.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RedirectTarget(pub DocumentFile);
 
@@ -135,7 +132,6 @@ impl Query for Links {
     }
 }
 
-/// Each document by its page's URL.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct DocumentUrls;
 
@@ -160,7 +156,6 @@ fn linked_document(from: &DocumentFile, url: &str) -> Option<DocumentFile> {
     }))
 }
 
-/// What is wrong with the link to `url` in a document, if anything is.
 async fn link_error<Q: Query>(cx: &Cx<Q>, from: &DocumentFile, url: &str) -> Option<String> {
     let (target, fragment) = match Url::of(url) {
         Url::Document { fragment, .. } => {
@@ -177,7 +172,7 @@ async fn link_error<Q: Query>(cx: &Cx<Q>, from: &DocumentFile, url: &str) -> Opt
         Url::Fragment(fragment) => (from.clone(), fragment),
         Url::Site { path, fragment } => {
             let fragment = fragment?;
-            // Anything else that is served has no headings that are known.
+            // The headings of other pages, such as a tag's, aren't known.
             (cx.get(DocumentUrls).await.get(path)?.clone(), fragment)
         }
         Url::External | Url::File { .. } => return None,

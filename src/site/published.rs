@@ -34,8 +34,8 @@ use super::{
 };
 use crate::diagnostics::Diagnostic;
 
-/// Every file of the site, by its path from the root of the output. It says nothing of what is
-/// wrong with any, so whoever reads it doesn't run again when only that has changed.
+/// Every file of the site, by its path from the root of the output. What is wrong with them is left
+/// out, so that queries which read this don't run again when only that has changed.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Outputs;
 
@@ -52,8 +52,8 @@ impl Query for Outputs {
     }
 }
 
-/// Whether every output that should be there is. After an error in deciding which there are, any
-/// can be missing.
+/// Whether [`Outputs`] has every file that it should. After an error in deciding which there are,
+/// any can be missing.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct IsComplete;
 
@@ -88,7 +88,7 @@ impl Query for TextOutput {
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         match self {
             Self::Page(page) => cx.get(page).await,
-            // Whatever is wrong with the page is said of the page.
+            // The page itself reports what is wrong with it.
             #[cfg(feature = "dump_tree")]
             Self::Tree(page) => {
                 let tree = cx.get(page).await.tree.clone();
@@ -103,7 +103,7 @@ impl Query for TextOutput {
 }
 
 impl TextOutput {
-    /// What it says now. If a query panicked, that is what is wrong with it.
+    /// What it says now. If a query panics, that is its error.
     pub async fn rendered(&self, engine: &Engine) -> Arc<Rendered> {
         match engine.get(self.clone()).await {
             Ok(rendered) => Arc::clone(&rendered),
@@ -131,8 +131,9 @@ impl Query for FileHashes {
         known
             .filter_map(|(path, (hash, image_size))| {
                 let file = cx.input(Stamp(path.clone()))?.file;
-                // Not if it has changed since then, or the hash could be that of another file.
-                // It is reported in its turn, so nothing depends on this answer staying right.
+                // Left out if the file has changed since, or its old state could be saved with the
+                // hash of its new contents. The change is reported later, so this need not depend
+                // on it.
                 cx.io::<SiteIo>()
                     .stamp(&path)
                     .ok()
@@ -150,7 +151,6 @@ impl Query for FileHashes {
 
 // --- Private implementation details ---
 
-/// Everything together.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Published;
 
@@ -219,7 +219,7 @@ mod tests {
         for source in ["icon.png", "eglantine/figures/abeille.png"] {
             assert!(known.contains_key(&Path::new("assets/source").join(source)));
         }
-        // Read as they are, if at all, these would have other hashes.
+        // These hashes are wrong, so they only come back if the files aren't read.
         let mut changed = known.clone();
         for known in changed.values_mut() {
             known.hash.push('0');
@@ -233,7 +233,7 @@ mod tests {
         assert_eq!(site.get(FileHashes).await[image].hash, known[image].hash);
     }
 
-    /// Whoever replaced it has yet to be heard of.
+    /// The site hasn't been told of the change yet.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_file_that_has_just_changed_is_not_remembered() {
         let site = TestSite::fixture();
@@ -282,7 +282,7 @@ mod tests {
         }
     }
 
-    /// Or every page would be looked at again for each letter of a mistake.
+    /// Otherwise every page would be looked at again for each letter typed in a mistake.
     #[tokio::test(flavor = "multi_thread")]
     async fn another_message_does_not_reach_what_reads_the_outputs() {
         let site = TestSite::fixture();

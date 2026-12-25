@@ -107,7 +107,7 @@ mod tests {
         assert_eq!(covering(&current, &[font("ab", "1")], false), None);
         let wanted = [font("ad", "1")];
         assert_eq!(covering(&current, &wanted, false).unwrap(), wanted);
-        // Whatever sets the others can't be rendered at the moment.
+        // A page that sets the others may be one that can't be rendered.
         let kept = [font("abcd", "1")];
         assert_eq!(covering(&current, &wanted, true).unwrap(), kept);
         assert_eq!(covering(&kept, &wanted, false), None);

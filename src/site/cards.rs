@@ -24,7 +24,7 @@ use crate::{
     views::{data::Summary, not_found},
 };
 
-/// The image of every page. There are none if they can't be drawn.
+/// The image of every page. There are none if the tokens can't be read.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Cards;
 
@@ -96,7 +96,8 @@ impl Look {
     }
 }
 
-/// What is on the image of a page. `None` only for one that leads to another, whose image it has.
+/// What is on the image of a page. `None` only for a redirect, which names
+/// the image of the page it leads to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct PageCard(Page);
 
@@ -144,7 +145,6 @@ impl Query for PageCard {
     }
 }
 
-/// The card of a post, an update or a note.
 async fn document_card<Q: Query>(cx: &Cx<Q>, document: DocumentFile) -> Card {
     let summary = cx.get(DocumentSummary(document.clone())).await;
     let directory = document.directory();

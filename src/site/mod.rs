@@ -120,7 +120,6 @@ impl Scanner {
             .edit(|edit| inputs::rescan(&self.engine, &*self.io, paths, true, edit))
     }
 
-    /// Looks again at which commit is checked out.
     pub fn rescan_head(&mut self) -> Revision {
         let head = self.io.head();
         self.engine.edit(|edit| edit.update(Head, |_| head))
