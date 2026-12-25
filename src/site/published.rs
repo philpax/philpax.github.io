@@ -10,6 +10,7 @@ use std::{
     sync::Arc,
 };
 
+use futures_util::{FutureExt as _, future::join_all};
 use paxsite_content::standard_site;
 use paxsite_engine::{Cx, Engine, Level, Panicked, Query};
 
@@ -178,34 +179,23 @@ impl Query for Published {
             let error = format!("it can't be read: {error}");
             site.gap(Diagnostic::error(path, error));
         }
-        let (catalogue, pages, fonts, cards, files, attachments, previews, media, icons, gardens) = futures_util::join!(
-            cx.get(CatalogueErrors),
-            cx.get(AllPages),
-            cx.get(Fonts),
-            cx.get(Cards),
-            cx.get(StaticFiles),
-            cx.get(Attachments),
-            cx.get(Previews),
-            cx.get(EmbedMedia),
-            cx.get(Icons),
-            cx.get(Gardens)
-        );
-        for part in [
-            catalogue,
-            pages,
-            Arc::new(feeds::part()),
-            Arc::new(bundles::part()),
-            fonts,
-            cards,
-            files,
-            attachments,
-            previews,
-            media,
-            icons,
-            gardens,
-        ] {
+        let parts = [
+            cx.get(CatalogueErrors).boxed(),
+            cx.get(AllPages).boxed(),
+            cx.get(Fonts).boxed(),
+            cx.get(Cards).boxed(),
+            cx.get(StaticFiles).boxed(),
+            cx.get(Attachments).boxed(),
+            cx.get(Previews).boxed(),
+            cx.get(EmbedMedia).boxed(),
+            cx.get(Icons).boxed(),
+            cx.get(Gardens).boxed(),
+        ];
+        for part in join_all(parts).await {
             site.merge(&part);
         }
+        site.merge(&feeds::part());
+        site.merge(&bundles::part());
         // Points at the publication's standard.site record.
         let path = Path::new(".well-known").join(standard_site::PUBLICATION_NSID);
         let uri = Output::Text(TextOutput::Fixed(standard_site::publication_uri()));
