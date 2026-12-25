@@ -95,7 +95,7 @@ impl Make for Og {
             include_str!("layout.rs"),
             include_str!("text.rs"),
             include_str!("../fonts/axes.rs"),
-            include_str!("../resize.rs"),
+            &resize::version(),
         ];
         let crates = [
             "resvg",
