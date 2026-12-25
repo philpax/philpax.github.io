@@ -12,12 +12,8 @@ pub const ROOTS: &[&str] = &[CONTENT_DIR, STATIC, BAKED, STYLES, SCRIPTS, SOURCE
 
 /// Files that are published as they are.
 pub const STATIC: &str = "static";
-/// What was made by hand from something that a build can't reach.
-pub const BAKED: &str = "assets/baked";
 pub const STYLES: &str = "assets/styles";
 pub const SCRIPTS: &str = "assets/scripts";
-/// What a build makes other files from.
-pub const SOURCES: &str = "assets/source";
 
 /// Where slow results and remembered facts are kept.
 pub const CACHE: &str = ".cache";
@@ -30,3 +26,10 @@ pub fn source_directories() -> BTreeSet<&'static str> {
     let outermost = |root: &&'static str| root.split('/').next().unwrap_or(root);
     ROOTS.iter().map(outermost).collect()
 }
+
+// --- Private implementation details ---
+
+/// What was made by hand from something that a build can't reach.
+const BAKED: &str = "assets/baked";
+/// What a build makes other files from.
+const SOURCES: &str = "assets/source";

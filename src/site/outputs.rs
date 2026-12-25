@@ -147,7 +147,8 @@ pub struct Part {
 pub enum Rank {
     /// Belongs at its path and nowhere else, such as a page.
     Own,
-    /// Leads to a document from the address that its title gives, unless something is there.
+    /// Leads to a document from the address that its title gives, unless another page is there. It
+    /// comes before every file, as all pages do: which there are is known without the files.
     Alternate,
     /// Put there by hand, in `static/`.
     Static,

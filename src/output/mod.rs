@@ -17,10 +17,6 @@ pub use sync::{Contents, Work, Written};
 
 use sync::Files;
 
-/// Marks a directory the builder created, or claimed while it was empty. It is not part
-/// of the site, but it is kept.
-pub const MARKER: &str = ".paxsite-output";
-
 /// A directory the builder may write to and delete from.
 #[derive(Debug, PartialEq, Eq)]
 pub struct OutputDir {
@@ -105,6 +101,10 @@ impl OutputDir {
 }
 
 // --- Private implementation details ---
+
+/// Marks a directory the builder created, or claimed while it was empty. It is not part
+/// of the site, but it is kept.
+const MARKER: &str = ".paxsite-output";
 
 impl OutputDir {
     /// Makes sure that the directory has its [`MARKER`], if it needs one.

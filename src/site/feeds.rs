@@ -19,7 +19,7 @@ use crate::{
 };
 
 /// The feed of a stream. It never has drafts.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Feed(pub Stream);
 
 impl Query for Feed {

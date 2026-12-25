@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Query};
 
 use super::{
     files::files_in,
@@ -22,7 +22,6 @@ pub const DIRECTORIES: [(&str, Rank); 2] = [
 
 impl Query for StaticFiles {
     type Output = Part;
-    const LEVEL: Level = Level::above(&[]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let mut files = Part::default();

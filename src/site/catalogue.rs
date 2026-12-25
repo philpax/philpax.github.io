@@ -1,6 +1,6 @@
 //! Which documents there are, and what keeps any from being found or dated.
 
-use paxsite_content::{INDEX_FILENAME, SitePage, Stream, notes_dir};
+use paxsite_content::{DocumentType, INDEX_FILENAME, SitePage, Stream, notes_dir};
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{
@@ -97,7 +97,7 @@ impl Query for CatalogueErrors {
                 // Its page says so too. What else it has isn't known, such as its tags.
                 found.gap(Diagnostic::error(document.path(), error));
             }
-            let is_post = !document.is_note() && !document.location().is_site_page();
+            let is_post = matches!(document.location().document_type, DocumentType::Post(_));
             let is_dated = |declared| metadata(declared).is_none_or(|it| it.datetime.is_some());
             if is_post && !is_dated(&declared) {
                 // Until it has one, that of its file is shown.

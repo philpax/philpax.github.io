@@ -176,12 +176,6 @@ impl Location {
         })
     }
 
-    /// Whether this is one of the pages about the site. What is done for every post and note, such
-    /// as listing it by its tags, is not done for those.
-    pub fn is_site_page(&self) -> bool {
-        matches!(self.document_type, DocumentType::Page(_))
-    }
-
     /// Whether this is the page of all notes. It is the only document without an id.
     pub fn is_notes_root(&self) -> bool {
         self.document_type == DocumentType::Note && self.id.is_empty()

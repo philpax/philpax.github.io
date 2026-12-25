@@ -26,7 +26,7 @@ use crate::{
 /// The page at a path in the output, or the one that says there is none. Its version comes with
 /// it, since asking for the two apart could give an old page the version of a new one, and the
 /// browser that got it would never hear that it is out of date.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Served(pub PathBuf);
 
 #[derive(Debug, Clone, PartialEq)]
