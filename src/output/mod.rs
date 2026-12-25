@@ -1,4 +1,4 @@
-//! The output directory: which ones the builder may write to and delete from.
+//! Output directories: which ones the builder may write to and delete from.
 
 mod sync;
 
@@ -20,7 +20,7 @@ use sync::Files;
 /// A directory the builder may write to and delete from.
 #[derive(Debug, PartialEq, Eq)]
 pub struct OutputDir {
-    /// The site's, with no symlinks in it. Copies are given from here.
+    /// The site's root, with no symlinks in its path. The paths of copies start from it.
     root: PathBuf,
     path: PathBuf,
     /// Whether it is the site's own `public/`, which has no [`MARKER`].
@@ -37,7 +37,8 @@ pub fn claim_directory(root: &Path, out: &Path) -> anyhow::Result<OutputDir> {
     let root = root
         .canonicalize()
         .with_context(|| format!("failed to find the site root {root:?}"))?;
-    // Some of them would not do: a Hugo site has `content`, `static` and `assets` too.
+    // All of them, because other sites can have some: a Hugo site has `content`, `static` and
+    // `assets` too.
     if let Some(missing) = ROOTS.iter().find(|name| !root.join(name).is_dir()) {
         anyhow::bail!("{root:?} is not the site's root: it has no {missing}");
     }
@@ -83,8 +84,8 @@ pub fn claim_directory(root: &Path, out: &Path) -> anyhow::Result<OutputDir> {
 }
 
 impl OutputDir {
-    /// Makes the directory hold `files`, by their paths in it, and nothing else. `blocking` runs
-    /// the work on each of them, which waits for the disk.
+    /// Makes the directory hold `files`, given by their paths in it, and deletes everything else
+    /// there. `blocking` runs the work on each file, which waits for the disk.
     pub async fn write(
         &self,
         files: BTreeMap<PathBuf, Contents>,
@@ -107,7 +108,6 @@ impl OutputDir {
 const MARKER: &str = ".paxsite-output";
 
 impl OutputDir {
-    /// Makes sure that the directory has its [`MARKER`], if it needs one.
     fn mark(&self) -> anyhow::Result<()> {
         let marker = self.path.join(MARKER);
         if self.is_public || marker.is_file() {
@@ -182,7 +182,7 @@ mod tests {
 
     use super::*;
 
-    /// A site root with the directories that hold sources.
+    /// The site is in `site/`, with every directory that holds sources.
     fn site() -> TestDir {
         let dir = TestDir::new("output");
         for source in ROOTS.iter().chain(&[".git", "src"]) {
@@ -302,7 +302,7 @@ mod tests {
         }
     }
 
-    /// Writes files with these texts. Gives how many were written and deleted.
+    /// Returns how many files were written and deleted.
     async fn write(output: &OutputDir, files: &[(&str, &str)]) -> [usize; 2] {
         let files = files.iter().map(|(path, text)| {
             let contents = Contents::Text(text.to_string());
@@ -320,7 +320,7 @@ mod tests {
         Ok([written, deleted])
     }
 
-    /// An output directory with nothing in it yet.
+    /// An output directory that doesn't exist yet.
     fn output(dir: &TestDir) -> OutputDir {
         let out = dir.path().join("out");
         claim_directory(&dir.path().join("site"), &out).unwrap()
@@ -337,7 +337,7 @@ mod tests {
         assert!(theirs.exists());
     }
 
-    /// It has no marker, and what is in it was put there by somebody.
+    /// The directory that was claimed had a marker, but the one in its place has none.
     #[tokio::test]
     async fn another_directory_in_its_place_is_kept() {
         let dir = site();

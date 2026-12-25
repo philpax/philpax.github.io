@@ -14,22 +14,22 @@ use sha2::{Digest as _, Sha256};
 
 use crate::artifacts;
 
-/// All that a directory is to hold.
+/// Everything that a directory should hold.
 pub struct Files {
-    /// Where copies are given from.
+    /// What the paths of copies start from.
     root: PathBuf,
     /// By their paths in the directory.
     contents: BTreeMap<PathBuf, Contents>,
-    /// Those that the files are in, each after the one it is in itself.
+    /// The directories that the files are in, each after its parent.
     directories: BTreeSet<PathBuf>,
 }
 
-/// The work on one file, which waits for the disk. Gives whether the file had to be written.
+/// The work on one file, which waits for the disk. Returns whether the file had to be written.
 pub type Work = Box<dyn FnOnce() -> anyhow::Result<bool> + Send>;
 
 impl Files {
-    /// `contents` are by path in the directory, and copies are given from `root`. Fails if a file
-    /// would be outside of the directory, or in the place of another's.
+    /// `contents` are by path in the directory, and the paths of copies start from `root`. Fails if
+    /// a path leads out of the directory, or is both a file and a directory.
     pub fn new(root: &Path, contents: BTreeMap<PathBuf, Contents>) -> anyhow::Result<Self> {
         Ok(Self {
             root: root.to_path_buf(),
@@ -38,11 +38,13 @@ impl Files {
         })
     }
 
-    /// Makes `directory` hold these and nothing else, apart from the file called `kept`. A file
-    /// that is already right is left alone. `blocking` runs the work on each, and all of it has
-    /// ended when this has, whether or not some failed. Nothing is deleted if any did.
+    /// Makes `directory` hold these files, and deletes everything else in it except a file called
+    /// `kept` at its top. A file that is already right is left alone. `blocking` runs the work on
+    /// each file. When this returns, all of that work has ended, even if some of it failed. If any
+    /// did, nothing is deleted.
     ///
-    /// Nothing is ever written through what is there: a symlink could lead to a source.
+    /// Whatever is in a file's place is replaced and never written through, since it could be a
+    /// symlink to a source.
     pub async fn write_to(
         self,
         directory: &Path,
@@ -67,22 +69,21 @@ impl Files {
     }
 }
 
-/// What a file is to hold.
 #[derive(Debug, Clone)]
 pub enum Contents {
     Text(String),
-    /// The same as a file of the site.
+    /// A copy of one of the site's own files.
     Copy {
         /// From the site root.
         path: PathBuf,
-        /// Its SHA-256 when the site was checked, since it could have changed by now.
+        /// Its SHA-256 when the site was checked. If the file has changed since, writing the copy
+        /// fails.
         hash: String,
     },
-    /// The same as a file that was made for the site, wherever that is.
+    /// A copy of a file that was made for the site, which can be anywhere.
     Made(PathBuf),
 }
 
-/// How much [`Files::write_to`] had to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Written {
     pub written: usize,
@@ -91,7 +92,6 @@ pub struct Written {
 
 // --- Private implementation details ---
 
-/// The directories that `files` are in, each after the one it is in itself.
 fn directories_of(files: &BTreeMap<PathBuf, Contents>) -> anyhow::Result<BTreeSet<PathBuf>> {
     let mut directories = BTreeSet::new();
     for path in files.keys() {
@@ -127,8 +127,7 @@ fn create_directory(path: &Path) -> anyhow::Result<()> {
     std::fs::create_dir(path).with_context(|| format!("failed to create {path:?}"))
 }
 
-/// Writes a file, in place of anything else there. `false` if it was already right. `root` is
-/// where copies are given from.
+/// Writes a file, in place of anything else there. Returns `false` if it was already right.
 fn write_file(path: &Path, contents: &Contents, root: &Path) -> anyhow::Result<bool> {
     let context = || format!("failed to write {path:?}");
     let existing = path.symlink_metadata().ok();
@@ -139,8 +138,9 @@ fn write_file(path: &Path, contents: &Contents, root: &Path) -> anyhow::Result<b
         return Ok(false);
     }
 
-    // Beside it, and then renamed: a rename replaces a symlink and doesn't follow it.
-    // Its name can already be as long as a name can be.
+    // Write beside it and then rename, since a rename replaces a symlink and doesn't follow it. The
+    // temporary name has a hash in it because the file's own name can already be as long as the
+    // system allows.
     let name = path.file_name().context("a file has a name")?;
     let name = &artifacts::sha256(name.as_encoded_bytes())[..16];
     let temporary = path.with_file_name(format!("{TEMPORARY}{name}"));
@@ -149,7 +149,7 @@ fn write_file(path: &Path, contents: &Contents, root: &Path) -> anyhow::Result<b
     }
     let written = contents.open(root).and_then(|source| match source {
         Opened::Text(text) => std::fs::write(&temporary, text).with_context(context),
-        // Without the source's permissions, which say who can edit it.
+        // The copy doesn't get the source's permissions, which say who can edit the source.
         Opened::File(mut source) => {
             let mut file = File::create(&temporary).with_context(context)?;
             std::io::copy(&mut source, &mut file).with_context(context)?;
@@ -170,7 +170,7 @@ fn write_file(path: &Path, contents: &Contents, root: &Path) -> anyhow::Result<b
 /// The start of the name of a file that is being written.
 const TEMPORARY: &str = ".paxsite-new-";
 
-/// Whether the file at `path`, of this size, holds `contents`.
+/// `size` is that of the file at `path`.
 fn holds(path: &Path, size: u64, contents: &Contents, root: &Path) -> anyhow::Result<bool> {
     let mut file = File::open(path)?;
     match contents.open(root)? {
@@ -203,24 +203,24 @@ impl Contents {
     }
 }
 
-/// [`Contents`] that are being read.
 enum Opened<'a> {
     Text(&'a str),
     File(Source<'a>),
 }
 
-/// A file that is being copied, and hashed on the way.
+/// A file that is hashed as it is read.
 struct Source<'a> {
-    /// What messages call it.
+    /// What error messages call it.
     name: &'a Path,
-    /// What its hash has to be, if it is one of the site's: nobody edits what was made for it.
+    /// The hash that it must have. `None` for a file that was made for the site, which nobody
+    /// edits.
     hash: Option<&'a str>,
     file: File,
     hasher: Sha256,
 }
 
 impl Source<'_> {
-    /// Checks that what was read, which has to be all of it, is what was asked for.
+    /// Checks the hash of what was read, which has to be the whole file by now.
     fn finish(self) -> anyhow::Result<()> {
         let is_right = |hash| artifacts::hex(&self.hasher.finalize()) == hash;
         anyhow::ensure!(
@@ -255,7 +255,7 @@ fn same(a: &mut impl Read, b: &mut impl Read) -> std::io::Result<bool> {
 
 const CHUNK: usize = 1 << 16;
 
-/// Fills `buffer` unless the end comes first. Gives how much was read.
+/// Fills `buffer`, unless the file ends first. Returns how much was read.
 fn read_chunk(from: &mut impl Read, buffer: &mut [u8]) -> std::io::Result<usize> {
     let mut filled = 0;
     while filled < buffer.len() {
@@ -270,8 +270,8 @@ fn read_chunk(from: &mut impl Read, buffer: &mut [u8]) -> std::io::Result<usize>
 }
 
 impl Files {
-    /// Deletes everything in the directory at `inside`, given from `directory`, that is none of
-    /// these and isn't `kept`. Gives how many files that was.
+    /// Deletes everything in `directory` that isn't one of these files, or a file called `kept` at
+    /// its top. `inside` is the path in it to start from. Returns how many files were deleted.
     fn delete_others(&self, directory: &Path, inside: &Path, kept: &str) -> anyhow::Result<usize> {
         let full = directory.join(inside);
         let mut deleted = 0;
@@ -333,7 +333,7 @@ mod tests {
             self.directory.path().join("site").join(name)
         }
 
-        /// The same as what is in the site's file of this name now.
+        /// A copy of the site's file of this name, as it is now.
         fn copy(&self, name: &str) -> Contents {
             Contents::Copy {
                 path: name.into(),
@@ -342,7 +342,7 @@ mod tests {
         }
     }
 
-    /// Writes files with these texts. Gives how many were written and deleted.
+    /// Returns how many files were written and deleted.
     async fn write(output: &Output, files: &[(&str, &str)]) -> [usize; 2] {
         let files = files.iter().map(|(path, text)| {
             let contents = Contents::Text(text.to_string());
@@ -373,7 +373,7 @@ mod tests {
         assert_eq!(write(&output, &files).await, [3, 0]);
         assert_eq!(write(&output, &files).await, [0, 0]);
 
-        // The same length, then a different one, and then one less.
+        // One change keeps the length of its file, and the other doesn't.
         let files = [
             ("a.html", "eno"),
             ("b/c/d.html", "twofold"),
@@ -403,7 +403,7 @@ mod tests {
         assert_eq!(std::fs::read(output.path().join("copy")).unwrap(), contents);
     }
 
-    /// Wherever the process was started, which for these tests isn't in the site.
+    /// Neither depends on the working directory, which for these tests isn't the site.
     #[tokio::test]
     async fn copies_are_from_the_site_and_made_files_from_anywhere() {
         let output = Output::new();
@@ -493,7 +493,7 @@ mod tests {
         }
         assert_eq!(std::fs::read(output.path().join("b")).unwrap(), b"file");
 
-        // Not both at once, and then nothing is touched.
+        // A path can't be both a file and a directory. Nothing is touched if one is.
         let both = [("a", "one"), ("a/b", "two")]
             .map(|(path, text)| (PathBuf::from(path), Contents::Text(text.to_string())));
         assert!(write_all(&output, both.into()).await.is_err());
@@ -517,7 +517,7 @@ mod tests {
         write_all(&output, files.clone()).await.unwrap();
         let read = || std::fs::read_to_string(output.path().join("copy")).unwrap();
 
-        // Whether or not the output already holds what it is now.
+        // Even if the output already holds the source's new text.
         for (now, before) in [("wh", "whole"), ("wh", "wh")] {
             std::fs::write(&source, now).unwrap();
             std::fs::write(output.path().join("copy"), before).unwrap();
@@ -526,13 +526,13 @@ mod tests {
             assert!(format!("{error:#}").ends_with(expected), "{error:#}");
             assert_eq!(read(), before);
         }
-        // Nothing half done is left either.
+        // No temporary file is left either.
         let left = std::fs::read_dir(output.path()).unwrap();
         assert_eq!(left.count(), 1);
     }
 
-    /// The directory is another build's as soon as this one has ended. What there was before is
-    /// still there: the site that would have taken its place isn't whole.
+    /// Another build can use the directory as soon as this one has ended, so nothing may still be
+    /// writing to it. The old files stay, because the new site isn't complete.
     #[tokio::test(flavor = "multi_thread")]
     async fn nothing_is_written_after_a_failure_or_deleted() {
         let output = Output::new();
