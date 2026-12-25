@@ -28,7 +28,7 @@ async fn every_output_is_served() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_broken_sheet_answers_with_what_is_wrong() {
     let directory = TestServer::directory();
-    let sheet = "assets/styles/site/page.css";
+    let sheet = "assets/styles/page.css";
     std::fs::write(directory.path().join(sheet), "@media {").unwrap();
     let server = TestServer::over(directory).await;
     let response = server.get("/styles.css").await;

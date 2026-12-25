@@ -103,7 +103,7 @@ async fn fonts_keep_their_characters_and_names_during_errors() {
 
     // The last good sheet names the fonts it was made with.
     server.settles().await;
-    let sheet = "assets/styles/site/page.css";
+    let sheet = "assets/styles/page.css";
     let (css, before) = (server.read(sheet), cut());
     server.write(sheet, "@media {");
     server.write(POST, server.read(POST) + "\n\nЩ\n");

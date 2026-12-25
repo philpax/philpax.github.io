@@ -299,12 +299,12 @@ mod tests {
             ("content/updates/empty/image.png", "", true),
             ("content/tags.toml", "[", true),
             ("assets/source/gardens.toml", "[", true),
-            ("assets/styles/site/tokens.css", "", true),
+            ("assets/styles/tokens.css", "", true),
             // The images in it are missed on the last good page.
             (archive, "{", true),
             ("content/notes/A.md", "[gone](Gone.md)", false),
             ("assets/baked/music.txt", "{", false),
-            ("assets/styles/site/site.css", "@media {", false),
+            ("assets/styles/site.css", "@media {", false),
             ("assets/scripts/website.js", "let a = ;", false),
         ] {
             let found = is_incomplete(&|site| site.save(path, text)).await;

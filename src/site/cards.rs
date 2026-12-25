@@ -236,5 +236,5 @@ mod tests {
         assert!(cards.outputs().next().is_none() && !cards.is_complete());
     }
 
-    const TOKENS: &str = "assets/styles/site/tokens.css";
+    const TOKENS: &str = "assets/styles/tokens.css";
 }

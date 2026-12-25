@@ -213,7 +213,7 @@ mod tests {
     use super::*;
 
     fn tokens() -> String {
-        crate::styles::site_sources()["site/tokens.css"].clone()
+        crate::styles::site_sources()["tokens.css"].clone()
     }
 
     #[test]

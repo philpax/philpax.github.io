@@ -332,7 +332,7 @@ mod tests {
         expect_new("another document", false).await;
         append("content/blog/first-post/index.md", "\n\nMore.\n");
         expect_new("its text", true).await;
-        append("assets/styles/site/page.css", "\n.more { color: red; }\n");
+        append("assets/styles/page.css", "\n.more { color: red; }\n");
         expect_new("the stylesheet", true).await;
         append("assets/scripts/website.js", "\nwindow.more = 1;\n");
         expect_new("the script", true).await;

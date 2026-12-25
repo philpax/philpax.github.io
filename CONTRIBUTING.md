@@ -49,7 +49,7 @@ cargo run -- check --drafts
 
 ### Styles
 
-The stylesheet is plain CSS in `assets/styles/`. `site/` is the site's sheet (`site.css` imports the rest, in order). `src/styles/mod.rs` bundles it with `document.css` and the syntax highlighter's generated theme, minifies the result with Lightning CSS and puts it into `/styles.css`, behind the fonts' generated `@font-face` rules. A new file in `site/` must be imported in `site.css`. No browser targets are set, so newer syntax is served as it is. Lightning CSS still drops a declaration that a later one in the same rule overrides, such as `100vh` before `100svh`, so put a fallback for older browsers behind `@supports`.
+The stylesheet is plain CSS in `assets/styles/`. `site.css` imports the rest in order, and with them `syntax.css`, the syntax highlighter's theme, which is generated. `src/styles/mod.rs` bundles them, minifies the result with Lightning CSS and puts it into `/styles.css`, behind the fonts' generated `@font-face` rules. A new file must be imported in `site.css`. No browser targets are set, so newer syntax is served as it is. Lightning CSS still drops a declaration that a later one in the same rule overrides, such as `100vh` before `100svh`, so put a fallback for older browsers behind `@supports`.
 
 ### Page Grid
 
@@ -110,7 +110,7 @@ jc3vrs = "jc3vr"
 
 The old `/tags/jc3vrs/` page redirects to `/tags/jc3vr/`. Aliases do not appear in tag indexes. Document tags resolve to their canonical names before rendering and indexing, including older frontmatter that still uses an alias. Duplicate names collapse to one tag per document. Alias chains resolve directly to the final target. Cycles, missing targets, and names that have both an alias and a description fail validation. Tag names use lowercase ASCII letters, digits, and hyphens; `index` is reserved for the tag index page.
 
-Document headings and listing summaries use `src/views/components/document_meta.rs` for slash-separated metadata. Their shared styles are in `assets/styles/site/metadata.css`. Full headings include the document type and word count; summaries include a note's parent folders. Optional author credits appear as a separate segment. Draft labels and tags follow the other metadata.
+Document headings and listing summaries use `src/views/components/document_meta.rs` for slash-separated metadata. Their shared styles are in `assets/styles/metadata.css`. Full headings include the document type and word count; summaries include a note's parent folders. Optional author credits appear as a separate segment. Draft labels and tags follow the other metadata.
 
 **Notes** derive their title and dates from the filename and Git:
 - `title` = filename (without `.md` extension)

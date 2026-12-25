@@ -73,5 +73,5 @@ const SHARED: [&str; 5] = [
     "assets/source/icon.png",
     "assets/source/eglantine/figures/abeille.png",
     "assets/source/eglantine/src",
-    "assets/styles/site/tokens.css",
+    "assets/styles/tokens.css",
 ];

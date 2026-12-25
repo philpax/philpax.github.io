@@ -17,7 +17,7 @@ fn errors_are_printed_once() {
     let directory = TestDir::new("serve-cli");
     let root = directory.path();
     copy_fixture(root);
-    let sheet = "assets/styles/site/page.css";
+    let sheet = "assets/styles/page.css";
     std::fs::write(root.join(sheet), "@media {").unwrap();
     // It still says how large it is.
     let image = root.join("content/blog/first-post/wide.png");

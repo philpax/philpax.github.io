@@ -90,7 +90,7 @@ async fn reads_do_not_reload() {
 async fn css_edit_reloads() {
     let server = TestServer::start().await;
     let mut tab = server.open(ENGINE_URL).await;
-    let sheet = "assets/styles/site/page.css";
+    let sheet = "assets/styles/page.css";
     server.write(sheet, server.read(sheet) + "\n.added { color: red; }\n");
     tab.reloads().await;
     assert!(server.text("/styles.css").await.contains(".added"));

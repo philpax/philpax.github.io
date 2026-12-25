@@ -26,14 +26,7 @@ impl Query for Sheet {
     const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let names: Vec<String> = styles::FOLDERS
-            .iter()
-            .flat_map(|folder| {
-                let names = files(&cx, &Path::new(STYLES).join(folder), ".css");
-                names.into_iter().map(move |name| format!("{folder}{name}"))
-            })
-            .collect();
-        let sources = read(&cx, STYLES, names).await?;
+        let sources = read(&cx, STYLES, ".css").await?;
         styles::bundle(&sources.into_iter().collect())
     }
 }
@@ -47,8 +40,7 @@ impl Query for Script {
     const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let names = files(&cx, Path::new(SCRIPTS), ".js");
-        let sources = read(&cx, SCRIPTS, names).await;
+        let sources = read(&cx, SCRIPTS, ".js").await;
         sources.and_then(|sources| js::bundle(&sources)).into()
     }
 }
@@ -67,33 +59,30 @@ pub fn part() -> Part {
 
 // --- Private implementation details ---
 
-/// The names of the files in a directory that end in `extension`.
-fn files<Q: Query>(cx: &Cx<Q>, directory: &Path, extension: &str) -> Vec<String> {
-    let entries = cx.input(Dir(directory.into())).unwrap_or_default();
-    let files = entries.iter().filter(|(_, kind)| **kind == EntryKind::File);
-    let names = files.map(|(name, _)| name);
-    names
-        .filter(|name| name.ends_with(extension))
-        .cloned()
-        .collect()
-}
-
-/// The text of each of the files `names` in a directory, with its name.
+/// The name and the text of each file in a directory whose name ends in `extension`.
 async fn read<Q: Query>(
     cx: &Cx<Q>,
     directory: &str,
-    names: Vec<String>,
+    extension: &str,
 ) -> Result<Vec<(String, String)>, Diagnostic> {
+    let entries = cx.input(Dir(directory.into())).unwrap_or_default();
+    let is_wanted = |(name, kind): &(&String, &EntryKind)| {
+        **kind == EntryKind::File && name.ends_with(extension)
+    };
+    let names: Vec<_> = entries
+        .iter()
+        .filter(is_wanted)
+        .map(|(name, _)| name)
+        .collect();
     let path = |name: &String| Path::new(directory).join(name);
-    let texts = cx.all(names.iter().map(|name| Text(path(name))));
-    let mut files = Vec::new();
-    for (name, text) in names.iter().zip(texts.await) {
-        match &*text {
-            Ok(text) => files.push((name.clone(), text.clone())),
-            Err(error) => return Err(Diagnostic::error(path(name), error)),
-        }
-    }
-    Ok(files)
+    let texts = cx.all(names.iter().map(|name| Text(path(name)))).await;
+    let texts = names.into_iter().zip(texts);
+    texts
+        .map(|(name, text)| match &*text {
+            Ok(text) => Ok((name.clone(), text.clone())),
+            Err(error) => Err(Diagnostic::error(path(name), error)),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -101,7 +90,7 @@ mod tests {
     use super::*;
     use crate::site::testing::TestSite;
 
-    const SITE: &str = "assets/styles/site/site.css";
+    const SITE: &str = "assets/styles/site.css";
 
     #[tokio::test(flavor = "multi_thread")]
     async fn the_sheet_follows_its_files() {
@@ -116,7 +105,7 @@ mod tests {
         site.save(SITE, format!("@import './new.css';\n{source}"));
         let error = site.get(Sheet).await.unwrap_err();
         assert!(error.to_string().contains("new.css"), "{error}");
-        site.save("assets/styles/site/new.css", ".new { color: red; }");
+        site.save("assets/styles/new.css", ".new { color: red; }");
         assert!(site.get(Sheet).await.unwrap().contains(".new{color:red}"));
     }
 

@@ -2,6 +2,13 @@
    LAYOUT — the root, the page widths, the header, nav and footer.
    ======================================================================== */
 
+/* Fills the window, so .site's minimum height has something to measure, and
+   paints what is past its edges. */
+html {
+  height: 100%;
+  background: var(--canvas);
+}
+
 /* The root is the container for width queries: the site responds to its own
    width, not the window's. */
 .site {
@@ -11,6 +18,7 @@
   flex-direction: column;
   container: site / inline-size;
   min-height: 100%;
+  margin: 0;
   font-family: var(--f-ui);
   /* Anchors the type ladder. */
   font-size: var(--text-base);

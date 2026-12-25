@@ -14,18 +14,15 @@ use crate::{diagnostics::Diagnostic, layout::STYLES, syntax};
 
 /// The sheet's design tokens, from the site root. The preview images are drawn with them too.
 pub fn tokens_path() -> PathBuf {
-    Path::new(STYLES).join("site/tokens.css")
+    Path::new(STYLES).join("tokens.css")
 }
 
-/// The sheet's source files, by path from [`STYLES`].
+/// The sheet's source files in [`STYLES`], by name.
 pub type Sources = BTreeMap<String, String>;
 
-/// Where in [`STYLES`] there are source files.
-pub const FOLDERS: [&str; 2] = ["", "site/"];
-
-/// Bundles the document styles, `site/` (with its `@import`s) and the highlighter's token
-/// colours into one minified sheet. The `@font-face` rules come from `crate::fonts` and are
-/// prepended by the caller.
+/// Bundles `site.css` and what it imports into one minified sheet. It can import `syntax.css`,
+/// which is generated. The `@font-face` rules come from `crate::fonts` and are prepended by the
+/// caller.
 pub fn bundle(sources: &Sources) -> Result<String, Diagnostic> {
     let files = Files {
         sources,
@@ -66,30 +63,25 @@ pub fn bundle(sources: &Sources) -> Result<String, Diagnostic> {
 #[cfg(test)]
 pub fn site_sources() -> Sources {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(STYLES);
-    let mut sources = Sources::new();
-    for folder in FOLDERS {
-        for entry in std::fs::read_dir(directory.join(folder)).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().is_some_and(|extension| extension == "css") {
-                let name = path.file_name().unwrap().to_str().unwrap();
-                let source = std::fs::read_to_string(&path).unwrap();
-                sources.insert(format!("{folder}{name}"), source);
-            }
-        }
-    }
-    sources
+    let paths = std::fs::read_dir(directory).unwrap();
+    let paths = paths.map(|entry| entry.unwrap().path());
+    paths
+        .filter(|path| path.extension().is_some_and(|extension| extension == "css"))
+        .map(|path| {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            (name.to_string(), std::fs::read_to_string(&path).unwrap())
+        })
+        .collect()
 }
 
 // --- Private implementation details ---
 
-/// The file the bundle starts from, which only imports the others.
-const ENTRY: &str = "entry.css";
-const ENTRY_SOURCE: &str =
-    "@import './document.css'; @import './site/site.css'; @import './syntax.css';";
+/// The file the bundle starts from.
+const ENTRY: &str = "site.css";
 /// The highlighter's generated theme.
 const SYNTAX: &str = "syntax.css";
 
-/// The files the bundler reads: the sheet's sources and the two that are generated.
+/// The files the bundler reads: the sheet's sources and the one that is generated.
 struct Files<'a> {
     sources: &'a Sources,
     syntax: String,
@@ -98,7 +90,6 @@ struct Files<'a> {
 impl Files<'_> {
     fn get(&self, name: &str) -> Option<&str> {
         match name {
-            ENTRY => Some(ENTRY_SOURCE),
             SYNTAX => Some(&self.syntax),
             _ => self.sources.get(name).map(String::as_str),
         }
@@ -188,7 +179,7 @@ fn unreadable_media(rules: &CssRuleList) -> Option<Location> {
 
 /// A problem at a place in the sheet's sources, whose lines Lightning CSS counts from 0.
 fn diagnostic(message: String, location: Option<ErrorLocation>) -> Diagnostic {
-    match location.filter(|at| ![ENTRY, SYNTAX].contains(&at.filename.as_str())) {
+    match location {
         Some(at) => Diagnostic::error(
             Path::new(STYLES).join(at.filename),
             format!("line {}, column {}: {message}", at.line + 1, at.column),
@@ -201,25 +192,24 @@ fn diagnostic(message: String, location: Option<ErrorLocation>) -> Diagnostic {
 mod tests {
     use super::*;
 
-    /// The smallest set of files that bundles, with `site` as `site/site.css`.
+    /// `site.css`, and another file that it can import.
     fn sources(site: &str) -> Sources {
         Sources::from([
-            ("document.css".into(), "html { height: 100%; }".into()),
-            ("site/site.css".into(), site.into()),
-            ("site/a.css".into(), ".a { color: red; }".into()),
+            ("site.css".into(), site.into()),
+            ("a.css".into(), ".a { color: red; }".into()),
         ])
     }
 
     #[test]
     fn files_are_bundled_in_order() {
-        let css = bundle(&sources("@import './a.css'; .b { color: blue; }")).unwrap();
+        let css = "@import './a.css'; @import './syntax.css'; .b { color: blue; }";
+        let css = bundle(&sources(css)).unwrap();
         let at = |text: &str| {
             css.find(text)
                 .unwrap_or_else(|| panic!("no {text} in {css}"))
         };
-        assert!(at("html{height:100%}") < at(".a{color:red}"));
-        assert!(at(".a{color:red}") < at(".b{color:"));
-        assert!(at(".b{color:") < at("--code-background"));
+        assert!(at(".a{color:red}") < at("--code-background"));
+        assert!(at("--code-background") < at(".b{color:"));
         assert!(!css.contains("@import"));
     }
 
@@ -228,26 +218,23 @@ mod tests {
         let error = bundle(&sources("\n@import './gone.css';")).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "error: assets/styles/site/site.css: line 2, column 1: \
-             no such file: assets/styles/site/gone.css"
+            "error: assets/styles/site.css: line 2, column 1: \
+             no such file: assets/styles/gone.css"
         );
         let error = bundle(&sources("\n\n.x { color: red; } }")).unwrap_err();
         assert_eq!(
             error.source.as_deref(),
-            Some(Path::new("assets/styles/site/site.css"))
+            Some(Path::new("assets/styles/site.css"))
         );
         assert!(error.message.starts_with("line 3, "), "{error}");
     }
 
-    /// There is no such file as the one that imports it.
     #[test]
-    fn a_missing_first_file_is_not_placed_in_one_that_is_generated() {
-        let mut sources = sources("");
-        sources.remove("document.css");
-        let error = bundle(&sources).unwrap_err();
+    fn a_sheet_without_its_first_file_is_an_error() {
+        let error = bundle(&Sources::new()).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "error: assets/styles: no such file: assets/styles/document.css"
+            "error: assets/styles: no such file: assets/styles/site.css"
         );
     }
 
@@ -255,10 +242,10 @@ mod tests {
     #[test]
     fn of_several_errors_the_first_is_given() {
         let mut sources = sources("@import './a.css';\n@import './gone.css';");
-        sources.insert("site/a.css".into(), "\n.a { color: red; } }".into());
+        sources.insert("a.css".into(), "\n.a { color: red; } }".into());
         for _ in 0..50 {
             let error = bundle(&sources).unwrap_err().to_string();
-            assert!(error.contains("site/a.css: line 2, "), "{error}");
+            assert!(error.contains("/a.css: line 2, "), "{error}");
         }
     }
 
@@ -269,7 +256,7 @@ mod tests {
             let error = bundle(&sources(&nested)).unwrap_err();
             assert_eq!(
                 error.to_string(),
-                "error: assets/styles/site/site.css: line 2, column 3: \
+                "error: assets/styles/site.css: line 2, column 3: \
                  this media query can't be read"
             );
         }
@@ -323,10 +310,9 @@ mod tests {
     #[test]
     fn every_file_is_imported() {
         let sources = site_sources();
-        for name in sources.keys().filter_map(|name| name.strip_prefix("site/")) {
+        for name in sources.keys().filter(|name| *name != ENTRY) {
             let import = format!("@import './{name}';");
-            let is_imported = sources["site/site.css"].contains(&import);
-            assert!(is_imported || name == "site.css", "{name}");
+            assert!(sources[ENTRY].contains(&import), "{name}");
         }
     }
 
@@ -334,7 +320,7 @@ mod tests {
     #[test]
     fn widths_that_are_written_out_are_those_of_the_tokens() {
         let sheet = site_sources();
-        let tokens = &sheet["site/tokens.css"];
+        let tokens = &sheet["tokens.css"];
         // In rem. Lightning CSS does the sums once every token is replaced by what it stands for.
         let sum = |expression: &str| {
             let mut value = expression.to_string();
@@ -356,7 +342,7 @@ mod tests {
             ("footnotes.css", "var(--measure) + var(--sidenote-gutter)"),
         ] {
             let query = format!("(width >= {})", sum(expression));
-            let is_there = sheet[&format!("site/{file}")].contains(&query);
+            let is_there = sheet[file].contains(&query);
             assert!(is_there, "{file} has no {query}, which is {expression}");
         }
     }

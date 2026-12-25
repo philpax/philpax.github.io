@@ -251,7 +251,7 @@ mod tests {
     async fn files_of_the_whole_site() {
         for (path, contents) in [
             ("assets/baked/music.txt", "{"),
-            ("assets/styles/site/site.css", ".x { color: red; } }"),
+            ("assets/styles/site.css", ".x { color: red; } }"),
             ("assets/scripts/website.js", "let a = ;"),
         ] {
             let errors = errors_after(|site| site.save(path, contents)).await;

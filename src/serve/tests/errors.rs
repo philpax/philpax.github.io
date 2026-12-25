@@ -99,13 +99,7 @@ async fn broken_post_keeps_its_index_and_tag_pages() {
 #[tokio::test(flavor = "multi_thread")]
 async fn broken_css_keeps_last_good_sheet() {
     let server = TestServer::start().await;
-    keeps_last_good_bundle(
-        &server,
-        "assets/styles/site/page.css",
-        "/styles.css",
-        "@media {",
-    )
-    .await;
+    keeps_last_good_bundle(&server, "assets/styles/page.css", "/styles.css", "@media {").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -306,7 +300,7 @@ async fn a_page_deleted_during_an_error_goes_once_it_is_mended() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_last_good_version_is_the_last_one_there_was() {
     let server = TestServer::start().await;
-    let sheet = "assets/styles/site/page.css";
+    let sheet = "assets/styles/page.css";
     let css = server.read(sheet);
     let mut tab = server.open(POST_URL).await;
     server.write(sheet, format!("{css}\n.newer {{ color: red; }}\n"));
