@@ -82,23 +82,21 @@ impl<'a> Record<'a> {
             title,
             published_at,
             location,
-            description: _,
+            description,
             tags,
             markdown: (markdown, rest),
         } = self;
-        let published_at = published_at.map(|date| date.to_rfc3339());
 
-        let mut parts = vec![title.to_string(), published_at.unwrap_or_default()];
-        parts.push(location.id.join("/"));
+        let mut parts = vec![
+            site.to_string(),
+            title.to_string(),
+            published_at.map_or_else(String::new, |date| date.to_rfc3339()),
+            location.url_path(),
+            description.unwrap_or_default().to_string(),
+        ];
         parts.extend(tags.iter().cloned());
         parts.extend([String::new(), markdown.to_string()]);
         parts.extend(rest.map(str::to_string));
-        parts.push(site.to_string());
-        // A known gap: the description and the stream, which is in the record's path, are not
-        // covered, so nobody is told that the record is out of date after a change to only
-        // those. Covering them changes every hash, and then every post has to be published
-        // again. When that is due anyway, this line is all that is missing:
-        // parts.extend([self.description.unwrap_or_default().to_string(), location.url_path()]);
 
         let hash = Sha256::digest(parts.join("\0"));
         hash.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -133,16 +131,16 @@ mod tests {
     }
 
     /// The hashes of published posts are in their frontmatter, so they can't come to be made in
-    /// another way by accident. These were made before there was a `Record`.
+    /// another way by accident.
     #[test]
     fn hashes_stay_as_they_were() {
         assert_eq!(
             hash(POST),
-            "c793569a8d50062ca4d3816a82c0eb76f3b1f7dbfecca066a788e9e47465d46f"
+            "f3bba2c98207a9d5ef172c59024b8eebd2ef7c60b8ffd052f8d03cf2ef9e2ce2"
         );
         assert_eq!(
             hash("+++\ntitle = \"A\"\n+++\n<!-- more -->"),
-            "08237eb191ffcb01070e30b4909cb88886bbd3a4f1238f953ca92b5caf75e30f"
+            "7ec2508a101b08d1a32a1b1472a1ddffc92e46d4525024a9cc2d6dd30499de52"
         );
     }
 
@@ -151,6 +149,7 @@ mod tests {
         let original = hash(POST);
         for (from, to) in [
             ("A post", "Another"),
+            ("Short", "Brief"),
             ("2025-02-02", "2025-02-03"),
             ("\"b\"", "\"c\""),
             ("two", "2"),
@@ -158,11 +157,13 @@ mod tests {
         ] {
             assert_ne!(hash(&POST.replace(from, to)), original, "{from}");
         }
-        let elsewhere = "content/blog/another/index.md";
-        assert_ne!(
-            with_record(elsewhere, POST, |record| record.hash()),
-            original
-        );
+        for elsewhere in [
+            "content/blog/another/index.md",
+            "content/updates/a-post/index.md",
+        ] {
+            let moved = with_record(elsewhere, POST, |record| record.hash());
+            assert_ne!(moved, original, "{elsewhere}");
+        }
         let other_site = with_record("content/blog/a-post/index.md", POST, |record| {
             let site = "at://a/c".to_string();
             Record { site, ..record }.hash()

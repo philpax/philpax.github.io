@@ -8,7 +8,7 @@ tags=["d"]
 
 [standard_site]
 uri = "at://did:plc:wamidydbgu3u6fk3yckaglnz/site.standard.document/3mn73mfgo7w2r"
-hash = "b40327350764ba20a0e5654b7898c402b8fac96c3b18921637b77a6c7b6174a8"
+hash = "807ac84ec1f8c20246218b9672d5e64bb1ec7d047044e8369eee25397de44d68"
 +++
 
 Several months ago, my family found ourselves in the most tedious of quests: searching for a new house. Our old house was showing all the signs of advanced age: weakened structural integrity, cracks in the walls, failing appliances - and there was only so much we could do to patch around the fundamental issues. "Enough," said we, "it's time to go."

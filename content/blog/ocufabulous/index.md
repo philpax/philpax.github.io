@@ -8,7 +8,7 @@ tags=["xr"]
 
 [standard_site]
 uri = "at://did:plc:wamidydbgu3u6fk3yckaglnz/site.standard.document/3mn73mfndgm2m"
-hash = "de684ad505cf92dd6b94b6b6b063f1aea0ae8092d182422200f99744cd027768"
+hash = "d102fb277590946a35d2a004798eba9052aea1ca148e45b4fb0c82ae6fe30160"
 +++
 
 The [Oculus Rift Development Kit 2](http://www.oculus.com/blog/announcing-the-oculus-rift-development-kit-2-dk2/) is Oculus' latest virtual reality headset available to the "public." As the name suggests, it exists to allow developers to produce and test experiences for the eventual consumer version.

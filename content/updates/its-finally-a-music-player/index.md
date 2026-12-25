@@ -8,7 +8,7 @@ tags=["blackbird", "website", "music", "hardware", "nixos"]
 
 [standard_site]
 uri = "at://did:plc:wamidydbgu3u6fk3yckaglnz/site.standard.document/3mn73mgsxak24"
-hash = "e3eba4d1e335a2bfa7da6173322415a4db3de2a4f56fe67a69ed346e0fba6626"
+hash = "d357a842e8cc59abc9760310e7d5083bed6f97444742c94b73f274c8b3cdc268"
 +++
 
 Hello, hello! It has been just over three weeks since my last update. I'm not proud of that, but it is what it is: I've been doing some work for [Wayfarer Labs](https://wayfarerlabs.ai/), which has dominated much of my free time of recent. It's not always easy working across timezones!

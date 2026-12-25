@@ -8,7 +8,7 @@ tags=["paxboard", "dalamud"]
 
 [standard_site]
 uri = "at://did:plc:wamidydbgu3u6fk3yckaglnz/site.standard.document/3mn73mhgcll2h"
-hash = "7d5712b0a59ee0a3da4c2d2a191c2d7af787b86fcc253c947f19cbe5704218b1"
+hash = "440ccfeb2a6a0c1c9d4bcb17149d8244e8d694e1a2a1484569207831f2e48b3b"
 +++
 
 Last week was a terribly busy week at work, which left me without a lot of energy to work on my own projects. Things should calm down after this, but nevertheless, I am left without much to show for this week.

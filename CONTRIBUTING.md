@@ -358,8 +358,9 @@ records, making them discoverable on the AT Protocol network while the content s
   (`Location::route_path`), and `textContent` uses the shared `markdown_to_plaintext` — so neither
   can drift from the site. The fingerprint also covers the publication's AT-URI, so moving the
   publication repoints every document through a normal backfill instead of leaving stale `site`
-  references behind. It leaves out `short` and the stream: publish a post again by hand after
-  changing only those. `Record::hash` says how to add them, which makes every record stale.
+  references behind. It is only kept in the frontmatter, so a change to how `Record::hash` makes it
+  needs no post to be published again: check that the records on the PDS match the posts, and write
+  the new fingerprints into the frontmatter in the same commit.
 - **Build output**: the SSG emits `/.well-known/site.standard.publication` (the derived AT-URI)
   and, for any post with a `[standard_site]` URI, a `<link rel="site.standard.document" href="at://…">`
   tag in its `<head>`. Posts without a record emit no link, so unpublished content is never advertised.
