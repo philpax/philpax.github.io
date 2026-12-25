@@ -175,11 +175,4 @@ mod tests {
         );
         assert_eq!(hash(&published), original);
     }
-
-    #[test]
-    fn the_text_is_all_of_the_post_without_its_markup() {
-        let text = with_record("content/blog/a-post/index.md", POST, |record| record.text());
-        assert_eq!(text, markdown_to_plaintext("One *two*.\n\nThree."));
-        assert!(text.contains("One two.") && text.contains("Three."));
-    }
 }

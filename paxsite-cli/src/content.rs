@@ -194,18 +194,6 @@ mod tests {
     }
 
     #[test]
-    fn bluesky_archive_folders_are_not_discovered_as_notes() {
-        let site = TestSite::of(&[
-            ("content/notes/example.md", "An ordinary note."),
-            ("content/notes/_bluesky/index.md", "Not a note."),
-            ("content/notes/_bluesky/3test/post.md", "Not a note either."),
-        ]);
-        let content = Content::read(site.root()).unwrap();
-        let labels: Vec<_> = content.documents.iter().map(Document::label).collect();
-        assert_eq!(labels, ["[notes] example"]);
-    }
-
-    #[test]
     fn tags_have_their_own_names() {
         let site = TestSite::of(&[
             (

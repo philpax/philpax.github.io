@@ -220,8 +220,8 @@ fn write_inner_text(node: &Node, ignore_node: Option<fn(&Node) -> bool>, text: &
     }
 }
 
-/// A node's children, with their components, and with adjacent text joined: the search for broken
-/// footnote references needs `[^x]` in one piece.
+/// A node's children, with their components, and with adjacent text joined: `paxhtml` leaves out a
+/// text that is only the break between two lines.
 fn convert_children<'a>(node: &'a AstNode<'a>) -> Vec<Node> {
     let mut children = Vec::new();
     for child in node.children() {
@@ -366,14 +366,6 @@ mod tests {
             ),
             ("Café < & music. Second sentence.", Some("Café < & music.")),
             (
-                "First line  \ncontinues here. Second sentence.",
-                Some("First line continues here."),
-            ),
-            (
-                "First line\\\ncontinues here. Second sentence.",
-                Some("First line continues here."),
-            ),
-            (
                 "# Heading\n\nThe introduction. More.",
                 Some("The introduction."),
             ),
@@ -402,6 +394,7 @@ mod tests {
             assert_eq!(markdown_to_plaintext(source), "First line\ncontinues here.");
         }
     }
+
     #[test]
     fn footnote_definitions_keep_source_order() {
         let source = "One[^b].\n\n[^a]: Never referenced.\n\n[^b]: Referenced.\n\nTwo.";

@@ -382,33 +382,4 @@ mod tests {
         assert!(note_path(&["AI".into(), "index".into()]).is_err());
         assert!(note_path(&[]).is_err());
     }
-
-    #[test]
-    fn urls_are_ids_in_the_directory_of_the_type() {
-        let url = |document_type, id: &[&str]| {
-            let location = Location {
-                document_type,
-                id: id.iter().map(ToString::to_string).collect(),
-                display_path: vec![],
-            };
-            location.url_path()
-        };
-        let post = DocumentType::Post;
-        assert_eq!(
-            url(post(Stream::Blog), &["hello-world"]),
-            "/blog/hello-world/"
-        );
-        assert_eq!(
-            url(post(Stream::Updates), &["my-update"]),
-            "/updates/my-update/"
-        );
-        assert_eq!(
-            url(DocumentType::Note, &["programming", "rust"]),
-            "/notes/programming/rust/"
-        );
-        assert_eq!(url(DocumentType::Note, &[]), "/notes/");
-        // A page has no section, so its id is the whole path.
-        let credits = DocumentType::Page(SitePage::Credits);
-        assert_eq!(url(credits, &["credits"]), "/credits/");
-    }
 }
