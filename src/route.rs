@@ -1,4 +1,4 @@
-//! Where everything on the site is.
+//! The URLs and output paths of the site's pages, and of its other files at fixed addresses.
 
 use std::path::{Path, PathBuf};
 
@@ -7,12 +7,10 @@ use paxsite_content::{CONFIG, DocumentType, Location, SitePage, Stream, Tag};
 
 use crate::section::Section;
 
-/// A page.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Route {
     Front,
-    /// The page that a section opens with. That of the notes is a note, which every other is
-    /// under.
+    /// The index page of a section. For the notes, this is the note `content/notes/index.md`.
     Section(Section),
     Tag(Tag),
     /// GitHub Pages serves this for unknown paths.
@@ -22,7 +20,6 @@ pub enum Route {
 }
 
 impl Route {
-    /// The page that shows the document at `location`.
     pub fn of(location: &Location) -> Self {
         match location.document_type {
             DocumentType::Note if location.is_notes_root() => Self::Section(Section::Notes),
@@ -32,7 +29,6 @@ impl Route {
         }
     }
 
-    /// The part of the site that it belongs to.
     pub fn section(&self) -> Option<Section> {
         match self {
             Self::Front | Self::NotFound => None,
@@ -46,18 +42,17 @@ impl Route {
         self.path().url_path()
     }
 
-    /// The file of the page, from the root of the output.
+    /// The page's file, from the root of the output.
     pub fn output(&self) -> PathBuf {
         self.path().file_path(Path::new(""))
     }
 
-    /// The address that the page should be known by. The one for unknown paths is served at any,
-    /// so it has none.
+    /// `None` for the not-found page, which is served at any address.
     pub fn canonical_url(&self) -> Option<String> {
         (*self != Self::NotFound).then(|| absolute(&self.url()))
     }
 
-    /// The image that stands for the page where it is shared.
+    /// The image shown for the page where it is shared.
     pub fn preview_url(&self) -> String {
         let (directory, name) = match self {
             Self::Front => ("pages", "index".to_string()),
@@ -95,7 +90,7 @@ impl Asset {
     }
 }
 
-/// A URL of the site for use outside it, where one that starts with a slash means nothing.
+/// The full address of `url`, which is from the root of the site, for use outside the site.
 pub fn absolute(url: &str) -> String {
     format!("{}{url}", CONFIG.base_url)
 }

@@ -1,6 +1,3 @@
-//! How counts are written.
-
-/// `word`, in the plural unless there is one of it.
 pub fn pluralize(word: &str, count: usize) -> String {
     match count {
         1 => word.to_string(),
@@ -8,7 +5,6 @@ pub fn pluralize(word: &str, count: usize) -> String {
     }
 }
 
-/// `1234567` as `1,234,567`.
 pub fn with_commas(count: usize) -> String {
     let digits = count.to_string();
     let mut text = String::new();

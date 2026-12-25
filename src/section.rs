@@ -16,7 +16,7 @@ impl Section {
         [blog, updates, notes, tags, Self::Credits]
     };
 
-    /// Those that the navigation links to, in order. A link to one has its colour and its mark.
+    /// The sections in the navigation, in order. A link into one has its colour and its mark.
     pub const NAV: [Self; 4] = [
         Self::Stream(Stream::Blog),
         Self::Stream(Stream::Updates),
@@ -24,7 +24,7 @@ impl Section {
         Self::Tags,
     ];
 
-    /// The section that a document is in, unless it's a part of the front page.
+    /// `None` for a document that is part of the front page.
     pub fn of(document_type: DocumentType) -> Option<Self> {
         match document_type {
             DocumentType::Post(stream) => Some(Self::Stream(stream)),
@@ -56,7 +56,7 @@ impl Section {
         }
     }
 
-    /// What one of the documents in it is called, if it holds any.
+    /// What a document in it is called, if it holds any.
     pub fn document(self) -> Option<&'static str> {
         match self {
             Self::Stream(Stream::Blog) => Some("Post"),
@@ -66,8 +66,7 @@ impl Section {
         }
     }
 
-    /// The first part of the URLs in it. The stylesheet knows it by this name
-    /// (`data-section`).
+    /// The first part of its URLs, and its name in the stylesheet (`data-section`).
     pub fn directory(self) -> &'static str {
         match self {
             Self::Stream(stream) => stream.dir_name(),
@@ -77,7 +76,7 @@ impl Section {
         }
     }
 
-    /// The name of its colours and its mark among the tokens, such as `--c-post`.
+    /// Its name in the tokens, such as the `post` of `--c-post`.
     pub fn token(self) -> &'static str {
         match self {
             Self::Stream(Stream::Blog) => "post",

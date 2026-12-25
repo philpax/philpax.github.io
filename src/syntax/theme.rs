@@ -5,8 +5,8 @@ use arborium_theme::{
     theme::{Color, Style, Theme, builtin},
 };
 
-/// The colours of a block of code and of each kind of token in it: GitHub's, in light and in
-/// dark, whichever the element's colour scheme is.
+/// The colours of a block of code and of each kind of token in it, from GitHub's light and dark
+/// themes.
 pub fn css() -> String {
     let (light, dark) = (builtin::github_light(), builtin::github_dark());
     let mut css = format!(
@@ -92,7 +92,8 @@ mod tests {
             .collect()
     }
 
-    /// Arborium writes a sheet for one theme at a time.
+    /// Compares each side of the `light-dark()`s with the sheet that Arborium writes for that
+    /// theme.
     #[test]
     fn each_theme_is_as_arborium_writes_it() {
         let css = css();

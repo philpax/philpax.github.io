@@ -34,7 +34,7 @@ pub struct SyntaxHighlighter {
 }
 
 impl SyntaxHighlighter {
-    /// Display name for a language: canonical name, or `text`.
+    /// The canonical name of a language, or the name as given if it is unknown. `text` for `None`.
     pub fn language_name<'a>(&self, language: Option<&'a str>) -> &'a str {
         match language {
             Some(language) => arborium::detect_language(language).unwrap_or(language),
@@ -42,7 +42,6 @@ impl SyntaxHighlighter {
         }
     }
 
-    /// The grammar that highlights a language, if there is one.
     pub fn grammar<'a>(&self, language: Option<&'a str>) -> Option<&'a str> {
         let grammar = match self.language_name(language) {
             "crystal" => "ruby",
@@ -53,8 +52,8 @@ impl SyntaxHighlighter {
         self.store.get(grammar).is_some().then_some(grammar)
     }
 
-    /// Inline code without the language that can come before it, as in `rs:Option<T>`, and that
-    /// language. A colon after anything that has no grammar is part of the code.
+    /// Splits inline code such as `rs:Option<T>` into its language and the code itself. A colon
+    /// after anything that has no grammar is part of the code.
     pub fn parse_inline_code<'a>(&self, code: &'a str) -> (Option<&'a str>, &'a str) {
         if let Some(colon_pos) = code.find(':') {
             let potential_lang = &code[..colon_pos];
@@ -68,7 +67,7 @@ impl SyntaxHighlighter {
         (None, code)
     }
 
-    /// The code's HTML, highlighted by one of the grammars that [`Self::grammar`] gives.
+    /// Returns HTML. `grammar` must be from [`Self::grammar`].
     pub fn highlight(&self, grammar: &str, code: &str) -> Result<String, String> {
         Highlighter::with_store_and_config(self.store.clone(), self.config.clone())
             .highlight(grammar, code)
@@ -113,7 +112,7 @@ mod tests {
         assert!(syntax.grammar(Some("std")).is_none());
     }
 
-    /// Or a new grammar would be slow in a development build.
+    /// A grammar that `Cargo.toml` doesn't list is slow in a development build.
     #[test]
     fn every_grammar_is_optimised_in_development() {
         let [manifest, lockfile] = [

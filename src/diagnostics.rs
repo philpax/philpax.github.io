@@ -7,7 +7,7 @@ use std::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Severity {
-    /// The page it was found on can't be published.
+    /// If there are any, a build writes nothing.
     Error,
     Warning,
 }
@@ -42,7 +42,7 @@ impl Diagnostic {
         }
     }
 
-    /// An error that no one file is to blame for.
+    /// An error that isn't in any one file.
     pub fn general(message: impl ToString) -> Self {
         Self {
             severity: Severity::Error,
@@ -51,7 +51,6 @@ impl Diagnostic {
         }
     }
 
-    /// The error of an output that is made by slow work.
     pub fn failed_to_make(output: &Path, error: &anyhow::Error) -> Self {
         Self::general(format!("failed to make {}: {error:#}", output.display()))
     }
@@ -61,7 +60,7 @@ impl Diagnostic {
     }
 }
 
-/// Prints what went wrong with something that the site is fine without.
+/// Prints a warning about something that the site can do without.
 pub fn warn(message: impl ToString) {
     let warning = Diagnostic {
         severity: Severity::Warning,
@@ -70,8 +69,7 @@ pub fn warn(message: impl ToString) {
     eprintln!("{warning}");
 }
 
-/// What one render has found so far. Views add to it through a shared reference, as they
-/// do with the render's bump allocator.
+/// The problems found during one render. Views add to it through a shared reference.
 #[derive(Debug, Default)]
 pub struct Diagnostics(RefCell<Vec<Diagnostic>>);
 
@@ -84,7 +82,6 @@ impl Diagnostics {
         self.push(Severity::Warning, source, message.into());
     }
 
-    /// Everything found so far, leaving none.
     pub fn take(&self) -> Vec<Diagnostic> {
         self.0.take()
     }

@@ -44,7 +44,7 @@ impl FixtureSite {
             .unwrap()
     }
 
-    /// Builds into the directory of this name beside the site, which it returns.
+    /// Builds into a directory called `name` beside the site, and returns its path.
     pub fn build(&self, name: &str, args: &[&str]) -> PathBuf {
         let out = self.directory.path().join(name);
         let args = [&["build", "--out", out.to_str().unwrap()], args].concat();
@@ -63,7 +63,7 @@ impl FixtureSite {
     }
 }
 
-/// Every file under `directory`, as sorted paths from it.
+/// Sorted, as paths from `directory`.
 pub fn files(directory: &Path) -> Vec<String> {
     let mut files = Vec::new();
     let mut pending = vec![directory.to_path_buf()];

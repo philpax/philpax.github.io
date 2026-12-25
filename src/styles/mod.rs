@@ -32,7 +32,8 @@ pub fn bundle(sources: &Sources) -> Result<String, Diagnostic> {
     let mut sheet = Bundler::new(&files, None, ParserOptions::default())
         .bundle(Path::new(ENTRY))
         .map_err(|error| {
-            // It reads the files side by side, and gives whichever error it comes to first.
+            // Lightning CSS reads the files in parallel, and returns whichever error it meets
+            // first.
             first_error(&files, ENTRY, &mut BTreeSet::new())
                 .unwrap_or_else(|| diagnostic(error.kind.to_string(), error.loc))
         })?;
@@ -59,7 +60,6 @@ pub fn bundle(sources: &Sources) -> Result<String, Diagnostic> {
     Ok(printed.code)
 }
 
-/// The site's own sheet, for tests.
 #[cfg(test)]
 pub fn site_sources() -> Sources {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(STYLES);
@@ -81,7 +81,6 @@ const ENTRY: &str = "site.css";
 /// The highlighter's generated theme.
 const SYNTAX: &str = "syntax.css";
 
-/// The files the bundler reads: the sheet's sources and the one that is generated.
 struct Files<'a> {
     sources: &'a Sources,
     syntax: String,
@@ -177,7 +176,7 @@ fn unreadable_media(rules: &CssRuleList) -> Option<Location> {
     })
 }
 
-/// A problem at a place in the sheet's sources, whose lines Lightning CSS counts from 0.
+/// Lightning CSS counts lines from 0, but columns from 1.
 fn diagnostic(message: String, location: Option<ErrorLocation>) -> Diagnostic {
     match location {
         Some(at) => Diagnostic::error(
@@ -238,7 +237,7 @@ mod tests {
         );
     }
 
-    /// Whichever the bundler finds first, which varies.
+    /// Lightning CSS itself returns either of them, and not always the same one.
     #[test]
     fn of_several_errors_the_first_is_given() {
         let mut sources = sources("@import './a.css';\n@import './gone.css';");
@@ -263,7 +262,8 @@ mod tests {
         assert!(bundle(&sources("@media (width > 1px) { a { color: red; } }"),).is_ok());
     }
 
-    /// Lightning CSS would write them out for older browsers, or drop them, if it were given any.
+    /// Lightning CSS would rewrite it for older browsers, or drop it, if it were given browser
+    /// targets.
     #[test]
     fn newer_syntax_is_kept() {
         let source = "@property --x { syntax: '<length>'; inherits: false; initial-value: 0px; }

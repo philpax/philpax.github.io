@@ -14,7 +14,6 @@ use std::{
 
 use common::{FixtureSite, files};
 
-/// The fixture, built with and without drafts.
 struct Built {
     _site: FixtureSite,
     drafts: PathBuf,
@@ -22,8 +21,8 @@ struct Built {
 }
 
 impl Built {
-    /// Shared by the tests that run at the same time, because cutting its fonts takes most of
-    /// the time. The last of them removes it, which nobody would do for a static.
+    /// Shared between the tests, because building it takes most of their time. It is held weakly so
+    /// that the last of them removes its files: a static is never dropped.
     fn get() -> Arc<Self> {
         static BUILT: Mutex<Weak<Built>> = Mutex::new(Weak::new());
         let mut built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);

@@ -1,15 +1,15 @@
-//! What the site's slow work has in common: the fonts, images and drawings that the engine
-//! makes and keeps in `.cache/artifacts/`.
+//! Versions and hashes for the fonts, images and drawings that the engine makes and keeps in
+//! `.cache/artifacts/`.
 
 use std::{collections::BTreeMap, sync::LazyLock};
 
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 
-/// A version for a [`paxsite_engine::Make`], which changes with the code that makes it.
-/// `sources` are the texts of its files, which should have nothing else in them, or an edit to
-/// that makes everything again. `crates` are the names of those that decide what comes out,
-/// wherever they are in the dependency tree.
+/// The version of a [`paxsite_engine::Make`], which changes with the code that makes it. `sources`
+/// are the texts of that code's files. Any edit to them makes everything again, so they should hold
+/// nothing else. `crates` are the crates that decide the result, wherever they are in the
+/// dependency tree.
 ///
 /// Panics if a crate is not in `Cargo.lock`.
 pub fn version(sources: &[&str], crates: &[&str]) -> String {
@@ -26,7 +26,6 @@ pub fn version(sources: &[&str], crates: &[&str]) -> String {
     hex(&hasher.finalize())
 }
 
-/// The SHA-256 of `contents` in hexadecimal.
 pub fn sha256(contents: &[u8]) -> String {
     hex(&Sha256::digest(contents))
 }
@@ -37,8 +36,8 @@ pub fn hex(bytes: &[u8]) -> String {
 
 // --- Private implementation details ---
 
-/// The version of each crate that this was built with. Those of one that is there more than once
-/// are joined, since only Cargo knows which of them is used where.
+/// The version of each crate in `Cargo.lock`. If there are several of one, they are joined, since
+/// only Cargo knows which is used where.
 static LOCKED: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
     #[derive(Deserialize)]
     struct Lockfile {

@@ -12,8 +12,9 @@ use oxc::{
 
 use crate::{diagnostics::Diagnostic, layout::SCRIPTS};
 
-/// Joins `scripts`, given by name and source, and minifies the result. Each can call the functions
-/// of all the others, wherever they are, but use their constants only once the page has loaded.
+/// Joins `scripts`, given as names and sources, and minifies the result. A script can call the
+/// functions of any other, whatever their order, but can use their constants only once the page has
+/// loaded.
 pub fn bundle(scripts: &[(String, String)]) -> Result<String, Diagnostic> {
     // Each is parsed on its own first, so that an error is placed in its file.
     for (name, source) in scripts {

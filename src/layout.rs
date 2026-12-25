@@ -1,6 +1,6 @@
-//! Where things are in the site's directory. What scans the sources, watches them or keeps a build
-//! from deleting them goes by [`ROOTS`], so a new one is only added here. What is deeper in them is
-//! named by whatever reads it.
+//! Where things are in the site's directory. Whatever scans the sources, watches them or keeps a
+//! build from deleting them uses [`ROOTS`], so a new source directory only has to be added there.
+//! Paths inside the roots are named by the code that reads them.
 
 use std::collections::BTreeSet;
 
@@ -15,13 +15,12 @@ pub const STATIC: &str = "static";
 pub const STYLES: &str = "assets/styles";
 pub const SCRIPTS: &str = "assets/scripts";
 
-/// Where slow results and remembered facts are kept.
 pub const CACHE: &str = ".cache";
 
-/// Where the site is built unless told otherwise.
+/// The default output directory.
 pub const OUTPUT: &str = "public";
 
-/// The directories directly in the site's that have [`ROOTS`] in them, or are one.
+/// The directories at the top of the site that are [`ROOTS`] or hold some.
 pub fn source_directories() -> BTreeSet<&'static str> {
     let outermost = |root: &&'static str| root.split('/').next().unwrap_or(root);
     ROOTS.iter().map(outermost).collect()
@@ -29,7 +28,7 @@ pub fn source_directories() -> BTreeSet<&'static str> {
 
 // --- Private implementation details ---
 
-/// What was made by hand from something that a build can't reach.
+/// Exported by hand from data that a build can't reach.
 const BAKED: &str = "assets/baked";
-/// What a build makes other files from.
+/// Originals that a build makes other files from.
 const SOURCES: &str = "assets/source";
