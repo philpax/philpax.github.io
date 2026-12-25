@@ -11,7 +11,7 @@ use std::{
 
 use paxsite_testing::{TestDir, copy_fixture};
 
-/// Whoever asks for something that can't be made is told, but the terminal has been already.
+/// The browser gets the error with every request, but it is printed only once.
 #[test]
 fn errors_are_printed_once() {
     let directory = TestDir::new("serve-cli");
@@ -19,7 +19,7 @@ fn errors_are_printed_once() {
     copy_fixture(root);
     let sheet = "assets/styles/page.css";
     std::fs::write(root.join(sheet), "@media {").unwrap();
-    // It still says how large it is.
+    // The size in its header is still there, so the page still wants previews of it.
     let image = root.join("content/blog/first-post/wide.png");
     let good = std::fs::read(&image).unwrap();
     std::fs::write(&image, &good[..good.len() - 20]).unwrap();
@@ -38,7 +38,7 @@ fn errors_are_printed_once() {
         response.text().unwrap()
     };
 
-    // There has never been a good one.
+    // Since the server started, there has been no good one to serve instead.
     let error = fails("/styles.css");
     assert!(error.starts_with(&format!("error: {sheet}: ")), "{error}");
     wait_for(&printed, sheet);
@@ -50,7 +50,7 @@ fn errors_are_printed_once() {
         let next = || printed.recv_timeout(Duration::from_secs(1)).ok();
         std::iter::from_fn(next).collect()
     };
-    // What was known before is printed with it.
+    // A new error is printed together with the known ones.
     let known = rest();
     assert!(known.contains(&error), "{known:#?}");
     for _ in 0..3 {
@@ -60,7 +60,7 @@ fn errors_are_printed_once() {
     assert_eq!(rest(), [""; 0]);
 }
 
-/// Stopped when dropped, also by a test that fails.
+/// Stops the server when dropped, so also when a test fails.
 struct Server(Child);
 
 impl Drop for Server {
@@ -80,7 +80,7 @@ fn lines(output: impl Read + Send + 'static) -> Receiver<String> {
     receiver
 }
 
-/// Every line up to the first that has `text` in it.
+/// Every line up to and including the first with `text` in it.
 fn wait_for(lines: &Receiver<String>, text: &str) -> Vec<String> {
     let mut all = Vec::new();
     while !all.last().is_some_and(|line: &String| line.contains(text)) {

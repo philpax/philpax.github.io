@@ -18,7 +18,7 @@ use std::{
 
 use common::{FixtureSite, files};
 
-/// Each file's contents, and when it was written.
+/// The contents and the time of each file.
 fn read(directory: &Path) -> BTreeMap<String, (Vec<u8>, SystemTime)> {
     let read = |path: String| {
         let full = directory.join(&path);
@@ -33,7 +33,7 @@ fn read(directory: &Path) -> BTreeMap<String, (Vec<u8>, SystemTime)> {
 fn builds_are_reproducible() {
     let site = FixtureSite::new();
     let one = read(&site.build("one", &[]));
-    // Nothing that the first build kept can help the second.
+    // Without the cache of the first build.
     std::fs::remove_dir_all(site.root().join(".cache")).unwrap();
     let two = read(&site.build("two", &[]));
     assert!(one.len() > 50);
@@ -126,7 +126,7 @@ fn a_build_remembers_hashes_and_deletes_old_artifacts() {
     site.build("out", &[]);
     assert!(!unused.exists() && recent.exists());
 
-    // What is remembered of a file is believed, until the file is used.
+    // A remembered hash is trusted until the file itself is read.
     let hashes = site.root().join(".cache/hashes.json");
     let read = std::fs::read(&hashes).unwrap();
     let mut known: serde_json::Value = serde_json::from_slice(&read).unwrap();
@@ -140,7 +140,7 @@ fn a_build_remembers_hashes_and_deletes_old_artifacts() {
     assert!(errors.contains(error), "{errors}");
 }
 
-/// Nothing but making them shows that they can't be made.
+/// The check can't find these, since only making the files does.
 #[test]
 #[ignore = "slow: see the top of this file"]
 fn every_output_that_cannot_be_made_is_reported() {
@@ -154,7 +154,7 @@ fn every_output_that_cannot_be_made_is_reported() {
     for image in images {
         let path = site.root().join(image);
         let bytes = std::fs::read(&path).unwrap();
-        // It still says how large it is.
+        // The size in its header is still there, so it still gets previews.
         std::fs::write(&path, &bytes[..bytes.len() - 20]).unwrap();
     }
     assert!(site.run(&["check"]).status.success());
@@ -193,7 +193,7 @@ fn a_file_that_cannot_be_read_fails_the_build() {
     std::fs::write(&file, "text").unwrap();
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
     if std::fs::read(&file).is_ok() {
-        // Nothing is closed to root.
+        // Root can read everything.
         return;
     }
     for command in ["check", "build"] {

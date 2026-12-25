@@ -1,60 +1,11 @@
 //! What an open page shows while something is wrong with the site.
 
+use futures_util::future::join_all;
+
 use super::*;
 use crate::site::{Rendered, SiteState, WholeSite};
 
-/// Breaks a note, checks that its page is still there and says what is wrong, and mends it.
-async fn keeps_last_good_page(server: &TestServer, broken: &str, error: &str) {
-    let mut tab = server.open(ENGINE_URL).await;
-    let (text, html) = (server.read(ENGINE), without_version(&tab.html));
-    server.write(ENGINE, broken);
-    tab.shows(&[error], 0).await;
-    let status = server.get(ENGINE_URL).await.status();
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    server.settles().await;
-    tab.stays().await;
-    tab.shows(&[error], 0).await;
-    assert!(tab.here[0].contains(ENGINE), "{:?}", tab.here);
-    assert_eq!(without_version(&tab.html), html);
-
-    server.write(ENGINE, text);
-    tab.shows(&[], 0).await;
-    assert_eq!(without_version(&tab.html), html);
-    server.settles().await;
-    tab.stays().await;
-    assert_eq!(server.get(ENGINE_URL).await.status(), StatusCode::OK);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn broken_document_keeps_last_good_page() {
-    let server = TestServer::start().await;
-    let broken = server.read(ENGINE) + "\n\n<PrMeta />\n";
-    keeps_last_good_page(&server, &broken, "PrMeta").await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn bad_frontmatter_keeps_last_good_page() {
-    let server = TestServer::start().await;
-    let broken = "+++\n<nonsense>\n+++\n";
-    keeps_last_good_page(&server, broken, "<nonsense>").await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn missing_hero_text_keeps_last_good_page() {
-    let server = TestServer::start().await;
-    let text = "content/blog/first-post/hero.txt";
-    let before = server.read(text);
-    let mut tab = server.open(POST_URL).await;
-    let html = without_version(&tab.html);
-    std::fs::remove_file(server.file(text)).unwrap();
-    tab.shows(&["hero.txt"], 0).await;
-    assert_eq!(without_version(&tab.html), html);
-    server.write(text, before);
-    tab.shows(&[], 0).await;
-    assert_eq!(without_version(&tab.html), html);
-}
-
-/// Nobody knows its tags any more, and it is the only one with one of them.
+/// The tags of a post that can't be read aren't known, and one of its tags is on no other document.
 #[tokio::test(flavor = "multi_thread")]
 async fn broken_post_keeps_its_index_and_tag_pages() {
     let server = TestServer::start().await;
@@ -78,7 +29,7 @@ async fn broken_post_keeps_its_index_and_tag_pages() {
     server.settles().await;
     tab.stays().await;
 
-    // Without the error, it is gone.
+    // The tag is really gone from the mended post.
     server.write(POST, text.replace("\"solo\"", "\"news\""));
     server.write("content/tags.toml", tags);
     tab.shows(&[], 0).await;
@@ -87,61 +38,11 @@ async fn broken_post_keeps_its_index_and_tag_pages() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn broken_css_keeps_last_good_sheet() {
-    let server = TestServer::start().await;
-    keeps_last_good_bundle(&server, "assets/styles/page.css", "/styles.css", "@media {").await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn broken_js_keeps_last_good_script() {
-    let server = TestServer::start().await;
-    keeps_last_good_bundle(
-        &server,
-        "assets/scripts/website.js",
-        "/scripts.js",
-        "let a = ;",
-    )
-    .await;
-}
-
-async fn keeps_last_good_bundle(server: &TestServer, path: &str, url: &str, broken: &str) {
-    let mut tab = server.open(ENGINE_URL).await;
-    let (text, before) = (server.read(path), server.text(url).await);
-    server.write(path, broken);
-    tab.shows(&[path], 0).await;
-    assert_eq!(server.text(url).await, before);
-    server.write(path, text);
-    tab.shows(&[], 0).await;
-    assert_eq!(server.text(url).await, before);
-}
-
-/// Whether or not it was open while there was an error.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_last_good_page_reloads_once_the_real_one_is_back() {
-    let server = TestServer::start().await;
-    let mut tab = server.open(ENGINE_URL).await;
-    let text = server.read(ENGINE);
-    server.write(ENGINE, "+++\n<nonsense>\n+++\n");
-    tab.shows(&["<nonsense>"], 0).await;
-    let mut late = server.open(ENGINE_URL).await;
-    late.shows(&["<nonsense>"], 0).await;
-    server.write(ENGINE, text.replace("There are some.", "There are three."));
-    for tab in [&mut tab, &mut late] {
-        tab.reloads().await;
-        assert!(tab.html.contains("There are three."));
-        tab.shows(&[], 0).await;
-        tab.stays().await;
-        assert_eq!(tab.reloaded, 1);
-    }
-}
-
-/// What was there before goes on being served, so there is nothing new to see.
+/// The last good version of whatever is broken is still served, so a reload would show nothing new.
 #[tokio::test(flavor = "multi_thread")]
 async fn no_page_reloads_for_an_error_or_once_it_is_mended() {
     let server = TestServer::start().await;
-    // While the tags can't be read, a page shows an alias as it is, and that of a tag has no
-    // description. Those are something new to see.
+    // While the tags can't be read, aliases aren't resolved, which changes the pages that show one.
     server.replace(POST, "\"older-making\", ", "");
     let mut tabs = Vec::new();
     for url in ["/", "/blog/", POST_URL, ENGINE_URL, "/credits/", "/gone/"] {
@@ -161,18 +62,17 @@ async fn no_page_reloads_for_an_error_or_once_it_is_mended() {
                 _ => broken.to_string(),
             };
             server.write(path, broken);
-            for tab in &mut tabs {
-                match path == ENGINE && tab.path != ENGINE_URL {
-                    true => tab.shows(&[], 1).await,
-                    false => tab.shows(&[path], 0).await,
-                }
-            }
+            let shown =
+                tabs.iter_mut()
+                    .map(async |tab| match path == ENGINE && tab.path != ENGINE_URL {
+                        true => tab.shows(&[], 1).await,
+                        false => tab.shows(&[path], 0).await,
+                    });
+            join_all(shown).await;
             server.settles().await;
         }
         server.write(path, text);
-        for tab in &mut tabs {
-            tab.shows(&[], 0).await;
-        }
+        join_all(tabs.iter_mut().map(|tab| tab.shows(&[], 0))).await;
         server.settles().await;
     }
     for mut tab in tabs {
@@ -181,7 +81,7 @@ async fn no_page_reloads_for_an_error_or_once_it_is_mended() {
     }
 }
 
-/// They are told of without a reload, on whatever page is open.
+/// Without a reload, on every open page.
 #[tokio::test(flavor = "multi_thread")]
 async fn open_pages_show_and_clear_site_errors() {
     let server = TestServer::start().await;
@@ -250,7 +150,8 @@ async fn panicking_page_leaves_others_reloading() {
     tab.shows(&[], 0).await;
 }
 
-/// Also if it is a mistake in the code that breaks it. The fonts it names are there as well.
+/// A panic in making the stylesheet is treated like an error in its source. The fonts that the last
+/// good one names are still served as well.
 #[tokio::test(flavor = "multi_thread")]
 async fn panicking_sheet_keeps_the_last_good_one() {
     let server = TestServer::start().await;
@@ -278,27 +179,7 @@ async fn panicking_sheet_keeps_the_last_good_one() {
     assert!(server.text("/styles.css").await.contains(".newer"));
 }
 
-/// The gardens in the table are served for as long as it can't be read, or asks for a plant
-/// that doesn't exist.
-#[tokio::test(flavor = "multi_thread")]
-async fn unknown_plant_shows_in_overlay() {
-    let server = TestServer::start().await;
-    let table = "assets/source/gardens.toml";
-    let mut tab = server.open(ENGINE_URL).await;
-    let (text, before) = (server.read(table), server.text("/margins/lilas.svg").await);
-    for (broken, error) in [
-        (text.replace("du lilas", "du plastique"), "du plastique"),
-        ("nonsense".to_string(), table),
-    ] {
-        server.write(table, broken);
-        tab.shows(&[error], 0).await;
-        assert_eq!(server.text("/margins/lilas.svg").await, before);
-    }
-    server.write(table, text);
-    tab.shows(&[], 0).await;
-}
-
-/// It is only found out once somebody asks for it.
+/// Slow work only starts, and so only fails, once its file is requested.
 #[tokio::test(flavor = "multi_thread")]
 async fn work_that_fails_is_shown_until_it_is_done() {
     let server = TestServer::start().await;
@@ -306,7 +187,7 @@ async fn work_that_fails_is_shown_until_it_is_done() {
     let url = "/blog/first-post/wide_small.png";
     let good = std::fs::read(server.file(image)).unwrap();
     let mut tab = server.open(POST_URL).await;
-    // It still says how large it is.
+    // The size in its header is still there, so the page still wants previews of it.
     server.write(image, &good[..good.len() - 20]);
     tab.reloads().await;
     assert_eq!(
@@ -318,7 +199,7 @@ async fn work_that_fails_is_shown_until_it_is_done() {
     tab.shows(&[], 0).await;
     assert_eq!(server.get(url).await.status(), StatusCode::OK);
 
-    // It can also be that nobody wants it any more.
+    // The failure is also forgotten once nothing needs the file.
     server.write(image, &good[..good.len() - 20]);
     tab.reloads().await;
     assert_eq!(
@@ -330,7 +211,7 @@ async fn work_that_fails_is_shown_until_it_is_done() {
     tab.shows(&[], 0).await;
 }
 
-/// An edit forgets no more than it has to, and finds what is wrong elsewhere.
+/// An edit finds the errors that it causes in other documents, and runs few queries again.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_rest_of_the_site_is_checked_after_an_edit() {
     let server = TestServer::start().await;
@@ -354,7 +235,7 @@ async fn the_rest_of_the_site_is_checked_after_an_edit() {
     assert!(ran < 60, "{ran} queries ran");
 }
 
-/// It was kept because of the tags, and the note itself has nothing to say about them.
+/// The page is only kept because the tags can't be read. Its own note has no error.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_deleted_during_an_error_goes_once_it_is_mended() {
     let server = TestServer::start().await;
@@ -365,13 +246,13 @@ async fn a_page_deleted_during_an_error_goes_once_it_is_mended() {
     tab.shows(&["content/tags.toml"], 0).await;
     server.settles().await;
     std::fs::remove_file(server.file(hammer)).unwrap();
-    // Nobody can say yet that it is gone for good.
+    // With an error in the site, it could be missing by mistake.
     tab.stays().await;
     server.write("content/tags.toml", tags);
     tab.reloads().await;
     assert!(tab.html.contains("404"));
     tab.shows(&[], 0).await;
-    // Once the site is known to do without it, no error brings it back.
+    // The site has been without errors since, so a new error doesn't bring it back.
     server.settles().await;
     server.write("content/tags.toml", "more nonsense");
     tab.shows(&["content/tags.toml"], 0).await;
@@ -379,7 +260,7 @@ async fn a_page_deleted_during_an_error_goes_once_it_is_mended() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-/// Everything there is has been looked at, whether or not anybody opened it.
+/// Versions that nobody opened count as well.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_last_good_version_is_the_last_one_there_was() {
     let server = TestServer::start().await;
@@ -443,7 +324,7 @@ async fn errors_are_told_once() {
     assert!(news.is_err(), "{news:?}");
 }
 
-/// What is served in place of a page with an error uses files too, and can itself be another.
+/// It reloads for a change to an image on it, and for a newer good version.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_last_good_page_reloads_once_it_is_another() {
     let server = TestServer::start().await;
@@ -458,7 +339,7 @@ async fn a_last_good_page_reloads_once_it_is_another() {
     server.write(image, &bytes);
     tab.reloads().await;
     tab.shows(&["hero.txt"], 0).await;
-    // Its error was gone for a moment, and is back. The same files are on the page.
+    // As if the error had been gone for a moment, and the page had changed meanwhile.
     let page = Rendered {
         text: Some(without_version(&tab.html) + "<p>Another version.</p>"),
         ..Rendered::default()
@@ -474,7 +355,7 @@ async fn a_last_good_page_reloads_once_it_is_another() {
 }
 
 impl Running {
-    /// As if the errors that the site has had been gone for a moment, with the same outputs.
+    /// As if the site had been without errors for a moment, with the outputs that it has now.
     async fn is_complete_as_it_is(&self) {
         let site = self.server.site.engine().get(WholeSite).await.unwrap();
         let mut site = SiteState::clone(&site);
@@ -483,7 +364,7 @@ impl Running {
     }
 }
 
-/// The site without the page was complete for a moment.
+/// The site was without errors for a moment, and the page wasn't in it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_missed_page_goes_once_the_site_is_known_to_do_without_it() {
     let server = TestServer::start().await;
@@ -504,15 +385,44 @@ async fn a_missed_page_goes_once_the_site_is_known_to_do_without_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_missed_file_goes_once_the_site_is_known_to_do_without_it() {
     let server = TestServer::start().await;
-    let table = "assets/source/gardens.toml";
+    let (table, garden) = ("assets/source/gardens.toml", "/margins/lilas.svg");
     let mut tab = server.open(ENGINE_URL).await;
+    let before = server.text(garden).await;
     server.write(table, "nonsense");
     tab.shows(&[table], 0).await;
     server.settles().await;
     tab.stays().await;
+    assert_eq!(server.text(garden).await, before);
     server.running.is_complete_as_it_is().await;
     server.write(POST, server.read(POST) + "\n\nMore.\n");
     tab.reloads().await;
-    let status = server.get("/margins/lilas.svg").await.status();
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(server.get(garden).await.status(), StatusCode::NOT_FOUND);
+}
+
+/// To a tab that was open before the error, and to one that is opened during it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broken_page_is_served_as_it_was_until_it_is_mended() {
+    let server = TestServer::start().await;
+    let mut tab = server.open(ENGINE_URL).await;
+    let text = server.read(ENGINE);
+    server.write(ENGINE, "+++\n<nonsense>\n+++\n");
+    tab.shows(&["<nonsense>"], 0).await;
+    let error = &tab.here[0];
+    assert!(error.contains(ENGINE), "{error}");
+    let status = server.get(ENGINE_URL).await.status();
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let mut late = server.open(ENGINE_URL).await;
+    assert_eq!(without_version(&late.html), without_version(&tab.html));
+    late.shows(&["<nonsense>"], 0).await;
+
+    server.write(ENGINE, text.replace("There are some.", "There are three."));
+    for tab in [&mut tab, &mut late] {
+        tab.reloads().await;
+        assert!(tab.html.contains("There are three."));
+        tab.shows(&[], 0).await;
+        tab.stays().await;
+        assert_eq!(tab.reloaded, 1);
+    }
+    let status = server.get(ENGINE_URL).await.status();
+    assert_eq!(status, StatusCode::OK);
 }

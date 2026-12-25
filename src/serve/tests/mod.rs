@@ -1,5 +1,4 @@
-//! The real server, over a copy of the fixture site on disk. Here is what the tests of every
-//! subject use: a server, an open page, and posts to fetch without a network.
+//! Tests of the real server, over a copy of the fixture site on disk.
 
 mod errors;
 mod fonts;
@@ -48,7 +47,7 @@ struct Running {
     server: Arc<Server>,
     /// The newest revision with nothing left to do.
     settled: watch::Receiver<Option<Revision>>,
-    /// The query that panics, as it is printed. It stands in for a mistake in one.
+    /// The query to panic in, by its `Debug` text.
     panics: Arc<Mutex<String>>,
     _tasks: JoinSet<anyhow::Result<()>>,
 }
@@ -78,7 +77,6 @@ impl Running {
     }
 }
 
-/// A server for a site of its own.
 struct TestServer {
     running: Running,
     client: reqwest::Client,
@@ -90,7 +88,7 @@ impl TestServer {
         Self::over(Self::directory()).await
     }
 
-    /// The fixture, in a repository.
+    /// The fixture site, committed to a new repository.
     fn directory() -> TestDir {
         let directory = TestDir::new("serve");
         let root = directory.path();
@@ -105,7 +103,6 @@ impl TestServer {
         directory
     }
 
-    /// A server for the site in a directory.
     async fn over(directory: TestDir) -> Self {
         let root = directory.path().to_path_buf();
         Self::with(directory, Arc::new(Disk { root })).await
@@ -154,12 +151,10 @@ impl TestServer {
         std::fs::read_to_string(self.file(path)).unwrap()
     }
 
-    /// Writes a file in place.
     fn write(&self, path: &str, contents: impl AsRef<[u8]>) {
         std::fs::write(self.file(path), contents).unwrap();
     }
 
-    /// Replaces text in a file, which must be there.
     fn replace(&self, path: &str, from: &str, to: &str) {
         let text = self.read(path);
         assert!(text.contains(from), "no {from:?} in {path}");
@@ -229,14 +224,13 @@ impl TestServer {
     }
 }
 
-/// A page open in a browser.
+/// A page open in a simulated browser.
 struct Tab<'a> {
     server: &'a TestServer,
     path: String,
     html: String,
-    /// See [`TestServer::load`]. Not known of one that was only sent the HTML.
+    /// See [`TestServer::load`]. `None` for a tab that was only given the HTML.
     loaded: Option<BTreeMap<String, Vec<u8>>>,
-    /// How often it was.
     reloaded: usize,
     socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
     /// The errors it shows, and how many it says are elsewhere.
@@ -245,7 +239,7 @@ struct Tab<'a> {
 }
 
 impl Tab<'_> {
-    /// What the server says next, or `None` if it hangs up. Errors are only noted.
+    /// The next message, or `None` if the server hangs up. Those with errors are noted and skipped.
     async fn news(&mut self) -> Option<serde_json::Value> {
         loop {
             let news = self.message().await?;
@@ -267,9 +261,9 @@ impl Tab<'_> {
         Some(news)
     }
 
-    /// Waits until the page shows this many errors, one of them with each of `parts`, and says
-    /// how many others there are, and goes on doing so. It is reloaded as often as it is told to
-    /// be, and shows nothing until it hears of the errors again.
+    /// Waits until the page shows as many errors as there are `parts`, one with each of them in it,
+    /// and the number of errors `elsewhere`, and until that has lasted a moment. Reloads the page
+    /// whenever it is told to.
     async fn shows(&mut self, parts: &[&str], elsewhere: u64) {
         let shows = |tab: &Self| {
             tab.here.len() == parts.len()
@@ -294,7 +288,6 @@ impl Tab<'_> {
         }
     }
 
-    /// Waits to be told to reload, and does so.
     async fn reloads(&mut self) {
         let news = timeout(Duration::from_secs(20), self.news()).await;
         let news = news.expect("no reload came").expect("the server hung up");
@@ -302,8 +295,7 @@ impl Tab<'_> {
         self.reload().await;
     }
 
-    /// Opens the page again. Whoever is reading it loses their place, so there has to be something
-    /// new to see.
+    /// Opens the page again. Fails if nothing on it is new: a reader loses their place in a reload.
     async fn reload(&mut self) {
         let new = self.server.open(&self.path).await;
         assert!(new.loaded != self.loaded, "{} is the same", self.path);
@@ -313,14 +305,14 @@ impl Tab<'_> {
         };
     }
 
-    /// Checks that nothing is said for longer than anything waits.
+    /// Checks that no reload comes for longer than the watcher ever waits.
     async fn stays(&mut self) {
         let news = timeout(Duration::from_millis(400), self.news()).await;
         assert!(news.is_err(), "{news:?}");
     }
 }
 
-/// What the script's tag tells it.
+/// The `data-` attribute `name` of the script's tag.
 fn script_data<'a>(html: &'a str, name: &str) -> &'a str {
     let value = html.split(&format!("data-{name}=\"")).nth(1);
     let value = value.and_then(|value| value.split('"').next());
@@ -334,14 +326,14 @@ fn without_version(html: &str) -> String {
         .to_string()
 }
 
-/// The site on disk, with posts that can be fetched without a network.
+/// The site on disk, with Bluesky posts that can be fetched without a network.
 struct Fetcher {
     disk: Disk,
-    /// Their archives, by their URL.
+    /// Their archives, by URL.
     posts: Mutex<BTreeMap<String, String>>,
-    /// Whether posts stay on their way.
+    /// Holds up every fetch.
     is_slow: AtomicBool,
-    /// Whether the contents of [`ENGINE`] do.
+    /// Holds up reading [`ENGINE`].
     is_reading: AtomicBool,
     asked: AtomicUsize,
 }
@@ -372,7 +364,7 @@ impl Fetcher {
     }
 }
 
-/// Not for ever, or a test that fails before it lets go would never end.
+/// Gives up after a while, or a test that fails before it clears `held` would never end.
 fn wait_while(held: &AtomicBool) {
     let waiting = Instant::now();
     while held.load(Ordering::Relaxed) && waiting.elapsed() < Duration::from_secs(20) {

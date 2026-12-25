@@ -21,14 +21,14 @@ async fn the_next_start_has_the_hashes_and_the_fonts() {
 
     let io = Arc::new(Disk { root: root.into() });
     let next = Running::start(io, OPTIONS).await;
-    // From the start, and not only once the site has been looked at.
+    // Right after the start, before the site has been checked.
     let engine = next.server.site.engine();
     let cut = engine.input(&FontCut).unwrap();
     assert_eq!(Some(Vec::clone(&cut)), fonts());
     assert_eq!(engine.input(&HashIndex).as_deref(), Some(&hashes));
 }
 
-/// Emoji, for one, come from the reader's own fonts.
+/// Such as an emoji, which comes from the reader's own fonts.
 #[tokio::test(flavor = "multi_thread")]
 async fn character_no_font_has_cuts_once() {
     let server = TestServer::start().await;
@@ -92,7 +92,7 @@ async fn fonts_keep_their_characters_and_names_during_errors() {
     while !cut().contains('ẞ') {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    // The only page with that character can't say so any more.
+    // The only page with that character can't be rendered any more.
     server.write(ENGINE, "+++\n<nonsense>\n+++\n");
     server.write(POST, server.read(POST) + "\n\nЖ\n");
     tab.reloads().await;

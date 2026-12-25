@@ -369,7 +369,7 @@ mod tests {
 
     use super::*;
 
-    /// A site with a note, and what is reported of it.
+    /// A site with a note, and its watcher.
     fn site() -> (TestDir, PathBuf, Changes) {
         let directory = TestDir::new("watcher");
         let root = directory.path().canonicalize().unwrap().join("site");
@@ -382,7 +382,7 @@ mod tests {
         (directory, root, changes)
     }
 
-    /// All that is reported until nothing has been for longer than anything waits.
+    /// Every path that is reported, until there has been none for longer than the longest delay.
     async fn reported(changes: &mut Changes) -> BTreeSet<PathBuf> {
         let mut paths = BTreeSet::new();
         let wait = Duration::from_millis(700);
@@ -402,6 +402,11 @@ mod tests {
         std::fs::write(root.join("Cargo.toml"), "").unwrap();
         std::fs::create_dir(root.join("target")).unwrap();
         std::fs::write(root.join("content/notes/A.md~"), "").unwrap();
+        // Nor is reading one.
+        std::fs::read(root.join("content/notes/A.md")).unwrap();
+        std::fs::read_dir(root.join("content/notes"))
+            .unwrap()
+            .count();
         assert_eq!(reported(&mut changes).await, paths([]));
         std::fs::write(root.join("content/notes/A.md"), "more").unwrap();
         assert_eq!(reported(&mut changes).await, paths(["content/notes/A.md"]));
@@ -427,7 +432,7 @@ mod tests {
             let (path, away) = (root.join(name), root.join("away"));
             std::fs::rename(&path, &away).unwrap();
             assert!(reported(&mut changes).await.contains(Path::new(name)));
-            // Another one, as copying it back would make.
+            // A new directory of the same name, as copying it back makes.
             std::fs::create_dir_all(path.join("notes")).unwrap();
             assert!(reported(&mut changes).await.contains(Path::new(name)));
             std::fs::write(path.join("notes/B.md"), "").unwrap();
@@ -512,7 +517,7 @@ mod tests {
     #[tokio::test]
     async fn everything_is_looked_at_once_events_are_lost() {
         let (_directory, root, mut changes) = site();
-        // As if nothing had been said of this.
+        // As if the events for this had been lost.
         changes.watcher.unwatch(&root.join("content")).unwrap();
         std::fs::create_dir(root.join("content/new")).unwrap();
         let lost = Event::new(EventKind::Other).set_flag(Flag::Rescan);

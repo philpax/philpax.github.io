@@ -14,7 +14,7 @@ async fn every_output_is_served() {
     let requests = outputs.keys().map(async |path| {
         let response = server.get(&format!("/{}", path.display())).await;
         assert_eq!(response.status(), StatusCode::OK, "{path:?}");
-        // What can change with every edit is never kept.
+        // Browsers may keep files, but not what an edit can change.
         let is_file = matches!(outputs[path], Output::File(_) | Output::Made(_));
         let kept = response.headers()[header::CACHE_CONTROL].to_str().unwrap();
         let expected = if is_file { "no-cache" } else { "no-store" };
@@ -24,7 +24,7 @@ async fn every_output_is_served() {
     futures_util::future::join_all(requests).await;
 }
 
-/// There is no earlier one to serve in its place.
+/// Since the server started, there has been no good one to serve instead.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_broken_sheet_answers_with_what_is_wrong() {
     let directory = TestServer::directory();
@@ -94,7 +94,7 @@ async fn files_have_their_types_and_can_be_asked_for_in_part() {
     assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
     assert_eq!(part.bytes().await.unwrap().len(), 2);
 
-    // The second is made, and kept in a file that every request touches.
+    // The second is made, and each request for it changes the time of its file.
     for image in [
         "/blog/first-post/small.png",
         "/blog/first-post/wide_small.png",
@@ -129,7 +129,8 @@ async fn other_sites_cannot_listen() {
     assert!(!connect("null".to_string()).await);
 }
 
-/// Their owners could make their own names lead here, and the browser would take it for theirs.
+/// The owner of another name can point it at this machine, and could then read the site from the
+/// browser of whoever visits.
 #[tokio::test(flavor = "multi_thread")]
 async fn only_names_of_this_machine_are_answered() {
     let directory = TestServer::directory();

@@ -15,7 +15,7 @@ async fn new_embed_appears_once_fetched() {
     );
     tab.reloads().await;
     assert!(tab.html.contains("has not been fetched yet"));
-    // Nothing waits for it.
+    // Other edits don't wait for the fetch.
     server.replace(ENGINE, "There are some.", "There are three.");
     tab.reloads().await;
     assert!(tab.html.contains("There are three."));
@@ -47,7 +47,7 @@ async fn failed_fetch_is_reported_and_retried() {
     assert!(tab.html.contains("has not been fetched yet"));
     assert_eq!(asked(), 1);
 
-    // It isn't asked for again because of something else.
+    // An edit elsewhere doesn't fetch it again.
     let mut other = server.open(POST_URL).await;
     server.write(POST, server.read(POST) + "\n\nMore.\n");
     other.reloads().await;
@@ -65,7 +65,7 @@ async fn failed_fetch_is_reported_and_retried() {
     assert_eq!(asked(), 2);
 }
 
-/// Leaving out the embed is as good as fetching it. One that panics is only another failure.
+/// A fetch that panics is an error like any other.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_error_of_fetching_goes_with_the_embed() {
     let (server, fetcher) = Fetcher::serve().await;
