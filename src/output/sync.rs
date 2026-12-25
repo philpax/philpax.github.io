@@ -49,7 +49,6 @@ impl Files {
         kept: &str,
         blocking: impl AsyncFn(Work) -> anyhow::Result<bool>,
     ) -> anyhow::Result<Written> {
-        // Each comes after the one it is in.
         for inside in &self.directories {
             create_directory(&directory.join(inside))?;
         }

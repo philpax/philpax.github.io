@@ -167,7 +167,6 @@ pub fn css_content_strings(sheet: &str) -> String {
     let mut out = String::new();
     for value in sheet.split("content:").skip(1) {
         let mut chars = value.chars();
-        // Up to the end of the declaration.
         while let Some(quote) = chars.next().filter(|c| !matches!(c, ';' | '}')) {
             if matches!(quote, '\'' | '"') {
                 css_string(&mut chars, quote, &mut out);

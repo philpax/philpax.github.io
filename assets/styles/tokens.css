@@ -131,9 +131,9 @@
      listings' labels; the margin, sidenotes. */
   --side-width: 15rem;
   --grid-gap: var(--s-10);
-  /* The grid and the frame's padding: 15 + 2.75 + 38.75 + 2.75 + 15 + 4.4 = 78.65rem.
-     Container queries can't read this or any other token, so what they compare with is
-     written out where they are. A test in src/styles/ does the sums again. */
+  /* The grid and the frame's padding. Container queries can't read this or any other
+     token, so what they compare with is written out where they are. A test in
+     src/styles/ does the sums again. */
   --frame-width: calc(2 * var(--side-width) + 2 * var(--grid-gap) + var(--measure) + 2 * var(--s-8));
   /* The listings', the front page's and the credits'. */
   --frame-narrow-width: 62rem;

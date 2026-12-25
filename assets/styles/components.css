@@ -187,8 +187,8 @@ h1 .tag-prefix {
   height: var(--s-8);
   border-radius: 9999px;
 }
-/* The whole author band is the link: it carries the surface and runs to the
-   card's edges, so the padding is part of what you click and what lights up. */
+/* The whole band is the link, so it is all part of what you click and what
+   lights up. */
 .social-card-author {
   display: flex;
   align-items: center;
@@ -221,9 +221,7 @@ h1 .tag-prefix {
 .social-card-images,
 .social-card-video {
   margin-top: var(--s-3);
-  /* The media is the filling: it runs to the card's edges, with the bands above
-     and below as the bun. It takes the card's own border with it, so no hairline
-     sits against the picture. */
+  /* Over the card's own border too, so no hairline sits against the picture. */
   margin-inline: calc((var(--s-4) + var(--rule)) * -1);
 }
 .social-card-images {
@@ -288,8 +286,6 @@ h1 .tag-prefix {
   display: flex;
   align-items: baseline;
   gap: var(--s-1) 0;
-  /* The footer is a band too: full width, its own surface, its segments divided
-     by hairlines. */
   margin: var(--s-3) calc(var(--s-4) * -1) calc(var(--s-4) * -1);
   padding: var(--s-3);
   border-radius: 0 0 calc(var(--radius-md) - var(--rule)) calc(var(--radius-md) - var(--rule));
@@ -298,12 +294,8 @@ h1 .tag-prefix {
   color: var(--ink-muted);
 }
 .social-card figcaption > * {
-  /* Each segment takes a content-sized cell, then an equal share of what's left,
-     so the row fills the band like a table's. */
   flex: 1 1 auto;
   min-width: 0;
-  /* Symmetric padding, so the centring matches whether or not a cell opens with
-     a divider. */
   padding-inline: var(--s-1-5);
   text-align: center;
 }
@@ -311,8 +303,6 @@ h1 .tag-prefix {
   /* `--line` sits a hair off the band's own lightness and vanishes on it. */
   border-inline-start: var(--rule) solid var(--line-strong);
 }
-/* Flush media is filling, so it meets the footer band directly instead of
-   leaving a strip of card between them. */
 .social-card-images + figcaption,
 .social-card-video + figcaption {
   margin-top: 0;

@@ -157,7 +157,6 @@ impl Makes {
         let Some(oldest) = SystemTime::now().checked_sub(max_age) else {
             return Ok(());
         };
-        // Only files directly in a kind's directory, and never through a symlink.
         for kind in entries(&self.artifacts)? {
             if !kind.file_type()?.is_dir() {
                 continue;
@@ -191,7 +190,6 @@ impl Makes {
             };
             (task, receiver)
         };
-        // A task of its own, so that it finishes whoever stops waiting.
         tokio::spawn(task.run(artifact, self.root.clone(), Arc::clone(&self.limit)));
         receiver
     }

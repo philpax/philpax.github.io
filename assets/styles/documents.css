@@ -11,8 +11,6 @@
 .document-content {
   min-width: 0;
 }
-/* The page grid places the article in the measure and the margin; the
-   contents stand in the side column. */
 @container site (width >= 64rem) {
   .document-layout > aside {
     grid-row: 1;

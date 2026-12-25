@@ -74,8 +74,8 @@
   filter: url(#garden-ink);
   mask: linear-gradient(to bottom, transparent, #000 var(--garden-fade));
 }
-/* Keeps a white stroke's luminance, and its paper and the black of the
-   leaves behind it clear, then floods what's left with the ink. */
+/* The filter, which keeps the white strokes, leaves the paper and the black of
+   the leaves clear, and floods what's left with the ink. */
 .margin-gardens > svg {
   position: absolute;
 }

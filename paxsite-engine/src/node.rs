@@ -42,7 +42,6 @@ type NodesOf<Q> = DashMap<Q, Arc<Node<Q>>>;
 
 impl Nodes {
     pub fn get<Q: Query>(&self, query: &Q) -> Arc<Node<Q>> {
-        // Cloned out, so that neither map stays locked.
         let nodes = Arc::clone(
             &self
                 .0
@@ -279,8 +278,6 @@ impl<Q: Query> Node<Q> {
         // A current value ends up verified in this revision, which is looked for below.
         self.check(snapshot);
 
-        // One lock covers looking for a value, looking for a task and registering a new
-        // one, so no request falls between them.
         let (task, receiver) = {
             let mut state = self.state.lock();
             if let Some(outcome) = state.settled(revision) {
@@ -466,7 +463,6 @@ impl<Q: Query> Node<Q> {
         if shared.current.read().revision != revision {
             return Outcome::Superseded;
         }
-        // An equal value has not changed, so nothing that read it needs to run.
         let (value, changed_at) = match &state.memo {
             Some(memo) if *memo.value == value => (Arc::clone(&memo.value), memo.changed_at),
             _ => (Arc::new(value), revision),

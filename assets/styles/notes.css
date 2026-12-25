@@ -218,8 +218,6 @@ label.rail-row {
 }
 /* The rail's grid area runs the row's height, so it sticks down a long note. */
 @container site (width >= 64rem) {
-  /* The page grid places the note in the measure and the margin; the rail
-     stands in the side column. */
   .notes-rail {
     grid-row: 1;
     grid-column: side;
@@ -236,8 +234,8 @@ label.rail-row {
     flex-direction: column;
     min-height: 0;
   }
-  /* Beside contents, the tree keeps its height, up to 40% of the window,
-     and the contents fill the rest. */
+  /* Beside contents, the tree keeps its height up to a point, and the contents
+     fill the rest. */
   .notes-rail:has(> .notes-rail-toc) > .rail-tree {
     flex-shrink: 0;
     & > .notes-level {

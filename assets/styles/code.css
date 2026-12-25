@@ -13,8 +13,6 @@
     color: light-dark(color-mix(in oklab, var(--ink) 82%, var(--accent)), var(--ink));
     background: color-mix(in oklab, var(--ink) 7%, transparent);
   }
-  /* A block uses the highlighter's surface, with a language chip pinned in the
-     corner as the code scrolls. */
   /* A block's edge: the section's accent faded into the line. The label and copy
      button hover sit on a chip of it, but on light pages it is too mid-tone for
      ink, so they use the section's tint and accent. Set on the prose because the

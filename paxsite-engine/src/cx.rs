@@ -125,7 +125,6 @@ impl<C: Query> Cx<C> {
             .into_iter()
             .map(|query| self.shared.nodes.get(&query))
             .collect();
-        // Recorded before they are awaited, in the order they were asked for.
         self.reads.lock().list.push(Read::queries(&nodes));
         nodes
             .iter()

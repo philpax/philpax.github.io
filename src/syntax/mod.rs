@@ -53,13 +53,11 @@ impl SyntaxHighlighter {
         self.store.get(grammar).is_some().then_some(grammar)
     }
 
-    /// Parse inline code with optional language prefix (e.g., "rs:Option<T>")
-    /// Returns (language, code) where language is Some if a valid prefix was found
+    /// Inline code without the language that can come before it, as in `rs:Option<T>`, and that
+    /// language. A colon after anything that has no grammar is part of the code.
     pub fn parse_inline_code<'a>(&self, code: &'a str) -> (Option<&'a str>, &'a str) {
-        // Look for pattern: alphabetic chars followed by colon
         if let Some(colon_pos) = code.find(':') {
             let potential_lang = &code[..colon_pos];
-            // Must be non-empty, alphabetic, and a valid language
             if !potential_lang.is_empty()
                 && potential_lang.chars().all(|c| c.is_ascii_alphabetic())
                 && self.grammar(Some(potential_lang)).is_some()
@@ -82,8 +80,6 @@ impl SyntaxHighlighter {
 mod tests {
     use super::highlighter;
 
-    /// A colon only introduces a language when a grammar actually exists for it;
-    /// otherwise the text is prose that merely contains a colon.
     #[test]
     fn inline_code_language_prefix_requires_a_grammar() {
         let syntax = highlighter();

@@ -60,7 +60,6 @@ function createThemeSwitcher() {
     render();
   });
 
-  // While the reader hasn't chosen, follow the system.
   darkQuery.addEventListener("change", render);
 
   render();
