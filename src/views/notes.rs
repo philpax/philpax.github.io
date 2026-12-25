@@ -18,7 +18,6 @@ use crate::{
     section::Section,
 };
 
-/// A note beside the rail.
 pub fn note<'a>(context: ViewContext<'a>, NotePage { note, tree }: &NotePage) -> Document<'a> {
     let bump = context.bump;
     let summary = &note.summary;
@@ -40,8 +39,8 @@ pub fn note<'a>(context: ViewContext<'a>, NotePage { note, tree }: &NotePage) ->
         PageInfo::of(note),
         html! { in bump;
             <div class="frame page-grid notes-layout">
-                // Wide pages only: hides the rail and centres the note. The script
-                // after it restores the reader's last choice before the rail draws.
+                // Wide pages only: hides the rail. The script after it restores the reader's last
+                // choice before the rail draws.
                 <input r#type="checkbox" id="rail-hide" class="rail-hide-box sr-only" autocomplete="off" ariaLabel="Hide the notes index" />
                 <script>"restoreRail()"</script>
                 <label r#for="rail-hide" class="rail-show" title="Show the notes index">
@@ -56,7 +55,6 @@ pub fn note<'a>(context: ViewContext<'a>, NotePage { note, tree }: &NotePage) ->
 
 // --- Private implementation details ---
 
-/// The rail: index link, narrow-page toggle, filter, tree and the note's contents.
 fn rail<'a>(
     context: ViewContext<'a>,
     current: &DocumentPage,
@@ -145,8 +143,7 @@ fn level<'a>(bump: &'a Bump, branches: &[Branch], current: &DocumentId) -> Eleme
     }
 }
 
-/// A row's name and age. The age is written as a month, which script turns into a
-/// relative time; the full time is the tooltip.
+/// The age is written as a month, which script turns into a relative time.
 fn row_inner<'a>(bump: &'a Bump, branch: &Branch) -> Element<'a> {
     let age = match branch.at {
         Some(at) => html! { in bump;

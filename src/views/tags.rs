@@ -15,7 +15,6 @@ use crate::{
     section::Section,
 };
 
-/// Every tag with the number of documents that have it, most used first.
 pub fn index<'a>(context: ViewContext<'a>, TagsPage(tags): &TagsPage) -> Document<'a> {
     let bump = context.bump;
     let mut tags = tags.clone();
@@ -124,7 +123,7 @@ mod tests {
     const BLOG: DocumentType = DocumentType::Post(Stream::Blog);
     const UPDATE: DocumentType = DocumentType::Post(Stream::Updates);
 
-    /// Published in January 2025 on one day, and changed on another.
+    /// Published and last changed on these days of January 2025.
     fn document(kind: DocumentType, title: &str, day: u32, modified_day: u32) -> Listed {
         let date = |day| chrono::Utc.with_ymd_and_hms(2025, 1, day, 0, 0, 0).unwrap();
         let mut summary = match kind {
@@ -184,7 +183,7 @@ mod tests {
         assert!(html[notes..].contains("2025-01-04T00:00:00+00:00"));
     }
 
-    /// That is an error of the site rather than of the page.
+    /// The missing description is reported once for the site, and not by the page.
     #[test]
     fn a_tag_can_have_no_description_and_no_documents() {
         let page = TagPage {

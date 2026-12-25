@@ -50,7 +50,7 @@ pub fn document_time<'a>(bump: &'a Bump, document: &Summary) -> Element<'a> {
     }
 }
 
-/// A note's parent folders, linking only to folders with an index page. Nothing if it is in none.
+/// A note's parent folders, linking only to folders with an index page.
 pub fn folder_path<'a>(bump: &'a Bump, folders: &[ParentFolder]) -> Option<Element<'a>> {
     (!folders.is_empty()).then(|| {
         html! { in bump;
@@ -69,19 +69,17 @@ pub fn folder_path<'a>(bump: &'a Bump, folders: &[ParentFolder]) -> Option<Eleme
     })
 }
 
-/// Marks a draft.
 pub fn draft_label<'a>(bump: &'a Bump, document: &Summary) -> Option<Element<'a>> {
     (document.draft).then(|| html! { in bump; <em>"draft"</em> })
 }
 
-/// The classes of a project's status, which give it the colour of its state.
 pub fn status_class(status: &ProjectStatus) -> String {
     format!("status status-{}", status.kind.label())
 }
 
 // --- Private implementation details ---
 
-/// A fact, with the class of its segment.
+/// The class of a segment, and what is in it.
 type Segment<'a> = (&'static str, Element<'a>);
 
 fn row<'a, const N: usize>(

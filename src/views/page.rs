@@ -1,4 +1,4 @@
-//! The frame of every page: what it says of itself, its header and its footer.
+//! The frame of every page: its metadata, its header and its footer.
 
 use chrono::{DateTime, Utc};
 use paxhtml::{Attribute, Document, Element, bumpalo::Bump, html};
@@ -11,16 +11,16 @@ use crate::{
     section::Section,
 };
 
-/// What a page says of itself, to browsers, to search engines and wherever it is shared.
+/// A page's metadata, for browsers, search engines and link previews.
 pub struct PageInfo {
     pub route: Route,
-    /// Comes after the site's name, which stands alone without one.
+    /// Shown after the site's name, which stands alone if this is `None`.
     pub title: Option<String>,
     pub description: String,
     pub tags: Option<String>,
-    /// Only of a post.
+    /// Only for a post or an update.
     pub published: Option<DateTime<Utc>>,
-    /// Only of a note.
+    /// Only for a note.
     pub modified: Option<DateTime<Utc>>,
     /// Drafts are kept from search engines.
     pub is_draft: bool,
@@ -42,7 +42,6 @@ impl PageInfo {
         }
     }
 
-    /// For the page of a post, an update or a note.
     pub fn of(document: &DocumentPage) -> Self {
         let summary = &document.summary;
         let description = summary.short.as_ref().unwrap_or(&document.body.description);
@@ -61,7 +60,6 @@ impl PageInfo {
     }
 }
 
-/// A whole page, with `content` between the header and the footer.
 pub fn page<'a>(context: ViewContext<'a>, info: PageInfo, content: Element<'a>) -> Document<'a> {
     let bump = context.bump;
     // The filter's second input: the macro would write `in2` as `in-2`.
@@ -148,8 +146,8 @@ pub fn redirect<'a>(context: ViewContext<'a>, to: &Route) -> Document<'a> {
                     <title>"Redirecting..."</title>
                     <meta charset="utf-8" />
                     <meta httpEquiv="refresh" content={format!("0; url={url}")} />
-                    // The refresh is already a permanent-redirect signal. This is belt and braces
-                    // for the same target.
+                    // Search engines already take the refresh for a permanent redirect. This only
+                    // confirms it.
                     <link rel="canonical" href={absolute(&url)} />
                     <meta property="og:image" content={absolute(&to.preview_url())} />
                 </head>
@@ -168,7 +166,7 @@ pub fn redirect<'a>(context: ViewContext<'a>, to: &Route) -> Document<'a> {
 
 // --- Private implementation details ---
 
-/// The metadata for OpenGraph and Twitter, as names and values in the order they are written.
+/// The OpenGraph and Twitter properties, as names and values.
 fn social_meta(info: &PageInfo) -> Vec<(&'static str, String)> {
     let kind = match info.published {
         Some(_) => "article",
@@ -197,14 +195,13 @@ fn social_meta(info: &PageInfo) -> Vec<(&'static str, String)> {
     .collect()
 }
 
-/// The header band: wordmark, primary nav and shader. The theme switch is added by script, since
-/// it needs one.
+/// The theme switch is added by script, since it needs script to work.
 fn header(bump: &Bump, current: Option<Section>) -> Element<'_> {
     html! { in bump;
         <header>
             <canvas class="header-shader" ariaHidden="true"></canvas>
             <div class="frame">
-                // Not a heading; each page owns its own.
+                // Not a heading, because each page has an `h1` of its own.
                 <a href={Route::Front.url()} class="site-brand">
                     <img src={Asset::Icon.url()} alt="" width="32" height="32" />
                     {CONFIG.name.to_lowercase()}
@@ -226,7 +223,6 @@ fn header(bump: &Bump, current: Option<Section>) -> Element<'_> {
     }
 }
 
-/// The colophon: generator, build date and licence.
 fn footer<'a>(context: ViewContext<'a>) -> Element<'a> {
     let bump = context.bump;
     let generated = context.generation_date;

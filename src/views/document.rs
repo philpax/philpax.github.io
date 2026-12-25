@@ -15,7 +15,7 @@ use crate::{
     section::Section,
 };
 
-/// Heads a document's contents, in the aside, the disclosure and the notes rail.
+/// The heading of a document's contents, in the aside, the disclosure and the notes rail.
 pub const CONTENTS: &str = "Contents";
 
 /// A document, for its page to arrange.
@@ -53,8 +53,6 @@ pub fn render<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Rendered
 
 // --- Private implementation details ---
 
-/// The document heading: a note's breadcrumb, the title and summary, the meta row,
-/// and a post's hero image.
 fn head<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Element<'a> {
     let bump = context.bump;
     let summary = &document.summary;
@@ -85,8 +83,7 @@ fn head<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Element<'a> {
     }
 }
 
-/// The contents: a link to the top of the document, then an outline of every heading.
-/// Posts need more than one heading; notes, which have no aside, need one.
+/// Posts need more than one heading to have contents. Notes, which have no aside, need one.
 fn contents<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Option<Element<'a>> {
     let bump = context.bump;
     let summary = &document.summary;
@@ -133,7 +130,6 @@ fn toc_list<'a>(
     }
 }
 
-/// A note's breadcrumb: the notes, then each parent folder, linking to its page if it has one.
 fn breadcrumb<'a>(bump: &'a Bump, folders: &[ParentFolder]) -> Element<'a> {
     html! { in bump;
         <nav ariaLabel="Breadcrumb" class="breadcrumb">

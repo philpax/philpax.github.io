@@ -37,7 +37,6 @@ pub fn index<'a>(context: ViewContext<'a>, page: &StreamPage) -> Document<'a> {
     narrow(context, info, content)
 }
 
-/// A post beside its contents.
 pub fn post<'a>(context: ViewContext<'a>, post: &DocumentPage) -> Document<'a> {
     let bump = context.bump;
     let Rendered { article, contents } = document::render(context, post);
@@ -60,7 +59,7 @@ pub fn post<'a>(context: ViewContext<'a>, post: &DocumentPage) -> Document<'a> {
 
 // --- Private implementation details ---
 
-/// The posts in a row for each year, newest first, or a line saying there are none.
+/// `posts` have to be in order of date, since only neighbours are grouped.
 fn year_groups<'a>(context: ViewContext<'a>, posts: &[Listed]) -> Element<'a> {
     let bump = context.bump;
     let year = |post: &Listed| post.summary.datetime.year();

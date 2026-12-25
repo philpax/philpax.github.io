@@ -6,7 +6,6 @@ use crate::{
     route::Route,
 };
 
-/// A tag as a link to its page.
 pub fn tag_link<'a>(bump: &'a Bump, tag: &str) -> Element<'a> {
     html! { in bump;
         <A href={Route::Tag(tag.to_string()).url()} class={"tag-link".to_string()} style={hue_style(tag)}>
@@ -16,7 +15,7 @@ pub fn tag_link<'a>(bump: &'a Bump, tag: &str) -> Element<'a> {
     }
 }
 
-/// A tag as a plain label, for its own page's heading.
+/// For the heading of the tag's own page.
 pub fn tag_label<'a>(bump: &'a Bump, tag: &str) -> Element<'a> {
     html! { in bump;
         <span class="tag-label" style={hue_style(tag)}>
@@ -26,7 +25,6 @@ pub fn tag_label<'a>(bump: &'a Bump, tag: &str) -> Element<'a> {
     }
 }
 
-/// A document's tags as a row of links.
 pub fn tag_list<'a>(bump: &'a Bump, tags: &[Tag]) -> Element<'a> {
     html! { in bump;
         <ul class="tag-list">

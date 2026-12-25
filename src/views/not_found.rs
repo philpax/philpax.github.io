@@ -15,7 +15,6 @@ pub const TITLE: &str = "The right man in the wrong place…";
 pub const LEDE: &str =
     "can make all the difference in the world. But not this world. Alas, there’s nothing here.";
 
-/// The page that GitHub Pages serves for unknown paths: a page head and a link home.
 pub fn index<'a>(context: ViewContext<'a>, (): &()) -> Document<'a> {
     let bump = context.bump;
     let info = PageInfo::new(Route::NotFound, Some(TITLE.to_string()), CONFIG.description);

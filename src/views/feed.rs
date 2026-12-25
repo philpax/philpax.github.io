@@ -12,7 +12,6 @@ use crate::{
     route::{Asset, absolute},
 };
 
-/// A post in a feed.
 pub struct Item {
     pub summary: Arc<Summary>,
     /// The Markdown before the separator.
@@ -30,7 +29,6 @@ impl Gathered for Item {
     }
 }
 
-/// The XML of the feed of `stream`.
 pub fn feed(
     stream: Stream,
     items: &[Item],

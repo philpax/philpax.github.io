@@ -24,26 +24,25 @@ pub mod tags;
 #[cfg(test)]
 pub mod testing;
 
-/// What every view has to hand during one render.
 #[derive(Copy, Clone)]
 pub struct ViewContext<'a> {
     pub bump: &'a Bump,
-    /// For the page's Markdown. A view reports what it finds itself there, too.
+    /// Views also report their own problems to its diagnostics.
     pub markdown: markdown::Context<'a>,
     /// When the site's sources were last committed.
     pub generation_date: DateTime<Utc>,
 }
 
 impl<'a> ViewContext<'a> {
-    /// All of the Markdown in the file at `source_path`, on its own page. It goes in a `.prose`
-    /// element.
+    /// Renders the whole document from the file at `source_path`, for its own page. The caller puts
+    /// it in a `.prose` element.
     pub fn document(self, root: &Node, source_path: &Path) -> Element<'a> {
         let origin = Origin::own_page(source_path);
         markdown::render(self.bump, self.markdown, root, origin, Mode::Blocks)
     }
 
-    /// A line of Markdown from the file at `source_path`, on any page and without a paragraph: a
-    /// title, a short description, or that of a tag.
+    /// Renders a line of Markdown from the file at `source_path`, such as a title or a tag's
+    /// description, for any page. It isn't in a paragraph.
     pub fn line(self, markdown: &Node, source_path: &Path) -> Element<'a> {
         let origin = Origin::any_page(source_path);
         markdown::render(self.bump, self.markdown, markdown, origin, Mode::Inline)

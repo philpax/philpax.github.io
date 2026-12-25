@@ -14,7 +14,6 @@ use crate::{
     section::Section,
 };
 
-/// The heading of a section's own page: its name and the line under it.
 pub fn section_head(bump: &Bump, section: Section) -> Element<'_> {
     let lede = section.lede().map(|lede| html! { in bump; {lede} });
     page_head(bump, html! { in bump; {section.name()} }, lede)
@@ -30,7 +29,7 @@ pub fn page_head<'a>(bump: &'a Bump, title: Element<'a>, lede: Option<Element<'a
     }
 }
 
-/// An index row: a margin label, entries in the column.
+/// `label` and `note` are in the margin, and `children` in the column.
 pub fn index_row<'a>(
     bump: &'a Bump,
     id: &str,
@@ -84,7 +83,6 @@ pub fn dated_list<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Element
 
 // --- Private implementation details ---
 
-/// A document's title, date, tags, parent folders and short description.
 fn summary<'a>(context: ViewContext<'a>, document: &Listed) -> Element<'a> {
     let bump = context.bump;
     let summary = &document.summary;

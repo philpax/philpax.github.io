@@ -12,7 +12,6 @@ use crate::{
     },
 };
 
-/// Compact child-page titles and excerpts, or nothing when there are no child pages.
 pub fn notes_index<'a>(context: ViewContext<'a>, entries: &[Arc<Summary>]) -> Element<'a> {
     if entries.is_empty() {
         return Element::Empty;

@@ -15,7 +15,8 @@ use crate::{
     markdown::{self, Resolved},
 };
 
-/// The HTML of an element whose Markdown refers to nothing, and the errors in it.
+/// The HTML of an element whose Markdown refers to nothing outside itself, and the errors that it
+/// reported.
 pub fn render(view: impl for<'a> FnOnce(ViewContext<'a>) -> Element<'a>) -> (String, Vec<String>) {
     render_document(|context| paxhtml::Document::new(context.bump, [view(context)]))
 }
@@ -49,7 +50,7 @@ pub fn post(slug: &str) -> Summary {
     summary(format!("content/blog/{slug}/index.md").into())
 }
 
-/// A note in the folders before its name.
+/// `path` is the note's folders and then its name.
 pub fn note(path: &[&str]) -> Summary {
     let file = path.join("/").replace(' ', "_");
     summary(format!("content/notes/{file}.md").into())
@@ -77,7 +78,6 @@ pub fn summary(source_path: PathBuf) -> Summary {
     }
 }
 
-/// A folder that a note is in, with the URL of its page if it has one.
 pub fn folder(name: &str, url: Option<&str>) -> ParentFolder {
     ParentFolder {
         name: name.into(),

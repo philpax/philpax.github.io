@@ -80,14 +80,14 @@ pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> Document<'a> {
 
 struct Block<'s> {
     title: &'s str,
-    /// Where the rest is, if there's more than shown.
+    /// The page with the rest, if there is one.
     href: Option<String>,
     feed: Option<Asset>,
     colours: Colours,
 }
 
 impl Block<'_> {
-    /// The newest in a section.
+    /// For the newest documents in a section.
     fn of(section: Section) -> Self {
         Self {
             title: section.name(),
@@ -103,11 +103,10 @@ impl Block<'_> {
 
 enum Colours {
     Section(Section),
-    /// The stylesheet's name for the colour of a block that is no section.
+    /// For a block that is no section: the name of its colour in the stylesheet.
     Tone(&'static str),
 }
 
-/// A part of the front page: a heading in its own colour, with links to its feed and the rest.
 fn block<'a>(bump: &'a Bump, props: Block, children: Element<'a>) -> Element<'a> {
     let colours = match props.colours {
         Colours::Section(section) => Attribute::new(bump, "data-section", section.directory()),
@@ -183,7 +182,6 @@ fn initials(title: &str) -> String {
     mark.to_uppercase()
 }
 
-/// A site's host name, used as its button's alt text.
 fn host(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     rest.split('/').next().unwrap_or(rest)
