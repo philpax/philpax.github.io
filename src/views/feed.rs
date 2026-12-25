@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use paxhtml::bumpalo::Bump;
 use paxsite_content::{CONFIG, Stream, md::Node};
 
-use super::data::Summary;
+use super::data::{Gathered, Summary};
 use crate::{
     markdown::{self, Mode, Needs, Origin},
     route::{Asset, absolute},
@@ -19,13 +19,15 @@ pub struct Item {
     pub description: Arc<Node>,
 }
 
-/// Lists what the descriptions of `items` refer to.
-pub fn needs(items: &[Item]) -> Needs {
-    let mut needs = Needs::default();
-    for item in items {
-        needs.add(&item.description, &item.summary.source_path);
+impl Gathered for Item {
+    fn add_needs(&self, needs: &mut Needs) {
+        let Self {
+            summary,
+            description,
+        } = self;
+        summary.add_needs(needs);
+        needs.add(description, &summary.source_path);
     }
-    needs
 }
 
 /// The XML of the feed of `stream`.

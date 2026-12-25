@@ -48,7 +48,7 @@ impl Query for Feed {
             })
             .collect();
 
-        let resolved = resolve(&cx, feed::needs(&items)).await;
+        let resolved = resolve(&cx, &items).await;
         let found = Diagnostics::default();
         let context = markdown::Context {
             diagnostics: &found,

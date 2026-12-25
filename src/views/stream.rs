@@ -5,14 +5,15 @@ use paxsite_content::{CONFIG, Stream};
 
 use super::{
     ViewContext,
-    data::{DocumentPage, Listed},
+    data::{DocumentPage, StreamPage},
     document,
     listings::{section_head, year_groups},
     page::{PageInfo, narrow, page},
 };
 use crate::{route::Route, section::Section};
 
-pub fn index<'a>(context: ViewContext<'a>, stream: Stream, posts: &[Listed]) -> Document<'a> {
+pub fn index<'a>(context: ViewContext<'a>, page: &StreamPage) -> Document<'a> {
+    let StreamPage { stream, posts } = page;
     let (title, description) = match stream {
         Stream::Blog => (None, CONFIG.description.to_string()),
         Stream::Updates => (
@@ -20,10 +21,10 @@ pub fn index<'a>(context: ViewContext<'a>, stream: Stream, posts: &[Listed]) -> 
             format!("All updates from {}", CONFIG.name),
         ),
     };
-    let info = PageInfo::new(Route::Stream(stream), title, description);
+    let info = PageInfo::new(Route::Stream(*stream), title, description);
     let content = html! { in context.bump;
         <>
-            {section_head(context.bump, Section::Stream(stream))}
+            {section_head(context.bump, Section::Stream(*stream))}
             {year_groups(context, posts)}
         </>
     };

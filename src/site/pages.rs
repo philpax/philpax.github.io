@@ -24,11 +24,11 @@ use super::{
 };
 use crate::{
     diagnostics::{Diagnostic, Diagnostics},
-    markdown::{self, Resolved},
+    markdown,
     route::Route,
     views::{
         self, ViewContext,
-        data::{DocumentPage, FrontPage, TagPage, needs_of_list},
+        data::{DocumentPage, FrontPage, Gathered, NotePage, StreamPage, TagPage, TagsPage},
     },
 };
 
@@ -108,9 +108,7 @@ impl Query for Page {
                 let tags: Vec<_> = (index.iter())
                     .map(|(tag, documents)| (tag.clone(), documents.len()))
                     .collect();
-                render(&cx, &Resolved::default(), vec![], |context| {
-                    views::tags::index(context, &tags)
-                })
+                render(&cx, vec![], TagsPage(tags), views::tags::index).await
             }
             Page::Tag(tag) => {
                 let documents = cx.get(TagMembers(tag.clone())).await;
@@ -119,28 +117,17 @@ impl Query for Page {
                     documents: listed(&cx, &documents).await,
                     tag,
                 };
-                let resolved = resolve(&cx, page.needs()).await;
-                render(&cx, &resolved, vec![], |context| {
-                    views::tags::tag(context, &page)
-                })
+                render(&cx, vec![], page, views::tags::tag).await
             }
             Page::Document(file) => document(&cx, file).await,
             Page::Credits => {
                 let credits = DocumentFile::of_page(SitePage::Credits);
-                let page = document_page(&cx, credits.clone(), None).await;
-                let resolved = resolve(&cx, page.needs()).await;
                 let errors = unreadable(&cx, &credits).await;
-                render(&cx, &resolved, errors, |context| {
-                    views::credits::index(context, &page)
-                })
+                let page = document_page(&cx, credits, None).await;
+                render(&cx, errors, page, views::credits::index).await
             }
-            Page::NotFound => {
-                let resolved = Resolved::default();
-                render(&cx, &resolved, vec![], views::not_found::index)
-            }
-            Page::Moved(route) => render(&cx, &Resolved::default(), vec![], |context| {
-                views::page::redirect(context.bump, &route)
-            }),
+            Page::NotFound => render(&cx, vec![], (), views::not_found::index).await,
+            Page::Moved(route) => render(&cx, vec![], route, views::page::redirect).await,
         }
     }
 }
@@ -220,11 +207,9 @@ const OLD_ABOUT: &str = "about/index.html";
 
 /// The list of a stream's posts.
 async fn index<Q: Query>(cx: &Cx<Q>, stream: Stream) -> Rendered {
-    let documents = listed(cx, &cx.get(Posts(stream)).await).await;
-    let resolved = resolve(cx, needs_of_list(&documents)).await;
-    render(cx, &resolved, vec![], |context| {
-        views::stream::index(context, stream, &documents)
-    })
+    let posts = listed(cx, &cx.get(Posts(stream)).await).await;
+    let page = StreamPage { stream, posts };
+    render(cx, vec![], page, views::stream::index).await
 }
 
 async fn front<Q: Query>(cx: &Cx<Q>) -> Rendered {
@@ -248,11 +233,8 @@ async fn front<Q: Query>(cx: &Cx<Q>) -> Rendered {
         notes,
         listening,
     };
-    let resolved = resolve(cx, page.needs()).await;
     let errors = unreadable(cx, &about).await;
-    render(cx, &resolved, errors, |context| {
-        views::frontpage::index(context, &page)
-    })
+    render(cx, errors, page, views::frontpage::index).await
 }
 
 /// A post's, an update's or a note's own page.
@@ -267,16 +249,14 @@ async fn document<Q: Query>(cx: &Cx<Q>, file: DocumentFile) -> Rendered {
     };
     let is_note = file.is_note();
     let page = document_page(cx, file, hero_alt).await;
-    let resolved = resolve(cx, page.needs()).await;
-    if is_note {
-        let rail = cx.get(RailTree).await;
-        return render(cx, &resolved, errors, |context| {
-            views::notes::note(context, &page, &rail)
-        });
+    match is_note {
+        true => {
+            let tree = cx.get(RailTree).await;
+            let page = NotePage { note: page, tree };
+            render(cx, errors, page, views::notes::note).await
+        }
+        false => render(cx, errors, page, views::stream::post).await,
     }
-    render(cx, &resolved, errors, |context| {
-        views::stream::post(context, &page)
-    })
 }
 
 async fn document_page<Q: Query>(
@@ -322,23 +302,26 @@ async fn hero_alt<Q: Query>(cx: &Cx<Q>, file: &DocumentFile) -> Result<Option<St
     }
 }
 
-/// Renders a page from what was gathered for it, and from the `errors` met in doing so.
-fn render<Q: Query>(
+/// Renders a page from what was `gathered` for it, and from the `errors` met in doing so. The view
+/// is no closure, so it can only show what is in there, which is what is looked up.
+async fn render<Q: Query, G: Gathered>(
     cx: &Cx<Q>,
-    resolved: &Resolved,
     errors: Vec<Diagnostic>,
-    view: impl for<'a> FnOnce(ViewContext<'a>) -> paxhtml::Document<'a>,
+    gathered: G,
+    view: for<'a> fn(ViewContext<'a>, &G) -> paxhtml::Document<'a>,
 ) -> Rendered {
+    let resolved = resolve(cx, &gathered).await;
     let bump = Bump::new();
     let found = Diagnostics::default();
-    let document = view(ViewContext {
+    let context = ViewContext {
         bump: &bump,
         markdown: markdown::Context {
             diagnostics: &found,
-            resolved,
+            resolved: &resolved,
         },
         generation_date: generation_date(cx),
-    });
+    };
+    let document = view(context, &gathered);
     let html = document
         .write_to_string()
         .expect("writing to memory succeeds");
@@ -384,6 +367,40 @@ mod tests {
                  already leads to content/blog/c/index.md"
             ]
         );
+    }
+
+    /// Every page that shows a document or a tag has something of each to look up.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn whatever_markdown_refers_to_is_looked_up_on_every_page() {
+        let site = TestSite::fixture();
+        let markdown = "`rs:Some(1)` and [a link](Gone.md)";
+        let more = format!("short = '{markdown}'\n[taxonomies]\ntags = [\"news\"]");
+        for path in ["blog", "updates"] {
+            let path = format!("content/{path}/new/index.md");
+            site.save(path, post(markdown, 31, &more));
+        }
+        let credits = format!("+++\ntitle = '{markdown}'\n+++\n{markdown}");
+        site.save("content/credits.md", credits);
+        site.save(
+            "content/about.md",
+            format!("+++\ntitle = \"About\"\n+++\n{markdown}"),
+        );
+        let tags = site.io().text("content/tags.toml");
+        site.save("content/tags.toml", tags.replace("Short reports", markdown));
+
+        for page in [
+            Page::Front,
+            Page::Stream(Stream::Blog),
+            Page::Stream(Stream::Updates),
+            Page::Tag("news".into()),
+            Page::Document(document("content/blog/new/index.md")),
+            Page::Credits,
+        ] {
+            let rendered = site.get(page.clone()).await;
+            assert_eq!(rendered.diagnostics, [], "{page:?}");
+            let html = rendered.text.unwrap();
+            assert!(html.contains("Gone.md") && html.contains("<a-"), "{page:?}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

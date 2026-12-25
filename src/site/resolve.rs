@@ -13,6 +13,7 @@ use super::{
 use crate::{
     markdown::{Code, Highlighted, Needs, Resolved},
     syntax::highlighter,
+    views::data::Gathered,
 };
 
 /// Highlights a piece of code. Most of the time a page takes goes into this, so each piece is
@@ -37,8 +38,10 @@ pub const RESOLVE_LEVEL: Level = Level::above(&[
     Music::LEVEL,
 ]);
 
-/// Looks up everything that some Markdown refers to.
-pub async fn resolve<Q: Query>(cx: &Cx<Q>, needs: Needs) -> Resolved {
+/// Looks up everything that the Markdown in `gathered` refers to.
+pub async fn resolve<Q: Query>(cx: &Cx<Q>, gathered: &impl Gathered) -> Resolved {
+    let mut needs = Needs::default();
+    gathered.add_needs(&mut needs);
     let mut resolved = Resolved::default();
 
     let (mut links, mut documents) = (Vec::new(), Vec::new());

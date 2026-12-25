@@ -1,10 +1,10 @@
 use paxhtml::{Document, Element, html};
-use paxsite_content::{CONFIG, Tag, tags_path};
+use paxsite_content::{CONFIG, tags_path};
 
 use super::{
     ViewContext,
     components::{TagLabel, TagLabelProps, TagLink, TagLinkProps},
-    data::{Listed, TagPage},
+    data::{Listed, TagPage, TagsPage},
     listings::{index_row, inline_markdown, page_head, section_head, summary_list},
     page::{PageInfo, narrow},
 };
@@ -15,11 +15,10 @@ use crate::{
     util::{pluralize, slugify},
 };
 
-/// Every tag with the number of documents that have it.
-pub fn index<'a>(context: ViewContext<'a>, tags: &[(Tag, usize)]) -> Document<'a> {
+pub fn index<'a>(context: ViewContext<'a>, TagsPage(tags): &TagsPage) -> Document<'a> {
     let bump = context.bump;
     // Most used first, then alphabetical.
-    let mut tags = tags.to_vec();
+    let mut tags = tags.clone();
     tags.sort_by(|(a, a_count), (b, b_count)| b_count.cmp(a_count).then_with(|| a.cmp(b)));
     let max = tags.iter().map(|(_, count)| *count).max().unwrap_or(1);
 
@@ -157,7 +156,8 @@ mod tests {
 
     #[test]
     fn tags_are_listed_by_use_and_then_by_name() {
-        let tags = [("b".into(), 1), ("c".into(), 2), ("a".into(), 1)];
+        let tags = [("b", 1), ("c", 2), ("a", 1)];
+        let tags = TagsPage(tags.map(|(tag, count)| (tag.into(), count)).into());
         let (html, _) = render_document(|context| index(context, &tags));
         let at = |tag: &str| html.find(&format!("href=\"/tags/{tag}/\"")).unwrap();
         assert!(at("c") < at("a") && at("a") < at("b"));

@@ -137,7 +137,8 @@ pub fn narrow<'a>(context: ViewContext<'a>, info: PageInfo, content: Element<'a>
 }
 
 /// A page that leads to another, for an address that is no longer in use.
-pub fn redirect<'a>(bump: &'a Bump, to: &Route) -> Document<'a> {
+pub fn redirect<'a>(context: ViewContext<'a>, to: &Route) -> Document<'a> {
+    let bump = context.bump;
     let url = to.url();
     Document::new_with_doctype(
         bump,
@@ -265,7 +266,7 @@ mod tests {
     #[test]
     fn a_redirect_leads_to_the_page_and_shows_its_preview() {
         let tag = Route::Tag("canonical".into());
-        let (html, _) = render_document(|context| redirect(context.bump, &tag));
+        let (html, _) = render_document(|context| redirect(context, &tag));
         let of = |selector, name| attribute(&html, selector, name).unwrap();
         assert_eq!(
             of("meta[http-equiv='refresh']", "content"),

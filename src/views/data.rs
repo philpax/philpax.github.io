@@ -1,11 +1,43 @@
 //! What pages show: plain data, gathered before any of it is rendered.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use chrono::{DateTime, Utc};
-use paxsite_content::{DocumentType, Location, ProjectStatus, SitePage, Tag, md::Node};
+use paxsite_content::{
+    DocumentType, Location, ProjectStatus, SitePage, Stream, Tag, md::Node, tags_path,
+};
 
-use crate::markdown::Needs;
+use crate::{markdown::Needs, route::Route};
+
+/// Everything that a view is given. What the Markdown in it refers to is looked up before the view
+/// is called, and that is all that the view can show.
+///
+/// So that none is forgotten, `add_needs` takes a value apart without `..`: a new field doesn't
+/// compile until it says there whether it has any Markdown. It adds all there is, whether or not
+/// the view shows it.
+pub trait Gathered {
+    /// Adds what the Markdown in this refers to.
+    fn add_needs(&self, needs: &mut Needs);
+}
+
+impl Gathered for () {
+    fn add_needs(&self, _: &mut Needs) {}
+}
+
+impl<T: Gathered> Gathered for Arc<T> {
+    fn add_needs(&self, needs: &mut Needs) {
+        T::add_needs(self, needs);
+    }
+}
+
+impl<T: Gathered> Gathered for Vec<T> {
+    fn add_needs(&self, needs: &mut Needs) {
+        self.iter().for_each(|item| item.add_needs(needs));
+    }
+}
 
 /// What other pages show of a document. It has no word count, which only the document's own
 /// page shows, so that most edits to a document's body leave it as it was.
@@ -54,12 +86,27 @@ impl Summary {
             false => self.datetime,
         }
     }
+}
 
-    /// Adds what the title and the short description refer to.
-    pub fn add_needs(&self, needs: &mut Needs) {
-        needs.add(&self.title_markdown, &self.source_path);
-        if let Some(short) = &self.short {
-            needs.add(short, &self.source_path);
+impl Gathered for Summary {
+    fn add_needs(&self, needs: &mut Needs) {
+        let Self {
+            source_path,
+            title_markdown,
+            short,
+            location: _,
+            title: _,
+            excerpt: _,
+            datetime: _,
+            last_modified: _,
+            tags: _,
+            status: _,
+            authored_by: _,
+            draft: _,
+            standard_site_uri: _,
+        } = self;
+        for markdown in [title_markdown].into_iter().chain(short) {
+            needs.add(markdown, source_path);
         }
     }
 }
@@ -75,6 +122,20 @@ pub struct Body {
     pub word_count: usize,
 }
 
+impl Body {
+    /// Adds what the document, which is the file at `source_path`, refers to.
+    fn add_needs(&self, source_path: &Path, needs: &mut Needs) {
+        let Self {
+            root,
+            // A part of it.
+            description: _,
+            has_separator: _,
+            word_count: _,
+        } = self;
+        needs.add(root, source_path);
+    }
+}
+
 /// A note's parent folders by name, outermost first, with the URL of each one's page if it
 /// has one.
 pub type Folders = Vec<(String, Option<String>)>;
@@ -87,13 +148,14 @@ pub struct Listed {
     pub folders: Arc<Folders>,
 }
 
-/// Lists what the titles and short descriptions of `documents` refer to.
-pub fn needs_of_list<'a>(documents: impl IntoIterator<Item = &'a Listed>) -> Needs {
-    let mut needs = Needs::default();
-    for document in documents {
-        document.summary.add_needs(&mut needs);
+impl Gathered for Listed {
+    fn add_needs(&self, needs: &mut Needs) {
+        let Self {
+            summary,
+            folders: _,
+        } = self;
+        summary.add_needs(needs);
     }
-    needs
 }
 
 /// A document's own page.
@@ -107,15 +169,33 @@ pub struct DocumentPage {
     pub children: Vec<Arc<Summary>>,
 }
 
-impl DocumentPage {
-    pub fn needs(&self) -> Needs {
-        let mut needs = Needs::default();
-        needs.add(&self.body.root, &self.summary.source_path);
-        self.summary.add_needs(&mut needs);
-        for child in &self.children {
-            child.add_needs(&mut needs);
-        }
-        needs
+impl Gathered for DocumentPage {
+    fn add_needs(&self, needs: &mut Needs) {
+        let Self {
+            summary,
+            body,
+            hero_alt: _,
+            folders: _,
+            children,
+        } = self;
+        summary.add_needs(needs);
+        body.add_needs(&summary.source_path, needs);
+        children.add_needs(needs);
+    }
+}
+
+/// A note's own page.
+pub struct NotePage {
+    pub note: DocumentPage,
+    /// The rail beside it.
+    pub tree: Arc<Vec<Branch>>,
+}
+
+impl Gathered for NotePage {
+    fn add_needs(&self, needs: &mut Needs) {
+        // The rail has the titles without their markup.
+        let Self { note, tree: _ } = self;
+        note.add_needs(needs);
     }
 }
 
@@ -131,6 +211,28 @@ pub struct Branch {
     pub children: Vec<Branch>,
 }
 
+/// The list of a stream's posts.
+pub struct StreamPage {
+    pub stream: Stream,
+    pub posts: Vec<Listed>,
+}
+
+impl Gathered for StreamPage {
+    fn add_needs(&self, needs: &mut Needs) {
+        let Self { stream: _, posts } = self;
+        posts.add_needs(needs);
+    }
+}
+
+/// The list of all tags, each with the number of documents that have it.
+pub struct TagsPage(pub Vec<(Tag, usize)>);
+
+impl Gathered for TagsPage {
+    fn add_needs(&self, _: &mut Needs) {
+        let Self(_) = self;
+    }
+}
+
 /// A tag's page.
 pub struct TagPage {
     pub tag: Tag,
@@ -138,13 +240,17 @@ pub struct TagPage {
     pub documents: Vec<Listed>,
 }
 
-impl TagPage {
-    pub fn needs(&self) -> Needs {
-        let mut needs = needs_of_list(&self.documents);
-        if let Some(description) = &self.description {
-            needs.add(description, &paxsite_content::tags_path());
+impl Gathered for TagPage {
+    fn add_needs(&self, needs: &mut Needs) {
+        let Self {
+            tag: _,
+            description,
+            documents,
+        } = self;
+        if let Some(description) = description {
+            needs.add(description, &tags_path());
         }
-        needs
+        documents.add_needs(needs);
     }
 }
 
@@ -156,12 +262,25 @@ pub struct FrontPage {
     pub listening: Arc<Listening>,
 }
 
-impl FrontPage {
-    pub fn needs(&self) -> Needs {
-        let mut needs = needs_of_list(self.posts.iter());
-        needs.add(&self.about.root, &SitePage::About.path());
-        needs
+impl Gathered for FrontPage {
+    fn add_needs(&self, needs: &mut Needs) {
+        let Self {
+            about,
+            posts,
+            updates,
+            notes,
+            listening: _,
+        } = self;
+        about.add_needs(&SitePage::About.path(), needs);
+        for documents in [posts, updates, notes] {
+            documents.add_needs(needs);
+        }
     }
+}
+
+/// A page that leads to another one.
+impl Gathered for Route {
+    fn add_needs(&self, _: &mut Needs) {}
 }
 
 /// The front page's listening block.

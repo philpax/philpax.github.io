@@ -8,7 +8,7 @@ use paxsite_content::DocumentId;
 
 use super::{
     ViewContext,
-    data::{Branch, DocumentPage},
+    data::{Branch, DocumentPage, NotePage},
     document::{self, Body},
     page::{PageInfo, page},
 };
@@ -17,8 +17,8 @@ use crate::{
     section::Section,
 };
 
-/// A note beside the rail, which has `tree` in it.
-pub fn note<'a>(context: ViewContext<'a>, note: &DocumentPage, tree: &[Branch]) -> Document<'a> {
+/// A note beside the rail.
+pub fn note<'a>(context: ViewContext<'a>, NotePage { note, tree }: &NotePage) -> Document<'a> {
     let bump = context.bump;
     let summary = &note.summary;
     if !note.body.has_separator {
@@ -166,13 +166,18 @@ fn row_inner<'a>(bump: &'a Bump, branch: &Branch) -> Element<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::views::testing::{self, document_page, render_document};
 
     #[test]
     fn a_note_without_a_more_separator_is_an_error() {
-        let page = document_page(testing::note(&["A"]), "All of it.", None);
-        let (html, errors) = render_document(|context| note(context, &page, &[]));
+        let page = NotePage {
+            note: document_page(testing::note(&["A"]), "All of it.", None),
+            tree: Arc::default(),
+        };
+        let (html, errors) = render_document(|context| note(context, &page));
         assert!(html.contains("All of it."));
         assert_eq!(
             errors,
