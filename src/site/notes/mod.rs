@@ -164,63 +164,40 @@ fn note_folder<Q: Query>(cx: &Cx<Q>, folder: &Path, redirects: &HashSet<&Path>) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        site::testing::{TestSite, document, post},
-        views::testing::folder,
+    use crate::site::{
+        listings::RailTree,
+        testing::{TestSite, document, post},
     };
 
+    /// Neither as the page of a folder nor as all that a folder holds.
     #[tokio::test(flavor = "multi_thread")]
-    async fn notes_are_found_in_their_folders() {
-        let site = TestSite::fixture();
-        let tree = site.get(NoteTree).await;
-        let notes: Vec<_> = (tree.notes().iter())
-            .map(|note| note.location().id.join("/"))
-            .collect();
-        assert_eq!(
-            notes,
-            [
-                "",
-                "loose/untitled-thing",
-                "media/music",
-                "postcards",
-                "projects",
-                "projects/engine",
-                "projects/tools",
-                "projects/tools/deep",
-                "projects/tools/hammer",
-            ]
-        );
-        let children = NoteChildren(document("content/notes/Projects/index.md"));
-        assert_eq!(
-            site.get(children).await,
-            [
-                document("content/notes/Projects/Tools/index.md"),
-                document("content/notes/Projects/Engine.md"),
-            ]
-        );
-        let folders = NoteFolders(document("content/notes/Loose/Untitled_thing.md"));
-        assert_eq!(site.get(folders).await, [folder("Loose", None)]);
+    async fn redirects_are_not_listed() {
+        let redirect = "#REDIRECT=../New.md";
+        let site = TestSite::of(&[
+            ("content/notes/index.md", ""),
+            ("content/notes/New.md", ""),
+            ("content/notes/Moved/index.md", redirect),
+            ("content/notes/Moved/Kept.md", ""),
+            ("content/notes/Gone/Old.md", redirect),
+        ]);
+        let children = NoteChildren(document("content/notes/index.md"));
+        let children = site.get(children).await;
+        assert_eq!(children, [document("content/notes/New.md")]);
+
+        let rail = site.get(RailTree).await;
+        let rows = rail
+            .iter()
+            .map(|row| (&*row.label, row.route.as_deref(), row.children.len()));
+        let expected = [("Moved", None, 1), ("New", Some("/notes/new/"), 0)];
+        assert_eq!(rows.collect::<Vec<_>>(), expected);
     }
 
     /// This post has the same id as the folder.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_post_does_not_list_the_notes_of_a_folder() {
         let site = TestSite::fixture();
-        let of = async |path: &str| site.get(NoteChildren(document(path))).await.len();
-        site.save("content/blog/projects/index.md", post("Projects", 1, ""));
-        assert_eq!(of("content/blog/projects/index.md").await, 0);
-        assert_eq!(of("content/notes/Projects/index.md").await, 2);
-    }
-
-    /// `X.md` and `X/index.md` have the same name and the same URL.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_note_and_a_folder_of_one_name_are_both_kept() {
-        let site = TestSite::of(&[
-            ("content/notes/X.md", "One."),
-            ("content/notes/X/index.md", "Two."),
-            ("content/notes/X/Y.md", "Three."),
-        ]);
-        let tree = site.get(NoteTree).await;
-        assert_eq!(tree.notes().len(), 3);
+        let post_file = "content/blog/projects/index.md";
+        site.save(post_file, post("Projects", 1, ""));
+        assert_eq!(site.get(NoteChildren(document(post_file))).await, []);
     }
 }

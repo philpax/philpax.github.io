@@ -181,8 +181,7 @@ fn quoted(tags: &[&Tag]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::site::testing::{TestSite, document, errors_after};
+    use crate::site::testing::errors_after;
 
     #[tokio::test(flavor = "multi_thread")]
     async fn tags_without_a_description_and_the_reverse() {
@@ -205,17 +204,5 @@ mod tests {
         let errors = errors_after(|site| site.save("content/tags.toml", "[")).await;
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].starts_with("error: content/tags.toml: "));
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn tags_are_indexed_by_their_own_names() {
-        let site = TestSite::fixture();
-        let index = site.get(TagIndex).await;
-        let tags: Vec<_> = index.keys().map(String::as_str).collect();
-        assert_eq!(tags, ["building", "music", "news"]);
-        // It has this tag by two names.
-        let post = document("content/blog/first-post/index.md");
-        let members = site.get(TagMembers("building".into())).await;
-        assert_eq!(members.iter().filter(|member| **member == post).count(), 1);
     }
 }

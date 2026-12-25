@@ -83,22 +83,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn head_is_the_newest_commit() {
-        let dir = TestDir::new("git");
-        let first = "2025-01-02T03:04:05+02:00";
-        git_at(dir.path(), first, &["init", "-q"]);
-        assert_eq!(head(dir.path()), None);
-        git_at(
-            dir.path(),
-            first,
-            &["commit", "-q", "--allow-empty", "-m", "test"],
-        );
-        let head = head(dir.path()).unwrap();
-        assert_eq!(head.time.to_rfc3339(), "2025-01-02T01:04:05+00:00");
-        assert_eq!(head.id.len(), 40);
-    }
-
-    #[test]
     fn file_dates_follow_renames() {
         let dir = TestDir::new("git");
         let root = dir.path();

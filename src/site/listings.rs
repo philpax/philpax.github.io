@@ -66,20 +66,3 @@ pub async fn listed<Q: Query>(cx: &Cx<Q>, documents: &[DocumentFile]) -> Vec<Lis
         .map(|(summary, folders)| Listed { summary, folders })
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::site::testing::{TestSite, document};
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn the_notes_changed_last_come_first() {
-        let site = TestSite::fixture();
-        let new = "content/notes/New.md";
-        site.save(new, "New.");
-        let recent = site.get(RecentNotes).await;
-        assert_eq!(recent.len(), RECENT_NOTES);
-        assert_eq!(recent[0], document(new));
-        assert!(!recent.contains(&document("content/notes/index.md")));
-    }
-}

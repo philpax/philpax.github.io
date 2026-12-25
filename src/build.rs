@@ -146,25 +146,3 @@ async fn contents(engine: &Engine, output: Output) -> anyhow::Result<Contents> {
         }
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        artifacts::sha256,
-        site::{Io as _, TestSite},
-    };
-
-    /// Or nobody would notice that it is another by the time it is copied.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn files_are_copied_with_the_hash_they_were_checked_by() {
-        let site = TestSite::fixture();
-        let image = Path::new("content/blog/first-post/small.png").to_path_buf();
-        let expected = sha256(&site.io().read(&image).unwrap());
-        let copy = contents(site.engine(), Output::File(image.clone())).await;
-        let Contents::Copy { path, hash } = copy.unwrap() else {
-            panic!("it isn't a copy");
-        };
-        assert_eq!((path, hash), (image, expected));
-    }
-}

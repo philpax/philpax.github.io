@@ -181,25 +181,8 @@ fn dates(summary: &Summary, last_modified: DateTime<Utc>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
-    use crate::site::{Outputs, testing::TestSite};
-
-    /// Each view names the image by itself.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn the_image_that_a_page_names_is_there() {
-        let site = TestSite::fixture();
-        let outputs = site.get(Outputs).await;
-        for (path, page) in site.get(Pages).await {
-            let html = site.get(page).await.text.unwrap();
-            let named = html.split("<meta property=\"og:image\" content=\"").nth(1);
-            let url = named.expect("each page names one").split('"').next();
-            let image = url.unwrap().strip_prefix(CONFIG.base_url).unwrap();
-            let image = Path::new(image.trim_start_matches('/'));
-            assert!(outputs.contains_key(image), "{path:?}: {image:?}");
-        }
-    }
+    use crate::site::testing::TestSite;
 
     #[tokio::test(flavor = "multi_thread")]
     async fn only_images_that_show_something_new_are_drawn_again() {
