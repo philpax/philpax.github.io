@@ -112,28 +112,6 @@ impl Query for Embeds {
     }
 }
 
-/// Every embedded post, with a document that embeds it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct AllEmbeds;
-
-impl Query for AllEmbeds {
-    type Output = BTreeMap<Reference, PathBuf>;
-    const LEVEL: Level = Level::above(&[Catalogue::LEVEL, Embeds::LEVEL]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let documents = cx.get(Catalogue).await;
-        let embeds = cx.all(documents.all().cloned().map(Embeds)).await;
-        let mut all = BTreeMap::new();
-        for (document, posts) in documents.all().zip(embeds) {
-            for post in posts.iter() {
-                let document = || document.path().to_path_buf();
-                all.entry(post.clone()).or_insert_with(document);
-            }
-        }
-        all
-    }
-}
-
 /// An embedded post, from the archive in the directory of the document that embeds it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BlueskyPost(pub Reference);
@@ -183,47 +161,47 @@ impl Query for MissingMedia {
     }
 }
 
-/// The embedded posts without an archive, each with a document that embeds it.
+/// The embedded posts without an archive, which are those to fetch, each with a document that embeds
+/// it. One whose archive is broken or has lost some of its media is an error of the site instead: an
+/// archive is never replaced.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct MissingPosts;
 
 impl Query for MissingPosts {
     type Output = BTreeMap<Reference, PathBuf>;
-    const LEVEL: Level = Level::above(&[AllEmbeds::LEVEL, BlueskyPost::LEVEL]);
+    const LEVEL: Level = Level::above(&[Catalogue::LEVEL, Embeds::LEVEL, BlueskyPost::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let embeds = cx.get(AllEmbeds).await;
-        let posts = cx.all(embeds.keys().cloned().map(BlueskyPost)).await;
-        let posts = embeds.iter().zip(posts);
-        let missing = posts.filter(|(_, post)| **post == Embed::Missing);
-        missing
-            .map(|((post, document), _)| (post.clone(), document.clone()))
-            .collect()
+        let documents = cx.get(Catalogue).await;
+        let embeds = cx.all(documents.all().cloned().map(Embeds)).await;
+        let mut posts = BTreeMap::new();
+        for (document, embeds) in documents.all().zip(&embeds) {
+            for post in embeds.iter() {
+                let document = || document.path().to_path_buf();
+                posts.entry(post.clone()).or_insert_with(document);
+            }
+        }
+        let archives = cx.all(posts.keys().cloned().map(BlueskyPost)).await;
+        let mut archives = archives.into_iter();
+        posts.retain(|_, _| {
+            let archive = archives.next().expect("one answer for each post");
+            *archive == Embed::Missing
+        });
+        posts
     }
 }
 
 impl Site {
-    /// Fetches every embedded post that isn't archived, checks the archives of the others, and
-    /// looks again at those that changed. Gives what went wrong, apart from what the graph
-    /// reports by itself.
+    /// Fetches every embedded post that isn't archived, and has the graph look at the new files.
+    /// Gives what went wrong.
     pub async fn fetch_posts(&self, scanner: &mut Scanner) -> Result<Vec<Diagnostic>, Panicked> {
-        let mut embeds = BTreeMap::clone(&*self.engine.get(AllEmbeds).await?);
-        for post in embeds.keys().cloned().collect::<Vec<_>>() {
-            let is_invalid = matches!(
-                &*self.engine.get(BlueskyPost(post.clone())).await?,
-                Embed::Invalid(_)
-            );
-            let missing = self.engine.get(MissingMedia(post.clone())).await?;
-            if is_invalid || !missing.is_empty() {
-                embeds.remove(&post);
-            }
-        }
+        let missing = self.engine.get(MissingPosts).await?;
         let io = Arc::clone(&self.io);
         // One after another, since posts by one author share a picture.
         let archive = move || {
             let mut files = Vec::new();
             let mut errors = Vec::new();
-            for (post, document) in &embeds {
+            for (post, document) in &*missing {
                 match io.archive_post(post) {
                     Ok(archived) => files.extend(archived),
                     Err(error) => errors.push(Diagnostic::error(document, format!("{error:#}"))),
@@ -252,11 +230,14 @@ impl Site {
 
 #[cfg(test)]
 mod tests {
+    use paxsite_engine::Limits;
+    use paxsite_testing::{TestDir, copy_fixture};
+
     use super::*;
     use crate::site::{
-        Io as _, Outputs,
+        Disk, Io as _, Outputs,
         outputs::Page,
-        testing::{TestSite, document, report},
+        testing::{TestSite, document, report, settings},
     };
 
     #[tokio::test(flavor = "multi_thread")]
@@ -356,6 +337,23 @@ mod tests {
         assert_eq!(site.fetch_posts().await, []);
         let errors = report(&site).await;
         assert_eq!(errors.len(), 1, "{errors:#?}");
+    }
+
+    /// The rest of the site is read through links, and serving it finds nothing wrong either.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_build_leaves_alone_what_the_site_can_use() {
+        let directory = TestDir::new("embeds");
+        let root = directory.path();
+        copy_fixture(root);
+        let image = root.join("content/notes/Projects/_bluesky/3abcxyz/image-0.png");
+        std::fs::rename(&image, root.join("elsewhere.png")).unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere.png"), &image).unwrap();
+
+        let io = Arc::new(Disk { root: root.into() });
+        let (site, mut scanner) = Site::scan(io, settings(true), Limits::all_cores(), |_| {});
+        assert!(site.engine().get(MissingPosts).await.unwrap().is_empty());
+        assert_eq!(site.fetch_posts(&mut scanner).await.unwrap(), []);
     }
 
     /// Neither of these pages is at the path of its document.
