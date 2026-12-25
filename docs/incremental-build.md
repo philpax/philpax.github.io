@@ -1,6 +1,6 @@
 # Incremental build pipeline (issue #28)
 
-Status: finished. Written against `main` at `cc76f40f7e4720f4f1d67fc4b96cdd7cfb9dea28`; line numbers refer to that commit. This copy is the plan. A commit that departs from it updates it.
+Status: finished, and kept as a record of how and why the pipeline was built. What is true now is in `CONTRIBUTING.md` and the code. Written against `main` at `cc76f40f7e4720f4f1d67fc4b96cdd7cfb9dea28`; line numbers refer to that commit.
 
 ## Goal
 
@@ -398,7 +398,7 @@ No open blockers. The operator approved building the engine, the parser, the que
 
 ## Results
 
-Measured results are recorded here as the work proceeds.
+What was measured and found as the work went on.
 
 - Baseline: `0aacc2e`, cloned to a temporary directory and built with drafts in release mode. It has 704 files, 223 of them HTML. Two builds of it are identical.
 - Parser swap: `markdown_to_plaintext` gives the same text under markdown-rs and comrak for all 160 documents. All 704 output files match the baseline.
@@ -406,7 +406,7 @@ Measured results are recorded here as the work proceeds.
 - Minified stylesheet: 83KB becomes 50KB, or 19.7KB and 11.1KB gzipped. Chromium accepts the same declarations in both sheets. Screenshots of nine pages at two widths in both themes match those of the old sheet. The `scroll-fade` animation in `components.css` had to be written as longhands, because Lightning CSS moves `animation-timeline` into the `animation` shorthand, which browsers reject.
 - Minified script: 22.7KB becomes 13.9KB, or 7.9KB and 5.1KB gzipped. Five pages have the same DOM after either script has run.
 - Phase 2: apart from the page noted under Phase 1, only `styles.css` and `scripts.js` differ from the baseline.
-- Engine: the random test matched the naive evaluator for 57,706 seeds in a 10-minute release run, and for 57,864 more after the review fixes. The crate is 2,541 lines, about 1,000 of them engine code and 1,160 tests. That is past the 2,500 at which the plan says to stop and ask; the operator chose to continue without cutting it. `Engine::get_with_revision` was added to the API, because `collect` needs the revision an answer is for.
+- Engine: the random test matched the naive evaluator for 57,706 seeds in a 10-minute release run, and for 57,864 more after the review fixes. The crate grew past the size at which the plan says to stop and ask; the operator chose to continue without cutting it. `Engine::get_with_revision` was added to the API, because `collect` needs the revision an answer is for.
 - Engine review: no critical findings. A panic outside a query's own code repeated the query for ever, and a stale query with many readers was looked into once per reader; both are fixed, with six smaller ones. Four points were left as they are:
   - A query that panics runs again for each reader that starts after it ended. Remembering the panic for the revision would need a way for the next request to clear it through the whole graph, and a panic is a bug to fix rather than a state to be fast in.
   - `Output::eq` runs under the lock of its own node, where only requests for that same result can wait.

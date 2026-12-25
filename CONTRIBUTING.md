@@ -29,17 +29,17 @@ cargo watch -w src -w paxsite-engine/src -w paxsite-content/src -w paxsite-music
 
 ### System Dependencies
 
-On Linux, the project uses `lld` for faster linking (configured in `.cargo/config.toml`). Install with:
+On Linux, the project links with `clang` and `lld`, which is faster (configured in `.cargo/config.toml`). Install with:
 ```sh
-sudo apt-get install lld  # Debian/Ubuntu
+sudo apt-get install clang lld  # Debian/Ubuntu
 ```
 
 Font subsetting builds HarfBuzz from source, so a C++ compiler is needed too. `.cargo/config.toml` builds it without exceptions and on pthreads, which keeps the binary off libstdc++ (NixOS doesn't put it on the library path).
 
 ### Commands
 
-- `paxsite build [--out DIR] [--drafts]`: Builds the site and exits. This is the default. It builds into `public/` unless `--out` names another directory. It writes only the files that changed, and none if the site has errors. It deletes everything else in that directory, so it refuses one that holds the site or its sources, and one that is not empty unless paxsite created it. A `.paxsite-output` file marks the directories it created.
-- `paxsite check [--drafts]`: Reports what is wrong with the site without building anything: links and `#anchor`s that lead nowhere, documents, styles and scripts that can't be parsed, tags without a description, files that are missing or can't be read. It prints a line for each and exits non-zero if any is an error. Renaming a heading changes its anchor, which can break links in other documents. `build` runs the same check first. It can still fail after that, if it can't fetch a Bluesky post or make a font, an image or a garden.
+- `paxsite build [--out DIR] [--drafts]`: Builds the site and exits. This is the default. It builds into `public/` unless `--out` names another directory. It writes only the files that changed, and none if the site has errors. It deletes everything else in that directory, so it refuses one that holds the site or its sources, and any but `public/` that is not empty, unless a `.paxsite-output` file marks it as the builder's. It puts that file into every directory it builds into except `public/`.
+- `paxsite check [--drafts]`: Reports what is wrong with the site without building anything: links and `#anchor`s that lead nowhere, documents, styles and scripts that can't be parsed, tags without a description, files that are missing or can't be read. It prints a line for each and exits non-zero if any is an error. Renaming a heading changes its anchor, which can break links in other documents. `build` fetches new Bluesky posts and then runs the same check. It can still fail after that, if it can't make a font, an image or a garden.
 - `paxsite serve [--port 8192] [--public] [--no-drafts]`: Serves the site and reloads open pages when it changes (see above). It writes nothing to `public/`. `--public` accepts connections from other machines, and requests by any host name; without it, only `localhost` and addresses are answered.
 - `-v` / `--verbose`: Shows the timing of each step, or while serving, what each change took.
 
@@ -79,11 +79,12 @@ This is a static site generator written in Rust that produces a personal blog/no
 
 ### Content Types
 
-Three document types defined in `paxsite-content/src/location.rs`:
+The document types, defined in `paxsite-content/src/location.rs`:
 
 1. **Blog** (`content/blog/`) - Long-form posts with TOML frontmatter
 2. **Update** (`content/updates/`) - Shorter updates with TOML frontmatter
-3. **Note** (`content/notes/`) - Wiki-style notes, hierarchical folders, optional TOML frontmatter for tags and author credits
+3. **Note** (`content/notes/`) - Wiki-style notes, hierarchical folders, optional TOML frontmatter
+4. **Page** (`content/about.md`, `content/credits.md`) - The introduction on the front page, and the credits, with TOML frontmatter
 
 ### Document Metadata
 
@@ -99,7 +100,7 @@ tags=["personal", "meta"]
 +++
 ```
 
-Every tag used by a blog post, update, or note must be described in `content/tags.toml` (one line of inline Markdown, which opens the tag's page); a tag without a description fails the build, and a description nothing uses is a warning. Tag pages group their documents into Posts, Updates, and Notes, omitting empty groups. Posts and updates sort by publication date; notes sort by last modification, newest first. Tagged notes use the same summary layout as posts and updates, with the folder path between the date and tags. Their summary text is the first sentence of the opening paragraph, or the whole paragraph if it has no full stop. The shared extractor is `paxsite_content::md::note_excerpt`, which returns plain text from a parsed Markdown description.
+Every tag used by a blog post, update, or note must be described in `content/tags.toml` (one line of inline Markdown, which opens the tag's page); a tag without a description fails the build, and a description nothing uses is a warning when drafts are included. Tag pages group their documents into Posts, Updates, and Notes, omitting empty groups. Posts and updates sort by publication date; notes sort by last modification, newest first. Tagged notes use the same summary layout as posts and updates, with the folder path between the date and tags. Their summary text is the first sentence of the opening paragraph, or the whole paragraph if it has no full stop. The shared extractor is `paxsite_content::md::note_excerpt`, which returns plain text from a parsed Markdown description.
 
 Tag renames use an `[aliases]` table at the end of `content/tags.toml`. Each entry maps an old name to a canonical tag with a description:
 
@@ -110,14 +111,14 @@ jc3vrs = "jc3vr"
 
 The old `/tags/jc3vrs/` page redirects to `/tags/jc3vr/`. Aliases do not appear in tag indexes. Document tags resolve to their canonical names before rendering and indexing, including older frontmatter that still uses an alias. Duplicate names collapse to one tag per document. Alias chains resolve directly to the final target. Cycles, missing targets, and names that have both an alias and a description fail validation. Tag names use lowercase ASCII letters, digits, and hyphens; `index` is reserved for the tag index page.
 
-Document headings and listing summaries use `src/views/components/document_meta.rs` for slash-separated metadata. Their shared styles are in `assets/styles/metadata.css`. Full headings include the document type and word count; summaries include a note's parent folders. Optional author credits appear as a separate segment. Draft labels and tags follow the other metadata.
+Document headings and listing summaries use `src/views/components/document_meta.rs` for slash-separated metadata. Their shared styles are in `assets/styles/metadata.css`. Full headings include the word count, and the type of a post or an update (a note has its breadcrumb instead); summaries include a note's parent folders. Optional author credits appear as a separate segment. Draft labels and tags follow the other metadata.
 
 **Notes** derive their title and dates from the filename and Git:
 - `title` = filename (without `.md` extension)
-- `datetime` = first Git commit date; `last_modified` = last Git commit date (an uncommitted file uses its modification time, and it is an error if Git can't say). Notes display `last_modified`.
-- Hierarchical path becomes the display path (e.g., "Hardware · Laptop")
+- `datetime` = first Git commit date; `last_modified` = last Git commit date (an uncommitted file uses its modification time, and it is an error if Git can't say). Notes display `last_modified`, or for the note that shows the music library, the date of its export if that is later.
+- The folders become the breadcrumb above the title: `content/notes/Hardware/Laptop.md` is "Laptop", under "Notes / Hardware"
 
-Notes may start with optional TOML frontmatter for tags and a plain-text author credit. The supported top-level fields are `taxonomies` and `authored_by`; titles and dates remain derived. `authored_by = "Claude Opus 5.5"` displays as "by Claude Opus 5.5" in the metadata row, outside the body and excerpt. Existing notes without frontmatter need no changes.
+Notes may start with optional TOML frontmatter. The supported top-level fields are `taxonomies`, `authored_by` and `status`; titles and dates remain derived. `authored_by = "Claude Opus 5.5"` displays as "by Claude Opus 5.5" in the metadata row, outside the body and excerpt. `status = { kind = "paused", year = 2019 }` is the state of a project: `active`, `done`, `paused` or `abandoned`. The year is optional, and an active one has none. Existing notes without frontmatter need no changes.
 
 ```toml
 +++
@@ -144,7 +145,7 @@ Same structure as blog posts, but for shorter updates.
 ```
 content/notes/<Category>/<Subcategory>/<Title>.md
 ```
-Frontmatter is optional and supplies tags and an author credit. The directory structure becomes the breadcrumb path. For example, `content/notes/Hardware/Laptop.md` displays as "Hardware · Laptop".
+Frontmatter is optional. `<!-- more -->` divides the description from the rest, and a note without it is an error.
 
 A folder's `index.md` automatically ends with a compact index when it has immediate child pages. Each entry has a smaller, note-coloured title link and the shared note excerpt, without a metadata row. Subfolders with index pages appear first, then notes, each alphabetically by title. Leaf folders appear as notes. Redirects and folders without index pages are omitted. No Markdown component marker is needed; an ordinary note or a folder without eligible child pages gets no appended index.
 
@@ -169,7 +170,7 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 | `src/views/notes.rs` | Note pages and the notes rail (the tree, which opens and closes with checkboxes, so it works without script; on wide pages another checkbox hides the rail and centres the note, and script remembers that choice between pages) |
 | `src/components/` | Components that both the views and Markdown are drawn with: links, headings, dates |
 | `src/views/components/` | Components of the views alone: metadata, tags, the index of a folder of notes |
-| `src/og_image/` | OpenGraph image generation (1200x630 PNG): a contour field seeded by the document's path, in its section's colours, or the document's hero image softened into the background where it has one, with the site's faces instanced from `assets/source/fonts/`. `src/site/cards.rs` decides what each page's image says |
+| `src/og_image/` | OpenGraph image generation (1200x630 PNG): a contour field seeded by the image's URL, in its section's colours, or the document's hero image softened into the background where it has one, with the site's faces instanced from `assets/source/fonts/`. `src/site/cards.rs` decides what each page's image says |
 | `src/fonts/` | Font subsetting: characters from the built pages, HarfBuzz instancing, WOFF2, cache, `@font-face` rules |
 | `src/main.rs` | Commands |
 | `src/build.rs` | `build` and `check` |
@@ -205,7 +206,7 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
   }}
   ```
 
-- Prefer the `html!` macro for all view/component code. The `Builder` API should only be used in `src/markdown/` where programmatic element construction is necessary; everywhere else, use `html!` for readability and consistency.
+- Prefer the `html!` macro for all view/component code. The `Builder` API should only be used in `src/markdown/` where programmatic element construction is necessary, and in `src/components/heading.rs`, whose tag depends on the level; everywhere else, use `html!` for readability and consistency.
 
 ### Build Graph
 
@@ -218,7 +219,7 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 To add something:
 
 - **A query**: a struct that is the question, with an `impl Query`. Its `LEVEL` lists the queries it reads, and the shared functions that read for it, such as `RESOLVE_LEVEL` for `resolve`. One that reads only inputs has none. What it finds wrong goes into its output as a `Diagnostic`.
-- **A file in the output**: add it to the `Part` of its subject, such as `TagPages` in `tags.rs`. `published.rs` puts the parts together into `Outputs`, which `build` writes and `serve` answers from, and a new part has to be added there. A file has a `Rank`, which decides which of two at one path is published. Two of the same rank are an error. If the file is text, it is a kind of `TextOutput`, whose query gives the text and what is wrong with it. `build`, `serve` and the report of errors treat all of them alike.
+- **A file in the output**: add it to the `Part` of its subject, such as `TagPages` in `tags.rs`. `published.rs` puts the parts together into `Outputs`, which `build` writes and `serve` answers from. A new part has to be added there, or if it has pages, to `AllPages` in `pages.rs`. A file has a `Rank`, which decides which of two at one path is published. Two of the same rank are an error. If the file is text, it is a kind of `TextOutput`, whose query gives the text and what is wrong with it. `build`, `serve` and the report of errors treat all of them alike.
 - **An error**: if rendering finds it, report it through the `ViewContext`. If it comes up in deciding which files there are, add it to the `Part`: as a `gap` if files can be missing because of it, so that the server goes on serving those it had, and as a `problem` if not. One that no file shows, like a broken link, is a query that `SiteReport` (`report.rs`) asks for. An error fails a build, and the server shows it on open pages.
 - **An input**: only for what comes from outside. It is set in `inputs.rs` while scanning, and the watcher has to see it change.
 - **A directory of sources**: an entry in `ROOTS` (`src/layout.rs`). It is then scanned and watched, and nothing is ever built into it.
@@ -284,8 +285,8 @@ Custom components are written as PascalCase HTML tags in markdown. `paxsite-cont
 
 **Void (self-closing) components:**
 - `<MusicLibrary />` — Interactive music library display
-- `<PrMeta date="2025-11-06" add=128 sub=1 />` — Inline pill row with date and diff stats (always noyear)
-- `<PrMeta start="2025-11-08" end="2025-11-12" add=3130 sub=876 closed />` — Date range variant with optional `closed` badge
+- `<PrMeta date="2025-11-06" add=128 sub=1 />` — Date and diff stats of a pull request, in brackets
+- `<PrMeta start="2025-11-08" end="2025-11-12" add=3130 sub=876 closed />` — The same with a range of dates. `closed` is for one that was not merged
 - `<PrTimeline />` — Renders a Gantt-style timeline of every PR mentioned in the document: a link to one on GitHub with a `<PrMeta>` after it
 - `<MonthDayDate date="2025-11-06" noyear />` — Formatted date
 - `<MonthDayDateRange start="2025-11-06" end="2025-12-14" noyear />` — Date range
@@ -294,7 +295,7 @@ Custom components are written as PascalCase HTML tags in markdown. `paxsite-cont
 **Paired (block) components:**
 - `<CityPoster image="path">...content...</CityPoster>` — Two-column layout with image and text
 
-Their HTML is in `src/markdown/components/`. `markdown::render` takes the Markdown, its `Origin` (the file it is from and where it is shown, which decide what its URLs become) and a `Mode`. `Mode::Blocks` renders a document in `<section>`s that follow the outline: each heading and what follows it, up to the next heading at its level or above, is a section. The caller puts the result in a `.prose` element (a document's `.document-body`, the front page's introduction, the credits). The block components (`<PrTimeline />`, `<BlueskyPost />`, `<MusicLibrary />`, `<CityPoster>`) render where they're written, with an `.embed` class on their root; the prose rules are written in `@scope (.prose) to (.embed)`, so they never reach into a component, and `.embed` puts the chrome's text styles back. In a title, a description or a footnote (`Mode::Inline`) they are errors. Footnotes are rendered in place, beside their markers (`.fn`, `.fn-mark`, `.fn-note`).
+Their HTML is in `src/markdown/components/`, and that of the dates in `src/components/date.rs`. `markdown::render` takes the Markdown, its `Origin` (the file it is from and where it is shown, which decide what its URLs become) and a `Mode`. `Mode::Blocks` renders a document in `<section>`s that follow the outline: each heading and what follows it, up to the next heading at its level or above, is a section. The caller puts the result in a `.prose` element (a document's `.document-body`, the front page's introduction, the credits). The block components (`<PrTimeline />`, `<BlueskyPost />`, `<MusicLibrary />`, `<CityPoster>`) render where they're written, with an `.embed` class on their root; the prose rules are written in `@scope (.prose) to (.embed)`, so they never reach into a component, and `.embed` puts the chrome's text styles back. In a title, a description or a footnote (`Mode::Inline`) they are errors. Footnotes are rendered in place, beside their markers (`.fn`, `.fn-mark`, `.fn-note`).
 
 ### Bluesky Post Embeds
 
@@ -366,17 +367,18 @@ records, making them discoverable on the AT Protocol network while the content s
 ### Auth model
 
 Publishing uses a **localhost public OAuth client** (no private key, no hosted client metadata),
-scoped to `repo:site.standard.publication repo:site.standard.document` only — a compromised
-machine can touch nothing else on the account. The rotating session is cached locally in
+scoped to `repo:site.standard.publication repo:site.standard.document` and the `atproto` that every
+client has to ask for — a compromised machine can touch nothing else on the account. The rotating session is cached locally in
 `.standard-site-session.json` (gitignored); the repo carries no secrets, so you can pull and
 publish from any machine, logging in via the browser when the cached session has expired
 (public-client sessions last ~2 weeks).
 
 ### Publishing
 
-Run `cargo run -p paxsite-cli`:
+Run `cargo run -p paxsite-cli`, which also creates and edits posts and notes:
 
 - **Publish a draft** — flips the draft to published *and* upserts its standard.site record.
+- **Publish one post to standard.site** — writes the record of a chosen post, even if it is up to date.
 - **Backfill standard.site records** — publishes every non-draft blog/update post that has no
   record yet or whose content has changed since it was last published.
 - **Update standard.site publication** — pushes the name/description/URL from `CONFIG` and shows the
@@ -418,5 +420,5 @@ twice: `git config --local --unset core.hooksPath`.
 - **Clippy warnings are errors**: CI runs `cargo clippy --all-targets --all-features --all -- -D warnings`
 - **All workspace tests must pass**: CI runs `cargo test --workspace`, and the Bluesky player's with `node assets/scripts/bluesky.test.cjs`
 - **The site must build**: CI builds it without drafts, in release mode
-- Two sets of slow tests only run when asked to: `incremental_matches_clean` (see Build Graph) and most of `tests/build_cli.rs`, which has the command at its top
+- Some tests only run when asked to: `incremental_matches_clean` (see Build Graph), `grows_every_garden` (see Margin Gardens), most of `tests/build_cli.rs`, and the measurement in `src/serve/tests/latency.rs`
 - Always run `cargo clippy` and `cargo fmt` before committing
