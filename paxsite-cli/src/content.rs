@@ -210,6 +210,16 @@ mod tests {
         assert_eq!(metadata.taxonomies.as_ref().unwrap().tags, ["new"]);
     }
 
+    /// Emacs marks a file with unsaved changes by a link beside it that leads nowhere.
+    #[cfg(unix)]
+    #[test]
+    fn a_note_that_is_being_edited_is_no_obstacle() {
+        let site = TestSite::of(&[("content/notes/A.md", "A note.")]);
+        let mark = site.root().join("content/notes/.#A.md");
+        std::os::unix::fs::symlink("someone@somewhere.1234", mark).unwrap();
+        assert_eq!(Content::read(site.root()).unwrap().notes().count(), 1);
+    }
+
     #[test]
     fn a_document_that_cannot_be_read_is_named() {
         let site = TestSite::of(&[("content/blog/a/index.md", "No frontmatter.")]);

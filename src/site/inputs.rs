@@ -9,6 +9,7 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
+use paxsite_content::is_temporary;
 use paxsite_engine::{Cx, Edit, Engine, Input, Query};
 
 use super::io::{FileState, Io};
@@ -86,8 +87,7 @@ pub fn generation_date<Q: Query>(cx: &Cx<Q>) -> DateTime<Utc> {
     }
 }
 
-/// Whether a path is one that the site is made from. Editors leave files of their own beside
-/// the ones being edited, and an interrupted write can leave part of one.
+/// Whether a path is one that the site is made from.
 pub fn is_source(path: &Path) -> bool {
     if !ROOTS.iter().any(|root| path.starts_with(root)) {
         return false;
@@ -101,17 +101,7 @@ pub fn is_source(path: &Path) -> bool {
     {
         return false;
     }
-    let is_temporary = |name: &str| {
-        name.ends_with('~')
-            || name.starts_with(".#")
-            || (name.starts_with('#') && name.ends_with('#'))
-            || name == "4913"
-            || [".swp", ".swo", ".swx", ".tmp"]
-                .iter()
-                .any(|extension| name.ends_with(extension))
-    };
-    path.iter()
-        .all(|part| part.to_str().is_some_and(|name| !is_temporary(name)))
+    path.to_str().is_some() && !is_temporary(path)
 }
 
 /// Whether a change at a path can concern the site: at that of a source, or of a directory with

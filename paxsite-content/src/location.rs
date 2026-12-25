@@ -128,6 +128,9 @@ impl Location {
     /// The location of the document at `source_path`, given from the site root. `None` if
     /// there can't be a document there.
     pub fn of(source_path: &Path) -> Option<Self> {
+        if is_temporary(source_path) {
+            return None;
+        }
         let relative = source_path.strip_prefix(CONTENT_DIR).ok()?;
         for page in SitePage::ALL {
             if relative == Path::new(page.filename()) {
@@ -227,6 +230,20 @@ pub fn note_folder(display_path: &[String]) -> anyhow::Result<PathBuf> {
         ensure_shown_as(&path.join(INDEX_FILENAME), display_path)?;
     }
     Ok(path)
+}
+
+/// Whether something in a path has a name that editors give to files of their own, beside the ones
+/// being edited, or that an interrupted write can leave. Nothing there is a part of the site.
+pub fn is_temporary(path: &Path) -> bool {
+    path.iter().filter_map(OsStr::to_str).any(|name| {
+        name.ends_with('~')
+            || name.starts_with(".#")
+            || (name.starts_with('#') && name.ends_with('#'))
+            || name == "4913"
+            || [".swp", ".swo", ".swx", ".tmp"]
+                .iter()
+                .any(|extension| name.ends_with(extension))
+    })
 }
 
 /// Whether a file beside a document, by its name, is served along with the document.
@@ -339,6 +356,9 @@ mod tests {
             "content/notes/image.png",
             "content/notes/_bluesky/1/post.md",
             "content/notes/_bluesky/index.md",
+            "content/notes/AI/.#Large_models.md",
+            "content/notes/AI~/index.md",
+            "content/blog/4913/index.md",
             "static/notes/a.md",
             "content",
         ] {
