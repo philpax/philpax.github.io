@@ -9,12 +9,12 @@ use crate::{
     route::{Route, absolute},
 };
 
-/// A URL as a document has it, told apart by how it is written alone.
+/// A URL in a document, classified only by how it is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Url<'a> {
     /// Another site, or something that is no page at all, such as an email address.
     External,
-    /// A place on the same page: `#part`. It is empty if the whole URL is.
+    /// A place on the same page: `#part`. An empty URL is an empty fragment.
     Fragment(&'a str),
     /// The file of another document: `../a/index.md#part`.
     Document {
@@ -69,19 +69,18 @@ pub struct Origin<'p> {
 }
 
 impl<'p> Origin<'p> {
-    /// On the page of the document itself.
     pub fn own_page(source_path: &'p Path) -> Self {
         let shown = Shown::OwnPage;
         Self { source_path, shown }
     }
 
-    /// On any page of the site, such as a list of documents.
+    /// For Markdown that is shown on any page of the site, such as a list of documents.
     pub fn any_page(source_path: &'p Path) -> Self {
         let shown = Shown::AnyPage;
         Self { source_path, shown }
     }
 
-    /// In a feed, which is read away from the site.
+    /// For Markdown in a feed, which is read away from the site, so its URLs have to be absolute.
     pub fn feed(source_path: &'p Path) -> Self {
         let shown = Shown::Feed;
         Self { source_path, shown }
@@ -96,8 +95,8 @@ impl<'p> Origin<'p> {
         self.source_path.parent().unwrap_or(Path::new(""))
     }
 
-    /// What `url` has to be to lead to the same place from where the document is shown. A
-    /// document's file has no URL, so links to one have to be looked up first.
+    /// Rewrites `url` to lead to the same place from where the document is shown. A document's file
+    /// has no URL, so links to one have to be looked up first.
     pub fn resolve(self, url: &str) -> String {
         let is_fragment = match Url::of(url) {
             Url::External => return url.to_string(),
@@ -115,7 +114,8 @@ impl<'p> Origin<'p> {
         // The files beside a document are served beside its page.
         let page = Location::of(self.source_path).filter(|page| match self.shown {
             Shown::AnyPage | Shown::Feed => true,
-            // Only the files of a post are named in full on its own page. Either way works there.
+            // Relative URLs work on the document's own page. Those of a post's files are written in
+            // full all the same.
             Shown::OwnPage => !is_fragment && matches!(page.document_type, DocumentType::Post(_)),
         });
         match page {
@@ -147,7 +147,7 @@ mod tests {
         for (url, expected) in [
             ("https://example.com/a.md#part", Url::External),
             ("//example.com/a.png", Url::External),
-            // `.md` is Moldova, too.
+            // `.md` is also Moldova's domain.
             ("mailto:someone@example.md", Url::External),
             ("tel:123", Url::External),
             ("data:image/png;base64,a", Url::External),

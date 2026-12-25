@@ -10,14 +10,11 @@ use paxsite_content::{
 
 use super::{Context, Mode, Origin, convert::Converter};
 
-/// A heading in the contents of a document.
 pub struct OutlineEntry<'a> {
-    /// The heading's anchor.
     pub id: String,
     pub text: String,
     /// The heading, without anything that can't be in a link to it.
     pub element: Element<'a>,
-    /// The headings of the sections inside its own.
     pub children: Vec<OutlineEntry<'a>>,
 }
 
@@ -68,7 +65,8 @@ impl<'d> Anchors<'d> {
         Self(anchors.collect())
     }
 
-    /// The anchor of a heading, which is in the tree that these are of.
+    /// `heading` must be from the tree that these anchors were made of: nodes are compared by
+    /// address.
     pub fn get(&self, heading: &Node) -> &str {
         let mut anchors = self.0.iter();
         let anchor = anchors.find(|(node, _)| std::ptr::eq(*node, heading));
@@ -82,7 +80,8 @@ impl<'d> Anchors<'d> {
 
 // --- Private implementation details ---
 
-/// The next of `headings`, as long as they are deeper than `depth`, each with those inside it.
+/// Takes headings while they are deeper than `depth`, and nests under each the deeper ones that
+/// follow it.
 fn nested<'a>(
     headings: &mut Peekable<impl Iterator<Item = (u8, OutlineEntry<'a>)>>,
     depth: u8,
@@ -105,7 +104,6 @@ mod tests {
         testing::{convert, origin, with_context},
     };
 
-    /// The HTML of the first entry in a document's contents, which has no errors.
     fn first_entry(markdown: &str) -> String {
         let root = parse_markdown(markdown);
         let (html, problems) = with_context(&Resolved::default(), |bump, context| {

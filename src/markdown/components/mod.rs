@@ -1,4 +1,4 @@
-//! The HTML of the components that Markdown can have, and of what its syntax is drawn with.
+//! The HTML of Markdown's components, and of its code blocks and footnotes.
 
 mod bluesky_post;
 mod city_poster;
@@ -139,7 +139,7 @@ mod tests {
 
     const POST_URL: &str = "https://bsky.app/profile/example.test/post/123";
 
-    /// The archive of a Bluesky post in each directory, with its text and the author's picture.
+    /// An archive of the same post, [`POST_URL`], in each directory.
     fn archives(posts: &[(&str, &str, &str)]) -> Resolved {
         let mut resolved = Resolved::default();
         for (directory, text, filename) in posts {
@@ -212,7 +212,7 @@ mod tests {
                 "<CityPoster>\n\nText.\n\n</CityPoster>",
                 "error: <CityPoster> requires an 'image' attribute",
             ),
-            // Alike whether or not they hold something.
+            // With and without children.
             (
                 "<PrTimelin />",
                 "warning: unknown custom element <PrTimelin>",
@@ -258,7 +258,6 @@ mod tests {
         }
     }
 
-    /// Also in a note, which no caller has to prepare for it.
     #[test]
     fn the_timeline_and_the_mentions_link_to_each_other() {
         let html = convert(
@@ -278,7 +277,6 @@ mod tests {
         ] {
             assert!(html.contains(expected), "no {expected} in {html}");
         }
-        // Without any there is nothing to show.
         assert_eq!(convert("<PrTimeline />").trim(), "");
     }
 }

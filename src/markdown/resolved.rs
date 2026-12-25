@@ -1,6 +1,5 @@
-//! What Markdown refers to outside itself. Rendering reads nothing: [`Needs`] walks the
-//! Markdown that a page will show and lists what it refers to, and the page then looks each of
-//! those up to make the [`Resolved`] that the converter works from.
+//! What Markdown refers to outside itself: [`Needs`] lists it, and [`Resolved`] holds what was
+//! found.
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -32,7 +31,6 @@ pub struct Code {
     pub source: String,
 }
 
-/// What some Markdown refers to.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Needs {
     /// Links to other documents' files.
@@ -54,7 +52,7 @@ impl Needs {
         }
     }
 
-    /// Adds what `node` refers to by itself.
+    /// Adds what `node` itself refers to, without its descendants.
     fn add_node(&mut self, node: &Node, directory: &Path) {
         let reference = |url: &str| Reference {
             directory: directory.to_path_buf(),
@@ -103,7 +101,7 @@ impl Needs {
     }
 }
 
-/// What the references in some [`Needs`] turned out to be.
+/// What was found for everything in some [`Needs`].
 #[derive(Default)]
 pub struct Resolved {
     /// The URL to link to, with its fragment, or `None` if there is no such document.
@@ -113,7 +111,8 @@ pub struct Resolved {
     pub embeds: References<Arc<Embed>>,
     /// HTML by grammar and then by source.
     pub code: HashMap<String, HashMap<String, Arc<Highlighted>>>,
-    /// `Some(None)` if there is no library to show, which is an error of the whole site.
+    /// `None` if it wasn't looked up. `Some(None)` if there is no library to show, which is
+    /// reported once for the whole site.
     pub music_library: Option<Option<Arc<MusicLibrary>>>,
 }
 
@@ -126,12 +125,11 @@ pub enum Embed {
     Archived(Box<BlueskyPostData>),
     /// Nothing has been fetched yet.
     Missing,
-    /// There can't be such a post, or its archive can't be read. This says why.
+    /// There can't be such a post, or its archive can't be read, for this reason.
     Invalid(String),
 }
 
 impl Embed {
-    /// What is wrong with the post at `url`, if anything is.
     pub fn error(&self, url: &str) -> Option<String> {
         match self {
             Self::Invalid(error) => Some(format!("the Bluesky post {url}: {error}")),
@@ -140,7 +138,7 @@ impl Embed {
     }
 }
 
-/// Something for each [`Reference`].
+/// A map by [`Reference`], nested so that a lookup doesn't need an owned one.
 pub struct References<V>(HashMap<PathBuf, HashMap<String, V>>);
 
 impl<V> Default for References<V> {

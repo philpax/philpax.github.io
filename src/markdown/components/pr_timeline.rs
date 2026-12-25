@@ -5,8 +5,8 @@ use paxsite_content::md::{Component, Node, PrMeta, plain_text};
 use super::pr_meta::{pr_anchor, timeline_anchor};
 use crate::components::{display_date, month_day};
 
-/// A timeline of every pull request the document at `root` mentions: a bar per PR over its span,
-/// with dates, diff, project and title. Rows and prose mentions link to each other.
+/// A timeline of every pull request that the document at `root` mentions, or nothing if there are
+/// none. Rows and mentions link to each other.
 pub fn pr_timeline<'bump>(bump: &'bump Bump, root: &Node) -> paxhtml::Element<'bump> {
     let entries = entries(root);
     if entries.is_empty() {
@@ -49,7 +49,6 @@ pub fn pr_timeline<'bump>(bump: &'bump Bump, root: &Node) -> paxhtml::Element<'b
 
 // --- Private implementation details ---
 
-/// A pull request that a document mentions.
 struct PrEntry {
     id: String,
     title: String,
@@ -58,7 +57,6 @@ struct PrEntry {
     meta: PrMeta,
 }
 
-/// Every pull request that is mentioned under `root`, in order.
 fn entries(root: &Node) -> Vec<PrEntry> {
     let mut entries = Vec::new();
     let mut project = String::new();

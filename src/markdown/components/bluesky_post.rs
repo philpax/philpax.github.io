@@ -6,7 +6,6 @@ use crate::{
     markdown::Origin,
 };
 
-/// Stands in for the post at `url` until it has been fetched.
 pub fn bluesky_placeholder<'bump>(bump: &'bump Bump, url: &str) -> paxhtml::Element<'bump> {
     paxhtml::html! { in bump;
         <figure class="social-card embed">
@@ -15,7 +14,7 @@ pub fn bluesky_placeholder<'bump>(bump: &'bump Bump, url: &str) -> paxhtml::Elem
     }
 }
 
-/// An archived Bluesky post with local images, remote video and a link to the original. `origin`
+/// An archived Bluesky post. Its images are local, but its video is streamed from Bluesky. `origin`
 /// is that of the document whose directory has the archive.
 pub fn bluesky_post<'bump>(
     bump: &'bump Bump,

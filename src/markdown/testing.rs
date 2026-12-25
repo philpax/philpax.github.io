@@ -8,19 +8,17 @@ use paxsite_content::{md::Node, parse_markdown};
 use super::{Context, Mode, Needs, Origin, Resolved};
 use crate::{diagnostics::Diagnostics, syntax::highlighter};
 
-/// The page of a note.
 pub fn origin() -> Origin<'static> {
     Origin::own_page(Path::new("content/notes/Test.md"))
 }
 
-/// The HTML of a document that refers to no other files, which has nothing wrong with it.
+/// The HTML of a document. Panics if anything is wrong with it.
 pub fn convert(markdown: &str) -> String {
     let (html, problems) = convert_with_problems(markdown);
     assert_eq!(problems, [""; 0]);
     html
 }
 
-/// The HTML of a document, and what is wrong with it.
 pub fn convert_with_problems(markdown: &str) -> (String, Vec<String>) {
     render(&parse_markdown(markdown), origin(), Mode::Blocks)
 }
@@ -29,7 +27,7 @@ pub fn render(root: &Node, origin: Origin, mode: Mode) -> (String, Vec<String>) 
     render_with(Resolved::default(), root, origin, mode)
 }
 
-/// Renders with what was looked up, and with the code, which this highlights.
+/// Renders with `resolved`, after adding the document's highlighted code to it.
 pub fn render_with(
     mut resolved: Resolved,
     root: &Node,
@@ -47,7 +45,7 @@ pub fn render_with(
     })
 }
 
-/// The HTML of an element, and the problems that were met in making it, without their file.
+/// The HTML of what `render` returns, and the problems that it reported, without their files.
 pub fn with_context(
     resolved: &Resolved,
     render: impl for<'a> FnOnce(&'a Bump, Context<'a>) -> Element<'a>,

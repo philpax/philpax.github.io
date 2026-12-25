@@ -3,12 +3,11 @@ use paxsite_music::{Album, MusicLibrary, Track};
 
 use crate::counts::with_commas;
 
-/// The music library, laid out like Blackbird (the player it comes from), with
-/// a likes filter. Albums and artists have fragment IDs (`MusicLibrary::anchors`)
-/// that the front page links to.
+/// The music library, laid out like Blackbird, the player it comes from. The front page links to
+/// the fragment IDs of albums and artists (`MusicLibrary::anchors`).
 ///
-/// The per-album and per-track YouTube search links are written by the site's
-/// script, not here: there are tens of thousands and they would double the page.
+/// The YouTube search links of albums and tracks are written by the site's script: there are tens
+/// of thousands, and they would double the size of the page.
 pub fn music_library<'a>(bump: &'a Bump, library: &MusicLibrary) -> paxhtml::Element<'a> {
     let albums = &library.albums;
     let album_count = albums.len();
@@ -54,7 +53,7 @@ pub fn music_library<'a>(bump: &'a Bump, library: &MusicLibrary) -> paxhtml::Ele
     }
 }
 
-/// An album with its fragment ID, plus the artist's on their first album.
+/// `artist_anchor` is only given for an artist's first album.
 fn album<'a>(
     bump: &'a Bump,
     album: &Album,
@@ -178,7 +177,7 @@ fn gamma_u8_from_linear(l: f32) -> u8 {
     }
 }
 
-/// Seconds as `m:ss` or `h:mm:ss`, matching the player.
+/// `mm:ss` or `h:mm:ss`, matching the player.
 fn seconds_to_hms_string(seconds: u32) -> String {
     let hours = seconds / 3600;
     let minutes = (seconds % 3600) / 60;

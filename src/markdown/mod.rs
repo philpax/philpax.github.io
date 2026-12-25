@@ -25,16 +25,12 @@ pub use headings::{Anchors, OutlineEntry, outline};
 pub use resolved::{Code, Embed, Highlighted, Needs, Reference, Resolved};
 pub use urls::{Origin, Url};
 
-/// What Markdown is rendered with.
 #[derive(Clone, Copy)]
 pub struct Context<'a> {
-    /// Takes what is found to be wrong with it.
     pub diagnostics: &'a Diagnostics,
-    /// Everything outside the Markdown that it refers to.
     pub resolved: &'a Resolved,
 }
 
-/// What Markdown is rendered as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     /// The body of a document. Each heading and what follows it, up to the next heading at its
@@ -43,15 +39,16 @@ pub enum Mode {
     /// are kept from prose styles by their `.embed` class.
     Blocks,
     /// Part of a line: a title, a description or a footnote. Headings, paragraphs and tables are
-    /// only what they hold, since any of them would end the `<p>` around it. A component that is
-    /// a block is an error.
+    /// reduced to their contents, since any of them would end the `<p>` around it. A component that
+    /// is a block is an error.
     Inline,
     /// An entry in a document's contents, which is a link. It is like `Inline`, but has no
     /// links, footnotes or anchors, and leaves out components that are blocks.
     Contents,
 }
 
-/// Renders `root`, which is all there is of a document or a line.
+/// `root` must be the whole document or line, since footnotes, anchors and the timeline of pull
+/// requests depend on all of it.
 pub fn render<'a>(
     bump: &'a Bump,
     context: Context<'a>,

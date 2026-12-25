@@ -3,7 +3,7 @@ use paxsite_content::md::PrMeta;
 
 use crate::components::{month_day_date, month_day_date_range};
 
-/// The link to a pull request and what is said about it, which its row in the timeline leads to.
+/// A mention of a pull request, which its row in the timeline links to.
 pub fn pr_mention<'bump>(
     bump: &'bump Bump,
     id: &str,
@@ -42,12 +42,11 @@ pub fn pr_meta<'bump>(bump: &'bump Bump, meta: &PrMeta, id: Option<&str>) -> Ele
     }
 }
 
-/// The anchor of a pull request where it is mentioned.
+/// The anchor of the mention of a pull request.
 pub fn pr_anchor(id: &str) -> String {
     format!("pr-{id}")
 }
 
-/// The anchor of its row in the timeline.
 pub fn timeline_anchor(id: &str) -> String {
     format!("tl-{id}")
 }

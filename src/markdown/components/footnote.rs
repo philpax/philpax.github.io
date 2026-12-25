@@ -1,9 +1,7 @@
 use paxhtml::{Element, bumpalo::Bump, html};
 
-/// A footnote's marker with the note beside it. The note opens via `:target`
-/// without script, and floats into the margin where there's room.
-///
-/// `number` is its place in the order of first reference.
+/// A footnote's marker with the note beside it. The note opens via `:target` without script, and
+/// floats into the margin where there's room.
 pub fn footnote<'a>(
     bump: &'a Bump,
     identifier: &str,

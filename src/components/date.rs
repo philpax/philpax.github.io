@@ -10,7 +10,6 @@ pub fn month_day_date(bump: &Bump, date: NaiveDate, no_year: bool) -> Element<'_
     html! { in bump; <time datetime={display_date(date)}>{text}</time> }
 }
 
-/// Two dates joined by a dash.
 pub fn month_day_date_range(
     bump: &Bump,
     start: NaiveDate,
@@ -26,17 +25,17 @@ pub fn month_day_date_range(
     }
 }
 
-/// An ISO 8601 date: `2025-09-06`.
+/// `2025-09-06`.
 pub fn display_date(date: NaiveDate) -> String {
     date.format("%Y-%m-%d").to_string()
 }
 
-/// A month and day with no year: `09-06`.
+/// `09-06`.
 pub fn month_day(date: NaiveDate) -> String {
     date.format("%m-%d").to_string()
 }
 
-/// A timestamp to the minute, for tooltips: `2026-09-28 21:39 UTC`.
+/// `2026-09-28 21:39 UTC`.
 pub fn display_timestamp(datetime: chrono::DateTime<chrono::Utc>) -> String {
     datetime.format("%Y-%m-%d %H:%M UTC").to_string()
 }

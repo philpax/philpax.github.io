@@ -1,5 +1,5 @@
-//! Markdown's own syntax as HTML. Its headings, footnotes and components are drawn with the
-//! modules named after them.
+//! Converts Markdown's own syntax to HTML. The modules for headings, footnotes and components do
+//! the rest.
 
 use std::fmt::Display;
 
@@ -21,7 +21,7 @@ pub struct Converter<'a, 'd> {
     pub(super) context: Context<'a>,
     pub(super) origin: Origin<'d>,
     pub(super) mode: Mode,
-    /// All of the Markdown, for what depends on the rest of it.
+    /// The whole document or line, for nodes that depend on the rest of it.
     pub(super) root: &'d Node,
     pub(super) footnotes: Footnotes<'d>,
     anchors: Anchors<'d>,
@@ -47,7 +47,7 @@ impl<'a, 'd> Converter<'a, 'd> {
         if mode == Mode::Blocks {
             converter.anchors = Anchors::of(root);
         }
-        // The contents have none, and the document itself reports the broken ones.
+        // The contents show no footnotes, and rendering the body reports the broken ones.
         if mode != Mode::Contents {
             converter.footnotes = Footnotes::of(root);
             converter.report_broken_footnotes();
@@ -168,7 +168,7 @@ impl<'a, 'd> Converter<'a, 'd> {
                     .collect();
                 b.table([])(b.fragment([head.unwrap_or_default(), b.tbody([])(b.fragment(body))]))
             }
-            // Only of a table in a line: `convert_cells` draws those of a real one.
+            // Only reached for a table in a line: `convert_cells` draws the cells of a real one.
             Node::TableRow(t) => self.convert_many(&t.children),
             Node::TableCell(t) => self.convert_many(&t.children),
             Node::ThematicBreak => match is_inline {
@@ -183,7 +183,7 @@ impl<'a, 'd> Converter<'a, 'd> {
         Builder::new(self.bump).fragment(elements)
     }
 
-    /// Whether an image of the document's has smaller versions.
+    /// Whether an image beside the document has smaller versions.
     pub fn has_preview(&self, url: &str) -> bool {
         if !Url::of(url).is_local_image() {
             return false;
@@ -194,8 +194,8 @@ impl<'a, 'd> Converter<'a, 'd> {
             .is_some_and(|has_preview| *has_preview)
     }
 
-    /// Gives `found` back. [`Needs`](super::Needs) lists everything that is to be looked up
-    /// before rendering, so if something wasn't, that is a mistake there, and reported.
+    /// Returns `found`, and reports an error if it is `None`: [`Needs`](super::Needs) should have
+    /// listed it, to be looked up before rendering.
     pub fn looked_up<T>(&self, found: Option<T>, what: impl Display) -> Option<T> {
         if found.is_none() {
             self.error(format!("the {what} was not looked up before rendering"));
@@ -208,7 +208,7 @@ impl<'a, 'd> Converter<'a, 'd> {
         diagnostics.warn(self.origin.source_path(), message);
     }
 
-    /// Reports an error, and leaves nothing in place of what caused it.
+    /// Reports an error, and returns an empty element to put in place of what caused it.
     pub fn error(&self, message: impl Into<String>) -> Element<'a> {
         let diagnostics = self.context.diagnostics;
         diagnostics.error(self.origin.source_path(), message);
@@ -282,7 +282,6 @@ impl<'a, 'd> Converter<'a, 'd> {
         )
     }
 
-    /// Internal links get their target section's class; same-page links get `link-here`.
     fn convert_link(&mut self, link: &'d Link) -> Element<'a> {
         let children = self.convert_many(&link.children);
         if self.mode == Mode::Contents {
@@ -306,8 +305,8 @@ impl<'a, 'd> Converter<'a, 'd> {
         b.a(attrs.into_iter().flatten())(children)
     }
 
-    /// The page to link to for the file of another document. A broken link stays as it is
-    /// written: the link checker reports it.
+    /// For the file of another document, the URL of its page. A broken link stays as written, since
+    /// the link checker reports it.
     fn link_target(&self, url: &str) -> String {
         let target = match Url::of(url) {
             Url::Document { .. } => {
@@ -355,7 +354,6 @@ impl<'a, 'd> Converter<'a, 'd> {
         }
     }
 
-    /// A row's cells as `cell` elements, padded with empty ones to `columns`.
     fn convert_cells(&mut self, row: &'d Node, cell: &str, columns: usize) -> Element<'a> {
         let b = Builder::new(self.bump);
         let mut cells: Vec<_> = row
@@ -372,7 +370,7 @@ impl<'a, 'd> Converter<'a, 'd> {
 
 // --- Private implementation details ---
 
-/// The name of a component's tag in some HTML, which nothing has read.
+/// The name of a component inside raw HTML, where it wasn't parsed as one.
 fn component_inside<'e>(element: &'e Element) -> Option<&'e str> {
     let (name, children) = match element {
         Element::Tag { name, children, .. } => (Some(name.as_str()), children),
@@ -474,7 +472,7 @@ mod tests {
             "{html}"
         );
 
-        // It leads to the document from any other page.
+        // On any other page, it leads to the document.
         let origin = Origin::any_page(Path::new("content/blog/a/index.md"));
         let (html, _) = render(&parse_markdown(markdown), origin, Mode::Inline);
         assert!(
@@ -536,7 +534,7 @@ Under B1.
 "#,
         );
 
-        // The outline, as the order the sections and headings open in.
+        // An outline of the HTML: brackets for the sections, and the headings in them.
         let markers = [
             ("<section>", "["),
             ("</section>", "]"),

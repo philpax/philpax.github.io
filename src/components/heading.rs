@@ -1,11 +1,9 @@
 use paxhtml::{DefaultIn, builder::Builder, bumpalo::Bump, html};
 
 pub struct HeadingProps<'bump> {
-    /// The heading's level, 1 through 6.
+    /// 1 to 6.
     pub level: u8,
-    /// The heading's id, which its anchor links to.
     pub id: String,
-    /// A class for the heading, if it needs one.
     pub class: String,
     /// Whether the heading holds a link of its own, which can't sit inside another.
     pub contains_link: bool,

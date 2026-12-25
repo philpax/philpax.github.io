@@ -1,4 +1,4 @@
-//! Components that both the views and Markdown are drawn with.
+//! Components that both the views and Markdown use.
 
 mod date;
 mod heading;

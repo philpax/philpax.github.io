@@ -7,7 +7,7 @@ use paxsite_content::md::Node;
 
 use super::{Mode, components::footnote, convert::Converter};
 
-/// The footnotes of a document, and how far rendering has got with them.
+/// The footnotes of a document, and the state of rendering them.
 #[derive(Default)]
 pub struct Footnotes<'d> {
     definitions: HashMap<&'d str, &'d [Node]>,
@@ -31,7 +31,6 @@ impl<'d> Footnotes<'d> {
 }
 
 impl<'a, 'd> Converter<'a, 'd> {
-    /// Renders the note itself beside its marker.
     pub fn convert_footnote_reference(&mut self, identifier: &'d str) -> Element<'a> {
         if self.mode == Mode::Contents {
             return Element::Empty;
@@ -83,7 +82,7 @@ impl<'a, 'd> Converter<'a, 'd> {
 
 // --- Private implementation details ---
 
-/// The identifiers of the `[^ident]`s in some text. They are not empty and have no whitespace.
+/// The identifiers of the `[^ident]`s in `text`, without those that are empty or have whitespace.
 fn scan_footnote_refs(text: &str) -> Vec<&str> {
     let mut refs = Vec::new();
     let bytes = text.as_bytes();
