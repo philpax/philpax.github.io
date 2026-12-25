@@ -130,7 +130,7 @@ fn summary<'a>(context: ViewContext<'a>, document: &Listed) -> Element<'a> {
                     <span>{title}</span>
                 </A>
             </Heading>
-            {summary_meta(context, document)}
+            {summary_meta(bump, document)}
             {short.map(|short| html! { in bump; <p>{short}</p> })}
         </article>
     }

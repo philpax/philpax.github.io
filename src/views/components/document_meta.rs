@@ -6,19 +6,11 @@ use crate::{
     components::{A, AProps, display_date},
     counts::with_commas,
     section::Section,
-    views::{
-        ViewContext,
-        data::{Folders, Listed, Summary},
-    },
+    views::data::{Folders, Listed, Summary},
 };
 
 /// The facts and tags under the title of a document's own page.
-pub fn document_meta<'a>(
-    context: ViewContext<'a>,
-    document: &Summary,
-    word_count: usize,
-) -> Element<'a> {
-    let bump = context.bump;
+pub fn document_meta<'a>(bump: &'a Bump, document: &Summary, word_count: usize) -> Element<'a> {
     let section = Section::of(document.document_type());
     // A note has its breadcrumb instead.
     let kind = section
@@ -38,11 +30,7 @@ pub fn document_meta<'a>(
 }
 
 /// The facts and tags under a document's title in a list.
-pub fn summary_meta<'a>(
-    context: ViewContext<'a>,
-    Listed { summary, folders }: &Listed,
-) -> Element<'a> {
-    let bump = context.bump;
+pub fn summary_meta<'a>(bump: &'a Bump, Listed { summary, folders }: &Listed) -> Element<'a> {
     let segments = [
         Some(date(bump, summary)),
         status(bump, summary),
@@ -167,8 +155,8 @@ mod tests {
             summary: Arc::new(document.clone()),
             folders: Arc::new(folders.clone()),
         };
-        let (page, _) = render(|context| document_meta(context, document, 1234));
-        let (list, _) = render(|context| summary_meta(context, &listed));
+        let (page, _) = render(|context| document_meta(context.bump, document, 1234));
+        let (list, _) = render(|context| summary_meta(context.bump, &listed));
         let text = |html: String| {
             let html = scraper::Html::parse_fragment(&html);
             let text: String = html.root_element().text().collect();

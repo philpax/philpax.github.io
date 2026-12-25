@@ -79,7 +79,7 @@ fn head<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Element<'a> {
                 <Heading level={1} id={"page-title".to_string()}>{title}</Heading>
                 {short}
             </hgroup>
-            {document_meta(context, summary, document.body.word_count)}
+            {document_meta(bump, summary, document.body.word_count)}
             {hero}
         </header>
     }
