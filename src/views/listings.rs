@@ -1,7 +1,6 @@
 //! Pieces shared by the indexes, tag pages and front page: page heads, index rows,
 //! summaries and dated one-line rows.
 
-use chrono::Datelike;
 use paxhtml::{Element, bumpalo::Bump, html};
 use paxsite_content::slugify;
 
@@ -47,34 +46,6 @@ pub fn index_row<'a>(
             </header>
             <div>{children}</div>
         </section>
-    }
-}
-
-/// Posts or updates grouped into index rows by year, newest first, or a line saying there
-/// are none.
-pub fn year_groups<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Element<'a> {
-    let bump = context.bump;
-    let year = |doc: &Listed| doc.summary.datetime.year();
-    let mut years: Vec<i32> = documents.iter().map(year).collect();
-    years.dedup();
-    html! { in bump;
-        <>
-        {documents.is_empty().then(|| html! { in bump;
-            <p class="empty-message">"nothing here yet"</p>
-        })}
-        <div class="index-groups">
-            #{years.into_iter().map(|group_year| {
-                let group = documents.iter().filter(|d| year(d) == group_year);
-                index_row(
-                    bump,
-                    &group_year.to_string(),
-                    html! { in bump; {group_year.to_string()} },
-                    None,
-                    summary_list(context, group, "8"),
-                )
-            })}
-        </div>
-        </>
     }
 }
 
