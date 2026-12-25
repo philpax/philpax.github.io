@@ -24,10 +24,8 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-use super::{
-    Server,
-    http::{NO_STORE, output_path},
-};
+use super::{Server, http::NO_STORE};
+use crate::paths::output_path;
 
 /// Where pages get the script and connect to. It is told of the second by its tag.
 pub fn router() -> Router<Arc<Server>> {
@@ -177,7 +175,7 @@ impl Server {
         let Ok(hello) = serde_json::from_str::<Hello>(&hello) else {
             return Ok(());
         };
-        let Some(path) = output_path(&hello.path) else {
+        let Some(path) = output_path(&hello.path, Path::new("")) else {
             return Ok(());
         };
 

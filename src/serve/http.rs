@@ -1,11 +1,7 @@
 //! Answers requests from the graph. What is there is looked up in [`Outputs`], and never on
 //! the file system.
 
-use std::{
-    net::IpAddr,
-    path::{Component, Path, PathBuf},
-    sync::Arc,
-};
+use std::{net::IpAddr, path::Path, sync::Arc};
 
 use axum::{
     Router,
@@ -20,7 +16,10 @@ use tower::ServiceExt as _;
 use tower_http::services::ServeFile;
 
 use super::{Server, live};
-use crate::site::{Output, Outputs, TextOutput};
+use crate::{
+    paths::{INDEX, output_path},
+    site::{Output, Outputs, TextOutput},
+};
 
 pub fn router(server: Arc<Server>) -> Router {
     Router::new()
@@ -28,22 +27,6 @@ pub fn router(server: Arc<Server>) -> Router {
         .fallback(respond)
         .layer(from_fn_with_state(Arc::clone(&server), check_host))
         .with_state(server)
-}
-
-/// The path in the output that a URL's path names, or `None` if it leads out of there.
-pub fn output_path(path: &str) -> Option<PathBuf> {
-    let path = percent_encoding::percent_decode_str(path);
-    let path = path.decode_utf8().ok()?;
-    let path = path.strip_prefix('/')?;
-    let is_directory = path.is_empty() || path.ends_with('/');
-    let mut path = PathBuf::from(path);
-    if is_directory {
-        path.push(INDEX);
-    }
-    let mut parts = path.components();
-    parts
-        .all(|part| matches!(part, Component::Normal(_)))
-        .then_some(path)
 }
 
 /// For what is made anew by each edit.
@@ -82,7 +65,7 @@ const NO_CACHE: HeaderValue = HeaderValue::from_static("no-cache");
 
 impl Server {
     async fn respond(&self, request: Request) -> anyhow::Result<Response> {
-        let Some(path) = output_path(request.uri().path()) else {
+        let Some(path) = output_path(request.uri().path(), Path::new("")) else {
             return Ok(StatusCode::BAD_REQUEST.into_response());
         };
         let engine = self.site.engine();
@@ -127,10 +110,6 @@ impl Server {
         (shown.status, NO_STORE, Html(html)).into_response()
     }
 }
-
-/// What a directory's URL shows.
-const INDEX: &str = "index.html";
-
 /// Leads from `/foo` to `/foo/`. Not for good, since either can become something else.
 fn to_directory(uri: &Uri) -> Response {
     let query = uri.query().map(|query| format!("?{query}"));

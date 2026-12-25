@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -18,7 +18,10 @@ use super::{
     published::{FileHashes, IsIncomplete, Outputs},
     report::SiteReport,
 };
-use crate::{artifacts::sha256, diagnostics::Diagnostic, fonts::Font, markdown::Reference};
+use crate::{
+    artifacts::sha256, diagnostics::Diagnostic, fonts::Font, markdown::Reference,
+    paths::output_path,
+};
 
 /// The page at a path in the output, or the one that says there is none. Its version comes with
 /// it, since asking for the two apart could give an old page the version of a new one, and the
@@ -260,28 +263,11 @@ fn local_files(text: &str, delimiters: &[Delimiters], directory: &Path) -> BTree
             let path = url.split(['?', '#']).next().unwrap_or_default();
             let name = path.rsplit('/').next().unwrap_or_default();
             if name.contains('.') && !url.contains("://") && !url.starts_with("data:") {
-                files.extend(output_path(path, directory));
+                files.extend(output_path(&path.replace("&amp;", "&"), directory));
             }
         }
     }
     files
-}
-
-/// The path in the output that a URL's path leads to from `directory`.
-fn output_path(path: &str, directory: &Path) -> Option<PathBuf> {
-    let path = path.replace("&amp;", "&");
-    let path = percent_encoding::percent_decode_str(&path)
-        .decode_utf8()
-        .ok()?;
-    let from_root = match path.strip_prefix('/') {
-        Some(path) => PathBuf::from(path),
-        None => directory.join(&*path),
-    };
-    let path = crate::paths::normalize(&from_root);
-    let mut parts = path.components();
-    parts
-        .all(|part| matches!(part, Component::Normal(_)))
-        .then_some(path)
 }
 
 #[cfg(test)]
