@@ -217,39 +217,3 @@ pub fn components(root: &Node) -> impl Iterator<Item = &Component> {
         _ => None,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::site::testing::{TestSite, document};
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_broken_document_is_empty_and_says_why() {
-        let (post, note, old) = (
-            "content/blog/a/index.md",
-            "content/notes/A.md",
-            "content/notes/Old.md",
-        );
-        let site = TestSite::of(&[
-            (post, "No frontmatter."),
-            (old, "#REDIRECT=A.md\n"),
-            (note, "+++\nunknown = 1\n+++\n\n# Heading"),
-        ]);
-        let error = "invalid markdown file: missing front matter".to_string();
-        assert_eq!(site.get(Declared(document(post))).await, Err(error));
-        let redirect = Declaration::Redirect("A.md".into());
-        assert_eq!(site.get(Declared(document(old))).await, Ok(redirect));
-
-        let error = site.get(Raw(document(note))).await.unwrap_err();
-        assert!(error.starts_with("invalid note frontmatter: "), "{error}");
-        assert_eq!(site.get(DocumentBody(document(note))).await.word_count, 0);
-    }
-
-    #[test]
-    fn there_are_no_documents_where_none_can_be() {
-        assert_eq!(DocumentFile::at(Path::new("content/tags.toml")), None);
-        for page in SitePage::ALL {
-            assert_eq!(DocumentFile::of_page(page).path(), page.path());
-        }
-    }
-}

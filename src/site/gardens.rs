@@ -192,11 +192,6 @@ mod tests {
         gardens.problems().iter().map(ToString::to_string).collect()
     }
 
-    fn paths(gardens: &Part) -> Vec<&str> {
-        let paths = gardens.outputs().map(|(path, _)| path.to_str().unwrap());
-        paths.collect()
-    }
-
     const TWO: &str = "
         [one]\nplant = 'du lilas'\nwidth = 6\nt = 0.5\nfullness = 0.5
         [two]\nplant = 'de la rose'\nwidth = 6\nt = 0.5\nfullness = 0.5\nguest = 'abeille'";
@@ -243,21 +238,38 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn unknown_plant_is_an_error() {
+    async fn a_garden_that_cannot_be_grown_leaves_the_others() {
         let site = TestSite::fixture();
-        site.save(gardens::TABLE, TWO.replace("du lilas", "du plastique"));
-        let gardens = site.get(Gardens).await;
-        assert_eq!(
-            errors(&gardens),
-            ["error: assets/source/gardens.toml: \"one\": Églantine has no plant \"du plastique\""]
-        );
-        // The other still grows.
-        assert_eq!(paths(&gardens), ["margins/two.svg"]);
-        assert!(!gardens.is_complete());
-
-        site.save(gardens::TABLE, TWO.replace("abeille", "dragon"));
-        let errors = errors(&site.get(Gardens).await);
-        assert!(errors[0].contains("no figure \"dragon\""), "{errors:?}");
+        for (name, instead, error, other) in [
+            (
+                "du lilas",
+                "du plastique",
+                "assets/source/gardens.toml: \"one\": Églantine has no plant \"du plastique\"",
+                "margins/two.svg",
+            ),
+            (
+                "abeille",
+                "dragon",
+                "assets/source/gardens.toml: \"two\": Églantine has no figure \"dragon\"",
+                "margins/one.svg",
+            ),
+            // The library knows this one, but the fixture doesn't have its drawing.
+            (
+                "abeille",
+                "pigeon",
+                "assets/source/eglantine/figures/pigeon.png: it is part of a submodule",
+                "margins/one.svg",
+            ),
+        ] {
+            site.save(gardens::TABLE, TWO.replace(name, instead));
+            let gardens = site.get(Gardens).await;
+            let errors = errors(&gardens);
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            let error = format!("error: {error}");
+            assert!(errors[0].starts_with(&error), "{errors:?}");
+            let grown: Vec<_> = gardens.outputs().map(|(path, _)| path).collect();
+            assert_eq!(grown, [Path::new(other)]);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -272,17 +284,6 @@ mod tests {
         // One mistake doesn't hide the other.
         site.save(gardens::TABLE, "[");
         assert_eq!(errors(&site.get(Gardens).await).len(), 2);
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_missing_figure_is_an_error() {
-        let site = TestSite::fixture();
-        site.save(gardens::TABLE, TWO.replace("abeille", "pigeon"));
-        let gardens = site.get(Gardens).await;
-        let sources = gardens.problems().iter().map(|error| error.source.clone());
-        let missing = gardens::figure_path("pigeon");
-        assert_eq!(sources.collect::<Vec<_>>(), [Some(missing)]);
-        assert_eq!(paths(&gardens), ["margins/one.svg"]);
     }
 
     #[tokio::test(flavor = "multi_thread")]

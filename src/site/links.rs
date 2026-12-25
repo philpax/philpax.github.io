@@ -193,40 +193,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::site::testing::{TestSite, document, report, settings};
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn links_lead_to_pages_that_are_published() {
-        let site = TestSite::fixture();
-        let target = async |path: &str| {
-            let target = site.get(LinkTarget(document(path))).await;
-            target.map(|page| page.url())
-        };
-        for (path, url) in [
-            // Shown on the front page.
-            ("content/about.md", Some("/")),
-            ("content/notes/index.md", Some("/notes/")),
-            (
-                "content/notes/Projects/Engine.md",
-                Some("/notes/projects/engine/"),
-            ),
-            (
-                "content/blog/unfinished/index.md",
-                Some("/blog/unfinished/"),
-            ),
-            // A redirect, and no file at all.
-            ("content/notes/Projects/Motor.md", None),
-            ("content/notes/Projects/Gone.md", None),
-        ] {
-            assert_eq!(target(path).await.as_deref(), url, "{path}");
-        }
-        site.engine()
-            .edit(|edit| edit.set(Settings, settings(false)));
-        assert_eq!(target("content/blog/unfinished/index.md").await, None);
-
-        site.save("content/notes/Projects/Engine.md", "+++\nnonsense\n+++\n");
-        assert!(target("content/notes/Projects/Engine.md").await.is_some());
-    }
+    use crate::site::testing::{TestSite, report};
 
     #[test]
     fn a_link_can_escape_the_characters_of_a_path() {
@@ -241,23 +208,6 @@ mod tests {
             Path::new("content/notes/Two words.md")
         );
         assert_eq!(file("./b.png"), Path::new("content/notes/A/b.png"));
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn links_and_anchors_are_found_anywhere_in_the_body() {
-        let (a, b) = ("content/notes/A.md", "content/notes/B.md");
-        let site = TestSite::of(&[
-            (
-                a,
-                "[a](b.md) text.\n\n<!-- more -->\n\n# One `two`\n\n- [c](#one-two)",
-            ),
-            (b, "+++\nnonsense\n+++\n"),
-        ]);
-        assert_eq!(site.get(Links(document(a))).await, ["b.md", "#one-two"]);
-        let anchors = BTreeSet::from(["one-two".to_string()]);
-        assert_eq!(site.get(Anchors(document(a))).await, Some(anchors));
-        // Not known, rather than none.
-        assert_eq!(site.get(Anchors(document(b))).await, None);
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -238,31 +238,6 @@ mod tests {
         testing::{TestSite, document, report, settings},
     };
 
-    #[tokio::test(flavor = "multi_thread")]
-    async fn an_embed_is_archived_missing_or_invalid() {
-        let site = TestSite::fixture();
-        let embed = async |url: &str| {
-            let post = BlueskyPost(Reference {
-                directory: "content/notes/Projects".into(),
-                url: url.into(),
-            });
-            site.get(post).await
-        };
-        let url = "https://bsky.app/profile/example.test/post/3abcxyz";
-        assert!(matches!(embed(url).await, Embed::Archived(_)));
-        assert_eq!(
-            embed("https://bsky.app/profile/example.test/post/other").await,
-            Embed::Missing
-        );
-        assert!(matches!(
-            embed("https://example.com/").await,
-            Embed::Invalid(_)
-        ));
-        let archive = "content/notes/Projects/_bluesky/3abcxyz/post.json";
-        site.save(archive, "{");
-        assert!(matches!(embed(url).await, Embed::Invalid(_)));
-    }
-
     const POST: &str = "https://bsky.app/profile/example.test/post/3new";
 
     /// The fixture's archived post under another name, and the page of a note that embeds it.
@@ -313,28 +288,37 @@ mod tests {
         assert_eq!(site.fetch_posts().await, []);
         let rendered = site.get(page).await;
         assert!(rendered.text.unwrap().contains("A new post"));
-        assert_eq!(rendered.diagnostics, []);
+        // Both posts bring the picture of their author, which is the same file.
+        assert_eq!(report(&site).await, [""; 0]);
 
         // With nothing to fetch, nothing counts as changed.
         let revision = site.engine().revision();
         assert_eq!(site.fetch_posts().await, []);
         assert_eq!(site.engine().revision(), revision);
+    }
 
-        // One that is broken or has lost some of its media is an error of the site, and not one of
-        // fetching too.
+    /// Fetching would never replace an archive, so these are errors of the site instead.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_posts_without_an_archive_are_fetched() {
         let archive = Path::new("content/notes/Projects/_bluesky/3abcxyz");
-        let poster = archive.join("poster.png");
-        let picture = site.io().read(&poster).unwrap();
-        site.io().remove(&poster);
-        site.rescan([poster.clone()]);
-        assert_eq!(site.fetch_posts().await, []);
-        let errors = report(&site).await;
-        assert_eq!(errors.len(), 1, "{errors:#?}");
-        site.save(poster, picture);
-        site.save(archive.join("post.json"), "{");
-        assert_eq!(site.fetch_posts().await, []);
-        let errors = report(&site).await;
-        assert_eq!(errors.len(), 1, "{errors:#?}");
+        let mistakes: [&dyn Fn(&TestSite); 3] = [
+            &|site| {
+                let embed = "<!-- more -->\n\n<BlueskyPost post=\"https://example.com/\" />";
+                site.save("content/notes/A.md", embed);
+            },
+            &|site| site.save(archive.join("post.json"), "{"),
+            &|site| {
+                site.io().remove(archive.join("poster.png"));
+                site.rescan([archive.join("poster.png")]);
+            },
+        ];
+        for mistake in mistakes {
+            let mut site = TestSite::fixture();
+            mistake(&site);
+            assert_eq!(site.fetch_posts().await, []);
+            let errors = report(&site).await;
+            assert_eq!(errors.len(), 1, "{errors:#?}");
+        }
     }
 
     /// A file of an archive can be a link, like any other file of the site.

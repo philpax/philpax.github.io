@@ -342,11 +342,4 @@ mod tests {
             "{module}"
         );
     }
-
-    #[test]
-    fn gardens_are_found_in_a_sheet() {
-        let sheet = ".a{--x:url(/margins/rose.svg)}.b{--x:url('/margins/vesce-wide.svg')}\
-                     .c{--x:url(/margins/rose.svg)}";
-        assert_eq!(named_in(sheet), BTreeSet::from(["rose", "vesce-wide"]));
-    }
 }

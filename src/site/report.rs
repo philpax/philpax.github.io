@@ -83,18 +83,19 @@ mod tests {
     };
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_document_that_cannot_be_read_is_reported() {
-        let site = TestSite::fixture();
-        let errors = async || {
-            let mut found = site.get(SiteReport).await;
-            found.retain(Diagnostic::is_error);
-            found
-        };
-        assert_eq!(errors().await, []);
-        let path = "content/updates/small-news/index.md";
-        site.save(path, "No frontmatter.");
-        let error = "invalid markdown file: missing front matter";
-        assert_eq!(errors().await, [Diagnostic::error(path, error)]);
+    async fn a_document_that_cannot_be_read_says_why() {
+        for (contents, error) in [
+            (
+                &b"+++\nunknown = 1\n+++\n"[..],
+                "invalid note frontmatter: ",
+            ),
+            (&[0xff], "the file is not UTF-8 text"),
+        ] {
+            let errors = errors_after(|site| site.save("content/notes/A.md", contents)).await;
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            let error = format!("error: content/notes/A.md: {error}");
+            assert!(errors[0].starts_with(&error), "{errors:?}");
+        }
     }
 
     fn remove(site: &TestSite, path: &str) {
@@ -225,21 +226,10 @@ mod tests {
         );
     }
 
-    /// The page is there without its library, and says nothing of it.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_page_does_without_a_broken_library() {
-        let site = TestSite::fixture();
-        site.save("assets/baked/music.txt", "{");
-        let page = site
-            .get(Page::Document(document("content/notes/Media/Music.md")))
-            .await;
-        assert_eq!(page.diagnostics, []);
-        assert!(page.text.is_some());
-    }
-
     #[tokio::test(flavor = "multi_thread")]
     async fn files_of_the_whole_site() {
         for (path, contents) in [
+            // The page of the library does without it, and doesn't report it again.
             ("assets/baked/music.txt", "{"),
             ("assets/styles/site.css", ".x { color: red; } }"),
             ("assets/scripts/website.js", "let a = ;"),

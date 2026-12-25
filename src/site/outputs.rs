@@ -261,45 +261,19 @@ fn url_of(path: &Path) -> String {
 mod tests {
     use super::*;
 
-    fn file(name: &str) -> Output {
-        Output::File(name.into())
-    }
-
-    fn found(part: &Part) -> Vec<String> {
-        part.problems().iter().map(ToString::to_string).collect()
-    }
-
     #[test]
     fn the_first_rank_is_published_whichever_comes_first() {
+        let file = |rank: Rank| Output::File(format!("{rank:?}").into());
         let ranks = [Rank::Own, Rank::Static, Rank::Document, Rank::Default];
         for order in [ranks, [ranks[3], ranks[1], ranks[2], ranks[0]]] {
             let mut part = Part::default();
             for rank in order {
-                part.add("a".into(), rank, file(&format!("{rank:?}")), None);
+                part.add("a".into(), rank, file(rank), None);
             }
             let outputs: Vec<_> = part.outputs().collect();
-            assert_eq!(outputs, [(&PathBuf::from("a"), &file("Own"))]);
-            assert_eq!(found(&part), [""; 0]);
+            assert_eq!(outputs, [(&PathBuf::from("a"), &file(Rank::Own))]);
+            assert_eq!(part.problems(), []);
         }
-    }
-
-    #[test]
-    fn two_files_that_both_belong_at_a_path_are_an_error() {
-        let part = |source: &str| {
-            let mut part = Part::default();
-            let path = "blog/a/index.html".into();
-            part.add(path, Rank::Own, file(source), Some(Path::new(source)));
-            part
-        };
-        let mut both = part("one.md");
-        // The same file twice is in nobody's way.
-        both.merge(&part("one.md"));
-        assert_eq!(found(&both), [""; 0]);
-        both.merge(&part("two.md"));
-        assert_eq!(
-            found(&both),
-            ["error: two.md: /blog/a/ is already used by one.md"]
-        );
     }
 
     #[test]

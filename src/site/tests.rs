@@ -2,14 +2,14 @@
 //! and looks at which were rendered again.
 
 use super::{
-    Output, Outputs, Settings, SiteReport,
+    Output, Outputs, Settings,
     documents::{DocumentBody, Raw},
     feeds::Feed,
     files::Text,
     links::LinkErrors,
     outputs::Page,
     resolve::Highlight,
-    testing::{Ran, TestSite, document, settings},
+    testing::{Ran, TestSite, document, report, settings},
 };
 
 const ENGINE: &str = "content/notes/Projects/Engine.md";
@@ -49,12 +49,6 @@ impl TestSite {
         let mut names: Vec<_> = pages.chain(feeds.map(|feed| format!("{feed:?}"))).collect();
         names.sort();
         names
-    }
-
-    async fn errors(&self) -> Vec<String> {
-        let found = self.get(SiteReport).await;
-        let errors = found.iter().filter(|found| found.is_error());
-        errors.map(ToString::to_string).collect()
     }
 }
 
@@ -187,12 +181,12 @@ async fn heading_rename_rechecks_inbound_links() {
     );
     site.save("content/notes/B.md", "# One\n\n<!-- more -->");
     site.save("content/notes/C.md", "[to the page](B.md)\n\n<!-- more -->");
-    assert_eq!(site.errors().await, [""; 0]);
+    assert_eq!(report(&site).await, [""; 0]);
     site.ran();
 
     site.save("content/notes/B.md", "# Two\n\n<!-- more -->");
     assert_eq!(
-        site.errors().await,
+        report(&site).await,
         ["error: content/notes/A.md: broken anchor 'B.md#one' → '/notes/b/#one'"]
     );
     let ran = site.ran();
@@ -205,11 +199,11 @@ async fn link_to_draft_follows_drafts_setting() {
     let site = TestSite::fixture();
     let link = "[soon](../blog/unfinished/index.md)\n\n<!-- more -->";
     site.save("content/notes/A.md", link);
-    assert_eq!(site.errors().await, [""; 0]);
+    assert_eq!(report(&site).await, [""; 0]);
     site.engine()
         .edit(|edit| edit.set(Settings, settings(false)));
     assert_eq!(
-        site.errors().await,
+        report(&site).await,
         ["error: content/notes/A.md: broken .md link '../blog/unfinished/index.md'"]
     );
 }
@@ -219,13 +213,13 @@ async fn link_to_new_redirect_is_an_error() {
     let site = TestSite::fixture();
     site.save("content/notes/A.md", "[old](B.md)\n\n<!-- more -->");
     site.save("content/notes/B.md", "Text.\n\n<!-- more -->");
-    assert_eq!(site.errors().await, [""; 0]);
+    assert_eq!(report(&site).await, [""; 0]);
     site.save("content/notes/B.md", "#REDIRECT=Projects/Engine.md");
     for drafts in [true, false] {
         site.engine()
             .edit(|edit| edit.set(Settings, settings(drafts)));
         assert_eq!(
-            site.errors().await,
+            report(&site).await,
             ["error: content/notes/A.md: broken .md link 'B.md'"]
         );
     }
