@@ -37,15 +37,11 @@ pub fn feed(
     context: markdown::Context,
     generation_date: DateTime<Utc>,
 ) -> String {
-    let (name, description) = match stream {
-        Stream::Blog => ("blog", CONFIG.description),
-        Stream::Updates => (
-            "updates",
-            concat!(
-                "More-frequent, less-formal updates from Philpax, ",
-                "your friendly neighbourhood polyglot programmer/engineer, ",
-                "cursed with more projects than time."
-            ),
+    let description = match stream {
+        Stream::Blog => CONFIG.description.to_string(),
+        Stream::Updates => format!(
+            "More-frequent, less-formal updates from {}, {}",
+            CONFIG.author, CONFIG.tagline
         ),
     };
     let atom_ext = rss::extension::atom::AtomExtensionBuilder::default()
@@ -58,7 +54,7 @@ pub fn feed(
         .build();
     let items = items.iter().map(|item| build_item(context, item));
     let channel = rss::ChannelBuilder::default()
-        .title(format!("{} [{name}]", CONFIG.name))
+        .title(format!("{} [{}]", CONFIG.name, stream.dir_name()))
         .link(CONFIG.base_url)
         .atom_ext(atom_ext)
         .description(description)
