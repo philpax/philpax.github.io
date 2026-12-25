@@ -116,7 +116,7 @@ struct Memo<O> {
     verified_at: Revision,
     /// The revision in which the value last became a different one.
     changed_at: Revision,
-    /// What it was computed from. Each run makes a new one, so it also identifies the run.
+    /// What it was computed from.
     reads: Arc<Reads>,
 }
 
@@ -321,67 +321,61 @@ impl<Q: Query> Node<Q> {
 
     fn look_into(&self, snapshot: &Snapshot) -> Check {
         let revision = snapshot.revision;
-        loop {
-            let (reads, since) = {
-                let state = self.state.lock();
-                let Some(memo) = &state.memo else {
-                    return Check::Stale;
-                };
-                if memo.verified_at > revision {
-                    return Check::Superseded;
-                }
-                if memo.verified_at == revision {
-                    return Check::Current {
-                        changed_at: memo.changed_at,
-                    };
-                }
-                if state.stale_in == Some(revision) {
-                    return Check::Stale;
-                }
-                (Arc::clone(&memo.reads), memo.verified_at)
+        let (reads, since) = {
+            let state = self.state.lock();
+            let Some(memo) = &state.memo else {
+                return Check::Stale;
             };
-            if reads.saw_panic {
+            if memo.verified_at > revision {
+                return Check::Superseded;
+            }
+            if memo.verified_at == revision {
+                return Check::Current {
+                    changed_at: memo.changed_at,
+                };
+            }
+            if state.stale_in == Some(revision) {
                 return Check::Stale;
             }
-            for read in &reads.list {
-                match read {
-                    Read::Input(input) => {
-                        if input.changed_at(snapshot) > since {
-                            return Check::Stale;
-                        }
+            (Arc::clone(&memo.reads), memo.verified_at)
+        };
+        if reads.saw_panic {
+            return Check::Stale;
+        }
+        for read in &reads.list {
+            match read {
+                Read::Input(input) => {
+                    if input.changed_at(snapshot) > since {
+                        return Check::Stale;
                     }
-                    Read::Queries(nodes) => {
-                        for node in nodes {
-                            match node.check(snapshot) {
-                                Check::Current { changed_at } if changed_at <= since => {}
-                                Check::Current { .. } | Check::Stale => return Check::Stale,
-                                Check::Superseded => return Check::Superseded,
-                            }
+                }
+                Read::Queries(nodes) => {
+                    for node in nodes {
+                        match node.check(snapshot) {
+                            Check::Current { changed_at } if changed_at <= since => {}
+                            Check::Current { .. } | Check::Stale => return Check::Stale,
+                            Check::Superseded => return Check::Superseded,
                         }
                     }
                 }
             }
-            if let Some(check) = self.mark_verified(&reads, revision) {
-                return check;
-            }
         }
+        self.mark_verified(revision)
     }
 
-    /// Marks the result of the run that made `reads` as current in `revision`. `None` if
-    /// another run has replaced it.
-    fn mark_verified(&self, reads: &Arc<Reads>, revision: Revision) -> Option<Check> {
+    /// Marks the value as current in `revision`, once nothing that it was computed from has
+    /// changed. A run that replaced it meanwhile did so in this revision or a newer one, since
+    /// only results for the newest are kept, so what is there now is right as well.
+    fn mark_verified(&self, revision: Revision) -> Check {
         let mut state = self.state.lock();
-        let memo = state.memo.as_mut()?;
-        if !Arc::ptr_eq(&memo.reads, reads) {
-            return None;
-        }
+        let memo = state.memo.as_mut().expect("a value is only ever replaced");
         if memo.verified_at > revision {
-            return Some(Check::Superseded);
+            return Check::Superseded;
         }
         memo.verified_at = revision;
-        Some(Check::Current {
+        Check::Current {
             changed_at: memo.changed_at,
-        })
+        }
     }
 
     /// Like [`Self::check`], but brings what the value read up to date first, by running it
@@ -420,8 +414,7 @@ impl<Q: Query> Node<Q> {
                 }
             }
         }
-        self.mark_verified(&reads, snapshot.revision)
-            .unwrap_or(Check::Stale)
+        self.mark_verified(snapshot.revision)
     }
 
     async fn compute(&self, shared: &Arc<Shared>, snapshot: &Arc<Snapshot>) -> Outcome<Q::Output> {
@@ -447,24 +440,18 @@ impl<Q: Query> Node<Q> {
     }
 
     /// What a panic in [`Self::compute`] means for whoever is waiting.
-    fn unwound(
-        &self,
-        shared: &Shared,
-        revision: Revision,
-        payload: Box<dyn Any + Send>,
-    ) -> Outcome<Q::Output> {
+    fn unwound(&self, payload: Box<dyn Any + Send>) -> Outcome<Q::Output> {
         if payload.is::<Stop>() {
             return Outcome::Superseded;
         }
-        let panicked = match payload.downcast::<Panicked>() {
+        Outcome::Panicked(match payload.downcast::<Panicked>() {
             // From a query that this one read.
             Ok(panicked) => *panicked,
             Err(payload) => Panicked {
                 query: query_name(&self.query),
                 message: panic_message(&*payload),
             },
-        };
-        self.discard(shared, revision, panicked)
+        })
     }
 
     /// Keeps a result, if its revision is still the newest.
@@ -495,24 +482,6 @@ impl<Q: Query> Node<Q> {
         drop(state);
         drop(previous);
         outcome
-    }
-
-    /// Drops the previous result of a query that panicked. Were it kept, a later run could
-    /// give an equal value, and whoever saw the panic would not learn that it is over.
-    fn discard(
-        &self,
-        shared: &Shared,
-        revision: Revision,
-        panicked: Panicked,
-    ) -> Outcome<Q::Output> {
-        let mut state = self.state.lock();
-        if shared.current.read().revision != revision {
-            return Outcome::Superseded;
-        }
-        let previous = state.memo.take();
-        drop(state);
-        drop(previous);
-        Outcome::Panicked(panicked)
     }
 }
 
@@ -548,7 +517,7 @@ impl<Q: Query> Task<Q> {
         // can be waiting for a thread when an edit lands end at once.
         self.outcome = match snapshot.superseded.run_until_cancelled(work).await {
             Some(Ok(outcome)) => Some(outcome),
-            Some(Err(payload)) => Some(self.node.unwound(&shared, snapshot.revision, payload)),
+            Some(Err(payload)) => Some(self.node.unwound(payload)),
             None => None,
         };
     }

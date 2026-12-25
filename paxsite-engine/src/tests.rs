@@ -597,6 +597,23 @@ async fn fixing_a_panic_is_noticed_even_if_the_value_is_unchanged() {
     assert_eq!(engine.value(ReadsChecked("a")).await, 2);
 }
 
+/// Nothing that the reader could be checked by has changed since it saw the panic.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_that_went_away_by_itself_is_forgotten() {
+    query!(FailsOnce() -> u64, |FailsOnce(), cx| {
+        assert!(cx.io::<AtomicBool>().swap(true, Ordering::SeqCst), "the first time");
+        1
+    });
+    query!(SeesFailure() -> bool, reads FailsOnce, |SeesFailure(), cx| {
+        cx.try_all([FailsOnce()]).await[0].is_err()
+    });
+    let engine = Logged::new(AtomicBool::new(false));
+    assert!(engine.value(SeesFailure()).await);
+    assert_eq!(engine.value(FailsOnce()).await, 1);
+    engine.edit(|edit| edit.set(Number("unrelated"), 1));
+    assert!(!engine.value(SeesFailure()).await);
+}
+
 /// The query itself is fine, but comparing its output with the last one panics.
 #[tokio::test(flavor = "multi_thread")]
 async fn panic_outside_the_query_reaches_the_caller() {
@@ -616,8 +633,6 @@ async fn panic_outside_the_query_reaches_the_caller() {
     engine.edit(|edit| edit.set(Number("a"), 1));
     let asked = tokio::time::timeout(PATIENCE, engine.get(Compared())).await;
     assert_eq!(asked.unwrap().unwrap_err().message, "not comparable");
-    // The value it could not be compared with is gone.
-    engine.value(Compared()).await;
 }
 
 #[test]
