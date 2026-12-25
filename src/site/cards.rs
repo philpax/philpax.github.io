@@ -41,7 +41,7 @@ impl Query for Cards {
         let look = match look {
             Ok(look) => look,
             Err(error) => {
-                images.gap(Diagnostic::error(styles::tokens_path(), error));
+                images.problem(Diagnostic::error(styles::tokens_path(), error));
                 return images;
             }
         };
@@ -243,7 +243,7 @@ mod tests {
         site.save(TOKENS, tokens.replace("--canvas-dark:", "--renamed:"));
         let cards = site.get(Cards).await;
         let error = Diagnostic::error(TOKENS, "the tokens have no --canvas-dark");
-        assert_eq!(cards.diagnostics().collect::<Vec<_>>(), [&error]);
+        assert_eq!(cards.problems(), [error]);
         assert!(cards.outputs().next().is_none() && !cards.is_complete());
     }
 

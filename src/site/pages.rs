@@ -174,7 +174,7 @@ impl Query for DocumentPages {
                     let path = redirect.route().output();
                     pages.add(path, Rank::Own, page, Some(redirect.path()));
                 }
-                Err(error) => pages.gap(Diagnostic::error(redirect.path(), error)),
+                Err(error) => pages.problem(Diagnostic::error(redirect.path(), error)),
             }
         }
         let summaries = documents.in_sections.iter().cloned().map(DocumentSummary);

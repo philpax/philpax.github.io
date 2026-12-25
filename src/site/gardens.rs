@@ -35,10 +35,10 @@ impl Query for Gardens {
         );
         let mut part = Part::default();
         if let Err(error) = &*table {
-            part.gap(error.clone());
+            part.problem(error.clone());
         }
         if let (Err(error), _) | (_, Err(error)) = (&*library, &*names) {
-            part.gap(error.clone());
+            part.problem(error.clone());
         }
         let (Ok(table), Ok(library), Ok(names)) = (&*table, &*library, &*names) else {
             return part;
@@ -46,7 +46,7 @@ impl Query for Gardens {
         for (name, settings) in table {
             if let Some(error) = settings.error(name) {
                 let error = format!("{name:?}: {error}");
-                part.gap(Diagnostic::error(gardens::TABLE, error));
+                part.problem(Diagnostic::error(gardens::TABLE, error));
                 continue;
             }
             let unknown = |what: &str, value: &str| {
@@ -54,19 +54,19 @@ impl Query for Gardens {
                 Diagnostic::error(gardens::TABLE, error)
             };
             if !names.plants.contains(&settings.plant) {
-                part.gap(unknown("plant", &settings.plant));
+                part.problem(unknown("plant", &settings.plant));
                 continue;
             }
             let figure = match &settings.guest {
                 Some(guest) if !names.figures.contains(guest) => {
-                    part.gap(unknown("figure", guest));
+                    part.problem(unknown("figure", guest));
                     continue;
                 }
                 Some(guest) => sources(&cx, vec![gardens::figure_path(guest)]).await.pop(),
                 None => None,
             };
             if let Some(figure) = figure.as_ref().filter(|figure| figure.is_missing()) {
-                part.gap(Diagnostic::error(&figure.path, MISSING));
+                part.problem(Diagnostic::error(&figure.path, MISSING));
                 continue;
             }
             let library = Arc::clone(library);
@@ -192,7 +192,7 @@ mod tests {
     }
 
     fn errors(gardens: &Part) -> Vec<String> {
-        gardens.diagnostics().map(ToString::to_string).collect()
+        gardens.problems().iter().map(ToString::to_string).collect()
     }
 
     fn paths(gardens: &Part) -> Vec<&str> {
@@ -282,7 +282,7 @@ mod tests {
         let site = TestSite::fixture();
         site.save(gardens::TABLE, TWO.replace("abeille", "pigeon"));
         let gardens = site.get(Gardens).await;
-        let sources = gardens.diagnostics().map(|error| error.source.clone());
+        let sources = gardens.problems().iter().map(|error| error.source.clone());
         let missing = gardens::figure_path("pigeon");
         assert_eq!(sources.collect::<Vec<_>>(), [Some(missing)]);
         assert_eq!(paths(&gardens), ["margins/one.svg"]);

@@ -28,7 +28,7 @@ impl Query for StaticFiles {
         for (directory, rank) in DIRECTORIES {
             let directory = Path::new(directory);
             if cx.input(Dir(directory.to_path_buf())).is_none() {
-                files.gap(Diagnostic::error(directory, "there is no such directory"));
+                files.problem(Diagnostic::error(directory, "there is no such directory"));
             }
             for file in files_in(&cx, directory) {
                 let path = file.strip_prefix(directory).unwrap_or(&file).to_path_buf();

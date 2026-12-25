@@ -133,13 +133,12 @@ impl From<Result<String, Diagnostic>> for Rendered {
     }
 }
 
-/// A part of the site: the files that it has in the output, and what is wrong with it. Whoever
-/// decides which files there are is the one to know when it can't tell, and says so here.
+/// A part of the site: the files that it has in the output, and what is wrong with it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Part {
     /// By their paths from the root of the output.
     files: BTreeMap<PathBuf, Entry>,
-    problems: Vec<Problem>,
+    problems: Vec<Diagnostic>,
 }
 
 /// Which of two files at one path is published: the one whose rank comes first. Two of the same
@@ -179,20 +178,8 @@ impl Part {
         self.add(route.output(), Rank::Own, Output::page(page), source);
     }
 
-    /// Something is wrong, but every file that should be in this part is.
     pub fn problem(&mut self, diagnostic: Diagnostic) {
-        self.problems.push(Problem {
-            diagnostic,
-            hides_files: false,
-        });
-    }
-
-    /// Something is wrong, and files can be missing because of it.
-    pub fn gap(&mut self, diagnostic: Diagnostic) {
-        self.problems.push(Problem {
-            diagnostic,
-            hides_files: true,
-        });
+        self.problems.push(diagnostic);
     }
 
     /// Adds everything that is in another part.
@@ -207,13 +194,13 @@ impl Part {
         self.files.iter().map(|(path, entry)| (path, &entry.output))
     }
 
-    pub fn diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
-        self.problems.iter().map(|problem| &problem.diagnostic)
+    pub fn problems(&self) -> &[Diagnostic] {
+        &self.problems
     }
 
-    /// Whether every file that should be there is.
+    /// Whether every file that should be there is. With an error, any of them can be missing.
     pub fn is_complete(&self) -> bool {
-        !self.problems.iter().any(|problem| problem.hides_files)
+        !self.problems.iter().any(Diagnostic::is_error)
     }
 }
 
@@ -224,13 +211,6 @@ struct Entry {
     rank: Rank,
     output: Output,
     source: Option<PathBuf>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-struct Problem {
-    diagnostic: Diagnostic,
-    /// Whether there can be files missing because of it.
-    hides_files: bool,
 }
 
 impl Part {
@@ -291,7 +271,7 @@ mod tests {
     }
 
     fn found(part: &Part) -> Vec<String> {
-        part.diagnostics().map(ToString::to_string).collect()
+        part.problems().iter().map(ToString::to_string).collect()
     }
 
     #[test]
@@ -325,21 +305,6 @@ mod tests {
             found(&both),
             ["error: two.md: /blog/a/ is already used by one.md"]
         );
-        // There is a file at the path, if only one of them.
-        assert!(both.is_complete());
-    }
-
-    #[test]
-    fn a_part_with_a_gap_is_not_complete_nor_is_what_it_is_merged_into() {
-        let error = |message: &str| Diagnostic::error("a", message);
-        let mut part = Part::default();
-        part.problem(error("odd"));
-        assert!(part.is_complete());
-        let mut inner = Part::default();
-        inner.gap(error("unreadable"));
-        part.merge(&inner);
-        assert!(!part.is_complete());
-        assert_eq!(found(&part), ["error: a: odd", "error: a: unreadable"]);
     }
 
     #[test]

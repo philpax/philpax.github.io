@@ -52,8 +52,8 @@ impl Query for Outputs {
     }
 }
 
-/// Whether every output that should be there is. If something that decides which there are is
-/// wrong, some can be missing.
+/// Whether every output that should be there is. After an error in deciding which there are, any
+/// can be missing.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct IsComplete;
 
@@ -75,7 +75,7 @@ impl Query for PartErrors {
     const LEVEL: Level = Level::above(&[Published::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        cx.get(Published).await.diagnostics().cloned().collect()
+        cx.get(Published).await.problems().to_vec()
     }
 }
 
@@ -173,7 +173,7 @@ impl Query for Published {
         let mut site = Part::default();
         for (path, error) in cx.input(Unreadable).unwrap_or_default().iter() {
             let error = format!("it can't be read: {error}");
-            site.gap(Diagnostic::error(path, error));
+            site.problem(Diagnostic::error(path, error));
         }
         let parts = [
             cx.get(CatalogueErrors).boxed(),
@@ -206,7 +206,7 @@ mod tests {
 
     use super::*;
     use crate::site::{
-        HashIndex, Io as _, Served, SiteReport,
+        HashIndex, Io as _, Served,
         testing::{TestSite, errors_after},
     };
 
@@ -264,44 +264,21 @@ mod tests {
         assert!(after.contains_key(Path::new("blog/second-post/index.html")));
     }
 
-    /// Whatever can hide a file, and what can't.
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_site_knows_when_files_can_be_missing() {
-        let archive = "content/notes/Projects/_bluesky/3abcxyz/post.json";
-        let is_complete = async |change: &dyn Fn(&TestSite)| {
+    async fn only_errors_in_deciding_on_the_files_can_hide_some() {
+        let unused_tag = "unused = \"A tag\"\n".to_string();
+        let unused_tag = unused_tag + &TestSite::fixture().io().text("content/tags.toml");
+        for (path, text, expected) in [
+            ("content/tags.toml", "[", false),
+            // A warning.
+            ("content/tags.toml", &unused_tag, true),
+            ("content/notes/A.md", "[gone](Gone.md)", true),
+            ("assets/styles/site.css", "@media {", true),
+        ] {
             let site = TestSite::fixture();
             assert!(site.get(IsComplete).await);
-            change(&site);
-            assert_ne!(site.get(SiteReport).await, []);
-            site.get(IsComplete).await
-        };
-        for (path, text, expected) in [
-            (
-                "content/blog/first-post/index.md",
-                "+++\nnonsense\n+++\n",
-                false,
-            ),
-            ("content/notes/Old.md", "#REDIRECT=Gone.md", false),
-            ("content/updates/empty/image.png", "", false),
-            ("content/tags.toml", "[", false),
-            ("assets/source/gardens.toml", "[", false),
-            ("assets/styles/tokens.css", "", false),
-            // The images in it are missed on the last good page.
-            (archive, "{", false),
-            ("content/notes/A.md", "[gone](Gone.md)", true),
-            ("assets/baked/music.txt", "{", true),
-            ("assets/styles/site.css", "falsemedia {", true),
-            ("assets/scripts/website.js", "let a = ;", true),
-        ] {
-            let found = is_complete(&|site| site.save(path, text)).await;
-            assert_eq!(found, expected, "{path}");
-        }
-        for directory in ["static", "content/updates"] {
-            let remove = |site: &TestSite| {
-                site.io().remove_all(directory);
-                site.rescan([directory.into()]);
-            };
-            assert!(!is_complete(&remove).await, "{directory}");
+            site.save(path, text);
+            assert_eq!(site.get(IsComplete).await, expected, "{path}");
         }
     }
 

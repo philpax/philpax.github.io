@@ -61,7 +61,7 @@ impl Query for EmbedMedia {
             let mut report = |error: String| {
                 // Once, however many documents in a directory embed it.
                 if reported.insert((post, error.clone())) {
-                    media.gap(Diagnostic::error(document.path(), error));
+                    media.problem(Diagnostic::error(document.path(), error));
                 }
             };
             for file in missing.iter() {

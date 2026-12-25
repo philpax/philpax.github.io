@@ -72,7 +72,7 @@ impl Query for CatalogueErrors {
         let directories = Stream::ALL.map(Stream::content_dir).into_iter();
         for directory in directories.chain([notes_dir()]) {
             if cx.input(Dir(directory.clone())).is_none() {
-                found.gap(Diagnostic::error(directory, "there is no such directory"));
+                found.problem(Diagnostic::error(directory, "there is no such directory"));
             }
         }
         for folder in Stream::ALL
@@ -81,12 +81,12 @@ impl Query for CatalogueErrors {
         {
             if cx.input(Stamp(folder.join(INDEX_FILENAME))).is_none() {
                 let error = format!("there is no {INDEX_FILENAME} in it");
-                found.gap(Diagnostic::error(folder, error));
+                found.problem(Diagnostic::error(folder, error));
             }
         }
         for page in SitePage::ALL.map(SitePage::path) {
             if cx.input(Stamp(page.clone())).is_none() {
-                found.gap(Diagnostic::error(page, "there is no such file"));
+                found.problem(Diagnostic::error(page, "there is no such file"));
             }
         }
 
@@ -95,7 +95,7 @@ impl Query for CatalogueErrors {
         for (document, declared) in documents.all().zip(declared) {
             if let Err(error) = &*declared {
                 // Its page says so too. What else it has isn't known, such as its tags.
-                found.gap(Diagnostic::error(document.path(), error));
+                found.problem(Diagnostic::error(document.path(), error));
             }
             let is_post = matches!(document.location().document_type, DocumentType::Post(_));
             let is_dated = |declared| metadata(declared).is_none_or(|it| it.datetime.is_some());

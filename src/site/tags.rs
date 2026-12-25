@@ -42,7 +42,7 @@ impl Query for TagPages {
 
         if let Some(error) = &tags.error {
             // The old names are in there too, and nothing is known of any description.
-            pages.gap(Diagnostic::error(file, error));
+            pages.problem(Diagnostic::error(file, error));
             return pages;
         }
         let described = &tags.config.descriptions;
