@@ -86,7 +86,6 @@ h1 .tag-prefix {
 
 /* Pull request timeline. */
 
-/* As wide as the prose around it. */
 .timeline {
   max-width: var(--measure);
   padding-block: var(--s-1);

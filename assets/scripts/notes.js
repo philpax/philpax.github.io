@@ -1,4 +1,3 @@
-// The notes rail: the filter, the notes' ages, and the current row in view.
 function initNotesRail() {
   const rail = document.querySelector(".notes-rail");
   if (!rail) return;
@@ -21,14 +20,12 @@ function initNotesRail() {
   }
 }
 
-// Restores whether the reader hid the notes rail. A note calls this between the
-// checkbox and the rail, so that the rail is never drawn first.
+// A note calls this between the checkbox and the rail, so that a hidden rail is
+// never drawn first.
 function restoreRail() {
   document.getElementById("rail-hide").checked = storedChoice("rail") === "hidden";
 }
 
-// Remembers whether the reader hid the rail, so the next note opens the same
-// way.
 function initRailHide() {
   const box = document.getElementById("rail-hide");
   box.addEventListener("change", function () {

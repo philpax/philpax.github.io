@@ -94,7 +94,7 @@
 }
 .music-library .duration {
   display: inline-block;
-  /* Room for m:ss; h:mm:ss takes what it needs. */
+  /* Room for mm:ss; h:mm:ss takes what it needs. */
   min-width: 3.5rem;
   text-align: right;
 }

@@ -20,7 +20,6 @@ html {
   min-height: 100%;
   margin: 0;
   font-family: var(--f-ui);
-  /* Anchors the type ladder. */
   font-size: var(--text-base);
   line-height: var(--lead-normal);
   /* Prose turns this off. */
@@ -166,7 +165,8 @@ html {
   }
 }
 
-/* The wordmark: a box in the accent. On hover the box moves, not the label. */
+/* The wordmark: a box in the accent. On hover the box changes colour, not the
+   label. */
 .site-brand {
   --hue: var(--accent);
   --link-rest: white;

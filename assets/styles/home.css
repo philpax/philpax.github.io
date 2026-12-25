@@ -17,7 +17,6 @@
   }
 }
 
-/* A section's heading and its link to the rest, in the section's colour. */
 .home-page section > header {
   display: flex;
   align-items: baseline;

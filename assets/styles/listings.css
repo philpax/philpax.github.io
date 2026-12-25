@@ -3,7 +3,6 @@
    and dated row the front page shares with them.
    ======================================================================== */
 
-/* The head's lede keeps to the measure, in muted ink. */
 .page-head p {
   max-width: var(--measure-short);
   color: var(--ink-muted);
