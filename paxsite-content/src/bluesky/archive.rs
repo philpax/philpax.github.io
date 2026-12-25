@@ -121,8 +121,38 @@ pub fn parse_archive(text: &str, post: PostUrl) -> anyhow::Result<BlueskyPostDat
     Ok(data)
 }
 
-/// The images that a post can have, by their extensions.
-pub(super) const IMAGE_EXTENSIONS: [&str; 4] = ["jpg", "png", "webp", "gif"];
+/// A kind of image that a post can have.
+pub(super) struct ImageKind {
+    pub extension: &'static str,
+    /// What a server calls it.
+    pub mime: &'static str,
+    /// Whether this is the start of a file of this kind.
+    pub begins: fn(&[u8]) -> bool,
+}
+
+/// All that can be downloaded, and that an archive can name.
+pub(super) const IMAGE_KINDS: [ImageKind; 4] = [
+    ImageKind {
+        extension: "jpg",
+        mime: "image/jpeg",
+        begins: |bytes| bytes.starts_with(&[0xff, 0xd8, 0xff]),
+    },
+    ImageKind {
+        extension: "png",
+        mime: "image/png",
+        begins: |bytes| bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+    },
+    ImageKind {
+        extension: "webp",
+        mime: "image/webp",
+        begins: |bytes| bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
+    },
+    ImageKind {
+        extension: "gif",
+        mime: "image/gif",
+        begins: |bytes| bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+    },
+];
 
 /// The name that an archive gives to one of a post's own files.
 pub(super) fn asset_name(post: PostUrl, file: &str) -> String {
@@ -244,7 +274,8 @@ fn is_image_name(name: &str) -> bool {
     let is_safe = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_' | b'~');
     name.bytes().all(is_safe)
         && name.rsplit_once('.').is_some_and(|(stem, extension)| {
-            !matches!(stem, "" | "." | "..") && IMAGE_EXTENSIONS.contains(&extension)
+            !matches!(stem, "" | "." | "..")
+                && IMAGE_KINDS.iter().any(|kind| kind.extension == extension)
         })
 }
 

@@ -12,7 +12,7 @@ use reqwest::blocking::Client;
 use super::{
     api::{self, AspectRatio, Embed, Media, PostView},
     archive::{
-        BlueskyImage, BlueskyPostData, BlueskyVideo, Facet, FacetFeature, IMAGE_EXTENSIONS,
+        BlueskyImage, BlueskyPostData, BlueskyVideo, Facet, FacetFeature, IMAGE_KINDS,
         archive_path, asset_name, ensure_regular_file, exists, parse_archive, store_avatar,
         write_archive, write_asset,
     },
@@ -179,7 +179,7 @@ fn store_image(
     stem: &str,
     download: impl FnOnce() -> anyhow::Result<Download>,
 ) -> anyhow::Result<String> {
-    for extension in IMAGE_EXTENSIONS {
+    for extension in IMAGE_KINDS.map(|kind| kind.extension) {
         let name = format!("{stem}.{extension}");
         let path = archive.join(&name);
         if exists(&path)? {
@@ -237,27 +237,17 @@ fn download_image(
 
 fn image_extension(content_type: &str) -> anyhow::Result<&'static str> {
     let mime = content_type.split(';').next().unwrap_or("").trim();
-    match mime.to_ascii_lowercase().as_str() {
-        "image/jpeg" => Ok("jpg"),
-        "image/png" => Ok("png"),
-        "image/webp" => Ok("webp"),
-        "image/gif" => Ok("gif"),
-        _ => anyhow::bail!("unsupported image Content-Type: {content_type}"),
-    }
+    let kind = IMAGE_KINDS
+        .iter()
+        .find(|kind| kind.mime.eq_ignore_ascii_case(mime));
+    let kind = kind.with_context(|| format!("unsupported image Content-Type: {content_type}"))?;
+    Ok(kind.extension)
 }
 
 fn image_signature_extension(bytes: &[u8]) -> anyhow::Result<&'static str> {
-    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        Ok("jpg")
-    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Ok("png")
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        Ok("gif")
-    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
-        Ok("webp")
-    } else {
-        anyhow::bail!("binary image response has no supported image signature")
-    }
+    let kind = IMAGE_KINDS.iter().find(|kind| (kind.begins)(bytes));
+    let kind = kind.context("binary image response has no supported image signature")?;
+    Ok(kind.extension)
 }
 
 fn read_image_body(reader: impl Read, limit: u64) -> anyhow::Result<Vec<u8>> {
