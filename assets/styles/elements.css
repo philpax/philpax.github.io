@@ -20,7 +20,7 @@
     font-size: inherit;
     font-weight: inherit;
   }
-  .site :where(ol, ul, menu) {
+  .site :where(ol, ul) {
     padding: 0;
     list-style: none;
   }
@@ -44,34 +44,9 @@
   }
   .site :where(table) {
     border-collapse: collapse;
-    border-color: inherit;
-    text-indent: 0;
-  }
-  .site :where(b, strong) {
-    font-weight: bolder;
   }
   .site :where(code, kbd, samp, pre) {
     font-family: var(--f-mono);
-  }
-  .site :where(small) {
-    font-size: 80%;
-  }
-  /* The browser's own offsets. */
-  .site :where(sub, sup) {
-    position: relative;
-    font-size: 75%;
-    line-height: 0;
-    vertical-align: baseline;
-  }
-  .site :where(sub) {
-    bottom: -0.25em;
-  }
-  .site :where(sup) {
-    top: -0.5em;
-  }
-  .site :where(hr) {
-    height: 0;
-    color: inherit;
   }
   .site :where([hidden]) {
     display: none;
@@ -83,8 +58,6 @@
   .site h3 {
     font-family: var(--f-display);
     letter-spacing: var(--tracking-heading);
-    /* Stated rather than inherited, so a heading is ink inside muted text too. */
-    color: var(--ink);
   }
   .site h1 {
     font-size: var(--text-3xl);
@@ -107,14 +80,8 @@
     }
   }
 
-  /* Controls and tables. */
   .site summary::marker {
     color: var(--accent);
-  }
-  .site thead th {
-    font-family: var(--f-ui);
-    font-weight: var(--font-weight-semibold);
-    letter-spacing: var(--tracking-table);
   }
 
   /* Links. The only rules that set a link's colour: components set --hue (where

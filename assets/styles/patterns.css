@@ -23,8 +23,6 @@
   width: 1px;
   height: 1px;
   margin: -1px;
-  padding: 0;
-  border-width: 0;
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
@@ -38,15 +36,6 @@
 .tag-index-count {
   font-size: var(--text-xs);
   color: var(--ink-faint);
-}
-
-/* Muted. */
-.social-card header span {
-  color: var(--ink-muted);
-}
-.toc a,
-.rail-row {
-  --link-rest: var(--ink-muted);
 }
 
 /* A step below the body size. */

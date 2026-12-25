@@ -11,8 +11,8 @@
   --icon: var(--icon-post);
   --garden-start: url('/margins/vesce.svg');
   --garden-end: url('/margins/pensee.svg');
+  /* These reach across an empty side or margin column (see margins.css). */
   --garden-start-reach: url('/margins/vesce-wide.svg');
-  /* Reach across an empty side or margin column (see margins.css). */
   --garden-end-reach: url('/margins/gesse.svg');
 }
 [data-section='updates'] {
@@ -23,7 +23,6 @@
   --garden-start: url('/margins/barbeau.svg');
   --garden-end: url('/margins/jasmin.svg');
   --garden-start-reach: url('/margins/barbeau-wide.svg');
-  /* Reach across an empty side or margin column (see margins.css). */
   --garden-end-reach: url('/margins/jasmin-wide.svg');
 }
 [data-section='notes'] {
@@ -33,8 +32,7 @@
   --icon: var(--icon-note);
   --garden-start: url('/margins/fougere.svg');
   --garden-end: url('/margins/pervenche.svg');
-  /* Reaches across an empty margin column (see margins.css); the rail
-     always fills the side column. */
+  /* No wide one for the start: the rail always fills the side column. */
   --garden-end-reach: url('/margins/capillaire.svg');
 }
 [data-section='tags'] {

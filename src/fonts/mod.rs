@@ -124,9 +124,9 @@ const WEIGHT: [u8; 4] = *b"wght";
 const OPTICAL_SIZE: [u8; 4] = *b"opsz";
 
 /// Weights the sheet uses per face (tokens.css: 400, 500, 560, 600); reading
-/// and UI faces also get 700 from `bolder` on `b`/`strong`. Optical size
-/// follows font size, so it's narrowed to each face's type scale sizes; the
-/// browser clamps outside them.
+/// and UI faces also get the 700 that browsers give `b` and `strong`. Optical
+/// size follows font size, so it's narrowed to each face's type scale sizes;
+/// the browser clamps outside them.
 const FACES: &[Face] = &[
     Face {
         name: "source-serif-4",

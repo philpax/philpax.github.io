@@ -27,7 +27,6 @@
 }
 .notes-index-status {
   margin-inline-start: auto;
-  font-family: var(--f-ui);
   font-size: var(--text-xs);
   font-weight: 400;
   white-space: nowrap;
@@ -66,8 +65,6 @@
   width: 100%;
   padding: var(--s-2) var(--s-4);
   font-size: var(--text-sm);
-  text-align: left;
-  color: var(--ink);
   background: var(--tint);
   cursor: pointer;
 }
@@ -161,7 +158,6 @@
   min-width: 0;
   padding: var(--s-1) var(--s-1) var(--s-1) var(--s-2);
   border-radius: var(--radius-md);
-  text-align: left;
 }
 .rail-chevron + .rail-row {
   padding-left: var(--s-0-5);
@@ -179,10 +175,10 @@
 .rail-row:hover {
   background: var(--sunken);
 }
-/* A folder with no page is the label of its checkbox, and reads the same
-   colour. */
+/* A folder with no page is the label of its checkbox, in the colour that a
+   link would have. */
 label.rail-row {
-  color: var(--link-rest);
+  color: var(--link-rest, var(--ink-muted));
   cursor: pointer;
 }
 .notes-level .notes-level .rail-row {

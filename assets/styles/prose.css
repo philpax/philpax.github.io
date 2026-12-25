@@ -196,6 +196,7 @@
   }
   :scope th {
     border-bottom: var(--rule) solid var(--line-strong);
+    letter-spacing: var(--tracking-table);
     text-align: start;
     color: var(--ink-muted);
   }

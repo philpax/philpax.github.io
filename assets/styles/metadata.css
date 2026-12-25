@@ -14,7 +14,6 @@
 .metadata-segment > [aria-hidden],
 .dated-path > [aria-hidden] {
   flex-shrink: 0;
-  color: var(--ink-faint);
 }
 /* The separator wraps with the tags. Only the list scrolls. */
 .metadata-tags {
@@ -63,7 +62,6 @@
 
 /* A project's status: the state word carries the colour, the year stays quiet. */
 .status {
-  font-style: normal;
   white-space: nowrap;
 }
 .status-active {

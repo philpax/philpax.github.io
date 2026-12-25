@@ -9,8 +9,6 @@
 }
 .music-header,
 .music-surface {
-  max-width: 100%;
-  font-family: var(--f-ui);
   color: var(--ink);
   background: var(--canvas);
 }
@@ -105,7 +103,6 @@
   width: 1em;
   height: 1em;
   margin-left: var(--s-1);
-  font-size: 1em;
   text-align: center;
   color: red;
 }
@@ -116,7 +113,6 @@
   --link-rest: #ffffff;
   --link-hover: #ffffff;
   display: flex;
-  flex-direction: row;
   align-items: center;
   width: 100%;
 }
@@ -159,7 +155,6 @@
 }
 /* The artist gives way before the title. */
 .music-library .track .artist {
-  flex-grow: 0;
   flex-shrink: 4;
   min-width: 0;
   margin-left: 0.5em;
