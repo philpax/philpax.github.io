@@ -76,7 +76,7 @@ pub enum Contents {
         /// From the site root.
         path: PathBuf,
         /// Its SHA-256 when the site was checked, since it could have changed by now.
-        hash: Option<String>,
+        hash: String,
     },
     /// The same as a file that was made for the site, wherever that is.
     Made(PathBuf),
@@ -191,7 +191,7 @@ impl Contents {
     fn open(&self, root: &Path) -> anyhow::Result<Opened<'_>> {
         let (name, path, hash) = match self {
             Self::Text(text) => return Ok(Opened::Text(text)),
-            Self::Copy { path, hash } => (path, &root.join(path), hash.as_deref()),
+            Self::Copy { path, hash } => (path, &root.join(path), Some(hash.as_str())),
             Self::Made(path) => (path, path, None),
         };
         Ok(Opened::File(Source {
@@ -213,7 +213,7 @@ enum Opened<'a> {
 struct Source<'a> {
     /// What messages call it.
     name: &'a Path,
-    /// What its hash has to be.
+    /// What its hash has to be, if it is one of the site's: nobody edits what was made for it.
     hash: Option<&'a str>,
     file: File,
     hasher: Sha256,
@@ -337,7 +337,7 @@ mod tests {
         fn copy(&self, name: &str) -> Contents {
             Contents::Copy {
                 path: name.into(),
-                hash: Some(artifacts::sha256(&std::fs::read(self.site(name)).unwrap())),
+                hash: artifacts::sha256(&std::fs::read(self.site(name)).unwrap()),
             }
         }
     }
@@ -542,7 +542,7 @@ mod tests {
             .collect();
         let gone = Contents::Copy {
             path: "gone".into(),
-            hash: None,
+            hash: String::new(),
         };
         files.insert("0 gone".into(), gone);
         assert!(write_all(&output, files).await.is_err());

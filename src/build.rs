@@ -141,10 +141,8 @@ async fn contents(engine: &Engine, output: Output) -> anyhow::Result<Contents> {
         Output::Made(artifact) => Contents::Made(engine.make(artifact).await?.path),
         Output::File(path) => {
             let hash = engine.get(FileHash(path.clone())).await?;
-            Contents::Copy {
-                path,
-                hash: Option::clone(&*hash),
-            }
+            let hash = Option::clone(&hash).context("it can't be read")?;
+            Contents::Copy { path, hash }
         }
     })
 }
@@ -167,6 +165,6 @@ mod tests {
         let Contents::Copy { path, hash } = copy.unwrap() else {
             panic!("it isn't a copy");
         };
-        assert_eq!((path, hash), (image, Some(expected)));
+        assert_eq!((path, hash), (image, expected));
     }
 }
