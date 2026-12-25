@@ -9,7 +9,6 @@ use super::{
     tokens::{Colours, Header, Rgb, Theme},
 };
 
-/// What there is to arrange a preview with.
 pub struct Layout<'a> {
     pub author: &'a str,
     pub theme: &'a Theme,
@@ -18,7 +17,6 @@ pub struct Layout<'a> {
 }
 
 impl Layout<'_> {
-    /// Everything drawn over the background.
     pub fn svg(&self, card: &Card, colours: &Colours) -> String {
         let contents = match card {
             Card::Wordmark => self.wordmark_alone(&hex(colours.solid)),
@@ -42,11 +40,9 @@ pub fn hex(rgb: Rgb) -> String {
 
 const WIDTH: f32 = IMAGE_WIDTH as f32;
 const HEIGHT: f32 = IMAGE_HEIGHT as f32;
-/// Margin on all sides.
 const PADDING: f32 = 64.0;
 /// Wordmark height; the rest of the header row scales to match.
 const BOX_HEIGHT: f32 = 72.0;
-/// Wordmark height when alone.
 const WORDMARK_ALONE_HEIGHT: f32 = 176.0;
 
 /// Title sizes, largest first; the first that fits is used.
@@ -55,7 +51,7 @@ const MAX_TITLE_LINES: usize = 3;
 const SUBTITLE_SIZE: f32 = 28.0;
 const SUBTITLE_GAP: f32 = 18.0;
 const MAX_SUBTITLE_LINES: usize = 2;
-/// Bar extent above and below the text.
+/// How far the bar extends above and below the text.
 const BAR_MARGIN: f32 = 28.0;
 
 impl Layout<'_> {
@@ -182,8 +178,7 @@ impl Layout<'_> {
         )
     }
 
-    /// The wordmark, `height` tall with top-left at `x`, `y`: icon to the box
-    /// edges, then the name on `solid`.
+    /// The icon up to the box's edges, then the name on `solid`.
     fn wordmark(&self, x: f32, y: f32, height: f32, solid: &str) -> String {
         let header = &self.theme.header;
         let k = height / brand_height(header);
@@ -206,7 +201,6 @@ impl Layout<'_> {
         )
     }
 
-    /// Wordmark width at `height`.
     fn wordmark_width(&self, height: f32) -> f32 {
         let header = &self.theme.header;
         let k = height / brand_height(header);
@@ -220,7 +214,7 @@ impl Layout<'_> {
     }
 }
 
-/// The height of the wordmark in the site's header: a line and the padding above and below it.
+/// The height of the wordmark in the site's header, in CSS pixels.
 fn brand_height(header: &Header) -> f32 {
     header.brand_line + header.s2 * 2.0
 }

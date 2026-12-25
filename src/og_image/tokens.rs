@@ -7,7 +7,6 @@ use serde::Serialize;
 /// A colour as gamma-encoded sRGB channels in 0..=1.
 pub type Rgb = [f64; 3];
 
-/// What every preview takes from the tokens.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Theme {
     pub palette: Palette,
@@ -40,9 +39,9 @@ pub struct Header {
 /// The colours and the mark of a section.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Colours {
-    /// Accent for the field and text.
+    /// The colour of the field's lines.
     pub accent: Rgb,
-    /// Solid colour behind the wordmark and section box.
+    /// Behind the wordmark and the section's box.
     pub solid: Rgb,
     /// As white SVG, if the section has one.
     pub mark: Option<String>,
@@ -75,7 +74,8 @@ impl Theme {
 }
 
 impl Colours {
-    /// Those with `token` in their names, from the text of `tokens.css`.
+    /// `token` is the section's name in the tokens, such as `post`. `css` is the text of
+    /// `tokens.css`.
     pub fn parse(css: &str, token: &str) -> anyhow::Result<Self> {
         let mark = format!("--icon-{token}");
         Ok(Self {
@@ -150,7 +150,7 @@ fn colour(css: &str, name: &str) -> anyhow::Result<Rgb> {
     Ok(oklch_to_srgb(l, c, h))
 }
 
-/// How many `var()`s can lead from one to the next. A token could name itself.
+/// How many `var()`s to follow. Without a limit, a token that names itself would never end.
 const MAX_DEPTH: usize = 8;
 
 /// A number, a percentage (as a fraction), or a `var()` naming one.

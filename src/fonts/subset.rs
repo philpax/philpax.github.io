@@ -4,7 +4,7 @@ use hb_subset::{Blob, FontFace, SubsetInput, Tag};
 
 use super::axes::{self, Axis};
 
-/// Cuts the font in `source` to `characters` and sets its `axes`, as WOFF2.
+/// The result is WOFF2.
 pub fn cut(source: &[u8], axes: &[Axis], characters: &str) -> anyhow::Result<Vec<u8>> {
     let ttf = instance_and_subset(source, axes, characters)?;
     Ok(ttf2woff2::encode(
@@ -13,7 +13,7 @@ pub fn cut(source: &[u8], axes: &[Axis], characters: &str) -> anyhow::Result<Vec
     )?)
 }
 
-/// Like [`cut`], as TTF.
+/// Like [`cut`], but the result is TTF.
 pub fn instance_and_subset(
     source: &[u8],
     axes: &[Axis],
@@ -40,7 +40,7 @@ pub fn instance_and_subset(
 
 // --- Private implementation details ---
 
-/// Brotli's best; the cache makes the time a one-off.
+/// Brotli's highest, which is slow, but the result is cached.
 const WOFF2_QUALITY: u8 = 11;
 
 /// Layout features kept beyond HarfBuzz's defaults: the sheet's `tabular-nums`.

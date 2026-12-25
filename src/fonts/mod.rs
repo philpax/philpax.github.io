@@ -26,9 +26,8 @@ pub const SOURCE_DIR: &str = "assets/source/fonts";
 pub struct Font {
     /// The served file's stem, which is also its name in [`FACES`].
     pub face: String,
-    /// Its original.
     pub source: Source,
-    /// How it is instanced. An axis that isn't here keeps its full range.
+    /// An axis that isn't here keeps its full range.
     pub axes: Vec<Axis>,
     /// In order, each once.
     pub characters: String,
@@ -71,7 +70,8 @@ pub fn source_paths() -> impl Iterator<Item = PathBuf> {
     FACES.iter().map(Face::path)
 }
 
-/// Every face, cut to its share of `characters`. `sources` are the files at [`source_paths`].
+/// Every face, cut to its share of `characters`. `sources` are the files at [`source_paths`], in
+/// the same order.
 pub fn covering(characters: &Characters, sources: Vec<Source>) -> Vec<Font> {
     FACES
         .iter()
@@ -99,7 +99,6 @@ pub fn rules(fonts: &[Font]) -> String {
 
 // --- Private implementation details ---
 
-/// A face as the sheet uses it.
 struct Face {
     /// The served file's stem.
     name: &'static str,
@@ -108,9 +107,9 @@ struct Face {
     italic: bool,
     /// The file under `SOURCE_DIR`.
     source: &'static str,
-    /// Which text it sets.
     role: Role,
-    /// See [`Font::axes`]. The rule's `font-weight` follows the weight, or is 400 without it.
+    /// See [`Font::axes`]. The face's `font-weight` in the sheet is that of the weight axis, or 400
+    /// without one.
     axes: &'static [Axis],
 }
 
@@ -250,7 +249,7 @@ mod tests {
         }
     }
 
-    /// A browser asks for the optical size that the text's size is in pixels.
+    /// Browsers set the optical size to the font size in CSS pixels.
     #[test]
     fn optical_sizes_are_those_of_the_type_scale() {
         let tokens = tokens();

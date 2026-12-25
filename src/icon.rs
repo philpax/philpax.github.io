@@ -11,20 +11,19 @@ use crate::{resize, route::Asset};
 
 /// The original, from the site root.
 pub const SOURCE: &str = "assets/source/icon.png";
-/// The width of the icon as pages show it.
+/// The width of `icon.png`.
 const SIZE: u32 = 128;
 
-/// The icon, resized.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Icon {
     source: Source,
     size: u32,
-    /// A favicon is an ICO file, and anything else PNG.
+    /// Whether to make an ICO file rather than a PNG.
     favicon: bool,
 }
 
 impl Icon {
-    /// Every version that is served, with the path of its file in the output.
+    /// Every size that is served, with its path from the root of the output.
     pub fn all(source: &Source) -> [(PathBuf, Self); 2] {
         [(Asset::Icon, SIZE, false), (Asset::Favicon, 32, true)].map(|(asset, size, favicon)| {
             let icon = Self {
@@ -39,7 +38,7 @@ impl Icon {
 
 impl Make for Icon {
     const KIND: &'static str = "icon";
-    /// It can be either of two formats.
+    /// The icon can be PNG or ICO.
     const EXTENSION: &'static str = "image";
 
     fn version() -> String {
@@ -76,7 +75,7 @@ mod tests {
             let made = icon.make(root).unwrap();
             let format = image::guess_format(&made).unwrap();
             let size = match format {
-                // From its header. `image` only opens those that have transparency.
+                // Read from the header: `image` only opens ICO files that have transparency.
                 ImageFormat::Ico => (made[6].into(), made[7].into()),
                 _ => {
                     let made = image::load_from_memory(&made).unwrap();

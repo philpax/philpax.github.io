@@ -1,20 +1,18 @@
-//! Sets where an instance of a variable font is on its axes, with HarfBuzz.
+//! Pins and narrows the axes of variable fonts, with HarfBuzz.
 
 use hb_subset::{Blob, FontFace, SubsetInput, Tag, sys};
 use serde::{Deserialize, Serialize};
 
-/// How an instance is set on one axis, named by its tag.
+/// What to do with one axis, named by its tag.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Axis {
-    /// Fixed at a value.
     Pin([u8; 4], f32),
-    /// Fixed at the font's default.
+    /// Pinned at the font's default.
     Default([u8; 4]),
-    /// Narrowed to a range.
     Range([u8; 4], f32, f32),
 }
 
-/// Has `input` set `axes` of `font`. Any other keeps its full range.
+/// Sets `axes` of `font` in `input`. Any other axis keeps its full range.
 pub fn set(input: &SubsetInput, font: &FontFace<'_>, axes: &[Axis]) -> anyhow::Result<()> {
     for axis in axes {
         // SAFETY: both pointers are live for the call; HarfBuzz copies what it needs.

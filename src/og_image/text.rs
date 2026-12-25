@@ -33,7 +33,7 @@ pub struct Font {
 }
 
 impl Fonts {
-    /// `sources` are the files at [`paths`].
+    /// `sources` are the files at [`paths`], in the same order.
     pub fn load(db: &mut fontdb::Database, root: &Path, sources: &[Source]) -> Result<Self> {
         let [display, ui, wordmark] = sources else {
             anyhow::bail!("previews need three fonts, not {}", sources.len());

@@ -3,8 +3,7 @@
 //! Multi-octave seeded value noise gives a height field; lines are drawn where
 //! it crosses evenly spaced levels, at a fixed pixel width regardless of slope.
 
-/// A field drawn in `colour` over `background`, `width` by `height`, as RGBA.
-/// Each `seed` gives a different field.
+/// Returns RGBA. Each `seed` gives a different field.
 pub fn render(
     width: u32,
     height: u32,

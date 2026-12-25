@@ -27,7 +27,7 @@ pub use tokens::{Colours, Theme};
 use layout::Layout;
 use text::Fonts;
 
-/// A preview image.
+/// The image shown for a page where it is shared (`og:image`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Og {
     pub card: Card,
@@ -37,7 +37,6 @@ pub struct Og {
     style: Arc<Style>,
 }
 
-/// What a preview shows.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum Card {
     /// The site's name alone, large and in the middle.
@@ -66,12 +65,12 @@ pub struct Style {
     pub author: String,
     pub theme: Theme,
     pub icon: Source,
-    /// The files at [`font_paths`].
+    /// The files at [`font_paths`], in the same order.
     pub fonts: Vec<Source>,
 }
 
 impl Og {
-    /// The image served at `url`, which always has the same part of the field.
+    /// `url` is where the image is served, which selects its part of the field.
     pub fn new(url: &str, card: Card, colours: Arc<Colours>, style: Arc<Style>) -> Self {
         Self {
             card,
@@ -86,7 +85,7 @@ impl Make for Og {
     const KIND: &'static str = "og";
     const EXTENSION: &'static str = "png";
 
-    /// What is read from the tokens is in the value, so `tokens.rs` is not part of this.
+    /// `tokens.rs` is left out, because what it reads is in the value itself.
     fn version() -> String {
         let sources = [
             include_str!("mod.rs"),

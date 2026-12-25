@@ -30,7 +30,7 @@ pub enum Role {
 pub struct Characters(BTreeMap<Role, BTreeSet<char>>);
 
 impl Characters {
-    /// Characters one page needs. Pages that don't load the sheet need none.
+    /// Pages that don't load the sheet need none.
     pub fn of_page(html: &str) -> Self {
         static SELECTORS: LazyLock<[(Role, Selector); 5]> = LazyLock::new(|| {
             Role::ALL.map(|role| {
@@ -76,7 +76,7 @@ impl Characters {
             if role != Role::Wordmark {
                 characters.extend(&generated);
             }
-            // The sheet changes case on labels.
+            // The sheet's `text-transform` can draw a character in its other case.
             let cased = |c: &char| c.to_lowercase().chain(c.to_uppercase());
             let cased: Vec<char> = characters.iter().flat_map(cased).collect();
             characters.extend(cased);
@@ -121,7 +121,7 @@ impl Role {
     }
 }
 
-/// Attributes rendered as text: `alt`, `placeholder`, `value`, option `label`.
+/// Attributes that browsers draw as text.
 const RENDERED_ATTRIBUTES: &[&str] = &["alt", "placeholder", "value", "label"];
 
 /// Visible text inside `element`, plus its rendered attributes. With
@@ -178,7 +178,7 @@ pub fn css_content_strings(sheet: &str) -> String {
     out
 }
 
-/// Adds the rest of a string that `quote` ends to `out`.
+/// Adds the rest of a string to `out`, up to the closing `quote`, with escapes decoded.
 fn css_string(chars: &mut std::str::Chars<'_>, quote: char, out: &mut String) {
     while let Some(c) = chars.next().filter(|c| *c != quote) {
         if c != '\\' {
@@ -243,17 +243,16 @@ mod tests {
         assert_eq!(chars, "→😀é");
     }
 
-    /// Whether `characters` have each of those in `text` for a face.
     fn has(characters: &Characters, role: Role, text: &str) -> bool {
         let of_role: BTreeSet<char> = characters.of_role(role).collect();
         text.chars().all(|c| of_role.contains(&c))
     }
 
-    /// Each selector of the rules in `sheet` that use the value of `token`.
+    /// The selectors of the rules in `sheet` that use `token`.
     fn selectors_using(sheet: &str, token: &str) -> BTreeSet<String> {
         let mut selectors = BTreeSet::new();
         for (at, _) in sheet.match_indices(&format!("var({token})")) {
-            // Out of the declaration, past any rule before it in the same one.
+            // Find the brace that opens the rule, past any rules nested before the declaration.
             let mut depth = 0;
             let open = sheet[..at].rfind(|c| {
                 match c {
@@ -280,7 +279,7 @@ mod tests {
         selectors
     }
 
-    /// Or a font could lack the characters of what a new rule sets in it.
+    /// If they differ, a font could lack characters that a new rule sets in it.
     #[test]
     fn the_selectors_are_those_of_the_sheet() {
         let sheet: String = (crate::styles::site_sources().values())

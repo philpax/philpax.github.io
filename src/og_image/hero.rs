@@ -13,7 +13,7 @@ use super::{
     tokens::{Palette, Rgb},
 };
 
-/// The area behind a preview, as opaque RGBA covering the whole image.
+/// Returns opaque RGBA at the preview's size.
 pub fn background(image: &[u8], palette: &Palette) -> Result<Vec<u8>> {
     let image = image::load_from_memory(image)?;
 
