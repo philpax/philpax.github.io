@@ -135,7 +135,7 @@ impl Query for Eglantine {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let root = Path::new(gardens::LIBRARY);
-        let mut paths = files_in(&cx, &root.join("src"));
+        let mut paths = files_in(&cx, &root.join(gardens::CODE));
         paths.retain(|path| {
             let name = path.to_string_lossy();
             name.ends_with(".ts") && !name.ends_with(".d.ts")

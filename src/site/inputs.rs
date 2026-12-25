@@ -92,13 +92,7 @@ pub fn is_source(path: &Path) -> bool {
     if !ROOTS.iter().any(|root| path.starts_with(root)) {
         return false;
     }
-    // The library's own tools, tests and dependencies are no part of the site.
-    if let Ok(inside) = path.strip_prefix(gardens::LIBRARY)
-        && !inside.as_os_str().is_empty()
-        && !["src", "figures"]
-            .iter()
-            .any(|used| inside.starts_with(used))
-    {
+    if path.starts_with(gardens::LIBRARY) && !gardens::uses(path) {
         return false;
     }
     path.to_str().is_some() && !is_temporary(path)

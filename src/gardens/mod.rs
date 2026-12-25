@@ -27,6 +27,16 @@ pub const TABLE: &str = "assets/source/gardens.toml";
 /// Where the library is, from the site root. A submodule.
 pub const LIBRARY: &str = "assets/source/eglantine";
 
+/// The library's code, in [`LIBRARY`].
+pub const CODE: &str = "src";
+
+/// Whether a path in [`LIBRARY`] is of something that gardens are grown with. The library's own
+/// tools, tests and dependencies are no part of the site.
+pub fn uses(path: &Path) -> bool {
+    let inside = path.strip_prefix(LIBRARY).unwrap_or(path);
+    inside.as_os_str().is_empty() || [CODE, FIGURES].iter().any(|used| inside.starts_with(used))
+}
+
 /// A garden's entry in [`TABLE`], which describes the fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -161,7 +171,9 @@ pub fn output(name: &str) -> PathBuf {
 
 /// The drawing of a figure, from the site root.
 pub fn figure_path(figure: &str) -> PathBuf {
-    Path::new(LIBRARY).join(format!("figures/{figure}.png"))
+    Path::new(LIBRARY)
+        .join(FIGURES)
+        .join(format!("{figure}.png"))
 }
 
 /// The gardens that a stylesheet uses.
@@ -175,6 +187,9 @@ pub fn named_in(sheet: &str) -> BTreeSet<&str> {
 }
 
 // --- Private implementation details ---
+
+/// The drawings of the library's figures, in [`LIBRARY`].
+const FIGURES: &str = "figures";
 
 const DIRECTORY: &str = "margins";
 
@@ -298,7 +313,7 @@ mod tests {
         }
         let mut sources = BTreeMap::new();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(LIBRARY);
-        read(&root, Path::new("src"), &mut sources);
+        read(&root, Path::new(CODE), &mut sources);
         sources
     }
 
