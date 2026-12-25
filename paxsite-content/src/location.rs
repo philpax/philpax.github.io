@@ -19,7 +19,7 @@ pub const ARCHIVE_DIRECTORY: &str = "_bluesky";
 pub const HERO_IMAGE: &str = "hero.jpg";
 pub const HERO_TEXT: &str = "hero.txt";
 
-/// The tags' descriptions and old names.
+/// The file of the tags' descriptions and aliases, from the site root.
 pub fn tags_path() -> PathBuf {
     Path::new(CONTENT_DIR).join(TAGS_FILENAME)
 }
@@ -68,7 +68,6 @@ impl Stream {
 pub enum DocumentType {
     Post(Stream),
     Note,
-    /// One of the pages about the site, which are in no directory.
     Page(SitePage),
 }
 
@@ -210,8 +209,8 @@ impl Location {
     }
 }
 
-/// The file of the note that is shown as `display_path`, from the site root. [`Location::of`]
-/// leads back from it. Fails if no note can be called that.
+/// The file of the note that is shown as `display_path`, from the site root: the inverse of
+/// [`Location::of`]. Fails if no note can be called that.
 pub fn note_path(display_path: &[String]) -> anyhow::Result<PathBuf> {
     let mut path = path_in_notes(display_path).into_os_string();
     path.push(".");
@@ -221,8 +220,8 @@ pub fn note_path(display_path: &[String]) -> anyhow::Result<PathBuf> {
     Ok(path)
 }
 
-/// Like [`note_path`], for a folder of notes, whose own page is the index in it. The one that
-/// holds all of them has no names.
+/// Like [`note_path`], for a folder of notes, whose own page is the index in it. An empty
+/// `display_path` is the folder of all notes.
 pub fn note_folder(display_path: &[String]) -> anyhow::Result<PathBuf> {
     let path = path_in_notes(display_path);
     if !display_path.is_empty() {
@@ -231,8 +230,8 @@ pub fn note_folder(display_path: &[String]) -> anyhow::Result<PathBuf> {
     Ok(path)
 }
 
-/// Whether something in a path has a name that editors give to files of their own, beside the ones
-/// being edited, or that an interrupted write can leave. Nothing there is a part of the site.
+/// Whether a part of the path is named like an editor's own file beside one that is being edited,
+/// or like what an interrupted write leaves. Nothing there belongs to the site.
 pub fn is_temporary(path: &Path) -> bool {
     path.iter().filter_map(OsStr::to_str).any(|name| {
         name.ends_with('~')

@@ -214,7 +214,6 @@ fn encode_cover(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
     Ok(jpeg)
 }
 
-/// A cover art ID as a safe file name.
 fn file_stem(id: &str) -> String {
     id.chars()
         .map(|c| {

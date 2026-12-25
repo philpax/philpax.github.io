@@ -47,7 +47,7 @@ const PREFIX: &str = "paxsite-test-";
 fn remove_leftovers() {
     let processes = Path::new("/proc");
     if !processes.join("self").exists() {
-        // There is no telling which are still running.
+        // Without it there is no telling which processes are still running.
         return;
     }
     let entries = std::fs::read_dir(std::env::temp_dir())

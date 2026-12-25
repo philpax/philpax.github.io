@@ -1,5 +1,3 @@
-//! A site on disk for one test, which is gone after it.
-
 use std::path::Path;
 
 use paxsite_testing::TestDir;

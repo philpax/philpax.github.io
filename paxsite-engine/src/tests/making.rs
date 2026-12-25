@@ -1,5 +1,3 @@
-//! Slow work that is kept on disk.
-
 use std::{
     path::Path,
     sync::{
@@ -15,7 +13,7 @@ use serde::Serialize;
 use super::{Hold, Number, hold};
 use crate::{Artifact, Engine, Limits, Make, Source, artifact_hash};
 
-/// An engine that keeps what it makes in `dir`. Another one finds it there.
+/// Engines for the same `dir` share a cache.
 fn engine(dir: &TestDir) -> Engine {
     let (root, cache) = (dir.path().join("root"), dir.path().join("cache"));
     Engine::new((), root, cache, Limits::all_cores())
@@ -30,7 +28,6 @@ fn age(path: &Path) {
     }
 }
 
-/// Makes its text in capitals, and counts how often.
 #[derive(Serialize, Debug)]
 struct Shout {
     text: String,
@@ -40,7 +37,7 @@ struct Shout {
     hold: Option<Hold>,
 }
 
-/// What identifies it, and not who counts.
+/// Compares only what is serialised, since that is what identifies the result.
 impl PartialEq for Shout {
     fn eq(&self, other: &Self) -> bool {
         self.text == other.text
@@ -114,7 +111,7 @@ async fn changed_source_is_not_saved_under_the_old_key() {
     std::fs::create_dir(file.parent().unwrap()).unwrap();
     let source = Source {
         path: "a".into(),
-        // Of "before".
+        // The SHA-256 of "before".
         hash: "6db7d803e74f1ffa7d8f5adc0bf95b3e15bf4c8373fffadf546227cc6c6742cb".into(),
     };
     let copy = Artifact::new(Copy(source.clone()));
@@ -131,7 +128,7 @@ async fn changed_source_is_not_saved_under_the_old_key() {
 
 #[test]
 fn each_input_changes_the_key() {
-    /// The same as [`Shout`], but for its kind and version.
+    /// Differs from [`Shout`] only in its kind, or only in its version.
     #[derive(Serialize, PartialEq, Debug)]
     struct Other<const KIND: bool> {
         text: &'static str,

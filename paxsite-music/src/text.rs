@@ -12,9 +12,9 @@
 //! known. The others are only there if they have something to say, and `by` and `year` only if
 //! the track differs from its album.
 //!
-//! It is made to be compared: whatever changes about a track shows with its title, and Git puts the
-//! last line that begins with a letter above each change, which is the album. It also takes half as
-//! long to read as JSON, and a fifth of the space.
+//! The format is made for diffs. A change to a track shows its title, and Git puts the last line
+//! that begins with a letter above each change, which is the album. It also takes half as long to
+//! read as JSON, and a fifth of the space.
 
 use std::{
     borrow::Cow,
@@ -26,7 +26,6 @@ use chrono::{DateTime, SecondsFormat, Utc};
 
 use crate::{Album, MusicLibrary, Track};
 
-/// Why a text is not a library.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseError {
     /// Counted from 1.
@@ -218,7 +217,7 @@ fn number<N: FromStr>(text: &str) -> Result<Option<N>, String> {
     }
 }
 
-/// Seconds, from minutes and seconds.
+/// Seconds, from `minutes:seconds`.
 fn length(text: &str) -> Result<Option<u32>, String> {
     if text == "-" {
         return Ok(None);
@@ -233,7 +232,7 @@ fn length(text: &str) -> Result<Option<u32>, String> {
     }
 }
 
-/// Seconds as minutes and seconds, the way a player shows them.
+/// Seconds, shown as `minutes:seconds`.
 struct Length(u32);
 
 impl Display for Length {
@@ -246,7 +245,7 @@ fn or_dash(value: Option<impl Display>) -> String {
     value.map_or_else(|| "-".to_string(), |value| value.to_string())
 }
 
-/// Leaves nothing in a name that would end its field or its line.
+/// Escapes what would end a field or a line.
 fn escape(text: &str) -> Cow<'_, str> {
     match text.contains(['\\', '\t', '\n', '\r']) {
         true => (text.replace('\\', "\\\\").replace('\t', "\\t"))

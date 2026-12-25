@@ -1,5 +1,3 @@
-//! Small filesystem and editor helpers shared across the CLI.
-
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -28,7 +26,6 @@ pub(crate) fn create_file(path: &Path, text: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Changes the frontmatter of the document at `path`, and nothing else in it.
 pub(crate) fn edit_frontmatter(
     path: &Path,
     edit: impl FnOnce(&mut FrontMatter) -> anyhow::Result<()>,

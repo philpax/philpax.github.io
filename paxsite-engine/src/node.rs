@@ -17,8 +17,8 @@ use tokio::sync::watch;
 
 use crate::{Cx, Input, Query, Revision, Shared, inputs::Snapshot};
 
-/// A query that panicked, whichever query was asked for. Also the end of any query whose
-/// runtime shuts down.
+/// Names the query that panicked, which can be one that the requested query reads. Requests also
+/// end in this when the runtime shuts down.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Panicked {
     /// The query, as `Debug` shows it.
@@ -115,7 +115,6 @@ struct Memo<O> {
     verified_at: Revision,
     /// The revision in which the value last became a different one.
     changed_at: Revision,
-    /// What it was computed from.
     reads: Arc<Reads>,
 }
 
@@ -133,7 +132,7 @@ pub(crate) enum Outcome<O> {
         changed_at: Revision,
     },
     Panicked(Panicked),
-    /// There is a newer revision, and nothing more to learn in this one.
+    /// There is a newer revision, so this one gets no answer.
     Superseded,
 }
 
@@ -210,12 +209,11 @@ impl<I: Input> AnyInput for InputRead<I> {
     }
 }
 
-/// A node whose type of query doesn't matter.
 pub(crate) trait AnyNode: Send + Sync {
-    /// See [`Node::check`].
     fn check(&self, snapshot: &Snapshot) -> Check;
 
-    /// Starts this node, then waits for when its value last changed. No value is a change.
+    /// Starts this node, waits for it, and says when its value last changed. A panic counts as a
+    /// change.
     fn begin_check(
         self: Arc<Self>,
         shared: &Arc<Shared>,
@@ -275,7 +273,7 @@ impl<Q: Query> Node<Q> {
         snapshot: &Arc<Snapshot>,
     ) -> Begun<Q::Output> {
         let revision = snapshot.revision;
-        // A current value ends up verified in this revision, which is looked for below.
+        // This marks a current value as verified in this revision, which `settled` looks for.
         self.check(snapshot);
 
         let (task, receiver) = {
@@ -309,8 +307,8 @@ impl<Q: Query> Node<Q> {
     fn check(&self, snapshot: &Snapshot) -> Check {
         let check = self.look_into(snapshot);
         if matches!(check, Check::Stale) {
-            // Needs no care about a run that ends meanwhile: its result is verified in this
-            // revision, which is looked at first.
+            // A run that ends meanwhile does no harm: its result is verified in this revision,
+            // and `look_into` checks for that before it looks at `stale_in`.
             self.state.lock().stale_in = Some(snapshot.revision);
         }
         check

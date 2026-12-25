@@ -15,7 +15,7 @@ mod util;
 async fn main() -> anyhow::Result<ExitCode> {
     let root = util::find_project_root()?;
 
-    // The pre-push hook's, so it asks nothing.
+    // The pre-push hook runs this, so it must not prompt.
     if std::env::args().nth(1).as_deref() == Some("check-standard-site") {
         return Ok(match publish::check_standard_site(&root)? {
             true => ExitCode::SUCCESS,

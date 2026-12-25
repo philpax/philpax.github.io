@@ -5,7 +5,6 @@ use chrono::NaiveDate;
 
 use super::{Html, Node};
 
-/// A component, with what its tag says.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Component {
     /// `<MusicLibrary />`
@@ -36,11 +35,10 @@ pub enum Component {
     CityPoster { image: String, children: Vec<Node> },
     /// A tag with the name of no component.
     Unknown { name: String, children: Vec<Node> },
-    /// The tag of a component that is wrong, and why.
+    /// A component whose tag has a mistake, which `reason` describes.
     Invalid { reason: String, children: Vec<Node> },
 }
 
-/// What a `<PrMeta />` says about a pull request.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PrMeta {
     pub start: NaiveDate,
@@ -52,7 +50,7 @@ pub struct PrMeta {
 }
 
 impl Component {
-    /// The nodes inside this one. Its plain text is theirs.
+    /// The nodes inside this one, which are all that gives it plain text.
     pub fn children(&self) -> &[Node] {
         match self {
             Self::PullRequest { children, .. }
@@ -297,7 +295,7 @@ impl Component {
         }
     }
 
-    /// The component of a tag, and of what is between it and its closing tag if it has one.
+    /// `children` is what is between the tag and its closing tag, or `None` if it closes itself.
     fn of(tag: &Tag, children: Option<Vec<Node>>) -> Self {
         let no_year = tag.has("noyear");
         let component = match tag.name {
@@ -386,7 +384,6 @@ mod tests {
     use super::*;
     use crate::md::{inner_text, markdown_to_plaintext, parse_markdown};
 
-    /// The components in some Markdown, outermost first.
     fn components(markdown: &str) -> Vec<Component> {
         let root = parse_markdown(markdown);
         root.descendants()
@@ -401,7 +398,6 @@ mod tests {
         parse_date(date).unwrap()
     }
 
-    /// Why the only component in some Markdown is wrong.
     fn reason(markdown: &str) -> String {
         match &components(markdown)[..] {
             [Component::Invalid { reason, .. }] => reason.clone(),
@@ -580,8 +576,8 @@ mod tests {
         assert_eq!(root.children(), [Node::Html(html)]);
     }
 
-    /// It is published, and compared with what was published before. So a component adds nothing
-    /// to it, and what it holds is there as it would be without the tags.
+    /// The plain text is published, and compared with what was published before, so tags must not
+    /// change it.
     #[test]
     fn the_plain_text_is_the_same_without_the_tags() {
         for (with, without) in [

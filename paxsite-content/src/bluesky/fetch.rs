@@ -20,10 +20,9 @@ use super::{
 };
 use crate::location::ARCHIVE_DIRECTORY;
 
-/// Makes sure that a post is archived in `directory`, which is that of the documents that embed
-/// it, in the site at `root`. Fetches the post and its media if it isn't, and gives the files that
-/// make up the new archive. Fails if an archive that is there can't be used. All paths but `root`
-/// are from there.
+/// Archives a post in `directory`, that of the documents that embed it, unless it is archived
+/// already. Gives the files of the new archive, if there is one. Fails if the existing archive
+/// can't be used. All paths are relative to `root`, the site's.
 pub fn archive_post(root: &Path, directory: &Path, post: PostUrl) -> anyhow::Result<Vec<PathBuf>> {
     if is_archived(root, directory, post)? {
         return Ok(vec![]);
@@ -193,8 +192,7 @@ fn store_image(
     Ok(name)
 }
 
-/// Downloads an image of a kind that posts can have, and never more than `limit` bytes of it
-/// and one.
+/// Fails if the image is larger than `limit` bytes, or not one of [`IMAGE_KINDS`].
 fn download_image(
     client: &Client,
     url: &str,
@@ -538,14 +536,14 @@ mod tests {
                 let file = directory.join("_bluesky/3test").join(asset);
                 assert!(files.contains(&file), "{asset}");
             }
-            // And the avatar.
+            // The other two are the archive and the avatar.
             assert_eq!(files.len(), assets.len() + 2);
             let directory_on_disk = root.join(directory);
             assert_eq!(entries(&directory_on_disk), 1);
             let archive = directory_on_disk.join("_bluesky/3test");
             assert_eq!(entries(&archive), assets.len() + 1);
 
-            // It is there now, and so nothing is fetched for it.
+            // Nothing is fetched for a post that is archived.
             assert_eq!(
                 archive_post(root, directory, post()).unwrap(),
                 [""; 0].map(PathBuf::from)
@@ -574,7 +572,7 @@ mod tests {
         assert!(is_archived(root, directory, post()).unwrap());
     }
 
-    /// The archive would stay without it for good.
+    /// An archive is never fetched again, so it would lack them for good.
     #[test]
     fn a_post_is_not_archived_without_all_of_its_media() {
         for failing in ["https://media.test/second.gif", AVATAR_URL] {

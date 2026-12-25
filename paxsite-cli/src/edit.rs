@@ -1,5 +1,3 @@
-//! Content editing flows (metadata edits, note rename/move).
-
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -70,8 +68,8 @@ fn rename_note(root: &Path, content: &Content, note: &Document) -> anyhow::Resul
 }
 
 /// Moves a note to where it is shown as `to`, and gives the old path and the new one. The page
-/// of a folder takes the folder along, with everything in it. Folders that this leaves empty go.
-/// `None` if it is there already.
+/// of a folder takes the folder along, with everything in it. Folders that this leaves empty are
+/// removed. `None` if the note is there already.
 fn move_note(
     root: &Path,
     note: &Document,
@@ -124,7 +122,6 @@ mod tests {
         ])
     }
 
-    /// Moves the note at `path` to where it is shown as `to`.
     fn move_to(
         site: &TestSite,
         path: &str,

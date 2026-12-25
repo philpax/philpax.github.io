@@ -1,13 +1,11 @@
-//! The tags that documents can have.
-
 use std::collections::{BTreeMap, HashSet};
 
 use serde::Deserialize;
 
 pub type Tag = String;
 
-/// Tag descriptions and old names from `content/tags.toml`. Both are in order, so that the first
-/// error is always the same one.
+/// Tag descriptions and aliases from `content/tags.toml`. Both are sorted, so that the first error
+/// is always the same one.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct TagConfig {
     #[serde(default)]
@@ -45,7 +43,7 @@ impl TagConfig {
         Ok(config)
     }
 
-    /// Whether a tag can be called `tag`, which is also its address.
+    /// Fails unless a tag can be called `tag`, which is also its address.
     pub fn validate_name(tag: &str) -> anyhow::Result<()> {
         anyhow::ensure!(
             !tag.is_empty()
@@ -58,7 +56,7 @@ impl TagConfig {
         Ok(())
     }
 
-    /// Puts the tags that old names stand for in their place, and leaves out duplicates.
+    /// Replaces aliases by the tags that they stand for, and removes duplicates.
     pub fn canonicalize(&self, tags: &mut Vec<Tag>) {
         for tag in tags.iter_mut() {
             if let Some(canonical) = self.aliases.get(tag) {
@@ -121,7 +119,6 @@ mod tests {
             .to_vec();
         config.canonicalize(&mut tags);
         assert_eq!(tags, ["jc3vr", "other"]);
-        // Nothing is left to do.
         config.canonicalize(&mut tags);
         assert_eq!(tags, ["jc3vr", "other"]);
     }

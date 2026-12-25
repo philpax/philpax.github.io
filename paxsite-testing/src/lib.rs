@@ -43,7 +43,6 @@ pub fn fixture() -> impl Iterator<Item = (PathBuf, &'static Path)> {
     std::iter::once(own).chain(shared.map(|path| (repository.join(path), path)))
 }
 
-/// Copies the fixture site to `root`.
 pub fn copy_fixture(root: &Path) {
     for (from, path) in fixture() {
         copy(&from, &root.join(path));

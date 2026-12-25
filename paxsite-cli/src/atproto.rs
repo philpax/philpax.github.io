@@ -1,5 +1,4 @@
-//! The site's standard.site records on its AT Protocol account, through `jacquard`. Nothing else
-//! has to know of that.
+//! The site's standard.site records on its AT Protocol account. Only this module uses `jacquard`.
 //!
 //! Uses a **localhost public OAuth client** (no private key, no hosted client
 //! metadata) scoped to just the standard.site collections, so a compromised
@@ -53,7 +52,6 @@ use jacquard::{
 use paxsite_content::standard_site::{DOCUMENT_NSID, PUBLICATION_NSID, PUBLICATION_RKEY, Record};
 use serde::{Deserialize, Serialize};
 
-/// What the record of a publication says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Publication {
     pub url: String,
@@ -61,7 +59,7 @@ pub(crate) struct Publication {
     pub description: Option<String>,
 }
 
-/// An account that is logged in to.
+/// A logged-in account.
 pub(crate) struct Publisher {
     agent: Agent<Session>,
     did: Did<Str>,
@@ -123,7 +121,6 @@ impl Publisher {
         }
     }
 
-    /// Deletes the publication record at `rkey`.
     pub async fn delete_publication(&self, rkey: &str) -> Result<()> {
         let request = DeleteRecord::new()
             .collection(nsid(PUBLICATION_NSID)?)
@@ -178,8 +175,8 @@ async fn restore_or_log_in(oauth: &Client, store_path: &Path, did: &str) -> Resu
     sidecar_path.push(".ref");
     let sidecar_path = PathBuf::from(sidecar_path);
 
-    // Whatever is wrong with the last session, from a missing file to one that has expired, a new
-    // one is the remedy.
+    // Logging in again fixes whatever is wrong with the last session, from a missing file to one
+    // that has expired.
     if let Ok(session) = restore(oauth, &sidecar_path).await {
         return Ok(session);
     }
@@ -242,7 +239,6 @@ fn read_publication(response: Response<GetRecordResponse>) -> Result<Option<Publ
     }
 }
 
-/// The record of a post in the form that the PDS takes.
 fn document(record: &Record) -> Result<Document<Str>> {
     let tags: Vec<Str> = record
         .tags

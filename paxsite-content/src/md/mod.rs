@@ -73,7 +73,6 @@ nodes! {
 }
 
 impl Node {
-    /// The nodes inside this one, in source order; none if it can't hold any.
     pub fn children(&self) -> &[Node] {
         match self {
             Node::Root(n) => &n.children,
@@ -114,7 +113,6 @@ impl Node {
 }
 
 impl Code {
-    /// The language the code is marked with.
     pub fn language(&self) -> Option<&str> {
         self.lang
             .as_deref()
@@ -140,9 +138,8 @@ pub fn parse_markdown(md: &str) -> Node {
     })
 }
 
-/// Renders a markdown document to plain text — the canonical operation used for
-/// `site.standard.document` `textContent`. Code blocks (which carry no child
-/// text nodes) and the structural nodes naturally collapse to their text.
+/// Renders Markdown to plain text, which is the `textContent` of a `site.standard.document`. Code
+/// blocks, images and HTML are left out.
 pub fn markdown_to_plaintext(md: &str) -> String {
     plain_text(&parse_markdown(md))
 }
@@ -176,8 +173,8 @@ pub fn note_excerpt(description: &Node) -> Option<String> {
     Some(text[..end].to_string())
 }
 
-/// Recursively collects the text content of a syntax tree node. `ignore_node`, when
-/// provided, prunes matching subtrees (e.g. footnote definitions).
+/// The text inside a node. Nodes that `ignore_node` matches are left out with all that is in them,
+/// such as footnote definitions.
 pub fn inner_text(node: &Node, ignore_node: Option<fn(&Node) -> bool>) -> String {
     let mut text = String::new();
     write_inner_text(node, ignore_node, &mut text);

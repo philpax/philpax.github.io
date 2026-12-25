@@ -96,7 +96,6 @@ impl BlueskyPostData {
     }
 }
 
-/// Where the archive of a post is, for the documents in `directory`.
 pub fn archive_path(directory: &Path, post: PostUrl) -> PathBuf {
     directory
         .join(ARCHIVE_DIRECTORY)
@@ -104,8 +103,8 @@ pub fn archive_path(directory: &Path, post: PostUrl) -> PathBuf {
         .join("post.json")
 }
 
-/// Reads the text of a post's archive. Every file that it names is where an archive keeps such
-/// files, but may not be there.
+/// Fails if the archive names a file outside of the post's own directory and that of the avatars.
+/// Whether the files are there isn't checked.
 pub fn parse_archive(text: &str, post: PostUrl) -> anyhow::Result<BlueskyPostData> {
     let data: BlueskyPostData = serde_json::from_str(text).context("can't read its archive")?;
     let own = asset_name(post, "");
@@ -121,10 +120,8 @@ pub fn parse_archive(text: &str, post: PostUrl) -> anyhow::Result<BlueskyPostDat
     Ok(data)
 }
 
-/// A kind of image that a post can have.
 pub(super) struct ImageKind {
     pub extension: &'static str,
-    /// What a server calls it.
     pub mime: &'static str,
     /// Whether this is the start of a file of this kind.
     pub begins: fn(&[u8]) -> bool,
@@ -154,7 +151,6 @@ pub(super) const IMAGE_KINDS: [ImageKind; 4] = [
     },
 ];
 
-/// The name that an archive gives to one of a post's own files.
 pub(super) fn asset_name(post: PostUrl, file: &str) -> String {
     format!("{ARCHIVE_DIRECTORY}/{}/{file}", post.rkey)
 }
@@ -187,7 +183,7 @@ pub(super) fn store_avatar(
     Ok(format!("/{name}"))
 }
 
-/// Writes a file that is either not there yet or the same.
+/// Writes a file. Fails if there is one already with other contents.
 pub(super) fn write_asset(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     match OpenOptions::new().write(true).create_new(true).open(path) {
         Ok(mut file) => {
@@ -256,7 +252,7 @@ pub(super) fn exists(path: &Path) -> anyhow::Result<bool> {
     }
 }
 
-/// Fails unless a file is at `path`. A link to one is not.
+/// Fails unless there is a file at `path`. A symlink to one doesn't count.
 pub(super) fn ensure_regular_file(path: &Path) -> anyhow::Result<()> {
     let metadata = std::fs::symlink_metadata(path);
     let metadata = metadata.with_context(|| format!("failed to inspect {path:?}"))?;
@@ -269,7 +265,7 @@ pub(super) fn ensure_regular_file(path: &Path) -> anyhow::Result<()> {
 /// The pictures of authors, from the root of the content and of the site alike.
 const AVATAR_DIRECTORY: &str = "_bluesky/avatars";
 
-/// Whether `name` is that of an image, and of nothing in another directory.
+/// Whether `name` is the name of an image file, without any directory.
 fn is_image_name(name: &str) -> bool {
     let is_safe = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_' | b'~');
     name.bytes().all(is_safe)
@@ -372,10 +368,10 @@ mod tests {
     fn an_archive_reads_back_and_may_say_more() {
         let data = archived();
         let mut json = serde_json::to_value(&data).unwrap();
-        // Archives have this from when there were some without media.
+        // Archives have this key from a time when some of them had no media.
         json["media_version"] = 1.into();
         assert_eq!(parse_archive(&json.to_string(), post()).unwrap(), data);
-        // Those must not pass for posts that have none.
+        // An archive that lacks its media must not pass for a post without any.
         json.as_object_mut().unwrap().remove("images");
         let error = parse_archive(&json.to_string(), post()).unwrap_err();
         assert!(format!("{error:#}").starts_with("can't read its archive: missing field `images`"));

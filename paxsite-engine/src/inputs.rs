@@ -1,5 +1,3 @@
-//! Inputs and their revisions.
-
 use std::{
     any::{Any, TypeId},
     collections::HashMap,

@@ -1,5 +1,3 @@
-//! Slow work whose results are kept on disk.
-
 use std::{
     any::Any,
     collections::HashMap,
@@ -26,7 +24,7 @@ use tokio::sync::{Semaphore, watch};
 pub trait Make: Serialize + PartialEq + Debug + Send + Sync + 'static {
     /// Names the kind of work, and the directory its results are kept in.
     const KIND: &'static str;
-    /// The extension of the files, which their names end in.
+    /// The extension of the files, without the dot.
     const EXTENSION: &'static str;
 
     /// Changes whenever the same value would give a different result, such as with the code
@@ -74,7 +72,7 @@ impl Source {
 #[derive(Debug, Clone)]
 pub struct Artifact {
     make: Arc<dyn AnyMake>,
-    /// Worked out once, when it is first asked for, since the clones can be asked for it often.
+    /// Computed on first use, and shared by the clones.
     hash: Arc<OnceLock<String>>,
 }
 
@@ -86,12 +84,10 @@ impl Artifact {
         }
     }
 
-    /// See [`Make::KIND`].
     pub fn kind(&self) -> &'static str {
         self.make.kind()
     }
 
-    /// See [`Make::sources`].
     pub fn sources(&self) -> Vec<&Source> {
         self.make.sources()
     }
@@ -173,8 +169,8 @@ impl Makes {
                 continue;
             }
             for file in entries(&kind.path())? {
-                // Held until the file is gone, so that a request can't find it in between. One
-                // that is under way marks the file as used before it leaves the list.
+                // Locked until the file is gone, so that a request can't find it in between. A
+                // run marks its file as used before it leaves the list.
                 let running = self.running.lock();
                 if !running.contains_key(&file.path()) {
                     remove_if_older(&file, oldest)?;
@@ -212,7 +208,6 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// A [`Make`] whose type doesn't matter.
 trait AnyMake: Any + Debug + Send + Sync {
     fn kind(&self) -> &'static str;
     fn extension(&self) -> &'static str;
@@ -251,11 +246,11 @@ impl<M: Make> AnyMake for M {
 /// What is being made, by the file it goes to.
 type Running = HashMap<PathBuf, watch::Receiver<Finished>>;
 
-/// The end of a run. The error is shared, so it is kept as text.
+/// How a run ended, or `None` while it goes on. The error is text, since everyone waiting gets it.
 type Finished = Option<Result<(), Arc<str>>>;
 
-/// However it ends, dropping this takes the work off the list and wakes everyone waiting.
-/// A failure is not remembered.
+/// However the work ends, dropping this takes it off the list and wakes everyone waiting. A
+/// failure isn't remembered, so the next request tries again.
 struct Task {
     running: Arc<Mutex<Running>>,
     path: PathBuf,
@@ -302,7 +297,7 @@ fn refresh(path: &Path) -> bool {
     let Ok(file) = std::fs::File::open(path) else {
         return false;
     };
-    // Failing only means that it may be made again some day.
+    // If this fails, the file may be pruned too early, and is then made again.
     let _ = file.set_modified(SystemTime::now());
     true
 }

@@ -22,12 +22,11 @@ pub(crate) struct Document {
     /// From the site root.
     pub path: PathBuf,
     pub location: Location,
-    /// With no old names among the tags.
+    /// Aliases among its tags are replaced already.
     pub parsed: ParsedDocument,
 }
 
 impl Content {
-    /// Reads everything in the site at `root`.
     pub fn read(root: &Path) -> anyhow::Result<Self> {
         let tags = read_tags(root)?;
         let mut paths = vec![];
@@ -100,12 +99,11 @@ impl Document {
         }
     }
 
-    /// Whether this is a note that is the page of its folder.
     pub fn is_folder_page(&self) -> bool {
         self.is_note() && self.path.ends_with(INDEX_FILENAME)
     }
 
-    /// What it is, and the name that it has in lists.
+    /// How it is shown in lists, such as `[notes] AI · Large models`.
     pub fn label(&self) -> String {
         let name = match self.is_note() {
             true => self.location.display_path.join(" · "),
@@ -119,7 +117,6 @@ impl Document {
     }
 }
 
-/// The tags' descriptions and old names.
 pub(crate) fn read_tags(root: &Path) -> anyhow::Result<TagConfig> {
     let path = tags_path();
     let text = std::fs::read_to_string(root.join(&path));
@@ -163,7 +160,7 @@ mod tests {
             ("content/notes/index.md", "All notes."),
             ("content/notes/AI/index.md", "On AI."),
             ("content/notes/AI/Large_models.md", "On models."),
-            // It has the name of a folder, and is not lost for that.
+            // A folder can have the same name as a note beside it.
             ("content/notes/AI.md", "Also on AI."),
             ("content/notes/A_first_one.md", "The first."),
             ("content/notes/Old.md", "#REDIRECT=AI/index.md"),

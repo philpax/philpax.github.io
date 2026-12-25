@@ -1,5 +1,4 @@
-//! Interactive notes-folder navigation and index-file maintenance, shared by the
-//! create and edit flows. Folders go by the names that they are shown with.
+//! The folders of notes, which go by the names that they are shown with, not those on disk.
 
 use std::{collections::BTreeSet, path::Path};
 
@@ -8,8 +7,7 @@ use paxsite_content::{INDEX_FILENAME, MORE_SEPARATOR, note_folder};
 
 use crate::{content::Content, prompts, util::create_file};
 
-/// Interactively navigates the folders of notes from `initial`, allowing the user to select an
-/// existing folder or create new ones.
+/// Asks for a folder, starting from `initial`. A new one is only named, not created on disk.
 pub(crate) fn select_note_folder(
     content: &Content,
     initial: &[String],
@@ -56,8 +54,7 @@ pub(crate) fn select_note_folder(
     }
 }
 
-/// Ensures that a folder of notes and those it is in each have an `index.md`.
-/// Creates one with a default template for any folder that's missing it.
+/// Creates a default `index.md` in `folder` and in each folder that it is in, where there is none.
 pub(crate) fn ensure_note_folder_indices(root: &Path, folder: &[String]) -> anyhow::Result<()> {
     for depth in 1..=folder.len() {
         let index = root
@@ -73,7 +70,6 @@ pub(crate) fn ensure_note_folder_indices(root: &Path, folder: &[String]) -> anyh
 
 // --- Private implementation details ---
 
-/// The names of the folders in a folder of notes.
 fn subfolders<'a>(content: &'a Content, folder: &[String]) -> BTreeSet<&'a str> {
     let folders = content.notes().map(|note| note.folder());
     let inside = folders.filter_map(|other| other.strip_prefix(folder)?.first());

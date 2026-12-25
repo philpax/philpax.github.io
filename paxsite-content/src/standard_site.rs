@@ -48,7 +48,8 @@ pub struct Record<'a> {
 }
 
 impl<'a> Record<'a> {
-    /// The record of a post in the site's publication. Its tags have to go by their own names.
+    /// The record of a post in the site's publication. Aliases among its tags must have been
+    /// replaced already, with [`crate::TagConfig::canonicalize`].
     pub fn of(location: &'a Location, document: &'a ParsedDocument) -> Self {
         let metadata = &document.metadata;
         let tags = metadata.taxonomies.as_ref();
@@ -66,7 +67,6 @@ impl<'a> Record<'a> {
         }
     }
 
-    /// The whole post as plain text.
     pub fn text(&self) -> String {
         let (description, rest) = self.markdown;
         let parts = [description].into_iter().chain(rest);
@@ -76,7 +76,7 @@ impl<'a> Record<'a> {
     /// Changes whenever the record would. It is kept in the post's frontmatter when the record
     /// is written, so another one means that the record is out of date.
     pub fn hash(&self) -> String {
-        // In full, so that a new field has to be dealt with here.
+        // Every field is named, so that a new one has to be dealt with here.
         let Self {
             site,
             title,

@@ -36,8 +36,7 @@ pub(crate) async fn publish_content(root: &Path) -> anyhow::Result<()> {
     publish_post(&open_publication(root).await?, root, &post).await
 }
 
-/// Publishes a single chosen non-draft blog/update post to standard.site.
-/// Handy for testing the flow or re-publishing one post on demand.
+/// Publishes a chosen post that isn't a draft to standard.site, even if its record is up to date.
 pub(crate) async fn publish_one_standard_site(root: &Path) -> anyhow::Result<()> {
     let content = Content::read(root)?;
     let posts = published(&content).map(|post| {
@@ -99,9 +98,8 @@ pub(crate) fn check_standard_site(root: &Path) -> anyhow::Result<bool> {
     Ok(false)
 }
 
-/// Pushes the publication record (name/description/url from [`CONFIG`]) to the
-/// PDS, showing the before/after so config-only changes can be applied without
-/// touching a post.
+/// Writes the publication record from [`CONFIG`] to the PDS, so that a change to the config can be
+/// applied without publishing a post.
 pub(crate) async fn update_publication(root: &Path) -> anyhow::Result<()> {
     let publisher = log_in(root).await?;
 
@@ -186,7 +184,8 @@ pub(crate) async fn clean_up_publications(root: &Path) -> anyhow::Result<()> {
 
 // --- Private implementation details ---
 
-/// Makes a draft a post that was published `now`, and gives that as its file has it.
+/// Turns a draft into a post published `now`. The post is read back from its file, which has no
+/// fractions of a second in its date.
 fn end_draft(root: &Path, draft: &Document, now: DateTime<Utc>) -> anyhow::Result<Document> {
     edit_frontmatter(&root.join(&draft.path), |post| {
         post.set_draft(false);
@@ -197,15 +196,14 @@ fn end_draft(root: &Path, draft: &Document, now: DateTime<Utc>) -> anyhow::Resul
     post.context("the post is gone")
 }
 
-/// Logs in, and makes sure that there is a publication for posts to be in, which says what the
-/// config does.
+/// Logs in, and writes the publication that posts refer to, so that it exists and matches the
+/// config.
 async fn open_publication(root: &Path) -> anyhow::Result<Publisher> {
     let publisher = log_in(root).await?;
     publisher.upsert_publication(&publication()).await?;
     Ok(publisher)
 }
 
-/// Writes the standard.site record of a post.
 async fn publish_post(publisher: &Publisher, root: &Path, post: &Document) -> anyhow::Result<()> {
     let record = Record::of(&post.location, &post.parsed);
     let existing = post.parsed.metadata.standard_site.as_ref();
@@ -218,7 +216,7 @@ async fn publish_post(publisher: &Publisher, root: &Path, post: &Document) -> an
     Ok(())
 }
 
-/// Notes in the frontmatter of a post where its record is, and what is in it.
+/// Writes the record's AT-URI and hash into the frontmatter of the post.
 fn note_record(root: &Path, post: &Document, uri: &str) -> anyhow::Result<()> {
     let hash = Record::of(&post.location, &post.parsed).hash();
     edit_frontmatter(&root.join(&post.path), |post| {
@@ -226,7 +224,6 @@ fn note_record(root: &Path, post: &Document, uri: &str) -> anyhow::Result<()> {
     })
 }
 
-/// The posts that aren't drafts.
 fn published(content: &Content) -> impl Iterator<Item = &Document> {
     content.posts().filter(|post| !post.parsed.metadata.draft)
 }
@@ -237,7 +234,7 @@ fn stale_posts(content: &Content) -> Vec<&Document> {
         .collect()
 }
 
-/// Whether a post has no record yet, or would now have another one.
+/// Whether a post has no record, or one that is out of date.
 fn needs_publish(post: &Document) -> bool {
     let record = Record::of(&post.location, &post.parsed);
     match &post.parsed.metadata.standard_site {
@@ -251,7 +248,6 @@ async fn log_in(root: &Path) -> anyhow::Result<Publisher> {
     Publisher::log_in(&store_path, CONFIG.atproto_did).await
 }
 
-/// The site's publication, as the config describes it.
 fn publication() -> Publication {
     Publication {
         url: CONFIG.base_url.to_string(),
@@ -292,7 +288,7 @@ mod tests {
         let draft = "+++\n# Soon.\ntitle = \"A post\"\ndraft = true\n+++\n\nText.\n";
         let site = TestSite::of(&[(PATH, draft), ("content/notes/A.md", "A note.")]);
         let is_up_to_date = || check_standard_site(site.root()).unwrap();
-        // It has no record, but neither do drafts nor notes need one.
+        // Drafts and notes need no record.
         assert!(is_up_to_date());
 
         // The file has no fractions of a second, and the record must not have any either.

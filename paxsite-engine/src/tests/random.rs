@@ -54,7 +54,6 @@ fn run(seed: u64) {
         let limits = Limits::all_cores();
         let engine = Engine::new(Seed(seed), "root".into(), "cache".into(), limits);
         let mut inputs = Inputs::new();
-        // Every state the inputs have been in.
         let mut history = HashMap::from([(engine.revision(), inputs.clone())]);
         let mut requests = Vec::new();
 
@@ -131,7 +130,6 @@ fn check(seed: u64, inputs: &Inputs, cell: (u64, u64), answer: Result<u64, Panic
 
 type Inputs = HashMap<u64, u64>;
 
-/// What a cell does next.
 enum Step {
     Input(u64),
     /// Cells of a lower level, all at once.

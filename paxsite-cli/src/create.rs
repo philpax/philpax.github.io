@@ -1,5 +1,3 @@
-//! Content creation flows (blog posts, updates, notes).
-
 use std::path::{Path, PathBuf};
 
 use inquire::Text;
@@ -46,7 +44,6 @@ fn create_post(root: &Path, stream: Stream, answers: &PostAnswers) -> anyhow::Re
     Ok(path)
 }
 
-/// Creates a note in a folder, and gives the path of its file.
 fn create_note(root: &Path, folder: &[String], title: &str) -> anyhow::Result<PathBuf> {
     let path = root.join(note_path(&[folder, &[title.to_string()]].concat())?);
     let text = format!("Description here.\n\n{MORE_SEPARATOR}\n\nContent here.\n");

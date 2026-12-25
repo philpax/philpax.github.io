@@ -1,5 +1,3 @@
-//! Addresses on Bluesky's website.
-
 use anyhow::Context;
 
 /// The address of a post. Its parts are safe in queries and as the names of files.

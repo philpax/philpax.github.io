@@ -1,5 +1,3 @@
-//! What the file of a document says.
-
 use anyhow::Context;
 use serde::Deserialize;
 
@@ -12,18 +10,17 @@ use crate::{
 /// Divides the start of a document, which is its description, from the rest.
 pub const MORE_SEPARATOR: &str = "<!-- more -->";
 
-/// What is at the place of a document.
+/// The parsed file of a document, or of a note that only redirects to one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     Document(Box<ParsedDocument>),
-    /// A note that only redirects, to a path from its directory.
+    /// To a path from the note's directory.
     Redirect(String),
 }
 
-/// What a document's file says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedDocument {
-    /// Without a note's `datetime`, which the file doesn't give.
+    /// A note's has no `datetime`, since its file doesn't give one.
     pub metadata: DocumentMetadata,
     /// Raw markdown text before the more separator (or the entire content if none).
     pub description_raw: String,
@@ -32,7 +29,6 @@ pub struct ParsedDocument {
 }
 
 impl Source {
-    /// Parses the text of the file at `location`.
     pub fn parse(text: &str, location: &Location) -> anyhow::Result<Self> {
         let (metadata, content_raw) = match location.document_type {
             DocumentType::Note => {
@@ -64,13 +60,13 @@ impl Source {
 pub struct DocumentMetadata {
     pub title: String,
     pub short: Option<String>,
-    /// Optional plain-text author credit, separate from the document body.
+    /// Plain text, not Markdown.
     pub authored_by: Option<String>,
     #[serde(with = "toml_datetime_compat", default)]
     pub datetime: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
     pub draft: bool,
-    /// Optional project lifecycle state. Notes only; absent means unstated.
+    /// Only for notes.
     pub status: Option<ProjectStatus>,
     pub taxonomies: Option<DocumentTaxonomies>,
     /// Present once this document has been published as a `site.standard.document`
@@ -80,7 +76,6 @@ pub struct DocumentMetadata {
 }
 
 impl DocumentMetadata {
-    /// Metadata with nothing but a title.
     pub fn titled(title: impl Into<String>) -> Self {
         Self {
             title: title.into(),
@@ -109,7 +104,6 @@ pub struct DocumentTaxonomies {
     pub tags: Vec<Tag>,
 }
 
-/// A project's lifecycle state, from a note's frontmatter.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectStatus {
@@ -118,7 +112,6 @@ pub struct ProjectStatus {
     pub year: Option<i32>,
 }
 
-/// Where a project has got to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProjectStatusKind {
@@ -155,7 +148,7 @@ impl ProjectStatusKind {
 
 const REDIRECT_PREFIX: &str = "#REDIRECT=";
 
-/// The metadata of a note, whose name comes from its file, and its content.
+/// Gives a note's metadata and content. Its title comes from the name of its file.
 fn parse_note<'a>(
     text: &'a str,
     location: &Location,
@@ -185,8 +178,8 @@ struct NoteFrontmatter {
     taxonomies: Option<DocumentTaxonomies>,
 }
 
-/// Parses frontmatter. Its errors count the lines from the start of the file, which is the
-/// delimiter's.
+/// Parses frontmatter. The newline stands for the opening delimiter's line, so that errors give
+/// the line in the file.
 fn parse_toml<T: serde::de::DeserializeOwned>(frontmatter: &str) -> anyhow::Result<T> {
     Ok(toml::from_str(&format!("\n{frontmatter}"))?)
 }
@@ -333,7 +326,7 @@ mod tests {
         }
     }
 
-    /// The names of the keys are in two places: here, and where they are set.
+    /// The names of the keys are written twice: in [`DocumentMetadata`] and in [`FrontMatter`].
     #[test]
     fn what_is_set_in_frontmatter_is_read_back() {
         let datetime = chrono::DateTime::from_timestamp(1_738_454_400, 0).unwrap();

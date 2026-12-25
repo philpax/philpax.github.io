@@ -16,7 +16,6 @@ use parking_lot::Mutex;
 
 use crate::{AnyQuery, Engine, Input, Level, Limits, Query};
 
-/// The input the tests edit, by name.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 struct Number(&'static str);
 
@@ -43,7 +42,6 @@ macro_rules! query {
     };
 }
 
-/// An engine that logs which queries run.
 struct Logged {
     engine: Engine,
     log: Arc<Mutex<Vec<String>>>,
@@ -79,12 +77,11 @@ impl Logged {
         ran
     }
 
-    /// A query's value, when it can't panic.
     async fn value<Q: Query<Output: Clone + Debug>>(&self, query: Q) -> Q::Output {
         self.ask(query).await.unwrap()
     }
 
-    /// Like [`Self::value`], from a task that is already running.
+    /// Asks in a task of its own, so that the test can go on while the query runs.
     fn ask<Q: Query<Output: Clone + Debug>>(&self, query: Q) -> tokio::task::JoinHandle<Q::Output> {
         let engine = self.engine.clone();
         tokio::spawn(async move { (*engine.get(query).await.unwrap()).clone() })
@@ -370,7 +367,7 @@ async fn late_result_does_not_replace_a_newer_one() {
     holder.reached().await;
     engine.edit(|edit| edit.set(Number("a"), 2));
     assert_eq!(engine.value(ReadsHeld()).await, 102);
-    // Were it to ask again, that would repair the damage.
+    // Otherwise it would ask again, which would repair the damage.
     asked.abort();
     holder.release();
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -397,7 +394,7 @@ async fn neither_an_edit_nor_get_waits_for_a_superseded_query() {
     let asked = engine.ask(HeldAtOne());
     holder.reached().await;
     engine.edit(|edit| edit.set(Number("a"), 0));
-    // The task that it started still has its thread, and gives that up before long.
+    // The superseded task still holds its thread.
     let answer = tokio::time::timeout(PATIENCE / 2, asked).await;
     assert_eq!(answer.expect("it waited").unwrap(), 0);
     holder.release();
@@ -483,7 +480,7 @@ async fn panic_reaches_the_caller() {
     assert_eq!(engine.value(ReadsChecked("b")).await, 1);
 }
 
-/// Nothing that the reader could be checked by has changed since it saw the panic.
+/// Nothing that the reader read has changed since it saw the panic, yet it has to run again.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_panic_that_went_away_by_itself_is_forgotten() {
     query!(FailsOnce() -> u64, |FailsOnce(), cx| {

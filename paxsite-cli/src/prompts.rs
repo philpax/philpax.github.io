@@ -7,14 +7,13 @@ use chrono::{DateTime, NaiveDateTime, NaiveTime, Utc};
 use inquire::{MultiSelect, Select, Text, validator::Validation};
 use paxsite_content::{DocumentMetadata, FrontMatter, Tag, TagConfig, tags_path};
 
-/// Asks for one of some things, each of which has a label. Two can have the same.
+/// Asks for one of `options`, each a label and its value. Labels don't have to be unique.
 pub(crate) fn select<T>(message: &str, options: Vec<(impl Display, T)>) -> anyhow::Result<T> {
     let (labels, mut values): (Vec<_>, Vec<_>) = options.into_iter().unzip();
     let selected = Select::new(message, labels).raw_prompt()?;
     Ok(values.swap_remove(selected.index))
 }
 
-/// What is asked of a post, whether it is new or edited.
 pub(crate) struct PostAnswers {
     pub title: String,
     /// Empty if the post has none.
@@ -25,7 +24,7 @@ pub(crate) struct PostAnswers {
 }
 
 impl PostAnswers {
-    /// Asks about a post. One that isn't new has answers already, from its metadata now.
+    /// Asks about a post. If it isn't new, `current` is its metadata, which gives the defaults.
     pub fn ask(config: &TagConfig, current: Option<&DocumentMetadata>) -> anyhow::Result<Self> {
         let title = Text::new("Title:");
         let short = Text::new("Short description:");
@@ -48,8 +47,8 @@ impl PostAnswers {
         })
     }
 
-    /// Puts the answers into the frontmatter of a post. What is still the same as in its metadata
-    /// now, if it isn't new, stays as it is written.
+    /// Writes the answers into the frontmatter of a post. If it isn't new, `current` is its
+    /// metadata, and an answer that is the same as there leaves the file as it is written.
     pub fn write(
         &self,
         post: &mut FrontMatter,
@@ -61,7 +60,7 @@ impl PostAnswers {
         if let Some(datetime) = self.datetime.filter(|_| self.datetime != datetime) {
             post.set_datetime(datetime);
         }
-        // The file can have old names for them.
+        // The file can have aliases, which stay unless the tags change.
         if current.is_none() || self.tags != current_tags(current) {
             post.set_tags(&self.tags)?;
         }
@@ -76,7 +75,8 @@ fn current_tags(current: Option<&DocumentMetadata>) -> &[Tag] {
     taxonomies.map_or(&[], |taxonomies| &taxonomies.tags)
 }
 
-/// Asks for a date and time. Gives `default` as it is if that is accepted.
+/// Asks for a date and time. The prompt shows `default` without fractions of a second, but if it is
+/// accepted, this gives it with them.
 fn ask_datetime(default: DateTime<Utc>) -> anyhow::Result<DateTime<Utc>> {
     let shown = default.format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let text = Text::new("Date (YYYY-MM-DDTHH:MM:SSZ):")
@@ -88,8 +88,8 @@ fn ask_datetime(default: DateTime<Utc>) -> anyhow::Result<DateTime<Utc>> {
     }
 }
 
-/// Asks for tags, of those that `config` describes and new ones. Those that the post has now
-/// are in `current`, and keep their order.
+/// Asks for tags: those that `config` describes, and new ones. The post's `current` tags keep their
+/// order.
 fn ask_tags(config: &TagConfig, current: &[Tag]) -> anyhow::Result<Vec<Tag>> {
     let is_described = |tag: &Tag| config.descriptions.contains_key(tag);
     let others = current.iter().filter(|tag| !is_described(tag));
@@ -140,8 +140,8 @@ fn parse_tags(text: &str) -> anyhow::Result<Vec<Tag>> {
     .collect()
 }
 
-/// The tags in the order that they are written in: those that stay, the others that were
-/// selected, and then the new ones. An old name gives the tag that it stands for.
+/// The tags in the order to write them: those that stay, the others that were selected, and then
+/// the new ones. Aliases are replaced.
 fn combine(config: &TagConfig, current: &[Tag], selected: Vec<Tag>, new: Vec<Tag>) -> Vec<Tag> {
     let mut tags = current.to_vec();
     tags.retain(|tag| selected.contains(tag));
@@ -159,19 +159,19 @@ mod tests {
 
     use super::*;
 
-    /// With everything that is written otherwise than the tool would.
+    /// Written in ways that the tool itself wouldn't use.
     const POST: &str = "+++\ntitle = 'A post' # Not final\nmood = \"good\"\n\
                         datetime = 2025-02-02T00:00:00.25Z\n\
                         [taxonomies]\ntags=[\"songs\", \"ai\"]\n+++\n\nText.\n";
 
-    /// The file of a post once some of its answers are changed.
+    /// The file of [`POST`] after `change` is made to its answers.
     fn answered(change: impl FnOnce(&mut PostAnswers)) -> String {
         let location = Location::of(Path::new("content/blog/a-post/index.md")).unwrap();
         let Source::Document(post) = Source::parse(POST, &location).unwrap() else {
             panic!("it redirects");
         };
         let mut metadata = post.metadata;
-        // The CLI reads documents with their tags' own names.
+        // The CLI replaces aliases when it reads a document.
         metadata.taxonomies.as_mut().unwrap().tags = vec!["music".into(), "ai".into()];
         let mut answers = PostAnswers {
             title: metadata.title.clone(),
@@ -223,7 +223,7 @@ mod tests {
         assert!(parse_datetime("2025-02-02").is_err());
     }
 
-    /// The site can't be built with any of these.
+    /// The site can't be built with a tag that breaks them.
     #[test]
     fn new_tags_follow_the_rules_of_the_others() {
         assert_eq!(

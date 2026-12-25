@@ -37,7 +37,6 @@ pub struct FrontMatter {
 }
 
 impl FrontMatter {
-    /// Empty frontmatter before a body.
     pub fn new(body: &str) -> Self {
         Self {
             toml: DocumentMut::new(),
@@ -46,7 +45,7 @@ impl FrontMatter {
         }
     }
 
-    /// Reads the text of a file, which has to have frontmatter.
+    /// Fails if `text` has no frontmatter.
     pub fn parse(text: &str) -> anyhow::Result<Self> {
         let (toml, _) = split(text)?.context("missing frontmatter")?;
         let opening = text.find('\n').map_or(text.len(), |end| end + 1);
@@ -117,7 +116,7 @@ impl FrontMatter {
         Ok(())
     }
 
-    /// Sets the AT-URI of the document's standard.site record, and the hash of what is in that.
+    /// Takes the AT-URI of the document's record, and its [`crate::standard_site::Record::hash`].
     pub fn set_standard_site(&mut self, uri: &str, hash: &str) -> anyhow::Result<()> {
         let table = self.table("standard_site")?;
         set(table, "uri", uri);
@@ -200,7 +199,7 @@ fn set(table: &mut dyn TableLike, key: &str, value: impl Into<Value>) {
 mod tests {
     use super::*;
 
-    /// With everything that a rewrite could lose.
+    /// Has everything that a rewrite could lose.
     const POST: &str = r#"+++
 # Written on a train.
 title = 'A "title"'   # Quoted

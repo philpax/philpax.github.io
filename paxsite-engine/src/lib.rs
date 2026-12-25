@@ -89,7 +89,8 @@ pub trait Query: Clone + Eq + Hash + Debug + Send + Sync + 'static {
     fn run(self, cx: Cx<Self>) -> impl Future<Output = Self::Output> + Send;
 }
 
-/// A query of any type, as [`Engine::with_hook`] gives it: `&dyn Any` leads to the query itself.
+/// A query of any type, as passed to the hook of [`Engine::with_hook`]. As a `&dyn Any`, it can be
+/// downcast to the query's own type.
 pub trait AnyQuery: Any + Debug + Send + Sync {
     fn boxed(&self) -> Box<dyn AnyQuery>;
 }
@@ -151,7 +152,6 @@ impl Level {
 pub struct Limits {
     /// For [`Engine::blocking`] and [`Cx::blocking`].
     blocking: usize,
-    /// For [`Engine::make`].
     makes: usize,
 }
 
@@ -185,7 +185,6 @@ pub struct Engine {
     shared: Arc<Shared>,
 }
 
-/// Reports a query about to run.
 type Hook = Box<dyn Fn(&dyn AnyQuery) + Send + Sync>;
 
 struct Shared {
@@ -253,12 +252,10 @@ impl Engine {
         revision
     }
 
-    /// The newest revision.
     pub fn revision(&self) -> Revision {
         self.shared.current.read().revision
     }
 
-    /// An input's newest value.
     pub fn input<I: Input>(&self, input: &I) -> Option<Arc<I::Value>> {
         let snapshot = Arc::clone(&self.shared.current.read());
         snapshot.value(input)
@@ -281,7 +278,7 @@ impl Engine {
         loop {
             let snapshot = Arc::clone(&self.shared.current.read());
             let node = self.shared.nodes.get(&query);
-            // The token too, since a superseded task ends only once it lets go of its thread.
+            // Waiting for the outcome alone would take until a superseded task gives up its thread.
             let outcome = node.begin(&self.shared, &snapshot).outcome();
             let answer = match snapshot.superseded.run_until_cancelled(outcome).await {
                 Some(Outcome::Ready { value, .. }) => Ok(value),
@@ -315,7 +312,7 @@ impl Engine {
         self.shared.makes.make(artifact).await
     }
 
-    /// Deletes made files that no run has asked for in `max_age`.
+    /// Deletes made files that nothing has asked for in `max_age`, in this process or another.
     pub fn prune(&self, max_age: std::time::Duration) -> anyhow::Result<()> {
         self.shared.makes.prune(max_age)
     }

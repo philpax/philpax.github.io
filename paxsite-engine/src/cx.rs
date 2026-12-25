@@ -1,5 +1,3 @@
-//! What a running query reads through.
-
 use std::{marker::PhantomData, panic::resume_unwind, sync::Arc};
 
 use parking_lot::Mutex;
@@ -23,11 +21,10 @@ pub struct Cx<C: Query> {
 }
 
 impl<C: Query> Cx<C> {
-    /// A query's value.
-    /// If it panicked, so does this query.
+    /// A query's value. If that query panicked, so does this one.
     ///
-    /// The query must be of a lower level, or the program doesn't build. This one leaves out
-    /// what it reads, which is itself:
+    /// It must be of a lower level than this one, or the program doesn't build. Here a query reads
+    /// itself, which its level can't list:
     ///
     /// ```compile_fail
     /// #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -53,7 +50,7 @@ impl<C: Query> Cx<C> {
         let mut values = Vec::new();
         for begun in self.begin(queries) {
             let value = self.finish(begun).await;
-            // Not reported a second time: the panic hook ran for the original.
+            // `resume_unwind` skips the panic hook, which already ran for the original panic.
             values.push(value.unwrap_or_else(|panicked| resume_unwind(Box::new(panicked))));
         }
         values
@@ -132,7 +129,8 @@ impl<C: Query> Cx<C> {
             .collect()
     }
 
-    /// Waits for a query. If it panicked, that is on record even if this one goes on without it.
+    /// Waits for a query. A panic is recorded in [`Reads::saw_panic`], even if this query goes on
+    /// without the value.
     async fn finish<O>(&self, begun: Begun<O>) -> Result<Arc<O>, Panicked> {
         match begun.outcome().await {
             Outcome::Ready { value, .. } => Ok(value),

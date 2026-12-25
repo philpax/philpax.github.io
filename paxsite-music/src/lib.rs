@@ -31,7 +31,6 @@ pub const RECENT_PLAYS_DAYS: i64 = 30;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MusicLibrary {
-    /// When the export was made.
     pub exported_at: DateTime<Utc>,
     /// Every album, in library order (sort artist, year, album name).
     pub albums: Vec<Album>,
@@ -70,7 +69,6 @@ pub struct Track {
 }
 
 impl MusicLibrary {
-    /// Whether any album was played within [`RECENT_PLAYS_DAYS`] of the export.
     pub fn has_recent_plays(&self) -> bool {
         self.albums.iter().any(|a| a.recent_plays > 0)
     }
@@ -131,7 +129,6 @@ impl Album {
         self.tracks.iter().filter_map(|t| t.play_count).sum()
     }
 
-    /// The URL of the cover from the site root, if there is one.
     pub fn cover_url(&self) -> Option<String> {
         let file = self.cover.as_ref()?;
         Some(format!("/{COVERS_DIR}/{file}"))
@@ -150,7 +147,6 @@ impl Anchors {
         &self.albums[index]
     }
 
-    /// The ID of an artist in the library.
     pub fn artist(&self, artist: &str) -> Option<&str> {
         self.artists.get(artist).map(String::as_str)
     }
@@ -176,7 +172,7 @@ fn slug(name: &str) -> String {
         }
     };
     for c in name.chars() {
-        // Most are, and the other way takes several times as long.
+        // Most characters are ASCII, and `to_lowercase` takes several times as long.
         match c.is_ascii() {
             true => push(c.to_ascii_lowercase()),
             false => c.to_lowercase().for_each(&mut push),

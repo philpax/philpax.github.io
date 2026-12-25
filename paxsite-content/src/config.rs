@@ -1,15 +1,11 @@
-//! Who the site belongs to and where it is.
-
-/// Static site-wide configuration, the single source of truth for site identity
-/// (shown by the views) and AT Protocol identity (used for
-/// standard.site publishing). The DID is hardcoded so publishing is stateless:
-/// the publication's AT-URI is fully derivable, needing no on-disk config.
+/// The site's identity, and that of its AT Protocol account, for publishing to standard.site. The
+/// DID is hardcoded so that the publication's AT-URI can be derived without any config on disk.
 #[derive(Debug, Clone, Copy)]
 pub struct Config {
     pub author: &'static str,
     pub name: &'static str,
     pub description: &'static str,
-    /// Who the author is, as the end of the description of the site and of each part of it.
+    /// Who the author is. The descriptions of the site and of its feeds end in this.
     pub tagline: &'static str,
     pub base_url: &'static str,
     /// DID of the account that owns the standard.site records.
