@@ -14,7 +14,6 @@ mod icon;
 mod js;
 mod layout;
 mod markdown;
-mod notes_tree;
 mod og_image;
 mod output;
 mod previews;

@@ -17,7 +17,10 @@ use paxsite_content::{
 };
 use paxsite_engine::{AnyQuery, Limits, Query, Revision};
 
-use super::{FileState, Io, Scanner, Site, SiteSettings, inputs::is_source, io::Readable};
+use super::{
+    FileState, Io, Scanner, Site, SiteReport, SiteSettings, documents::DocumentFile,
+    inputs::is_source, io::Readable,
+};
 use crate::{
     diagnostics::Diagnostic,
     git::{FileDates, HeadCommit},
@@ -124,6 +127,23 @@ impl TestSite {
     pub fn io(&self) -> &Arc<Memory> {
         &self.io
     }
+}
+
+/// What is wrong with a site, apart from the one thing that is with the fixture on purpose.
+pub async fn report(site: &TestSite) -> Vec<String> {
+    let found = site.get(SiteReport).await;
+    let mut found: Vec<_> = found.iter().map(Diagnostic::to_string).collect();
+    found.retain(|found| !found.contains("unsupported language 'pug'"));
+    found
+}
+
+pub fn document(path: &str) -> DocumentFile {
+    DocumentFile::at(Path::new(path)).unwrap()
+}
+
+/// The file of a post from a day in January 2025, with `more` in its frontmatter.
+pub fn post(title: &str, day: u32, more: &str) -> String {
+    format!("+++\ntitle = \"{title}\"\ndatetime = 2025-01-{day:02}T00:00:00Z\n{more}\n+++\nText.")
 }
 
 pub fn settings(drafts: bool) -> SiteSettings {

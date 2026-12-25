@@ -30,11 +30,3 @@ pub struct ViewContext<'a> {
     /// When the site's sources were last committed.
     pub generation_date: DateTime<Utc>,
 }
-
-impl ViewContext<'_> {
-    /// Reports a document with no date to show or sort it by.
-    pub fn missing_datetime(&self, document: &data::Summary) {
-        let diagnostics = self.markdown.diagnostics;
-        diagnostics.error(&document.source_path, "no datetime in the frontmatter");
-    }
-}

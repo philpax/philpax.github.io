@@ -1,39 +1,157 @@
-//! Documents: their text, their Markdown, and small facts about it that rarely change when
-//! the rest does.
+//! One document: its file, what that says, and its Markdown.
 
 use std::{
-    collections::BTreeSet,
+    fmt,
+    hash::{Hash, Hasher},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
+use chrono::{DateTime, Utc};
 use paxsite_content::{
-    Location, Source, is_document_asset,
-    md::{Component, Node},
+    DocumentMetadata, DocumentType, Location, SitePage, Source, inner_text,
+    md::{Component, Node, Root},
+    parse_markdown,
 };
 use paxsite_engine::{Cx, Level, Query};
 
-use super::{Dir, EntryKind, files::Text};
-use crate::{markdown, views::data::Body};
+use super::files::Text;
+use crate::{git::FileDates, route::Route, views::data::Body};
+
+/// The file of a document, with the place on the site that follows from its path. There is one
+/// for every path where a document can be, whether or not there is a file.
+#[derive(Clone)]
+pub struct DocumentFile(Arc<(PathBuf, Location)>);
+
+impl DocumentFile {
+    /// `None` if there can't be a document at `path`, which is given from the site root.
+    pub fn at(path: &Path) -> Option<Self> {
+        let location = Location::of(path)?;
+        Some(Self(Arc::new((path.to_path_buf(), location))))
+    }
+
+    pub fn of_page(page: SitePage) -> Self {
+        Self::at(&page.path()).expect("the page is a document")
+    }
+
+    /// From the site root.
+    pub fn path(&self) -> &Path {
+        &self.0.0
+    }
+
+    /// The directory it is in, where its relative URLs start.
+    pub fn directory(&self) -> &Path {
+        self.path().parent().unwrap_or(Path::new(""))
+    }
+
+    pub fn location(&self) -> &Location {
+        &self.0.1
+    }
+
+    pub fn is_note(&self) -> bool {
+        self.location().document_type == DocumentType::Note
+    }
+
+    /// The page that shows it.
+    pub fn route(&self) -> Route {
+        Route::of(self.location())
+    }
+}
+
+/// Its location says nothing that its path doesn't.
+impl PartialEq for DocumentFile {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.path() == other.path()
+    }
+}
+
+impl Eq for DocumentFile {}
+
+impl Hash for DocumentFile {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.path().hash(state);
+    }
+}
+
+impl PartialOrd for DocumentFile {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for DocumentFile {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.path().cmp(other.path())
+    }
+}
+
+impl fmt::Debug for DocumentFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.path().fmt(f)
+    }
+}
 
 /// What a document's file says, or why it can't be read.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Raw(pub PathBuf);
+pub struct Raw(pub DocumentFile);
 
 impl Query for Raw {
     type Output = Result<Source, String>;
     const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let location = Location::of(&self.0).ok_or("no document can be here")?;
-        let text = cx.get(Text(self.0)).await;
+        let text = cx.get(Text(self.0.path().to_path_buf())).await;
         let text = text.as_ref().as_ref()?;
-        Source::parse(text, &location).map_err(|e| format!("{e:#}"))
+        Source::parse(text, self.0.location()).map_err(|e| format!("{e:#}"))
     }
+}
+
+/// What a document's file says before its text, or why it can't be read. Few edits change this, so
+/// whatever doesn't show the text asks for it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Declared(pub DocumentFile);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Declaration {
+    Document(Box<DocumentMetadata>),
+    /// A note that only redirects, to a path from its directory.
+    Redirect(String),
+}
+
+impl Query for Declared {
+    type Output = Result<Declaration, String>;
+    const LEVEL: Level = Level::above(&[Raw::LEVEL]);
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        match cx.get(Raw(self.0)).await.as_ref().as_ref()? {
+            Source::Document(document) => {
+                Ok(Declaration::Document(Box::new(document.metadata.clone())))
+            }
+            Source::Redirect(target) => Ok(Declaration::Redirect(target.clone())),
+        }
+    }
+}
+
+/// The metadata that a document declares, if it has a file that can be read.
+pub fn metadata(declared: &Result<Declaration, String>) -> Option<&DocumentMetadata> {
+    match declared {
+        Ok(Declaration::Document(metadata)) => Some(metadata),
+        Ok(Declaration::Redirect(_)) | Err(_) => None,
+    }
+}
+
+/// When a document was published. A note doesn't say, and neither does a file that can't be read,
+/// so for them it is when the file was first committed. A post has to say, but one that doesn't
+/// keeps a place among the others in the same way: it is an error of the site, and not of every
+/// page that lists it.
+pub fn published(declared: &Result<Declaration, String>, dates: &FileDates) -> DateTime<Utc> {
+    let datetime = metadata(declared).and_then(|metadata| metadata.datetime);
+    datetime.unwrap_or(dates.first_commit)
 }
 
 /// A document's Markdown. Empty if it can't be read, or only redirects.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct DocumentBody(pub PathBuf);
+pub struct DocumentBody(pub DocumentFile);
 
 impl Query for DocumentBody {
     type Output = Body;
@@ -41,18 +159,51 @@ impl Query for DocumentBody {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         match &*cx.get(Raw(self.0)).await {
-            Ok(Source::Document(document)) => Body::parse(
+            Ok(Source::Document(document)) => body(
                 &document.description_raw,
                 document.rest_of_content_raw.as_deref(),
             ),
-            _ => Body::parse("", None),
+            _ => body("", None),
         }
+    }
+}
+
+/// Parses the Markdown before the separator and, if there is one, the `rest` after it.
+pub fn body(description: &str, rest: Option<&str>) -> Body {
+    let description = parse_markdown(description);
+    let has_separator = rest.is_some();
+    let Node::Root(rest) = parse_markdown(rest.unwrap_or_default()) else {
+        unreachable!("Markdown is parsed into a root");
+    };
+
+    let ignored = |node: &Node| {
+        matches!(
+            node,
+            Node::Code(_) | Node::FootnoteReference(_) | Node::FootnoteDefinition(_)
+        )
+    };
+    let words = |nodes: &[Node]| {
+        let text: String = nodes
+            .iter()
+            .map(|node| inner_text(node, Some(ignored)))
+            .collect();
+        text.split_whitespace().count()
+    };
+    let word_count = words(description.children()) + words(&rest.children);
+    // The rest is moved, since a long document takes a while to copy.
+    let mut children = description.children().to_vec();
+    children.extend(rest.children);
+    Body {
+        word_count,
+        root: Node::Root(Root { children }),
+        description,
+        has_separator,
     }
 }
 
 /// A document's Markdown before the separator, which is all that a feed shows of it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Description(pub PathBuf);
+pub struct Description(pub DocumentFile);
 
 impl Query for Description {
     type Output = Node;
@@ -63,87 +214,8 @@ impl Query for Description {
     }
 }
 
-/// The fragments that links to a document can have, or `None` if it can't be read.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Anchors(pub PathBuf);
-
-impl Query for Anchors {
-    type Output = Option<BTreeSet<String>>;
-    const LEVEL: Level = Level::above(&[Raw::LEVEL, DocumentBody::LEVEL]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        cx.get(Raw(self.0.clone())).await.as_ref().as_ref().ok()?;
-        let body = cx.get(DocumentBody(self.0)).await;
-        Some(markdown::Anchors::of(&body.root).into_all().collect())
-    }
-}
-
-/// The URL of every link in a document, as it is written.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Links(pub PathBuf);
-
-impl Query for Links {
-    type Output = Vec<String>;
-    const LEVEL: Level = Level::above(&[DocumentBody::LEVEL]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let body = cx.get(DocumentBody(self.0)).await;
-        let links = body.root.descendants().filter_map(|node| match node {
-            Node::Link(link) => Some(link.url.clone()),
-            _ => None,
-        });
-        links.collect()
-    }
-}
-
-/// The URLs of the Bluesky posts in a document.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Embeds(pub PathBuf);
-
-impl Query for Embeds {
-    type Output = Vec<String>;
-    const LEVEL: Level = Level::above(&[DocumentBody::LEVEL]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let body = cx.get(DocumentBody(self.0)).await;
-        let posts = components(&body.root).filter_map(|component| match component {
-            Component::BlueskyPost { url } => Some(url.clone()),
-            _ => None,
-        });
-        // Each of them once.
-        BTreeSet::from_iter(posts).into_iter().collect()
-    }
-}
-
-/// Whether a document shows the music library.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct UsesMusicLibrary(pub PathBuf);
-
-impl Query for UsesMusicLibrary {
-    type Output = bool;
-    const LEVEL: Level = Level::above(&[DocumentBody::LEVEL]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let body = cx.get(DocumentBody(self.0)).await;
-        components(&body.root).any(|component| *component == Component::MusicLibrary)
-    }
-}
-
-/// The files beside a document that are served with it. Every note in a folder has all of the
-/// folder's.
-pub fn files_beside<Q: Query>(cx: &Cx<Q>, document: &Path) -> Vec<PathBuf> {
-    let directory = document.parent().unwrap_or(Path::new(""));
-    let entries = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
-    entries
-        .iter()
-        .filter(|(name, kind)| **kind == EntryKind::File && is_document_asset(name))
-        .map(|(name, _)| directory.join(name))
-        .collect()
-}
-
-// --- Private implementation details ---
-
-fn components(root: &Node) -> impl Iterator<Item = &Component> {
+/// Every component in some Markdown.
+pub fn components(root: &Node) -> impl Iterator<Item = &Component> {
     root.descendants().filter_map(|node| match node {
         Node::Component(component) => Some(component),
         _ => None,
@@ -153,48 +225,35 @@ fn components(root: &Node) -> impl Iterator<Item = &Component> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::site::testing::TestSite;
-
-    const NOTE: &str = "content/notes/A.md";
+    use crate::site::testing::{TestSite, document};
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_broken_document_is_empty_and_says_why() {
-        let site = TestSite::of(&[
-            ("content/blog/a/index.md", "No frontmatter."),
-            ("content/notes/Old.md", "#REDIRECT=A.md\n"),
-            (NOTE, "+++\nunknown = 1\n+++\n\n# Heading"),
-        ]);
-        let error = site.get(Raw("content/blog/a/index.md".into())).await;
-        assert_eq!(
-            error,
-            Err("invalid markdown file: missing front matter".to_string())
+        let (post, note, old) = (
+            "content/blog/a/index.md",
+            "content/notes/A.md",
+            "content/notes/Old.md",
         );
-        let redirect = site.get(Raw("content/notes/Old.md".into())).await;
-        assert_eq!(redirect, Ok(Source::Redirect("A.md".into())));
+        let site = TestSite::of(&[
+            (post, "No frontmatter."),
+            (old, "#REDIRECT=A.md\n"),
+            (note, "+++\nunknown = 1\n+++\n\n# Heading"),
+        ]);
+        let error = "invalid markdown file: missing front matter".to_string();
+        assert_eq!(site.get(Declared(document(post))).await, Err(error));
+        let redirect = Declaration::Redirect("A.md".into());
+        assert_eq!(site.get(Declared(document(old))).await, Ok(redirect));
 
-        let error = site.get(Raw(NOTE.into())).await.unwrap_err();
+        let error = site.get(Raw(document(note))).await.unwrap_err();
         assert!(error.starts_with("invalid note frontmatter: "), "{error}");
-        assert_eq!(site.get(DocumentBody(NOTE.into())).await.word_count, 0);
-        // Not known, rather than none.
-        assert_eq!(site.get(Anchors(NOTE.into())).await, None);
+        assert_eq!(site.get(DocumentBody(document(note))).await.word_count, 0);
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    async fn facts_are_found_anywhere_in_the_body() {
-        let site = TestSite::of(&[(
-            NOTE,
-            "[a](b.md) text.\n\n<!-- more -->\n\n# One `two`\n\n- [c](#one-two)\n\n\
-             <MusicLibrary />\n\n<BlueskyPost post=\"https://bsky.app/profile/a.test/post/1\" />",
-        )]);
-        assert_eq!(site.get(Links(NOTE.into())).await, ["b.md", "#one-two"]);
-        assert_eq!(
-            site.get(Anchors(NOTE.into())).await,
-            Some(BTreeSet::from(["one-two".to_string()]))
-        );
-        assert!(site.get(UsesMusicLibrary(NOTE.into())).await);
-        assert_eq!(
-            site.get(Embeds(NOTE.into())).await,
-            ["https://bsky.app/profile/a.test/post/1"]
-        );
+    #[test]
+    fn there_are_no_documents_where_none_can_be() {
+        assert_eq!(DocumentFile::at(Path::new("content/tags.toml")), None);
+        for page in SitePage::ALL {
+            assert_eq!(DocumentFile::of_page(page).path(), page.path());
+        }
     }
 }

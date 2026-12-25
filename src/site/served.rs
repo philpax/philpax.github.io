@@ -11,19 +11,14 @@ use paxsite_engine::{Cx, Level, Query};
 use super::{
     FileHashes, Gardens, OgImages, Output, Outputs, Page, Pages, Script, SiteReport, Stylesheet,
     Unreadable, WantedFonts,
-    documents::Raw,
+    catalogue::Catalogue,
+    documents::Declared,
+    embeds::MissingPosts,
     files::{FileHash, KnownFiles},
-    links::BlueskyPost,
-    listings::{AllEmbeds, DocumentPaths},
     outputs::Rendered,
-    summaries::TagsFile,
+    tags::TagsFile,
 };
-use crate::{
-    artifacts::sha256,
-    diagnostics::Diagnostic,
-    fonts::Font,
-    markdown::{Embed, Reference},
-};
+use crate::{artifacts::sha256, diagnostics::Diagnostic, fonts::Font, markdown::Reference};
 
 /// The page at a path in the output, or the one that says there is none. Its version comes with
 /// it, since asking for the two apart could give an old page the version of a new one, and the
@@ -71,7 +66,7 @@ impl Query for Served {
         let page = cx.get(Pages).await.get(&self.0).cloned();
         let is_there = page.is_some();
         let source = match &page {
-            Some(Page::Document(path)) => Some(path.clone()),
+            Some(Page::Document(file)) => Some(file.path().to_path_buf()),
             _ => None,
         };
         // The bundles need every output there is, which can be looked up while the page renders.
@@ -143,14 +138,13 @@ pub struct SiteState {
     pub fonts: Arc<Vec<Font>>,
     pub hashes: Arc<KnownFiles>,
     /// The embedded posts without an archive, each with a document that embeds it.
-    pub missing_posts: BTreeMap<Reference, PathBuf>,
+    pub missing_posts: Arc<BTreeMap<Reference, PathBuf>>,
 }
 
 impl Query for WholeSite {
     type Output = SiteState;
     const LEVEL: Level = Level::above(&[
-        AllEmbeds::LEVEL,
-        BlueskyPost::LEVEL,
+        MissingPosts::LEVEL,
         Outputs::LEVEL,
         SiteReport::LEVEL,
         IsIncomplete::LEVEL,
@@ -159,15 +153,6 @@ impl Query for WholeSite {
     ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let missing_posts = async {
-            let embeds = cx.get(AllEmbeds).await;
-            let posts = cx.all(embeds.keys().cloned().map(BlueskyPost));
-            let posts = embeds.iter().zip(posts.await);
-            let missing = posts.filter(|(_, post)| **post == Embed::Missing);
-            missing
-                .map(|((post, document), _)| (post.clone(), document.clone()))
-                .collect()
-        };
         // All at once, and what everything else waits for first.
         let (outputs, diagnostics, is_incomplete, fonts, hashes, missing_posts) = futures_util::join!(
             cx.get(Outputs),
@@ -175,7 +160,7 @@ impl Query for WholeSite {
             cx.get(IsIncomplete),
             cx.get(WantedFonts),
             cx.get(FileHashes),
-            missing_posts
+            cx.get(MissingPosts)
         );
         SiteState {
             diagnostics,
@@ -197,16 +182,16 @@ pub struct IsIncomplete;
 impl Query for IsIncomplete {
     type Output = bool;
     const LEVEL: Level = Level::above(&[
-        DocumentPaths::LEVEL,
-        Raw::LEVEL,
+        Catalogue::LEVEL,
+        Declared::LEVEL,
         TagsFile::LEVEL,
         Gardens::LEVEL,
         OgImages::LEVEL,
     ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let paths = cx.get(DocumentPaths).await;
-        let documents = cx.all(paths.iter().cloned().map(Raw)).await;
+        let documents = cx.get(Catalogue).await;
+        let documents = cx.all(documents.all().cloned().map(Declared)).await;
         cx.input(Unreadable).is_some()
             || documents.iter().any(|document| document.is_err())
             || cx.get(TagsFile).await.error.is_some()

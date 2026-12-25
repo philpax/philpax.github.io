@@ -1,63 +1,59 @@
-//! What documents refer to: each other, images, Bluesky posts and highlighted code.
+//! Links between documents: where they lead, and which are broken.
 
-use std::path::{Path, PathBuf};
-
-use paxsite_content::{
-    CONTENT_DIR, Location, Source,
-    bluesky::{PostUrl, archive_path, parse_archive},
-    normalize_path,
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::PathBuf,
 };
+
+use paxsite_content::{md::Node, normalize_path};
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{
-    Dir, Settings, Stamp,
-    documents::Raw,
-    files::{ImageSize, Text},
-    music::Music,
+    catalogue::Catalogue,
+    documents::{Declaration, Declared, DocumentBody, DocumentFile, Raw},
+    inputs::{Settings, Stamp},
 };
 use crate::{
-    markdown::{Code, Embed, Highlighted, Needs, Reference, Resolved},
-    previews,
+    diagnostics::Diagnostic,
+    markdown::{self, Reference, Url},
     route::Route,
-    syntax::highlighter,
 };
 
-/// The URL of the page that shows the document at a path. `None` if there is no such page:
-/// nothing is there, it's a draft on a site without them, or it only redirects.
+/// The page that shows a document. `None` if there is no such page: nothing is there, it's a
+/// draft on a site without them, or it only redirects.
 ///
 /// A published post can't link to any of those by mistake, because the link is then broken.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct LinkTarget(pub PathBuf);
+pub struct LinkTarget(pub DocumentFile);
 
 impl Query for LinkTarget {
-    type Output = Option<String>;
-    const LEVEL: Level = Level::above(&[Raw::LEVEL]);
+    type Output = Option<Route>;
+    const LEVEL: Level = Level::above(&[Declared::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let location = Location::of(&self.0)?;
-        cx.input(Stamp(self.0.clone()))?;
-        match &*cx.get(Raw(self.0)).await {
-            Ok(Source::Document(document)) if document.metadata.draft => {
+        cx.input(Stamp(self.0.path().to_path_buf()))?;
+        match &*cx.get(Declared(self.0.clone())).await {
+            Ok(Declaration::Document(metadata)) if metadata.draft => {
                 cx.input(Settings).filter(|settings| settings.drafts)?;
             }
-            Ok(Source::Redirect(_)) => return None,
+            Ok(Declaration::Redirect(_)) => return None,
             // One that can't be read has a page, which says why.
-            Ok(Source::Document(_)) | Err(_) => {}
+            Ok(Declaration::Document(_)) | Err(_) => {}
         }
-        Some(Route::of(&location).url())
+        Some(self.0.route())
     }
 }
 
-/// The document that a note redirects to, or why there is none.
+/// The page that a note redirects to, or why there is none.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct RedirectTarget(pub PathBuf);
+pub struct RedirectTarget(pub DocumentFile);
 
 impl Query for RedirectTarget {
-    type Output = Result<Location, String>;
-    const LEVEL: Level = Level::above(&[Raw::LEVEL, LinkTarget::LEVEL]);
+    type Output = Result<Route, String>;
+    const LEVEL: Level = Level::above(&[Declared::LEVEL, LinkTarget::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let Ok(Source::Redirect(target)) = &*cx.get(Raw(self.0.clone())).await else {
+        let Ok(Declaration::Redirect(target)) = &*cx.get(Declared(self.0.clone())).await else {
             return Err("it does not redirect".to_string());
         };
         if target.contains('#') {
@@ -65,154 +61,51 @@ impl Query for RedirectTarget {
                 "it redirects to {target:?}, but can only lead to a whole page"
             ));
         }
-        let path = linked_file(&Reference {
-            directory: self.0.parent().unwrap_or(Path::new("")).to_path_buf(),
-            url: target.clone(),
-        });
-        match (
-            &*cx.get(LinkTarget(path.clone())).await,
-            Location::of(&path),
-        ) {
-            (Some(_), Some(location)) => Ok(location),
-            _ => Err(format!(
-                "it redirects to {target:?}, where there is no page"
-            )),
-        }
+        let page = match linked_document(&self.0, target) {
+            Some(document) => Option::clone(&*cx.get(LinkTarget(document)).await),
+            None => None,
+        };
+        page.ok_or_else(|| format!("it redirects to {target:?}, where there is no page"))
     }
 }
 
-/// Whether an image has smaller versions of itself: it is large, and beside a document.
+/// The fragments that links to a document can have, or `None` if it can't be read.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct NeedsPreview(pub PathBuf);
+pub struct Anchors(pub DocumentFile);
 
-impl Query for NeedsPreview {
-    type Output = bool;
-    const LEVEL: Level = Level::above(&[ImageSize::LEVEL]);
+impl Query for Anchors {
+    type Output = Option<BTreeSet<String>>;
+    const LEVEL: Level = Level::above(&[Raw::LEVEL, DocumentBody::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let Some(directory) = self.0.parent() else {
-            return false;
-        };
-        let beside = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
-        let has_document =
-            (beside.keys()).any(|name| Location::of(&directory.join(name)).is_some());
-        has_document
-            && cx
-                .get(ImageSize(self.0.clone()))
-                .await
-                .is_some_and(|size| previews::needs_preview(&self.0, size))
+        cx.get(Raw(self.0.clone())).await.as_ref().as_ref().ok()?;
+        let body = cx.get(DocumentBody(self.0)).await;
+        Some(markdown::Anchors::of(&body.root).into_all().collect())
     }
 }
 
-/// An embedded post, from the archive in the directory of the document that embeds it.
+/// The links in a document that lead to no page, or to no heading of one.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct BlueskyPost(pub Reference);
+pub struct LinkErrors(pub DocumentFile);
 
-impl Query for BlueskyPost {
-    type Output = Embed;
-    const LEVEL: Level = Level::above(&[Text::LEVEL]);
+impl Query for LinkErrors {
+    type Output = Vec<Diagnostic>;
+    const LEVEL: Level = Level::above(&[
+        Links::LEVEL,
+        LinkTarget::LEVEL,
+        DocumentUrls::LEVEL,
+        Anchors::LEVEL,
+    ]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let Reference { directory, url } = &self.0;
-        let post = match PostUrl::parse(url) {
-            Ok(post) => post,
-            Err(e) => return Embed::Invalid(format!("{e:#}")),
-        };
-        let archive = archive_path(directory, post);
-        if cx.input(Stamp(archive.clone())).is_none() {
-            return Embed::Missing;
+        let mut errors = Vec::new();
+        for url in cx.get(Links(self.0.clone())).await.iter() {
+            if let Some(error) = link_error(&cx, &self.0, url).await {
+                errors.push(Diagnostic::error(self.0.path(), error));
+            }
         }
-        let text = cx.get(Text(archive)).await;
-        let text = match &*text {
-            Ok(text) => text,
-            Err(error) => return Embed::Invalid(format!("can't read its archive: {error}")),
-        };
-        match parse_archive(text, post) {
-            Ok(post) => Embed::Archived(Box::new(post)),
-            Err(e) => Embed::Invalid(format!("{e:#}")),
-        }
+        errors
     }
-}
-
-/// The media of an archived post that isn't there, from the site root.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct MissingMedia(pub Reference);
-
-impl Query for MissingMedia {
-    type Output = Vec<PathBuf>;
-    const LEVEL: Level = Level::above(&[BlueskyPost::LEVEL]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let post = cx.get(BlueskyPost(self.0.clone())).await;
-        let Embed::Archived(post) = &*post else {
-            return vec![];
-        };
-        let mut files = post.media(Path::new(CONTENT_DIR), &self.0.directory);
-        files.retain(|file| cx.input(Stamp(file.clone())).is_none());
-        files
-    }
-}
-
-/// Highlights a piece of code. Most of the time a page takes goes into this, so each piece is
-/// done on its own, and only once.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Highlight(pub Code);
-
-impl Query for Highlight {
-    type Output = Highlighted;
-
-    async fn run(self, _cx: Cx<Self>) -> Self::Output {
-        highlighter().highlight(&self.0.grammar, &self.0.source)
-    }
-}
-
-/// What [`resolve`] reads, for the queries that call it.
-pub const RESOLVE_LEVEL: Level = Level::above(&[
-    LinkTarget::LEVEL,
-    NeedsPreview::LEVEL,
-    BlueskyPost::LEVEL,
-    Highlight::LEVEL,
-    Music::LEVEL,
-]);
-
-/// Looks up everything that some Markdown refers to.
-pub async fn resolve<Q: Query>(cx: &Cx<Q>, needs: Needs) -> Resolved {
-    let mut resolved = Resolved::default();
-
-    let links: Vec<_> = needs.links.into_iter().collect();
-    let targets = links.iter().map(|link| LinkTarget(linked_file(link)));
-    let targets = cx.all(targets).await;
-    for (link, target) in links.into_iter().zip(targets) {
-        let url = target.as_ref().as_ref().map(|page| {
-            let fragment = link.url.split_once('#').map(|(_, fragment)| fragment);
-            fragment.map_or_else(|| page.clone(), |fragment| format!("{page}#{fragment}"))
-        });
-        resolved.links.insert(link, url);
-    }
-
-    let images: Vec<_> = needs.images.into_iter().collect();
-    let previews = images.iter().map(|image| NeedsPreview(linked_file(image)));
-    let previews = cx.all(previews).await;
-    for (image, has_preview) in images.into_iter().zip(previews) {
-        resolved.previews.insert(image, *has_preview);
-    }
-
-    let embeds: Vec<_> = needs.embeds.into_iter().collect();
-    let posts = cx.all(embeds.iter().cloned().map(BlueskyPost));
-    for (embed, post) in embeds.iter().zip(posts.await) {
-        resolved.embeds.insert(embed.clone(), post);
-    }
-
-    let code: Vec<_> = needs.code.into_iter().collect();
-    let highlighted = cx.all(code.iter().cloned().map(Highlight));
-    for (code, html) in code.iter().zip(highlighted.await) {
-        resolved.insert_code(code.clone(), html);
-    }
-
-    if needs.music_library {
-        resolved.music_library = Some(cx.get(Music).await.as_ref().clone().ok());
-    }
-    resolved
 }
 
 /// The file that a relative URL leads to, from the site root.
@@ -222,18 +115,98 @@ pub fn linked_file(reference: &Reference) -> PathBuf {
     normalize_path(&reference.directory.join(&*path))
 }
 
+// --- Private implementation details ---
+
+/// The URL of every link in a document, as it is written.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Links(DocumentFile);
+
+impl Query for Links {
+    type Output = Vec<String>;
+    const LEVEL: Level = Level::above(&[DocumentBody::LEVEL]);
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let body = cx.get(DocumentBody(self.0)).await;
+        let links = body.root.descendants().filter_map(|node| match node {
+            Node::Link(link) => Some(link.url.clone()),
+            _ => None,
+        });
+        links.collect()
+    }
+}
+
+/// Each document by its page's URL.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct DocumentUrls;
+
+impl Query for DocumentUrls {
+    type Output = HashMap<String, DocumentFile>;
+    const LEVEL: Level = Level::above(&[Catalogue::LEVEL]);
+
+    async fn run(self, cx: Cx<Self>) -> Self::Output {
+        let documents = cx.get(Catalogue).await;
+        let documents = documents.all();
+        documents
+            .map(|document| (document.location().url_path(), document.clone()))
+            .collect()
+    }
+}
+
+/// The document that a relative URL in another one leads to, if one can be there.
+fn linked_document(from: &DocumentFile, url: &str) -> Option<DocumentFile> {
+    DocumentFile::at(&linked_file(&Reference {
+        directory: from.directory().to_path_buf(),
+        url: url.to_string(),
+    }))
+}
+
+/// What is wrong with the link to `url` in a document, if anything is.
+async fn link_error<Q: Query>(cx: &Cx<Q>, from: &DocumentFile, url: &str) -> Option<String> {
+    let (target, fragment) = match Url::of(url) {
+        Url::Document { fragment, .. } => {
+            let target = linked_document(from, url);
+            let page = match &target {
+                Some(target) => Option::clone(&*cx.get(LinkTarget(target.clone())).await),
+                None => None,
+            };
+            if page.is_none() {
+                return Some(format!("broken .md link '{url}'"));
+            }
+            (target?, fragment?)
+        }
+        Url::Fragment(fragment) => (from.clone(), fragment),
+        Url::Site { path, fragment } => {
+            let fragment = fragment?;
+            // Anything else that is served has no headings that are known.
+            (cx.get(DocumentUrls).await.get(path)?.clone(), fragment)
+        }
+        Url::External | Url::File { .. } => return None,
+    };
+    if fragment.is_empty() {
+        return None;
+    }
+    let anchors = cx.get(Anchors(target.clone())).await;
+    if Option::as_ref(&anchors)?.contains(fragment) {
+        return None;
+    }
+    let page = target.location().url_path();
+    Some(format!("broken anchor '{url}' → '{page}#{fragment}'"))
+}
+
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
-    use crate::site::{
-        Io as _,
-        testing::{TestSite, settings},
-    };
+    use crate::site::testing::{TestSite, document, report, settings};
 
     #[tokio::test(flavor = "multi_thread")]
     async fn links_lead_to_pages_that_are_published() {
         let site = TestSite::fixture();
-        let target = async |path: &str| site.get(LinkTarget(path.into())).await;
+        let target = async |path: &str| {
+            let target = site.get(LinkTarget(document(path))).await;
+            target.map(|page| page.url())
+        };
         for (path, url) in [
             // Shown on the front page.
             ("content/about.md", Some("/")),
@@ -246,10 +219,9 @@ mod tests {
                 "content/blog/unfinished/index.md",
                 Some("/blog/unfinished/"),
             ),
-            // A redirect, no file at all, and a file that is no document.
+            // A redirect, and no file at all.
             ("content/notes/Projects/Motor.md", None),
             ("content/notes/Projects/Gone.md", None),
-            ("content/tags.toml", None),
         ] {
             assert_eq!(target(path).await.as_deref(), url, "{path}");
         }
@@ -277,51 +249,65 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn only_large_images_beside_documents_have_previews() {
-        let site = TestSite::fixture();
-        let wide = site
-            .io()
-            .read(Path::new("content/blog/first-post/wide.png"))
-            .unwrap();
-        site.save("content/blog/first-post/nested/wide.png", wide);
-        for (path, expected) in [
-            ("content/blog/first-post/wide.png", true),
-            ("content/blog/first-post/small.png", false),
-            ("content/blog/first-post/clip.mp4", false),
-            ("content/blog/first-post/gone.png", false),
-            // Not served, so its previews would not be either.
-            ("content/blog/first-post/nested/wide.png", false),
-        ] {
-            assert_eq!(
-                site.get(NeedsPreview(path.into())).await,
-                expected,
-                "{path}"
-            );
-        }
+    async fn links_and_anchors_are_found_anywhere_in_the_body() {
+        let (a, b) = ("content/notes/A.md", "content/notes/B.md");
+        let site = TestSite::of(&[
+            (
+                a,
+                "[a](b.md) text.\n\n<!-- more -->\n\n# One `two`\n\n- [c](#one-two)",
+            ),
+            (b, "+++\nnonsense\n+++\n"),
+        ]);
+        assert_eq!(site.get(Links(document(a))).await, ["b.md", "#one-two"]);
+        let anchors = BTreeSet::from(["one-two".to_string()]);
+        assert_eq!(site.get(Anchors(document(a))).await, Some(anchors));
+        // Not known, rather than none.
+        assert_eq!(site.get(Anchors(document(b))).await, None);
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn an_embed_is_archived_missing_or_invalid() {
+    async fn links_are_checked_against_pages_and_their_headings() {
         let site = TestSite::fixture();
-        let embed = async |url: &str| {
-            let post = BlueskyPost(Reference {
-                directory: "content/notes/Projects".into(),
-                url: url.into(),
-            });
-            site.get(post).await
-        };
-        let url = "https://bsky.app/profile/example.test/post/3abcxyz";
-        assert!(matches!(embed(url).await, Embed::Archived(_)));
-        assert_eq!(
-            embed("https://bsky.app/profile/example.test/post/other").await,
-            Embed::Missing
+        site.save(
+            "content/notes/Deep/A.md",
+            "<!-- more -->\n\n# One `two`\n\n## Three",
         );
-        assert!(matches!(
-            embed("https://example.com/").await,
-            Embed::Invalid(_)
-        ));
-        let archive = "content/notes/Projects/_bluesky/3abcxyz/post.json";
-        site.save(archive, "{");
-        assert!(matches!(embed(url).await, Embed::Invalid(_)));
+        site.save(
+            "content/notes/Deep/B.md",
+            "<!-- more -->\n\n# Here\n\n\
+             [a](A.md) [b](A.md#one-two) [c](../Deep/A.md#three) [d](#here) \
+             [e](/notes/deep/a/#three) [f](../../blog/first-post/index.md) \
+             [g](https://example.com/A.md#gone) [h](/styles.css#gone) [i](A.md#)\n\n\
+             [j](Gone.md) [k](A.md#gone) [l](#gone) [m](/notes/deep/a/#gone) \
+             [n](../A.md#three)",
+        );
+        assert_eq!(
+            report(&site).await,
+            [
+                "broken .md link '../A.md#three'",
+                "broken .md link 'Gone.md'",
+                "broken anchor '#gone' → '/notes/deep/b/#gone'",
+                "broken anchor '/notes/deep/a/#gone' → '/notes/deep/a/#gone'",
+                "broken anchor 'A.md#gone' → '/notes/deep/a/#gone'",
+            ]
+            .map(|error| format!("error: content/notes/Deep/B.md: {error}"))
+        );
+        // Which headings it has is no longer known, so links to them are left alone.
+        site.save("content/notes/Deep/A.md", "+++\nnonsense\n+++\n");
+        let mut found = report(&site).await;
+        assert!(
+            found
+                .remove(0)
+                .starts_with("error: content/notes/Deep/A.md: ")
+        );
+        assert_eq!(
+            found,
+            [
+                "broken .md link '../A.md#three'",
+                "broken .md link 'Gone.md'",
+                "broken anchor '#gone' → '/notes/deep/b/#gone'",
+            ]
+            .map(|error| format!("error: content/notes/Deep/B.md: {error}"))
+        );
     }
 }

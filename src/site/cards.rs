@@ -1,20 +1,18 @@
 //! The images that stand for pages where they are shared: which page has which.
 
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use chrono::{DateTime, Utc};
-use paxsite_content::{CONFIG, HERO_IMAGE, Location, SitePage, Stream, markdown_to_plaintext};
+use paxsite_content::{CONFIG, HERO_IMAGE, SitePage, Stream, markdown_to_plaintext};
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{
     Dir,
+    catalogue::Catalogue,
+    documents::DocumentFile,
     files::{Dates, SOURCES_LEVEL, Text, sources},
-    listings::{DocumentPaths, TagIndex},
-    summaries::{DocumentSummary, TagsFile},
+    summaries::DocumentSummary,
+    tags::{TagIndex, TagsFile},
 };
 use crate::{
     diagnostics::Diagnostic,
@@ -37,7 +35,7 @@ impl Query for OgImages {
         Text::LEVEL,
         SOURCES_LEVEL,
         DocumentSummary::LEVEL,
-        DocumentPaths::LEVEL,
+        Catalogue::LEVEL,
         Dates::LEVEL,
         TagsFile::LEVEL,
         TagIndex::LEVEL,
@@ -56,7 +54,8 @@ impl Query for OgImages {
             fonts: sources(&cx, og_image::font_paths()).await,
         });
 
-        let credits = cx.get(DocumentSummary(SitePage::Credits.path())).await;
+        let credits = DocumentFile::of_page(SitePage::Credits);
+        let credits = cx.get(DocumentSummary(credits)).await;
         let mut cards = page_cards(&credits.title);
         cards.extend(document_cards(&cx).await);
         let tags = cx.get(TagsFile).await;
@@ -134,14 +133,12 @@ fn page_cards(credits_title: &str) -> Vec<(Route, Card)> {
 
 /// The cards of the posts, the updates and the notes.
 async fn document_cards<Q: Query>(cx: &Cx<Q>) -> Vec<(Route, Card)> {
-    let paths = cx.get(DocumentPaths).await;
-    let paths = paths
-        .iter()
-        .filter(|path| Location::of(path).is_some_and(|at| !at.is_site_page()));
-    let summaries = cx.all(paths.cloned().map(DocumentSummary)).await;
+    let documents = cx.get(Catalogue).await;
+    let documents = &documents.in_sections;
+    let summaries = cx.all(documents.iter().cloned().map(DocumentSummary)).await;
     let mut cards = Vec::new();
-    for summary in &summaries {
-        let directory = summary.source_path.parent().unwrap_or(Path::new(""));
+    for (document, summary) in documents.iter().zip(&summaries) {
+        let directory = document.directory();
         let beside = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
         let hero = match beside.contains_key(HERO_IMAGE) {
             true => sources(cx, vec![directory.join(HERO_IMAGE)]).await.pop(),
@@ -149,13 +146,16 @@ async fn document_cards<Q: Query>(cx: &Cx<Q>) -> Vec<(Route, Card)> {
         };
         let last_modified = match summary.last_modified {
             Some(last_modified) => last_modified,
-            None => cx.get(Dates(summary.source_path.clone())).await.last_commit,
+            None => {
+                let dates = cx.get(Dates(document.path().to_path_buf()));
+                dates.await.last_commit
+            }
         };
-        let route = Route::of(&summary.location);
+        let route = document.route();
         let title = Title {
             text: summary.title.clone(),
             label: route.section().map(Section::name),
-            subtitle: dates(summary, last_modified),
+            subtitle: Some(dates(summary, last_modified)),
             hero,
             ..Default::default()
         };
@@ -165,13 +165,13 @@ async fn document_cards<Q: Query>(cx: &Cx<Q>) -> Vec<(Route, Card)> {
 }
 
 /// When a document was published, and when it was last changed if that was on a later day.
-fn dates(summary: &Summary, last_modified: DateTime<Utc>) -> Option<String> {
-    let published = summary.datetime?;
+fn dates(summary: &Summary, last_modified: DateTime<Utc>) -> String {
+    let published = summary.datetime;
     let day = |date: DateTime<Utc>| date.format("%Y-%m-%d").to_string();
-    Some(match last_modified.date_naive() == published.date_naive() {
+    match last_modified.date_naive() == published.date_naive() {
         true => day(published),
         false => format!("{} · updated {}", day(published), day(last_modified)),
-    })
+    }
 }
 
 #[cfg(test)]

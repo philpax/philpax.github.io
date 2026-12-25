@@ -27,7 +27,7 @@ pub fn document_meta<'a>(
     let tags = document.tags.clone().unwrap_or_default();
     let segments = [
         kind.map(|kind| ("metadata-kind", html! { in bump; <span>{kind}</span> })),
-        Some(("metadata-date", document_time(context, document))),
+        Some(("metadata-date", document_time(bump, document))),
         document.status.as_ref()
             .map(|status| ("metadata-status", project_status(bump, status, StatusYear::Trailing))),
         word_count.map(|count| ("metadata-words", html! { in bump;
@@ -95,12 +95,8 @@ pub fn project_status<'a>(bump: &'a Bump, status: &ProjectStatus, year: StatusYe
 }
 
 /// Publish date of a post or update, or a note's last modification date.
-pub fn document_time<'a>(context: ViewContext<'a>, document: &Summary) -> Element<'a> {
-    let bump = context.bump;
-    let Some(when) = document.date() else {
-        context.missing_datetime(document);
-        return Element::Empty;
-    };
+pub fn document_time<'a>(bump: &'a Bump, document: &Summary) -> Element<'a> {
+    let when = document.date();
     html! { in bump;
         <time datetime={when.to_rfc3339()}>{display_date(when.date_naive())}</time>
     }
@@ -135,19 +131,10 @@ mod tests {
     use crate::views::testing;
 
     fn render(document: &Summary, word_count: Option<usize>, folders: &Folders) -> String {
-        let (html, errors) = render_with_errors(document, word_count, folders);
-        assert_eq!(errors, [""; 0]);
-        html
-    }
-
-    fn render_with_errors(
-        document: &Summary,
-        word_count: Option<usize>,
-        folders: &Folders,
-    ) -> (String, Vec<String>) {
         let (html, errors) =
             testing::render(|context| document_meta(context, document, word_count, folders));
-        (html.split_whitespace().collect(), errors)
+        assert_eq!(errors, [""; 0]);
+        html.split_whitespace().collect()
     }
 
     const BLOG: DocumentType = DocumentType::Post(Stream::Blog);
@@ -163,18 +150,6 @@ mod tests {
         };
         document.location.document_type = kind;
         document
-    }
-
-    #[test]
-    fn a_missing_date_is_an_error() {
-        let mut post = document(BLOG);
-        post.datetime = None;
-        let (html, errors) = render_with_errors(&post, Some(1234), &vec![]);
-        assert_eq!(
-            errors,
-            ["error: content/blog/a/index.md: no datetime in the frontmatter"]
-        );
-        assert!(!html.contains("<time") && html.contains("1,234words"));
     }
 
     #[test]

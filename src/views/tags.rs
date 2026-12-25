@@ -124,7 +124,7 @@ mod tests {
 
     /// Published in January 2025 on one day, and changed on another.
     fn document(kind: DocumentType, title: &str, day: u32, modified_day: u32) -> Listed {
-        let date = |day| chrono::Utc.with_ymd_and_hms(2025, 1, day, 0, 0, 0).single();
+        let date = |day| chrono::Utc.with_ymd_and_hms(2025, 1, day, 0, 0, 0).unwrap();
         let mut summary = match kind {
             DocumentType::Note => testing::note(&["shared"]),
             _ => testing::post("shared"),
@@ -134,7 +134,7 @@ mod tests {
             title: title.into(),
             title_markdown: parse_markdown(title),
             datetime: date(day),
-            last_modified: date(modified_day),
+            last_modified: Some(date(modified_day)),
             tags: Some(vec!["shared".into()]),
             ..summary
         };

@@ -2,27 +2,27 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
-use paxsite_content::{INDEX_FILENAME, Location, SitePage, Stream, notes_dir, tags_path};
+use paxsite_content::{INDEX_FILENAME, SitePage, Stream, notes_dir, tags_path};
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{
     Dir, Gardens, OgImages, Output, Outputs, Settings, Sheet, Stamp, TextOutput, Unreadable,
-    documents::{Anchors, Links},
+    catalogue::{Catalogue, Documents},
+    documents::{Declared, metadata},
+    embeds::{AllEmbeds, MissingMedia},
     files::{FileHash, GitDates},
-    links::{LinkTarget, MissingMedia, RedirectTarget, linked_file},
-    listings::{AllEmbeds, DocumentPaths, NotePaths, TagIndex, post_folders},
+    links::{LinkErrors, RedirectTarget},
     music::Music,
     outputs::STATIC,
-    summaries::TagsFile,
+    posts::post_folders,
+    tags::{TagIndex, TagsFile},
 };
 use crate::{
     diagnostics::{Diagnostic, Severity},
     fonts, gardens,
-    markdown::{Reference, Url},
-    route::Route,
 };
 
 /// Everything wrong with the site, errors first, and each once.
@@ -33,7 +33,7 @@ impl Query for SiteReport {
     type Output = Vec<Diagnostic>;
     const LEVEL: Level = Level::above(&[
         SiteDiagnostics::LEVEL,
-        DocumentPaths::LEVEL,
+        Catalogue::LEVEL,
         LinkErrors::LEVEL,
         Outputs::LEVEL,
         TextOutput::LEVEL,
@@ -42,8 +42,8 @@ impl Query for SiteReport {
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         let mut found = BTreeSet::from_iter(cx.get(SiteDiagnostics).await.iter().cloned());
-        let paths = cx.get(DocumentPaths).await;
-        let links = cx.all(paths.iter().cloned().map(LinkErrors));
+        let documents = cx.get(Catalogue).await;
+        let links = cx.all(documents.all().cloned().map(LinkErrors));
         found.extend(links.await.iter().flat_map(|errors| errors.iter().cloned()));
 
         let outputs = cx.get(Outputs).await;
@@ -85,30 +85,6 @@ impl Query for SiteReport {
     }
 }
 
-/// The links in a document that lead to no page, or to no heading of one.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct LinkErrors(pub PathBuf);
-
-impl Query for LinkErrors {
-    type Output = Vec<Diagnostic>;
-    const LEVEL: Level = Level::above(&[
-        Links::LEVEL,
-        LinkTarget::LEVEL,
-        DocumentUrls::LEVEL,
-        Anchors::LEVEL,
-    ]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let mut errors = Vec::new();
-        for url in cx.get(Links(self.0.clone())).await.iter() {
-            if let Some(error) = link_error(&cx, &self.0, url).await {
-                errors.push(Diagnostic::error(&self.0, error));
-            }
-        }
-        errors
-    }
-}
-
 /// The errors that belong to the site rather than to one page. Each leaves the rest of the
 /// site as good as it was, so that it can still be looked at.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -117,9 +93,9 @@ pub struct SiteDiagnostics;
 impl Query for SiteDiagnostics {
     type Output = Vec<Diagnostic>;
     const LEVEL: Level = Level::above(&[
-        DocumentPaths::LEVEL,
+        Catalogue::LEVEL,
+        Declared::LEVEL,
         GitDates::LEVEL,
-        NotePaths::LEVEL,
         RedirectTarget::LEVEL,
         TagsFile::LEVEL,
         TagIndex::LEVEL,
@@ -163,24 +139,33 @@ impl Query for SiteDiagnostics {
             }
         }
 
-        let documents = cx.get(DocumentPaths).await;
-        let dates = cx.all(documents.iter().cloned().map(GitDates));
-        for (path, dates) in documents.iter().zip(dates.await) {
+        let documents = cx.get(Catalogue).await;
+        let paths = documents.all().map(|file| file.path().to_path_buf());
+        for (file, dates) in documents.all().zip(cx.all(paths.map(GitDates)).await) {
             if let Err(error) = &*dates {
                 // Its page and its preview have the time of the file instead, which after a fresh
                 // checkout is the time of that.
                 let error = format!("its dates can't be found out: {error}");
-                found.push(Diagnostic::error(path, error));
+                found.push(Diagnostic::error(file.path(), error));
             }
         }
-
-        let redirects = cx.get(NotePaths).await.redirects();
-        for path in &redirects {
-            if let Err(error) = &*cx.get(RedirectTarget(path.clone())).await {
-                found.push(Diagnostic::error(path, error));
+        let posts = documents.in_sections.iter().filter(|file| !file.is_note());
+        for (post, declared) in posts
+            .clone()
+            .zip(cx.all(posts.cloned().map(Declared)).await)
+        {
+            if metadata(&declared).is_some_and(|metadata| metadata.datetime.is_none()) {
+                // Until it says, it is listed by when its file was committed.
+                let error = "no datetime in the frontmatter";
+                found.push(Diagnostic::error(post.path(), error));
             }
         }
-        found.extend(shared_outputs(&documents, &redirects));
+        for redirect in &documents.redirects {
+            if let Err(error) = &*cx.get(RedirectTarget(redirect.clone())).await {
+                found.push(Diagnostic::error(redirect.path(), error));
+            }
+        }
+        found.extend(shared_outputs(&documents));
         found.extend(tag_problems(&cx).await);
 
         let embeds = cx.get(AllEmbeds).await;
@@ -213,73 +198,22 @@ impl Query for SiteDiagnostics {
 
 // --- Private implementation details ---
 
-/// The file of each document by its page's URL.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct DocumentUrls;
-
-impl Query for DocumentUrls {
-    type Output = HashMap<String, PathBuf>;
-    const LEVEL: Level = Level::above(&[DocumentPaths::LEVEL]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let paths = cx.get(DocumentPaths).await;
-        let urls = paths
-            .iter()
-            .filter_map(|path| Some((Location::of(path)?.url_path(), path.clone())));
-        urls.collect()
-    }
-}
-
-/// What is wrong with the link to `url` in the document at `path`, if anything is.
-async fn link_error<Q: Query>(cx: &Cx<Q>, path: &Path, url: &str) -> Option<String> {
-    let (target, fragment) = match Url::of(url) {
-        Url::Document { fragment, .. } => {
-            let file = linked_file(&Reference {
-                directory: path.parent().unwrap_or(Path::new("")).to_path_buf(),
-                url: url.to_string(),
-            });
-            if cx.get(LinkTarget(file.clone())).await.is_none() {
-                return Some(format!("broken .md link '{url}'"));
-            }
-            (file, fragment?)
-        }
-        Url::Fragment(fragment) => (path.to_path_buf(), fragment),
-        Url::Site { path, fragment } => {
-            let fragment = fragment?;
-            // Anything else that is served has no headings that are known.
-            (cx.get(DocumentUrls).await.get(path)?.clone(), fragment)
-        }
-        Url::External | Url::File { .. } => return None,
-    };
-    if fragment.is_empty() {
-        return None;
-    }
-    let anchors = cx.get(Anchors(target.clone())).await;
-    if Option::as_ref(&anchors)?.contains(fragment) {
-        return None;
-    }
-    let page = Location::of(&target)?.url_path();
-    Some(format!("broken anchor '{url}' → '{page}#{fragment}'"))
-}
-
 /// Documents and redirects whose page or preview would take the place of an earlier one's.
 /// Their names differ, but not once they are made into URLs.
-fn shared_outputs(documents: &[PathBuf], redirects: &[PathBuf]) -> Vec<Diagnostic> {
-    let mut owners: HashMap<String, &Path> = HashMap::new();
+fn shared_outputs(documents: &Documents) -> Vec<Diagnostic> {
+    let mut owners: HashMap<String, _> = HashMap::new();
     let mut errors = Vec::new();
-    let documents = documents.iter().map(|path| (path, true));
-    for (path, has_preview) in documents.chain(redirects.iter().map(|path| (path, false))) {
-        let Some(location) = Location::of(path) else {
-            continue;
-        };
-        let route = Route::of(&location);
+    let redirects = documents.redirects.iter().map(|file| (file, false));
+    for (file, has_preview) in documents.all().map(|file| (file, true)).chain(redirects) {
+        let route = file.route();
         let preview = has_preview.then(|| route.preview_url());
         for output in std::iter::once(route.url()).chain(preview) {
             if let Some(owner) = owners.get(&output) {
+                let owner: &PathBuf = owner;
                 let error = format!("{output} is already used by {}", owner.display());
-                errors.push(Diagnostic::error(path, error));
+                errors.push(Diagnostic::error(file.path(), error));
             } else {
-                owners.insert(output, path);
+                owners.insert(output, file.path().to_path_buf());
             }
         }
     }
@@ -325,15 +259,10 @@ async fn tag_problems<Q: Query>(cx: &Cx<Q>) -> Vec<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::site::{Page, testing::TestSite};
-
-    /// What is wrong with a site, apart from the one thing that is with the fixture on purpose.
-    async fn report(site: &TestSite) -> Vec<String> {
-        let found = site.get(SiteReport).await;
-        let mut found: Vec<_> = found.iter().map(Diagnostic::to_string).collect();
-        found.retain(|found| !found.contains("unsupported language 'pug'"));
-        found
-    }
+    use crate::site::{
+        Page,
+        testing::{TestSite, document, report},
+    };
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_document_that_cannot_be_read_is_reported() {
@@ -374,8 +303,8 @@ mod tests {
         let error =
             |path: &str| format!("error: {path}: its dates can't be found out: Git is broken");
         let found = report(&site).await;
-        let documents = site.get(DocumentPaths).await;
-        assert_eq!(found.len(), documents.len(), "{found:#?}");
+        let documents = site.get(Catalogue).await.all().count();
+        assert_eq!(found.len(), documents, "{found:#?}");
         assert!(found.contains(&error(note)), "{found:#?}");
 
         // One that was never committed is no error, and one is asked about again once it is saved.
@@ -383,57 +312,11 @@ mod tests {
         site.save("content/notes/New.md", "New.\n\n<!-- more -->\n");
         site.save(note, site.io().text(note));
         let found = report(&site).await;
-        assert_eq!(found.len(), documents.len() - 1, "{found:#?}");
+        assert_eq!(found.len(), documents - 1, "{found:#?}");
         assert!(!found.contains(&error(note)), "{found:#?}");
         site.io().commit(6);
         site.rescan_head();
         assert_eq!(report(&site).await, [""; 0]);
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn links_are_checked_against_pages_and_their_headings() {
-        let site = TestSite::fixture();
-        site.save(
-            "content/notes/Deep/A.md",
-            "<!-- more -->\n\n# One `two`\n\n## Three",
-        );
-        site.save(
-            "content/notes/Deep/B.md",
-            "<!-- more -->\n\n# Here\n\n\
-             [a](A.md) [b](A.md#one-two) [c](../Deep/A.md#three) [d](#here) \
-             [e](/notes/deep/a/#three) [f](../../blog/first-post/index.md) \
-             [g](https://example.com/A.md#gone) [h](/styles.css#gone) [i](A.md#)\n\n\
-             [j](Gone.md) [k](A.md#gone) [l](#gone) [m](/notes/deep/a/#gone) \
-             [n](../A.md#three)",
-        );
-        assert_eq!(
-            report(&site).await,
-            [
-                "broken .md link '../A.md#three'",
-                "broken .md link 'Gone.md'",
-                "broken anchor '#gone' → '/notes/deep/b/#gone'",
-                "broken anchor '/notes/deep/a/#gone' → '/notes/deep/a/#gone'",
-                "broken anchor 'A.md#gone' → '/notes/deep/a/#gone'",
-            ]
-            .map(|error| format!("error: content/notes/Deep/B.md: {error}"))
-        );
-        // Which headings it has is no longer known, so links to them are left alone.
-        site.save("content/notes/Deep/A.md", "+++\nnonsense\n+++\n");
-        let mut found = report(&site).await;
-        assert!(
-            found
-                .remove(0)
-                .starts_with("error: content/notes/Deep/A.md: ")
-        );
-        assert_eq!(
-            found,
-            [
-                "broken .md link '../A.md#three'",
-                "broken .md link 'Gone.md'",
-                "broken anchor '#gone' → '/notes/deep/b/#gone'",
-            ]
-            .map(|error| format!("error: content/notes/Deep/B.md: {error}"))
-        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -477,6 +360,25 @@ mod tests {
         ] {
             let errors = after(|site| remove(site, path)).await;
             assert_eq!(errors, [format!("error: {path}: there is no such file")]);
+        }
+    }
+
+    /// However many pages list it. They have it by the date of its file meanwhile.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_post_without_a_date_is_reported_once() {
+        let site = TestSite::fixture();
+        let path = "content/updates/small-news/index.md";
+        let text = site.io().text(path);
+        let undated: Vec<_> = text
+            .lines()
+            .filter(|line| !line.starts_with("datetime"))
+            .collect();
+        site.save(path, undated.join("\n"));
+        let error = format!("error: {path}: no datetime in the frontmatter");
+        assert_eq!(report(&site).await, [error]);
+        for page in [Page::Front, Page::Document(document(path))] {
+            let html = site.get(page).await.text.unwrap();
+            assert!(html.contains("<time datetime=\"2025-01-01T00:00:00+00:00\">"));
         }
     }
 
@@ -544,7 +446,7 @@ mod tests {
         let site = TestSite::fixture();
         site.save("assets/baked/music.txt", "{");
         let page = site
-            .get(Page::Document("content/notes/Media/Music.md".into()))
+            .get(Page::Document(document("content/notes/Media/Music.md")))
             .await;
         assert_eq!(page.diagnostics, []);
         assert!(page.text.is_some());

@@ -1,15 +1,13 @@
 //! How far changes spread. Each test makes one edit to the fixture site, asks for every page,
 //! and looks at which were rendered again.
 
-use std::path::Path;
-
 use super::{
-    Feed, Io as _, Output, Outputs, Page, Settings, SiteReport,
-    checks::LinkErrors,
+    Feed, Output, Outputs, Page, Settings, SiteReport,
     documents::{DocumentBody, Raw},
     files::Text,
-    links::Highlight,
-    testing::{Ran, TestSite, settings},
+    links::LinkErrors,
+    resolve::Highlight,
+    testing::{Ran, TestSite, document, settings},
 };
 
 const ENGINE: &str = "content/notes/Projects/Engine.md";
@@ -38,7 +36,10 @@ impl TestSite {
     async fn rendered(&self) -> Vec<String> {
         let ran = self.render().await;
         let pages = ran.of::<Page>().into_iter().map(|page| match page {
-            Page::Document(path) => path.strip_prefix("content").unwrap().display().to_string(),
+            Page::Document(file) => {
+                let path = file.path().strip_prefix("content").unwrap();
+                path.display().to_string()
+            }
             Page::Tag(tag) => format!("#{tag}"),
             page => format!("{page:?}"),
         });
@@ -199,7 +200,7 @@ async fn heading_rename_rechecks_inbound_links() {
     );
     let ran = site.ran();
     let checked = ran.of::<LinkErrors>();
-    assert_eq!(checked, [&LinkErrors("content/notes/A.md".into())]);
+    assert_eq!(checked, [&LinkErrors(document("content/notes/A.md"))]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -231,78 +232,4 @@ async fn link_to_new_redirect_is_an_error() {
             ["error: content/notes/A.md: broken .md link 'B.md'"]
         );
     }
-}
-
-const POST: &str = "https://bsky.app/profile/example.test/post/3new";
-
-/// The fixture's archived post under another name, and a note that embeds it.
-fn new_embed(site: &TestSite) -> (String, Page) {
-    let archive = "content/notes/Projects/_bluesky/3abcxyz/post.json";
-    let post = site.io().text(archive);
-    let post = post
-        .replace("An archived post", "A new post")
-        .replace("3abcxyz", "3new");
-    let note = "content/notes/Projects/New.md";
-    let embed = format!("Text.\n\n<!-- more -->\n\n<BlueskyPost post=\"{POST}\" />");
-    site.save(note, embed);
-    (post, Page::Document(note.into()))
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn missing_embed_is_a_placeholder() {
-    let site = TestSite::fixture();
-    let (_, page) = new_embed(&site);
-    let rendered = site.get(page).await;
-    assert!(rendered.text.unwrap().contains("has not been fetched yet"));
-    let found: Vec<_> = rendered
-        .diagnostics
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-    assert_eq!(
-        found,
-        [format!(
-            "warning: content/notes/Projects/New.md: the Bluesky post {POST} \
-             has not been fetched yet"
-        )]
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn build_fetches_missing_embeds() {
-    let mut site = TestSite::fixture();
-    let (post, page) = new_embed(&site);
-    let errors = site.fetch_posts().await;
-    let errors: Vec<_> = errors.iter().map(ToString::to_string).collect();
-    assert_eq!(
-        errors,
-        ["error: content/notes/Projects/New.md: nobody posted that"]
-    );
-
-    site.io().publish_post(POST, &post);
-    assert_eq!(site.fetch_posts().await, []);
-    let rendered = site.get(page).await;
-    assert!(rendered.text.unwrap().contains("A new post"));
-    assert_eq!(rendered.diagnostics, []);
-
-    // With nothing to fetch, nothing counts as changed.
-    let revision = site.engine().revision();
-    assert_eq!(site.fetch_posts().await, []);
-    assert_eq!(site.engine().revision(), revision);
-
-    // One that is broken or has lost some of its media is an error of the site, and not one of
-    // fetching too.
-    let archive = Path::new("content/notes/Projects/_bluesky/3abcxyz");
-    let poster = archive.join("poster.png");
-    let picture = site.io().read(&poster).unwrap();
-    site.io().remove(&poster);
-    site.rescan([poster.clone()]);
-    assert_eq!(site.fetch_posts().await, []);
-    let errors = site.errors().await;
-    assert_eq!(errors.len(), 1, "{errors:#?}");
-    site.save(poster, picture);
-    site.save(archive.join("post.json"), "{");
-    assert_eq!(site.fetch_posts().await, []);
-    let errors = site.errors().await;
-    assert_eq!(errors.len(), 1, "{errors:#?}");
 }

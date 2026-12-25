@@ -2,13 +2,15 @@
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    path::{Path, PathBuf},
     sync::Arc,
 };
 
 use paxsite_content::{DocumentId, DocumentType, Location, slugify};
 
-use crate::views::data::{Branch, Folders, Summary};
+use crate::{
+    site::documents::DocumentFile,
+    views::data::{Branch, Folders, Summary},
+};
 
 /// A folder of notes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,20 +30,14 @@ pub enum Child {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Leaf {
-    Note(Note),
-    /// The path of a note that only redirects.
-    Redirect(PathBuf),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Note {
-    pub path: PathBuf,
-    pub location: Location,
+    Note(DocumentFile),
+    /// A note that only redirects.
+    Redirect(DocumentFile),
 }
 
 impl Folder {
     /// Every note in the folder and those in it, without redirects.
-    pub fn notes(&self) -> Vec<&Note> {
+    pub fn notes(&self) -> Vec<&DocumentFile> {
         let mut notes: Vec<_> = self.page().into_iter().collect();
         for child in self.children.values() {
             match child {
@@ -53,38 +49,40 @@ impl Folder {
         notes
     }
 
-    /// The paths of the notes that only redirect.
-    pub fn redirects(&self) -> Vec<PathBuf> {
-        let redirect = |leaf: &Leaf| match leaf {
-            Leaf::Redirect(path) => Some(path.clone()),
-            Leaf::Note(_) => None,
-        };
-        let mut paths: Vec<_> = self.index.iter().filter_map(redirect).collect();
-        for child in self.children.values() {
-            match child {
-                Child::Folder(folder) => paths.extend(folder.redirects()),
-                Child::Leaf(leaf) => paths.extend(redirect(leaf)),
+    /// The notes that only redirect.
+    pub fn redirects(&self) -> Vec<&DocumentFile> {
+        fn redirect(leaf: &Leaf) -> Option<&DocumentFile> {
+            match leaf {
+                Leaf::Redirect(file) => Some(file),
+                Leaf::Note(_) => None,
             }
         }
-        paths
+        let mut files: Vec<_> = self.index.iter().filter_map(redirect).collect();
+        for child in self.children.values() {
+            match child {
+                Child::Folder(folder) => files.extend(folder.redirects()),
+                Child::Leaf(leaf) => files.extend(redirect(leaf)),
+            }
+        }
+        files
     }
 }
 
 /// A folder's children as rows of the rail: folders first, then notes, each by name. A folder
 /// holding only its own page is a note. `path` is the folder's own, as slugs, and `summaries`
-/// has every note by its path.
+/// has every note.
 pub fn branches(
     folder: &Folder,
     path: &[String],
-    summaries: &HashMap<&Path, Arc<Summary>>,
+    summaries: &HashMap<&DocumentFile, Arc<Summary>>,
 ) -> Vec<Branch> {
-    let leaf = |note: &Note| {
-        let summary = &summaries[note.path.as_path()];
+    let leaf = |note: &DocumentFile| {
+        let summary = &summaries[note];
         Branch {
             path: summary.location.id.clone(),
             label: summary.title.clone(),
             route: Some(summary.url_path()),
-            at: summary.date(),
+            at: Some(summary.date()),
             children: vec![],
         }
     };
@@ -99,12 +97,10 @@ pub fn branches(
                     return None;
                 }
                 let path = [path, &[slugify(&folder.name)]].concat();
-                let dates = notes
-                    .iter()
-                    .filter_map(|note| summaries[note.path.as_path()].date());
+                let dates = notes.iter().map(|note| summaries[*note].date());
                 Some(Branch {
                     label: folder.name.clone(),
-                    route: folder.page().map(|note| note.location.url_path()),
+                    route: folder.page().map(|note| note.location().url_path()),
                     at: dates.max(),
                     children: branches(folder, &path, summaries),
                     path,
@@ -121,11 +117,11 @@ pub fn branches(
 
 /// The notes to list on the page of the note `id`, if it's a folder's: those immediately
 /// below it, subfolders first and then notes, each by title.
-pub fn child_notes<'a>(tree: &'a Folder, id: &DocumentId) -> Vec<&'a Note> {
+pub fn child_notes<'a>(tree: &'a Folder, id: &DocumentId) -> Vec<&'a DocumentFile> {
     let Some(folder) = folder_of(tree, id) else {
         return vec![];
     };
-    let mut entries: Vec<(bool, &Note)> = folder
+    let mut entries: Vec<(bool, &DocumentFile)> = folder
         .children
         .values()
         .filter_map(|child| match child {
@@ -135,18 +131,15 @@ pub fn child_notes<'a>(tree: &'a Folder, id: &DocumentId) -> Vec<&'a Note> {
         })
         .collect();
     entries.sort_by_cached_key(|(folder, note)| {
-        let title = note.location.title().to_lowercase();
-        (!*folder, title, note.location.id.clone())
+        let title = note.location().title().to_lowercase();
+        (!*folder, title, note.location().id.clone())
     });
     entries.into_iter().map(|(_, note)| note).collect()
 }
 
 /// A note's parent folders. `notes` holds the id of every note, which a folder needs one of
-/// for its page. Any other document has none.
+/// for its page.
 pub fn parent_folders(location: &Location, notes: &HashSet<DocumentId>) -> Folders {
-    if location.document_type != DocumentType::Note {
-        return vec![];
-    }
     (1..location.display_path.len())
         .map(|depth| {
             let folder = Location {
@@ -164,7 +157,7 @@ pub fn parent_folders(location: &Location, notes: &HashSet<DocumentId>) -> Folde
 
 impl Folder {
     /// The note that is the folder's own page.
-    fn page(&self) -> Option<&Note> {
+    fn page(&self) -> Option<&DocumentFile> {
         match &self.index {
             Some(Leaf::Note(note)) => Some(note),
             Some(Leaf::Redirect(_)) | None => None,
@@ -180,7 +173,7 @@ impl Folder {
 
 /// The folder whose own page is the note `id`.
 fn folder_of<'a>(folder: &'a Folder, id: &DocumentId) -> Option<&'a Folder> {
-    if folder.page().is_some_and(|note| note.location.id == *id) {
+    if folder.page().is_some_and(|note| note.location().id == *id) {
         return Some(folder);
     }
     folder.children.values().find_map(|child| match child {
@@ -192,19 +185,16 @@ fn folder_of<'a>(folder: &'a Folder, id: &DocumentId) -> Option<&'a Folder> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::views::testing;
+    use crate::{site::testing::document, views::testing};
 
     /// A note at `path`, given as its folders and its name.
     fn note(path: &[&str]) -> Leaf {
-        let note = testing::note(path);
-        Leaf::Note(Note {
-            path: note.source_path,
-            location: note.location,
-        })
+        let path = testing::note(path).source_path;
+        Leaf::Note(DocumentFile::at(&path).unwrap())
     }
 
     fn redirect() -> Leaf {
-        Leaf::Redirect("redirect.md".into())
+        Leaf::Redirect(document("content/notes/Redirect.md"))
     }
 
     fn folder<const N: usize>(
@@ -266,7 +256,7 @@ mod tests {
         let children = |path: &str| -> Vec<String> {
             child_notes(&tree(), &id(path))
                 .iter()
-                .map(|note| note.location.title())
+                .map(|note| note.location().title())
                 .collect()
         };
         assert_eq!(children("projects"), ["Zeta", "Alpha", "beta"]);
@@ -314,8 +304,8 @@ mod tests {
         let tree = tree();
         let summaries = (tree.notes().into_iter())
             .map(|note| {
-                let summary = testing::summary(note.path.clone());
-                (note.path.as_path(), Arc::new(summary))
+                let summary = testing::summary(note.path().to_path_buf());
+                (note, Arc::new(summary))
             })
             .collect();
         let branches = branches(&tree, &[], &summaries);
@@ -338,6 +328,5 @@ mod tests {
                 ("Missing".to_string(), None),
             ]
         );
-        assert_eq!(parent_folders(&testing::post("a").location, &notes), []);
     }
 }

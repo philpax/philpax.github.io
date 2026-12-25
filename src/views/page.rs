@@ -48,7 +48,7 @@ impl PageInfo {
         let description = summary.short.as_ref().unwrap_or(&document.body.description);
         Self {
             tags: summary.tags.as_ref().map(|tags| tags.join(", ")),
-            published: summary.datetime.filter(|_| !summary.is_note()),
+            published: (!summary.is_note()).then_some(summary.datetime),
             modified: summary.last_modified,
             is_draft: summary.draft,
             record: summary.standard_site_uri.clone(),

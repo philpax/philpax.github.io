@@ -1,148 +1,14 @@
-//! Which documents there are, and in what order pages list them. Most of these give paths
-//! rather than summaries, so that a page only depends on the summaries it shows.
+//! What lists of documents show. Which documents are in them is asked for apart from this, so that
+//! a page only depends on the summaries it shows.
 
-use std::{
-    collections::{BTreeMap, HashSet},
-    path::{Path, PathBuf},
-};
-
-use paxsite_content::{
-    DocumentId, DocumentType, INDEX_FILENAME, Location, MD_EXTENSION, SitePage, Source, Stream,
-    Tag, bluesky::ARCHIVE_DIRECTORY, notes_dir,
-};
 use paxsite_engine::{Cx, Level, Query};
 
 use super::{
-    Dir, EntryKind, Settings, Stamp,
-    documents::{Embeds, Raw},
+    documents::DocumentFile,
+    notes::{NoteFolders, NoteTree, branches},
     summaries::DocumentSummary,
 };
-use crate::{
-    markdown::Reference,
-    notes_tree::{Child, Folder, Leaf, Note, branches, child_notes, parent_folders},
-    views::data::{Branch, Folders, Listed},
-};
-
-/// The posts of a stream, newest first. Without drafts, unless the site has them.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Collection(pub Stream);
-
-impl Query for Collection {
-    type Output = Vec<PathBuf>;
-    const LEVEL: Level = Level::above(&[DocumentSummary::LEVEL]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let drafts = cx.input(Settings).is_some_and(|settings| settings.drafts);
-        let paths = post_folders(&cx, self.0)
-            .into_iter()
-            .map(|folder| folder.join(INDEX_FILENAME))
-            .filter(|index| cx.input(Stamp(index.clone())).is_some())
-            .map(DocumentSummary);
-        let mut posts = cx.all(paths).await;
-        posts.retain(|post| drafts || !post.draft);
-        posts.sort_by(|a, b| {
-            (b.datetime.cmp(&a.datetime)).then_with(|| a.location.id.cmp(&b.location.id))
-        });
-        posts.iter().map(|post| post.source_path.clone()).collect()
-    }
-}
-
-/// The folders that should each hold a post of the stream.
-pub fn post_folders<Q: Query>(cx: &Cx<Q>, stream: Stream) -> Vec<PathBuf> {
-    let collection = stream.content_dir();
-    let entries = cx.input(Dir(collection.clone())).unwrap_or_default();
-    entries
-        .iter()
-        .filter(|(_, kind)| **kind == EntryKind::Directory)
-        .map(|(name, _)| collection.join(name))
-        .collect()
-}
-
-/// The notes as their folders hold them.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct NotePaths;
-
-impl Query for NotePaths {
-    type Output = Folder;
-    const LEVEL: Level = Level::above(&[IsRedirect::LEVEL]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let mut files = Vec::new();
-        note_files(&cx, &notes_dir(), &mut files);
-        let redirects = cx.all(files.iter().cloned().map(IsRedirect)).await;
-        let redirects: HashSet<&PathBuf> = files
-            .iter()
-            .zip(redirects)
-            .filter_map(|(file, is_redirect)| is_redirect.then_some(file))
-            .collect();
-        note_folder(&cx, &notes_dir(), &redirects)
-    }
-}
-
-/// Whether a note only redirects. Asked on its own because an edit rarely changes it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct IsRedirect(PathBuf);
-
-impl Query for IsRedirect {
-    type Output = bool;
-    const LEVEL: Level = Level::above(&[Raw::LEVEL]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        matches!(&*cx.get(Raw(self.0)).await, Ok(Source::Redirect(_)))
-    }
-}
-
-/// The id of every note that has a page.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct NoteIds;
-
-impl Query for NoteIds {
-    type Output = HashSet<DocumentId>;
-    const LEVEL: Level = Level::above(&[NotePaths::LEVEL]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let paths = cx.get(NotePaths).await;
-        let notes = paths.notes().into_iter();
-        notes.map(|note| note.location.id.clone()).collect()
-    }
-}
-
-/// The folders a document is in, if it's a note.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct NoteFolders(pub PathBuf);
-
-impl Query for NoteFolders {
-    type Output = Folders;
-    const LEVEL: Level = Level::above(&[NoteIds::LEVEL]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        match Location::of(&self.0) {
-            Some(location) if location.document_type == DocumentType::Note => {
-                parent_folders(&location, &*cx.get(NoteIds).await)
-            }
-            _ => Folders::new(),
-        }
-    }
-}
-
-/// The notes to list on a note's page, if it's a folder's.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct NoteChildren(pub PathBuf);
-
-impl Query for NoteChildren {
-    type Output = Vec<PathBuf>;
-    const LEVEL: Level = Level::above(&[NotePaths::LEVEL]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let location = match Location::of(&self.0) {
-            Some(location) if location.document_type == DocumentType::Note => location,
-            _ => return vec![],
-        };
-        let paths = cx.get(NotePaths).await;
-        let children = child_notes(&paths, &location.id);
-        children.iter().map(|note| note.path.clone()).collect()
-    }
-}
+use crate::views::data::{Branch, Listed};
 
 /// The rail beside every note. It has no excerpts, so that editing one doesn't render every
 /// note again.
@@ -151,15 +17,14 @@ pub struct RailTree;
 
 impl Query for RailTree {
     type Output = Vec<Branch>;
-    const LEVEL: Level = Level::above(&[NotePaths::LEVEL, DocumentSummary::LEVEL]);
+    const LEVEL: Level = Level::above(&[NoteTree::LEVEL, DocumentSummary::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let paths = cx.get(NotePaths).await;
-        let notes = paths.notes().into_iter();
-        let notes: Vec<_> = notes.map(|note| note.path.as_path()).collect();
-        let summaries = notes.iter().map(|path| DocumentSummary(path.to_path_buf()));
+        let tree = cx.get(NoteTree).await;
+        let notes = tree.notes();
+        let summaries = notes.iter().map(|note| DocumentSummary((*note).clone()));
         let summaries = cx.all(summaries).await;
-        branches(&paths, &[], &notes.into_iter().zip(summaries).collect())
+        branches(&tree, &[], &notes.into_iter().zip(summaries).collect())
     }
 }
 
@@ -170,123 +35,31 @@ pub struct RecentNotes;
 const RECENT_NOTES: usize = 5;
 
 impl Query for RecentNotes {
-    type Output = Vec<PathBuf>;
-    const LEVEL: Level = Level::above(&[NotePaths::LEVEL, DocumentSummary::LEVEL]);
+    type Output = Vec<DocumentFile>;
+    const LEVEL: Level = Level::above(&[NoteTree::LEVEL, DocumentSummary::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let paths = cx.get(NotePaths).await;
-        let notes = paths.notes().into_iter();
-        let summaries = notes
-            // The section's own page is the index, not a note.
-            .filter(|note| !note.location.id.is_empty())
-            .map(|note| DocumentSummary(note.path.clone()));
-        let mut summaries = cx.all(summaries).await;
-        summaries.sort_by_key(|note| std::cmp::Reverse(note.date()));
-        summaries
-            .iter()
-            .take(RECENT_NOTES)
-            .map(|note| note.source_path.clone())
-            .collect()
-    }
-}
-
-/// Every document with a page of its own or a part in one.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct DocumentPaths;
-
-impl Query for DocumentPaths {
-    type Output = Vec<PathBuf>;
-    const LEVEL: Level = Level::above(&[Collection::LEVEL, NotePaths::LEVEL]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let mut paths = Vec::new();
-        for collection in cx.all(Stream::ALL.map(Collection)).await {
-            paths.extend(collection.iter().cloned());
-        }
-        let pages = SitePage::ALL.map(SitePage::path).into_iter();
-        paths.extend(pages.filter(|page| cx.input(Stamp(page.clone())).is_some()));
-        let notes = cx.get(NotePaths).await;
-        let notes = notes.notes().into_iter();
-        paths.extend(notes.map(|note| note.path.clone()));
-        paths
-    }
-}
-
-/// Every embedded Bluesky post, with a document that embeds it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct AllEmbeds;
-
-impl Query for AllEmbeds {
-    type Output = BTreeMap<Reference, PathBuf>;
-    const LEVEL: Level = Level::above(&[DocumentPaths::LEVEL, Embeds::LEVEL]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let paths = cx.get(DocumentPaths).await;
-        let embeds = cx.all(paths.iter().cloned().map(Embeds)).await;
-        let mut all = BTreeMap::new();
-        for (path, urls) in paths.iter().zip(embeds) {
-            for url in urls.iter() {
-                let post = Reference {
-                    directory: path.parent().unwrap_or(Path::new("")).to_path_buf(),
-                    url: url.clone(),
-                };
-                all.entry(post).or_insert_with(|| path.clone());
-            }
-        }
-        all
-    }
-}
-
-/// Every tag that a document has, by its own name, with those documents.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct TagIndex;
-
-impl Query for TagIndex {
-    type Output = BTreeMap<Tag, Vec<PathBuf>>;
-    const LEVEL: Level = Level::above(&[DocumentPaths::LEVEL, DocumentSummary::LEVEL]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let paths = cx.get(DocumentPaths).await;
-        let documents =
-            (paths.iter()).filter(|path| Location::of(path).is_some_and(|at| !at.is_site_page()));
-        let summaries = documents.cloned().map(DocumentSummary);
-        let mut index = BTreeMap::<Tag, Vec<PathBuf>>::new();
-        for summary in cx.all(summaries).await {
-            for tag in summary.tags.iter().flatten() {
-                let members = index.entry(tag.clone()).or_default();
-                members.push(summary.source_path.clone());
-            }
-        }
-        // Not by date, which would change it more often. The tag's page sorts them itself.
-        for members in index.values_mut() {
-            members.sort();
-        }
-        index
-    }
-}
-
-/// The documents with a tag.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct TagMembers(pub Tag);
-
-impl Query for TagMembers {
-    type Output = Vec<PathBuf>;
-    const LEVEL: Level = Level::above(&[TagIndex::LEVEL]);
-
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let index = cx.get(TagIndex).await;
-        index.get(&self.0).cloned().unwrap_or_default()
+        let tree = cx.get(NoteTree).await;
+        let mut notes = tree.notes();
+        // The section's own page is the index, not a note.
+        notes.retain(|note| !note.location().id.is_empty());
+        let summaries = notes.iter().map(|note| DocumentSummary((*note).clone()));
+        let summaries = cx.all(summaries).await;
+        let mut notes: Vec<_> = notes.into_iter().zip(summaries).collect();
+        notes.sort_by_key(|(_, summary)| std::cmp::Reverse(summary.date()));
+        let newest = notes.into_iter().take(RECENT_NOTES);
+        newest.map(|(note, _)| note.clone()).collect()
     }
 }
 
 /// What [`listed`] reads, for the queries that call it.
 pub const LISTED_LEVEL: Level = Level::above(&[DocumentSummary::LEVEL, NoteFolders::LEVEL]);
 
-/// Everything that lists show of the documents at `paths`.
-pub async fn listed<Q: Query>(cx: &Cx<Q>, paths: &[PathBuf]) -> Vec<Listed> {
-    let summaries = cx.all(paths.iter().cloned().map(DocumentSummary));
+/// Everything that lists show of `documents`.
+pub async fn listed<Q: Query>(cx: &Cx<Q>, documents: &[DocumentFile]) -> Vec<Listed> {
+    let summaries = cx.all(documents.iter().cloned().map(DocumentSummary));
     let summaries = summaries.await;
-    let folders = cx.all(paths.iter().cloned().map(NoteFolders));
+    let folders = cx.all(documents.iter().cloned().map(NoteFolders));
     let folders = folders.await;
     summaries
         .into_iter()
@@ -295,202 +68,19 @@ pub async fn listed<Q: Query>(cx: &Cx<Q>, paths: &[PathBuf]) -> Vec<Listed> {
         .collect()
 }
 
-// --- Private implementation details ---
-
-/// What a folder of notes has in it, apart from the archives of Bluesky posts.
-fn folder_entries<Q: Query>(cx: &Cx<Q>, folder: &Path) -> Vec<(PathBuf, EntryKind)> {
-    let entries = cx.input(Dir(folder.to_path_buf())).unwrap_or_default();
-    entries
-        .iter()
-        .filter(|(name, _)| *name != ARCHIVE_DIRECTORY)
-        .map(|(name, kind)| (folder.join(name), *kind))
-        .filter(|(path, kind)| {
-            *kind == EntryKind::Directory || path.extension().is_some_and(|e| e == MD_EXTENSION)
-        })
-        .collect()
-}
-
-/// Every note under `folder`, redirects included.
-fn note_files<Q: Query>(cx: &Cx<Q>, folder: &Path, files: &mut Vec<PathBuf>) {
-    for (path, kind) in folder_entries(cx, folder) {
-        match kind {
-            EntryKind::Directory => note_files(cx, &path, files),
-            EntryKind::File => files.push(path),
-        }
-    }
-}
-
-fn note_folder<Q: Query>(cx: &Cx<Q>, folder: &Path, redirects: &HashSet<&PathBuf>) -> Folder {
-    let locate = |path: &Path| Location::of(path).expect("a Markdown file is a note");
-    let name_of = |location: &Location| location.display_path.last().cloned().unwrap_or_default();
-    let leaf = |path: &Path| {
-        let path = path.to_path_buf();
-        match redirects.contains(&path) {
-            true => Leaf::Redirect(path),
-            false => Leaf::Note(Note {
-                location: locate(&path),
-                path,
-            }),
-        }
-    };
-
-    let index_path = folder.join(INDEX_FILENAME);
-    let mut index = None;
-    let mut children = BTreeMap::new();
-    for (path, kind) in folder_entries(cx, folder) {
-        let (name, node) = match kind {
-            EntryKind::File if path == index_path => {
-                index = Some(leaf(&path));
-                continue;
-            }
-            EntryKind::File => (name_of(&locate(&path)), Child::Leaf(leaf(&path))),
-            EntryKind::Directory => {
-                let folder = note_folder(cx, &path, redirects);
-                (folder.name.clone(), Child::Folder(folder))
-            }
-        };
-        // A folder and a note can share a name, and then a URL. Both are kept, so that this
-        // can be reported.
-        let name = match children.contains_key(&name) {
-            true => path.to_string_lossy().into_owned(),
-            false => name,
-        };
-        children.insert(name, node);
-    }
-    Folder {
-        // The index's place is its folder's, even if there is none.
-        name: name_of(&locate(&index_path)),
-        index,
-        children,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::site::testing::{TestSite, settings};
-
-    fn post(title: &str, day: u32, more: &str) -> String {
-        format!(
-            "+++\ntitle = \"{title}\"\ndatetime = 2025-01-{day:02}T00:00:00Z\n{more}\n+++\nText."
-        )
-    }
+    use crate::site::testing::{TestSite, document};
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn posts_are_newest_first_and_leave_out_drafts() {
-        let site = TestSite::of(&[
-            ("content/blog/b/index.md", &post("B", 1, "")),
-            ("content/blog/a/index.md", &post("A", 1, "")),
-            (
-                "content/blog/draft/index.md",
-                &post("Draft", 3, "draft = true"),
-            ),
-            ("content/blog/new/index.md", &post("New", 2, "")),
-            ("content/blog/empty/image.png", ""),
-            // Dated by its file, which is newer.
-            ("content/blog/broken/index.md", "+++\nnonsense\n+++\n"),
-        ]);
-        let slugs = async |site: &TestSite| -> Vec<String> {
-            let posts = site.get(Collection(Stream::Blog)).await;
-            let folders = posts.iter().map(|post| post.parent().unwrap());
-            folders
-                .map(|folder| folder.file_name().unwrap().to_str().unwrap().into())
-                .collect()
-        };
-        assert_eq!(slugs(&site).await, ["broken", "draft", "new", "a", "b"]);
-        site.engine()
-            .edit(|edit| edit.set(Settings, settings(false)));
-        assert_eq!(slugs(&site).await, ["broken", "new", "a", "b"]);
-        let broken = DocumentSummary("content/blog/broken/index.md".into());
-        assert_eq!(site.get(broken).await.title, "broken");
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn notes_are_found_in_their_folders() {
+    async fn the_notes_changed_last_come_first() {
         let site = TestSite::fixture();
-        let paths = site.get(NotePaths).await;
-        let notes: Vec<_> = (paths.notes().iter())
-            .map(|note| note.location.id.join("/"))
-            .collect();
-        assert_eq!(
-            notes,
-            [
-                "",
-                "loose/untitled-thing",
-                "media/music",
-                "postcards",
-                "projects",
-                "projects/engine",
-                "projects/tools",
-                "projects/tools/deep",
-                "projects/tools/hammer",
-            ]
-        );
-        let children = NoteChildren("content/notes/Projects/index.md".into());
-        assert_eq!(
-            site.get(children).await,
-            [
-                PathBuf::from("content/notes/Projects/Tools/index.md"),
-                PathBuf::from("content/notes/Projects/Engine.md"),
-            ]
-        );
-        let folders = NoteFolders("content/notes/Loose/Untitled_thing.md".into());
-        assert_eq!(site.get(folders).await, [("Loose".to_string(), None)]);
-    }
-
-    /// This post has the same id as the folder.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_post_does_not_list_the_notes_of_a_folder() {
-        let site = TestSite::fixture();
-        let of = async |path: &str| site.get(NoteChildren(path.into())).await;
-        site.save("content/blog/projects/index.md", post("Projects", 1, ""));
-        assert_eq!(
-            of("content/blog/projects/index.md").await,
-            [""; 0].map(PathBuf::from)
-        );
-        assert_eq!(of("content/notes/Projects/index.md").await.len(), 2);
-    }
-
-    /// `X.md` and `X/index.md` have the same name and the same URL.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_note_and_a_folder_of_one_name_are_both_kept() {
-        let site = TestSite::of(&[
-            ("content/notes/X.md", "One."),
-            ("content/notes/X/index.md", "Two."),
-            ("content/notes/X/Y.md", "Three."),
-        ]);
-        let paths = site.get(NotePaths).await;
-        assert_eq!(paths.notes().len(), 3);
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn tags_are_indexed_by_their_own_names() {
-        let site = TestSite::fixture();
-        let index = site.get(TagIndex).await;
-        let tags: Vec<_> = index.keys().map(String::as_str).collect();
-        assert_eq!(tags, ["building", "music", "news"]);
-        // It has this tag by two names.
-        let post = PathBuf::from("content/blog/first-post/index.md");
-        let members = site.get(TagMembers("building".into())).await;
-        assert_eq!(members.iter().filter(|member| **member == post).count(), 1);
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_note_with_the_library_is_as_new_as_the_library() {
-        let site = TestSite::fixture();
-        let music = DocumentSummary("content/notes/Media/Music.md".into());
-        let before = site.get(music.clone()).await;
-        site.save("content/notes/Projects/New.md", "New.");
-        assert_eq!(site.get(music.clone()).await, before);
-        // What counts is the export, and not when its file was last written.
-        let library = site.io().text("assets/baked/music.txt");
-        site.save("assets/baked/music.txt", library.clone() + "\n");
-        assert_eq!(site.get(music.clone()).await, before);
-        let newer = library.replace("2025-01-10T", "2025-03-10T");
-        site.save("assets/baked/music.txt", newer);
-        let after = site.get(music).await;
-        assert!(after.last_modified > before.last_modified);
-        assert_eq!(after.datetime, before.datetime);
-        assert_eq!(site.get(RecentNotes).await.len(), RECENT_NOTES);
+        let new = "content/notes/New.md";
+        site.save(new, "New.");
+        let recent = site.get(RecentNotes).await;
+        assert_eq!(recent.len(), RECENT_NOTES);
+        assert_eq!(recent[0], document(new));
+        assert!(!recent.contains(&document("content/notes/index.md")));
     }
 }

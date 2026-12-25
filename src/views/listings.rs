@@ -58,15 +58,9 @@ pub fn index_row<'a>(
 /// are none.
 pub fn year_groups<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Element<'a> {
     let bump = context.bump;
-    let year = |doc: &Listed| doc.summary.datetime.map(|datetime| datetime.year());
-    let mut years: Vec<i32> = vec![];
-    for doc in documents {
-        match year(doc) {
-            Some(year) if !years.contains(&year) => years.push(year),
-            Some(_) => {}
-            None => context.missing_datetime(&doc.summary),
-        }
-    }
+    let year = |doc: &Listed| doc.summary.datetime.year();
+    let mut years: Vec<i32> = documents.iter().map(year).collect();
+    years.dedup();
     html! { in bump;
         <>
         {documents.is_empty().then(|| html! { in bump;
@@ -74,7 +68,7 @@ pub fn year_groups<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Elemen
         })}
         <div class="index-groups">
             #{years.into_iter().map(|group_year| {
-                let group = documents.iter().filter(|d| year(d) == Some(group_year));
+                let group = documents.iter().filter(|d| year(d) == group_year);
                 index_row(
                     bump,
                     &group_year.to_string(),
@@ -131,7 +125,7 @@ pub fn dated_list<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Element
         <ul class="stack" style={gap("2-5")}>
             #{documents.iter().map(|Listed { summary, folders }| html! { in bump;
                 <li class="dated-row">
-                    {document_time(context, summary)}
+                    {document_time(bump, summary)}
                     <span class="dated-entry">
                         <A href={summary.url_path()}>{summary.title.clone()}</A>
                         {summary.draft.then(|| html! { in bump; <em>{document::DRAFT}</em> })}
@@ -169,7 +163,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::views::testing::{note, post, render};
+    use crate::views::testing::{note, render};
 
     #[test]
     fn note_paths_link_each_parent_and_use_slashes() {
@@ -205,24 +199,5 @@ mod tests {
                 assert!(html.contains("<p>A &lt; B &amp; C.</p>"));
             }
         }
-    }
-
-    #[test]
-    fn a_post_with_no_date_is_an_error_in_its_index() {
-        let listed = |summary| Listed {
-            summary: Arc::new(summary),
-            folders: Arc::default(),
-        };
-        let undated = listed(Summary {
-            datetime: None,
-            ..post("a")
-        });
-        let dated = listed(post("b"));
-        let (html, errors) = render(|context| year_groups(context, &[dated.clone(), undated]));
-        assert!(html.contains("2025") && html.contains("href=\"/blog/b/\""));
-        assert_eq!(
-            errors,
-            ["error: content/blog/a/index.md: no datetime in the frontmatter"]
-        );
     }
 }

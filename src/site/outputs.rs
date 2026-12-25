@@ -6,23 +6,18 @@ use std::{
     sync::Arc,
 };
 
-use paxsite_content::{CONTENT_DIR, Location, Stream, standard_site};
+use paxsite_content::{CONTENT_DIR, Stream, standard_site};
 use paxsite_engine::{Artifact, Cx, Engine, Level, Panicked, Query};
 
 use super::{
     Feed, FontCut, Gardens, Icons, OgImages, Page, Pages, Previews, Script, SiteIo, Stamp,
     Stylesheet,
-    documents::{Embeds, files_beside},
+    attachments::{directory_of, files_beside},
+    catalogue::Catalogue,
+    embeds::{BlueskyPost, Embeds},
     files::{FileHash, ImageSize, KnownFile, KnownFiles, files_in},
-    links::BlueskyPost,
-    listings::DocumentPaths,
 };
-use crate::{
-    diagnostics::Diagnostic,
-    layout,
-    markdown::{Embed, Reference},
-    route::{Asset, Route},
-};
+use crate::{diagnostics::Diagnostic, layout, markdown::Embed, route::Asset};
 
 /// Every file of the site, by its path from the root of the output. Nothing else says what
 /// exists: a build deletes whatever this leaves out.
@@ -132,7 +127,7 @@ impl Query for Outputs {
         OgImages::LEVEL,
         Icons::LEVEL,
         Gardens::LEVEL,
-        DocumentPaths::LEVEL,
+        Catalogue::LEVEL,
         Embeds::LEVEL,
         BlueskyPost::LEVEL,
     ]);
@@ -255,41 +250,29 @@ impl Query for FileHashes {
 /// The files beside documents, and the media of the posts embedded in them: the path of each in
 /// the output, and the file.
 async fn document_files<Q: Query>(cx: &Cx<Q>) -> Vec<(PathBuf, PathBuf)> {
-    let paths = cx.get(DocumentPaths).await;
-    let embeds = cx.all(paths.iter().cloned().map(Embeds)).await;
-
+    let documents = cx.get(Catalogue).await;
     let mut files = Vec::new();
-    for (path, embeds) in paths.iter().zip(embeds) {
-        let directory = path.parent().unwrap_or(Path::new(""));
-        let posts = embeds.iter().map(|url| {
-            BlueskyPost(Reference {
-                directory: directory.to_path_buf(),
-                url: url.clone(),
-            })
-        });
-        let posts = cx.all(posts).await;
-        let posts = posts.iter().filter_map(|post| match &**post {
-            Embed::Archived(post) => Some(&**post),
-            _ => None,
-        });
-        files.extend(posts.clone().filter_map(|post| {
-            let avatar = post.avatar_path()?;
-            Some((avatar.to_path_buf(), Path::new(CONTENT_DIR).join(avatar)))
-        }));
+    for document in &documents.in_sections {
+        let output = directory_of(document);
+        for file in files_beside(cx, document) {
+            files.push((output.join(file.file_name().unwrap_or_default()), file));
+        }
+    }
 
-        let Some(location) = Location::of(path) else {
-            continue;
-        };
-        let page = Route::of(&location).output();
-        let output = page.parent().unwrap_or(Path::new(""));
-        // Beside the pages about the site and its credits is everything else.
-        if !location.is_site_page() {
-            for file in files_beside(cx, path) {
-                files.push((output.join(file.file_name().unwrap_or_default()), file));
+    let embeds = cx.all(documents.all().cloned().map(Embeds)).await;
+    for (document, posts) in documents.all().zip(embeds) {
+        for post in cx.all(posts.iter().cloned().map(BlueskyPost)).await {
+            let Embed::Archived(post) = &*post else {
+                continue;
+            };
+            if let Some(avatar) = post.avatar_path() {
+                files.push((avatar.to_path_buf(), Path::new(CONTENT_DIR).join(avatar)));
+            }
+            for name in post.local_asset_filenames() {
+                let file = document.directory().join(name);
+                files.push((directory_of(document).join(name), file));
             }
         }
-        let media = posts.flat_map(|post| post.local_asset_filenames());
-        files.extend(media.map(|name| (output.join(name), directory.join(name))));
     }
     // Media that isn't there is an error of the site (see `MissingMedia`).
     files.retain(|(_, file)| cx.input(Stamp(file.clone())).is_some());
@@ -299,7 +282,10 @@ async fn document_files<Q: Query>(cx: &Cx<Q>) -> Vec<(PathBuf, PathBuf)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::site::{HashIndex, Io as _, testing::TestSite};
+    use crate::site::{
+        HashIndex, Io as _,
+        testing::{TestSite, document},
+    };
 
     #[tokio::test(flavor = "multi_thread")]
     async fn remembered_files_are_not_read_again() {
@@ -432,7 +418,7 @@ mod tests {
             assert!(!outputs.contains_key(Path::new("notes/projects").join(image).as_path()));
             let tags = Output::File("content/tags.toml".into());
             assert!(outputs.values().all(|output| *output != tags));
-            let page = Page::Document("content/notes/Projects/index.md".into());
+            let page = Page::Document(document("content/notes/Projects/index.md"));
             assert_eq!(site.get(page).await.text, None, "{elsewhere}");
         }
     }

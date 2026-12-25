@@ -3,47 +3,47 @@
 //! Queries read files, Git and the network only through [`SiteIo`], and each such read is
 //! covered by an input that changes when the answer would.
 
+mod attachments;
 mod bundles;
 mod cards;
+mod catalogue;
 mod checks;
 mod documents;
+mod embeds;
 mod feeds;
 mod files;
 mod fonts;
 mod gardens;
-mod images;
+mod icons;
 mod inputs;
 mod io;
 mod links;
 mod listings;
 mod music;
+mod notes;
 mod outputs;
 mod pages;
+mod posts;
+mod previews;
 #[cfg(test)]
 mod random;
+mod resolve;
 mod served;
 mod summaries;
+mod tags;
 #[cfg(test)]
 mod testing;
 #[cfg(test)]
 mod tests;
 
 use std::{
-    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-use paxsite_engine::{AnyQuery, Engine, Limits, Panicked, Revision};
+use paxsite_engine::{AnyQuery, Engine, Limits, Revision};
 
-use links::{BlueskyPost, MissingMedia};
-use listings::AllEmbeds;
-
-use crate::{
-    diagnostics::Diagnostic,
-    layout,
-    markdown::{Embed, Reference},
-};
+use crate::layout;
 
 pub use bundles::{Script, Sheet};
 pub use cards::OgImages;
@@ -52,15 +52,16 @@ pub use feeds::Feed;
 pub use files::{FileHash, HashIndex, KnownFiles};
 pub use fonts::{FontCut, Stylesheet, WantedFonts};
 pub use gardens::Gardens;
-pub use images::{Icons, Previews};
+pub use icons::Icons;
 pub use inputs::{
     Dir, EntryKind, Head, Settings, SiteSettings, Stamp, Unreadable, concerns_sources,
 };
+pub use io::{Disk, Io, SiteIo};
 #[cfg(test)]
-pub use io::Readable;
-pub use io::{Disk, FileState, Io, SiteIo};
+pub use io::{FileState, Readable};
 pub use outputs::{FileHashes, Output, Outputs, Rendered, TextOutput};
 pub use pages::{Page, Pages};
+pub use previews::Previews;
 pub use served::{FilesVersion, IsIncomplete, Served, ServedPage, SiteState, WholeSite};
 #[cfg(test)]
 pub use testing::TestSite;
@@ -106,52 +107,6 @@ impl Site {
 
     pub fn root(&self) -> &Path {
         self.io.root()
-    }
-
-    /// Fetches every embedded Bluesky post that isn't archived, checks the archives of the
-    /// others, and looks again at those that changed. Gives what went wrong, apart from what the
-    /// graph reports by itself.
-    pub async fn fetch_posts(&self, scanner: &mut Scanner) -> Result<Vec<Diagnostic>, Panicked> {
-        let mut embeds = BTreeMap::clone(&*self.engine.get(AllEmbeds).await?);
-        for post in embeds.keys().cloned().collect::<Vec<_>>() {
-            let is_invalid = matches!(
-                &*self.engine.get(BlueskyPost(post.clone())).await?,
-                Embed::Invalid(_)
-            );
-            let missing = self.engine.get(MissingMedia(post.clone())).await?;
-            if is_invalid || !missing.is_empty() {
-                embeds.remove(&post);
-            }
-        }
-        let io = Arc::clone(&self.io);
-        // One after another, since posts by one author share a picture.
-        let archive = move || {
-            let mut files = Vec::new();
-            let mut errors = Vec::new();
-            for (post, document) in &embeds {
-                match io.archive_post(post) {
-                    Ok(archived) => files.extend(archived),
-                    Err(error) => errors.push(Diagnostic::error(document, format!("{error:#}"))),
-                }
-            }
-            (files, errors)
-        };
-        let (files, errors) = self.engine.blocking(archive).await;
-        if !files.is_empty() {
-            scanner.rescan(files);
-        }
-        Ok(errors)
-    }
-
-    /// What fetches one Bluesky post into the archive. It can take long, and is not limited like
-    /// the blocking work of queries, which would have to wait for it. The graph has to be told
-    /// of the new files.
-    pub fn post_fetcher(
-        &self,
-        post: Reference,
-    ) -> impl FnOnce() -> anyhow::Result<()> + Send + use<> {
-        let io = Arc::clone(&self.io);
-        move || io.archive_post(&post).map(|_| ())
     }
 }
 

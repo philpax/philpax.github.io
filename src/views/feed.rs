@@ -94,6 +94,6 @@ fn build_item(context: markdown::Context, item: &Item) -> rss::Item {
         .guid(guid)
         .description(description)
         .author(CONFIG.author.to_string())
-        .pub_date(summary.datetime.map(|date| date.to_rfc2822()))
+        .pub_date(summary.datetime.to_rfc2822())
         .build()
 }
