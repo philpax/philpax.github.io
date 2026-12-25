@@ -29,14 +29,8 @@ impl Query for Sheet {
         let names: Vec<String> = styles::FOLDERS
             .iter()
             .flat_map(|folder| {
-                let directory = Path::new(STYLES).join(folder);
-                let entries = cx.input(Dir(directory)).unwrap_or_default();
-                let files = entries
-                    .iter()
-                    .filter(|(name, kind)| **kind == EntryKind::File && name.ends_with(".css"));
-                files
-                    .map(|(name, _)| format!("{folder}{name}"))
-                    .collect::<Vec<_>>()
+                let names = files(&cx, &Path::new(STYLES).join(folder), ".css");
+                names.into_iter().map(move |name| format!("{folder}{name}"))
             })
             .collect();
         let sources = read(&cx, STYLES, names).await?;
@@ -53,7 +47,7 @@ impl Query for Script {
     const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let names = js::FILES.map(str::to_string).to_vec();
+        let names = files(&cx, Path::new(SCRIPTS), ".js");
         let sources = read(&cx, SCRIPTS, names).await;
         sources.and_then(|sources| js::bundle(&sources)).into()
     }
@@ -72,6 +66,17 @@ pub fn part() -> Part {
 }
 
 // --- Private implementation details ---
+
+/// The names of the files in a directory that end in `extension`.
+fn files<Q: Query>(cx: &Cx<Q>, directory: &Path, extension: &str) -> Vec<String> {
+    let entries = cx.input(Dir(directory.into())).unwrap_or_default();
+    let files = entries.iter().filter(|(_, kind)| **kind == EntryKind::File);
+    let names = files.map(|(name, _)| name);
+    names
+        .filter(|name| name.ends_with(extension))
+        .cloned()
+        .collect()
+}
 
 /// The text of each of the files `names` in a directory, with its name.
 async fn read<Q: Query>(
@@ -122,9 +127,10 @@ mod tests {
         let script = site.get(Script).await.text.unwrap();
         assert!(script.contains("window.changed="), "{script}");
 
-        site.io().remove("assets/scripts/shader.js");
-        site.rescan(["assets/scripts/shader.js".into()]);
-        let error = Diagnostic::error("assets/scripts/shader.js", "there is no such file");
-        assert_eq!(site.get(Script).await, Rendered::failed(error));
+        site.save("assets/scripts/new.js", "window.added = true;");
+        site.save("assets/scripts/new.test.cjs", "window.tested = true;");
+        let script = site.get(Script).await.text.unwrap();
+        assert!(script.contains("window.added="), "{script}");
+        assert!(!script.contains("tested"), "{script}");
     }
 }

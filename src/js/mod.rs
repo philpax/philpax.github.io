@@ -12,10 +12,8 @@ use oxc::{
 
 use crate::{diagnostics::Diagnostic, layout::SCRIPTS};
 
-/// The scripts on every page, in the order they run.
-pub const FILES: [&str; 3] = ["website.js", "bluesky.js", "shader.js"];
-
-/// Joins `scripts`, given by name and source, and minifies the result.
+/// Joins `scripts`, given by name and source, and minifies the result. Each can call the functions
+/// of all the others, wherever they are, but use their constants only once the page has loaded.
 pub fn bundle(scripts: &[(String, String)]) -> Result<String, Diagnostic> {
     // Each is parsed on its own first, so that an error is placed in its file.
     for (name, source) in scripts {
@@ -143,22 +141,6 @@ mod tests {
         assert!(
             error.contains("joined") && error.contains("same"),
             "{error}"
-        );
-    }
-
-    #[test]
-    fn the_sites_scripts_bundle() {
-        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(SCRIPTS);
-        let scripts = FILES.map(|file| {
-            let source = std::fs::read_to_string(directory.join(file)).unwrap();
-            (file.to_string(), source)
-        });
-        let source: usize = scripts.iter().map(|(_, source)| source.len()).sum();
-        let script = bundle(&scripts).unwrap();
-        assert!(
-            script.len() < source * 3 / 4,
-            "{} of {source}",
-            script.len()
         );
     }
 }
