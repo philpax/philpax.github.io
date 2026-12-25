@@ -1,6 +1,6 @@
 //! Everything that is wrong with the site.
 
-use std::{collections::BTreeSet, path::PathBuf};
+use std::collections::BTreeSet;
 
 use paxsite_engine::{Cx, Level, Query};
 
@@ -41,28 +41,23 @@ impl Query for SiteReport {
         let mut found = BTreeSet::from_iter(cx.get(PartErrors).await.iter().cloned());
 
         let outputs = cx.get(Outputs).await;
-        let (mut texts, mut files) = (Vec::new(), BTreeSet::new());
-        for output in outputs.values() {
-            match output {
-                Output::Text(text) => texts.push(text.clone()),
-                // Anything else that is wrong with it shows once it is made.
-                Output::Made(artifact) => {
-                    files.extend(artifact.sources().into_iter().map(|source| &source.path));
-                }
-                Output::File(path) => _ = files.insert(path),
-            }
-        }
+        let texts = outputs.values().filter_map(|output| match output {
+            Output::Text(text) => Some(text.clone()),
+            Output::Made(_) | Output::File(_) => None,
+        });
         for text in cx.try_all(texts).await {
             match text {
                 Ok(text) => found.extend(text.diagnostics.iter().cloned()),
                 Err(panicked) => _ = found.insert(Diagnostic::general(panicked)),
             }
         }
-        let hashes = files.iter().map(|path| FileHash(PathBuf::clone(path)));
+        // Anything else that is wrong with what is made shows once it is.
+        let files: BTreeSet<_> = outputs.values().flat_map(Output::sources).collect();
+        let hashes = files.iter().map(|path| FileHash(path.to_path_buf()));
         let hashes = cx.all(hashes).await;
         for (path, hash) in files.into_iter().zip(hashes) {
             if hash.is_none() {
-                let error = match cx.input(Stamp(path.clone())) {
+                let error = match cx.input(Stamp(path.to_path_buf())) {
                     Some(_) => "it can't be read",
                     None => "there is no such file",
                 };

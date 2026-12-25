@@ -34,6 +34,19 @@ impl Output {
     pub fn made(make: impl Make) -> Self {
         Self::Made(Artifact::new(make))
     }
+
+    /// The files that it is copied or made from, from the site root. What a text shows is known to
+    /// the queries that write it.
+    pub fn sources(&self) -> Vec<&Path> {
+        match self {
+            Self::Text(_) => vec![],
+            Self::Made(artifact) => {
+                let sources = artifact.sources().into_iter();
+                sources.map(|source| &*source.path).collect()
+            }
+            Self::File(path) => vec![path],
+        }
+    }
 }
 
 /// A file that is written as text. All of them are asked for in the same way, whatever they are.

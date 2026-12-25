@@ -118,17 +118,9 @@ impl Query for FileHashes {
     const LEVEL: Level = Level::above(&[Outputs::LEVEL, FileHash::LEVEL, ImageSize::LEVEL]);
 
     async fn run(self, cx: Cx<Self>) -> Self::Output {
-        let mut paths = BTreeSet::new();
-        for output in cx.get(Outputs).await.values() {
-            match output {
-                Output::Text(_) => {}
-                Output::Made(artifact) => {
-                    let sources = artifact.sources().into_iter();
-                    paths.extend(sources.map(|source| source.path.clone()));
-                }
-                Output::File(path) => _ = paths.insert(path.clone()),
-            }
-        }
+        let outputs = cx.get(Outputs).await;
+        let paths = outputs.values().flat_map(Output::sources);
+        let paths: BTreeSet<_> = paths.map(Path::to_path_buf).collect();
         let hashes = cx.all(paths.iter().cloned().map(FileHash)).await;
         let sizes = cx.all(paths.iter().cloned().map(ImageSize)).await;
         let known = paths.into_iter().zip(hashes.iter().zip(sizes));
