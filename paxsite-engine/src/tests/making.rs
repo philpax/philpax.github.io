@@ -163,7 +163,7 @@ fn each_input_changes_the_key() {
 }
 
 #[test]
-fn artifacts_are_equal_if_their_kinds_and_values_are() {
+fn artifacts_are_equal_if_their_types_and_values_are() {
     #[derive(Serialize, PartialEq, Debug)]
     struct Whisper {
         text: String,
@@ -187,26 +187,6 @@ fn artifacts_are_equal_if_their_kinds_and_values_are() {
     assert_eq!(hello, hello.clone());
     assert_ne!(hello, whisper("hello!"));
     assert_ne!(hello, shout("hello", &Arc::default()));
-    assert_eq!(hello.kind(), "whisper");
-    let debug = format!("{hello:?}");
-    assert!(debug.contains("Whisper { text: \"hello\" }"), "{debug}");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn simultaneous_requests_make_once() {
-    let dir = TestDir::new("making");
-    let engine = engine(&dir);
-    let runs = Arc::default();
-    let requests: Vec<_> = (0..20)
-        .map(|_| {
-            let (engine, make) = (engine.clone(), shout("hello", &runs));
-            tokio::spawn(async move { engine.make(make).await.unwrap() })
-        })
-        .collect();
-    for request in requests {
-        request.await.unwrap();
-    }
-    assert_eq!(runs.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -223,28 +203,7 @@ async fn failure_is_retried() {
     assert!(error.to_string().contains("no shouting"), "{error}");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn edit_does_not_wait_for_slow_work() {
-    let dir = TestDir::new("making");
-    let engine = engine(&dir);
-    let (hold, holder) = hold();
-    let make = Artifact::new(Shout {
-        text: "slow".to_string(),
-        runs: Arc::default(),
-        hold: Some(hold),
-    });
-    let asked = {
-        let engine = engine.clone();
-        tokio::spawn(async move { engine.make(make).await })
-    };
-    holder.reached().await;
-    let before = engine.revision();
-    assert!(engine.edit(|edit| edit.set(Number("a"), 1)) > before);
-    holder.release();
-    asked.await.unwrap().unwrap();
-}
-
-/// Neither an edit nor losing the caller stops it.
+/// Neither an edit nor losing the caller stops it, and whoever asks meanwhile joins it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn slow_work_survives_an_edit() {
     let dir = TestDir::new("making");

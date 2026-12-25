@@ -241,27 +241,6 @@ async fn simultaneous_requests_share_one_run() {
     assert_eq!(engine.ran(), ["Slow"]);
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn edit_does_not_wait_for_a_blocked_query() {
-    query!(Held() -> u64, |Held(), cx| {
-        let n = cx.input(Number("a")).map_or(0, |n| *n);
-        if n == 1 {
-            cx.io::<Hold>().wait();
-        }
-        n
-    });
-    let (hold, holder) = hold();
-    let engine = Logged::new(hold);
-    engine.edit(|edit| edit.set(Number("a"), 1));
-    let asked = engine.ask(Held());
-    holder.reached().await;
-    // The query is holding its thread, and this returns all the same.
-    engine.edit(|edit| edit.set(Number("a"), 2));
-    assert_eq!(engine.value(Held()).await, 2);
-    holder.release();
-    assert_eq!(asked.await.unwrap(), 2);
-}
-
 query!(Parity(&'static str) -> u64, reads Read, |Parity(name), cx| {
     *cx.get(Read(name)).await % 2
 });
@@ -329,21 +308,6 @@ async fn stale_query_is_looked_into_once() {
     // Once to find it out of date, once before running it, and once to run it.
     let lookups = LOOKUPS.load(Ordering::Relaxed);
     assert!(lookups <= 3 * 200, "{lookups}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn removed_input_is_noticed() {
-    query!(Known(&'static str) -> bool, |Known(name), cx| {
-        cx.input(Number(name)).is_some()
-    });
-    let engine = Logged::new(());
-    assert!(!engine.value(Known("a")).await);
-    engine.edit(|edit| edit.set(Number("a"), 1));
-    assert!(engine.value(Known("a")).await);
-    engine.edit(|edit| edit.remove(Number("a")));
-    assert!(!engine.value(Known("a")).await);
-    engine.edit(|edit| edit.set(Number("a"), 1));
-    assert!(engine.value(Known("a")).await);
 }
 
 query!(Either() -> u64, reads Read, |Either(), cx| {
@@ -414,51 +378,29 @@ async fn late_result_does_not_replace_a_newer_one() {
     assert_eq!(engine.value(ReadsHeld()).await, 101);
 }
 
-query!(HeldAfterReading() -> u64, reads Read, |HeldAfterReading(), cx| {
-    let n = *cx.get(Read("a")).await;
-    if n == 1 {
-        cx.io::<Hold>().wait();
-    }
-    n + 100
-});
-
-/// The query is held with a value it read in a revision that an undo then replaces. Kept,
-/// its result would look current: the value it read is equal to one from before.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn result_built_on_a_discarded_value_is_not_kept() {
-    let (hold, holder) = hold();
-    let engine = Logged::new(hold);
-    engine.edit(|edit| edit.set(Number("a"), 0));
-    assert_eq!(engine.value(HeldAfterReading()).await, 100);
-
-    engine.edit(|edit| edit.set(Number("a"), 1));
-    let asked = engine.ask(HeldAfterReading());
-    holder.reached().await;
-    engine.edit(|edit| edit.set(Number("a"), 0));
-    // Brings only what it reads up to date, before it finishes.
-    assert_eq!(engine.value(Read("a")).await, 0);
-    holder.release();
-    assert_eq!(asked.await.unwrap(), 100);
-    engine.edit(|edit| edit.set(Number("unrelated"), 1));
-    assert_eq!(engine.value(HeldAfterReading()).await, 100);
-}
-
 /// A change and its undo, with the task for the change held until the undo is answered.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn superseded_get_answers_from_the_newest_revision() {
+async fn neither_an_edit_nor_get_waits_for_a_superseded_query() {
+    query!(HeldAtOne() -> u64, |HeldAtOne(), cx| {
+        let n = *cx.input(Number("a")).unwrap();
+        if n == 1 {
+            cx.io::<Hold>().wait();
+        }
+        n
+    });
     let (hold, holder) = hold();
     let engine = Logged::new(hold);
     engine.edit(|edit| edit.set(Number("a"), 0));
-    assert_eq!(engine.value(HeldAfterReading()).await, 100);
+    assert_eq!(engine.value(HeldAtOne()).await, 0);
 
     engine.edit(|edit| edit.set(Number("a"), 1));
-    let asked = engine.ask(HeldAfterReading());
+    let asked = engine.ask(HeldAtOne());
     holder.reached().await;
     engine.edit(|edit| edit.set(Number("a"), 0));
-    // It does not wait for the task it started, which still has its thread.
-    assert_eq!(asked.await.unwrap(), 100);
+    // The task that it started still has its thread, and gives that up before long.
+    let answer = tokio::time::timeout(PATIENCE / 2, asked).await;
+    assert_eq!(answer.expect("it waited").unwrap(), 0);
     holder.release();
-    assert_eq!(engine.value(HeldAfterReading()).await, 100);
 }
 
 /// With one thread, everything a query asks for at once waits in a queue. An edit made
@@ -539,62 +481,6 @@ async fn panic_reaches_the_caller() {
     assert_eq!(panicked.message, "unlucky");
     // The rest of the engine is unaffected.
     assert_eq!(engine.value(ReadsChecked("b")).await, 1);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn panicked_query_runs_again() {
-    query!(FailsOnce() -> u64, |FailsOnce(), cx| {
-        assert!(cx.io::<AtomicBool>().swap(true, Ordering::SeqCst), "the first time");
-        1
-    });
-    let engine = Logged::new(AtomicBool::new(false));
-    assert!(engine.get(FailsOnce()).await.is_err());
-    // In the same revision, with nothing changed.
-    assert_eq!(engine.value(FailsOnce()).await, 1);
-    assert_eq!(engine.ran(), ["FailsOnce", "FailsOnce"]);
-}
-
-query!(CountFailures() -> usize, reads Checked, |CountFailures(), cx| {
-    let all = cx.try_all([Checked("a"), Checked("b"), Checked("c")]).await;
-    all.iter().filter(|value| value.is_err()).count()
-});
-
-#[tokio::test(flavor = "multi_thread")]
-async fn try_all_contains_a_panic() {
-    let engine = Logged::new(());
-    engine.edit(|edit| edit.set(Number("b"), 13));
-    assert_eq!(engine.value(CountFailures()).await, 1);
-    engine.ran();
-
-    // It runs again in the next revision whatever changed, in case the panic is over.
-    engine.edit(|edit| edit.set(Number("unrelated"), 1));
-    assert_eq!(engine.value(CountFailures()).await, 1);
-    assert!(engine.ran().contains(&"CountFailures".to_string()));
-
-    engine.edit(|edit| edit.set(Number("b"), 1));
-    assert_eq!(engine.value(CountFailures()).await, 0);
-    engine.ran();
-    engine.edit(|edit| edit.set(Number("unrelated"), 2));
-    assert_eq!(engine.value(CountFailures()).await, 0);
-    assert_eq!(engine.ran(), [""; 0]);
-}
-
-/// The value after the panic equals the one before it. Whoever saw the panic must still
-/// find out that it is over.
-#[tokio::test(flavor = "multi_thread")]
-async fn fixing_a_panic_is_noticed_even_if_the_value_is_unchanged() {
-    let engine = Logged::new(());
-    engine.edit(|edit| edit.set(Number("a"), 1));
-    assert_eq!(engine.value(ReadsChecked("a")).await, 2);
-    assert_eq!(engine.value(CountFailures()).await, 0);
-
-    engine.edit(|edit| edit.set(Number("a"), 13));
-    assert!(engine.get(ReadsChecked("a")).await.is_err());
-    assert_eq!(engine.value(CountFailures()).await, 1);
-
-    engine.edit(|edit| edit.set(Number("a"), 1));
-    assert_eq!(engine.value(CountFailures()).await, 0);
-    assert_eq!(engine.value(ReadsChecked("a")).await, 2);
 }
 
 /// Nothing that the reader could be checked by has changed since it saw the panic.

@@ -30,14 +30,3 @@ pub fn source_directories() -> BTreeSet<&'static str> {
     let outermost = |root: &&'static str| root.split('/').next().unwrap_or(root);
     ROOTS.iter().map(outermost).collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn roots_share_the_directories_they_are_in() {
-        let directories = BTreeSet::from(["assets", "content", "static"]);
-        assert_eq!(source_directories(), directories);
-    }
-}

@@ -263,22 +263,28 @@ mod tests {
         assert!(bundle(&sources("@media (width > 1px) { a { color: red; } }"),).is_ok());
     }
 
+    /// Lightning CSS would write them out for older browsers, or drop them, if it were given any.
     #[test]
-    fn minified_sheet_keeps_modern_rules() {
-        let sources = site_sources();
-        let source: String = sources.values().map(String::as_str).collect();
-        let css = bundle(&sources).unwrap();
-        // Each of them, and not only one of each kind.
-        for rule in ["@scope", "@container", "@property", "@media", "@supports"] {
-            let count = |css: &str| css.matches(rule).count();
-            assert!(count(&source) > 0, "the sheet no longer uses {rule}");
-            assert!(count(&css) >= count(&source), "minifying lost a {rule}");
+    fn newer_syntax_is_kept() {
+        let source = "@property --x { syntax: '<length>'; inherits: false; initial-value: 0px; }
+            @layer a { b { color: light-dark(red, oklch(50% 0.1 20)); } }
+            @scope (.c) to (.d) { :scope e { color: color-mix(in oklab, var(--x) 50%, red); } }
+            @container f (width >= 10rem) { g { & > h { color: red; } } }
+            @supports (animation-timeline: scroll()) { i { color: red; } }";
+        let css = bundle(&sources(source)).unwrap();
+        for kept in [
+            "@property --x",
+            "@layer a",
+            "light-dark(",
+            "oklch(",
+            "@scope(.c) to (.d)",
+            "color-mix(in oklab",
+            "@container f (width>=10rem)",
+            "&>h",
+            "@supports (animation-timeline:scroll())",
+        ] {
+            assert!(css.contains(kept), "no {kept} in {css}");
         }
-        for rule in ["@layer", "light-dark(", "color-mix(", "oklch("] {
-            assert!(source.contains(rule), "the sheet no longer uses {rule}");
-            assert!(css.contains(rule), "minifying lost {rule}");
-        }
-        assert!(css.len() < source.len());
     }
 
     /// Lightning CSS folds `animation-timeline` into the `animation` shorthand, and browsers

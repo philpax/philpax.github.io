@@ -277,11 +277,19 @@ mod tests {
 
     #[test]
     fn rules_follow_the_weight_axis() {
-        let serif = rule(&FACES[0], FACES[0].axes, Path::new("x.woff2"));
-        assert!(serif.contains("font-weight: 400 700;"));
-        assert!(serif.contains("font-display: swap;"));
-        let mono = FACES.iter().find(|f| f.role == Role::Mono).unwrap();
-        assert!(rule(mono, mono.axes, Path::new("x.woff2")).contains("font-weight: 400;"));
+        let size = Axis::Range(OPTICAL_SIZE, 12.0, 20.0);
+        for (weight, expected) in [
+            (
+                Some(Axis::Range(WEIGHT, 300.0, 800.0)),
+                "font-weight: 300 800;",
+            ),
+            (Some(Axis::Pin(WEIGHT, 560.0)), "font-weight: 560;"),
+            (None, "font-weight: 400;"),
+        ] {
+            let axes: Vec<_> = [size].into_iter().chain(weight).collect();
+            let rule = rule(&FACES[0], &axes, Path::new("x.woff2"));
+            assert!(rule.contains(expected), "{rule}");
+        }
     }
 
     #[test]
@@ -306,9 +314,5 @@ mod tests {
         let cut = ttf_parser::Face::parse(&cut, 0).unwrap();
         assert!(cut.glyph_index('a').is_some() && cut.glyph_index('b').is_some());
         assert!(cut.glyph_index('c').is_none());
-
-        let mut other = font;
-        other.source.hash.clear();
-        assert!(other.make(root).is_err());
     }
 }

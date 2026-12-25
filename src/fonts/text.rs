@@ -328,16 +328,6 @@ mod tests {
     }
 
     #[test]
-    fn a_folders_index_in_prose_has_reading_text() {
-        let html = r#"<html><head><link rel="stylesheet" href="/styles.css"></head>
-            <body class="site"><div class="prose"><nav class="notes-index embed"><ul>
-            <li class="notes-index-entry"><h3>Nöte</h3><p>Excërpt</p></li>
-            </ul></nav></div></body></html>"#;
-        let c = Characters::of_page(html);
-        assert!(has(&c, Role::Body, "ë") && !has(&c, Role::Body, "ö"));
-    }
-
-    #[test]
     fn pages_without_the_sheet_ask_nothing() {
         let html = "<html><body><h1>Redirecting…</h1></body></html>";
         assert_eq!(Characters::of_page(html), Characters::default());

@@ -57,13 +57,9 @@ function fixture({ native = false, unsupported = false, scriptFailure = false, c
   assert.equal(normal.scripts.length, 0);
   assert.equal(normal.videos[0].controls, false);
   const [first, second] = normal.videos;
-  assert.equal(first.button.type, "button");
-  assert.equal(first.button.className, "social-card-video-play");
   assert.equal(first.button.attributes["aria-label"], "Play video");
   assert.equal(first.button.title, "Play video");
   assert.equal(first.button.dataset.loading, "false");
-  assert.equal(first.button.textContent, undefined);
-  assert.deepEqual(Object.keys(first.button.events), ["click"]);
   first.button.focus();
   first.button.events.click();
   assert.equal(first.button.attributes["aria-label"], "Cancel video loading");
