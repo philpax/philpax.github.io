@@ -182,6 +182,11 @@ impl Location {
         matches!(self.document_type, DocumentType::Page(_))
     }
 
+    /// Whether this is the page of all notes. It is the only document without an id.
+    pub fn is_notes_root(&self) -> bool {
+        self.document_type == DocumentType::Note && self.id.is_empty()
+    }
+
     /// The document's place in the output: its id in the directory of its type, if that has one.
     pub fn route_path(&self) -> paxhtml::RoutePath {
         let directory = self.document_type.dir_name().into_iter();
@@ -204,7 +209,7 @@ impl Location {
     /// The title of a note, whose file doesn't give one. For any other document, the best
     /// that can be done without reading it.
     pub fn title(&self) -> String {
-        match self.id.is_empty() {
+        match self.is_notes_root() {
             true => NOTES_ROOT_TITLE.to_string(),
             false => self.display_path.last().cloned().unwrap_or_default(),
         }

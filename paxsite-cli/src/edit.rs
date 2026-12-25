@@ -32,7 +32,7 @@ pub(crate) fn edit_content(root: &Path) -> anyhow::Result<()> {
     let mut actions = vec![("Open in editor", Action::Open)];
     if !document.is_note() {
         actions.push(("Edit metadata", Action::EditMetadata));
-    } else if !document.location.id.is_empty() {
+    } else if !document.location.is_notes_root() {
         // The page of all notes has nowhere else to go.
         actions.push(("Rename/move", Action::Rename));
     }
@@ -141,7 +141,10 @@ mod tests {
     fn a_note_that_keeps_its_name_stays() {
         let site = site();
         let content = Content::read(site.root()).unwrap();
-        for note in content.notes().filter(|note| !note.location.id.is_empty()) {
+        for note in content
+            .notes()
+            .filter(|note| !note.location.is_notes_root())
+        {
             let to = &note.location.display_path;
             assert_eq!(move_note(site.root(), note, to).unwrap(), None);
             assert!(site.root().join(&note.path).exists());

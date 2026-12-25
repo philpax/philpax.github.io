@@ -73,7 +73,7 @@ fn head<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Element<'a> {
     });
     html! { in bump;
         <header class="document-header">
-            {(summary.is_note() && !summary.location.id.is_empty())
+            {(summary.is_note() && !summary.location.is_notes_root())
                 .then(|| breadcrumb(bump, &document.folders))}
             <hgroup>
                 <Heading level={1} id={"page-title".to_string()}>{title}</Heading>

@@ -48,7 +48,7 @@ impl Content {
                 location.document_type,
                 Reverse(document.parsed.metadata.datetime),
                 // The page of all notes comes first, whatever it is called.
-                !location.id.is_empty(),
+                !location.is_notes_root(),
                 location.display_path.clone(),
             )
         });
@@ -94,7 +94,7 @@ impl Document {
     pub fn folder(&self) -> &[String] {
         let names = &self.location.display_path;
         match self.is_folder_page() {
-            true if self.location.id.is_empty() => &[],
+            true if self.location.is_notes_root() => &[],
             true => names,
             false => &names[..names.len() - 1],
         }

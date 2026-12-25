@@ -25,7 +25,7 @@ impl Route {
     /// The page that shows the document at `location`.
     pub fn of(location: &Location) -> Self {
         match location.document_type {
-            DocumentType::Note if location.id.is_empty() => Self::Section(Section::Notes),
+            DocumentType::Note if location.is_notes_root() => Self::Section(Section::Notes),
             DocumentType::Post(_) | DocumentType::Note => Self::Document(location.clone()),
             DocumentType::Page(SitePage::About) => Self::Front,
             DocumentType::Page(SitePage::Credits) => Self::Section(Section::Credits),

@@ -42,7 +42,7 @@ impl Query for RecentNotes {
         let tree = cx.get(NoteTree).await;
         let mut notes = tree.notes();
         // The section's own page is the index, not a note.
-        notes.retain(|note| !note.location().id.is_empty());
+        notes.retain(|note| !note.location().is_notes_root());
         let summaries = notes.iter().map(|note| DocumentSummary((*note).clone()));
         let summaries = cx.all(summaries).await;
         let mut notes: Vec<_> = notes.into_iter().zip(summaries).collect();
