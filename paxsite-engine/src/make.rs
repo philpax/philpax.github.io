@@ -7,7 +7,7 @@ use std::{
     io::Write as _,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, SystemTime},
@@ -72,32 +72,43 @@ impl Source {
 
 /// A file that can be made, by a [`Make`] of any kind. Two are equal if their values are.
 #[derive(Debug, Clone)]
-pub struct Artifact(Arc<dyn AnyMake>);
+pub struct Artifact {
+    make: Arc<dyn AnyMake>,
+    /// Worked out once, when it is first asked for, since the clones can be asked for it often.
+    hash: Arc<OnceLock<String>>,
+}
 
 impl Artifact {
     pub fn new(make: impl Make) -> Self {
-        Self(Arc::new(make))
+        Self {
+            make: Arc::new(make),
+            hash: Arc::default(),
+        }
     }
 
     /// See [`Make::KIND`].
     pub fn kind(&self) -> &'static str {
-        self.0.kind()
+        self.make.kind()
     }
 
     /// See [`Make::sources`].
     pub fn sources(&self) -> Vec<&Source> {
-        self.0.sources()
+        self.make.sources()
     }
 
     /// See [`artifact_hash`].
     pub fn hash(&self) -> anyhow::Result<String> {
-        self.0.hash()
+        if let Some(hash) = self.hash.get() {
+            return Ok(hash.clone());
+        }
+        let hash = self.make.hash()?;
+        Ok(self.hash.get_or_init(|| hash).clone())
     }
 }
 
 impl PartialEq for Artifact {
     fn eq(&self, other: &Self) -> bool {
-        self.0.is_equal(&*other.0)
+        self.make.is_equal(&*other.make)
     }
 }
 
@@ -140,7 +151,7 @@ impl Makes {
 
     pub async fn make(&self, artifact: Artifact) -> anyhow::Result<Made> {
         let hash = artifact.hash()?;
-        let file = format!("{hash}.{}", artifact.0.extension());
+        let file = format!("{hash}.{}", artifact.make.extension());
         let path = self.artifacts.join(artifact.kind()).join(file);
         let mut result = self.begin(artifact, &path);
         let result = match result.wait_for(Option::is_some).await {
@@ -281,7 +292,7 @@ async fn make_file(
     let permit = limit.acquire_owned().await?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        write_whole(&path, &artifact.0.make(&root)?)
+        write_whole(&path, &artifact.make.make(&root)?)
     })
     .await?
 }
