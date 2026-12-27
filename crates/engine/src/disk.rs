@@ -4,7 +4,7 @@ use std::{
     collections::BTreeMap,
     fs::File,
     io::{BufRead, BufReader, Error, ErrorKind, Read as _, Result, Seek},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use chrono::{DateTime, Utc};
@@ -113,6 +113,19 @@ impl Disk for LocalDisk {
     }
 }
 
+/// `path` with its `.` and `..` resolved. It goes no higher than where it starts.
+pub fn normalize(path: &Path) -> PathBuf {
+    let mut components = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => _ = components.pop(),
+            Component::CurDir => {}
+            component => components.push(component),
+        }
+    }
+    components.iter().collect()
+}
+
 /// Whether a file is named like an editor's own beside one that is being edited, or like what an
 /// interrupted write leaves.
 pub fn is_temporary(name: &str) -> bool {
@@ -184,5 +197,17 @@ mod tests {
         symlink("b", root.join("link")).unwrap();
         let error = disk.list(Path::new("")).unwrap_err().to_string();
         assert_eq!(error, "\"link\" in it is neither a file nor a directory");
+    }
+
+    #[test]
+    fn paths_are_normalized() {
+        for (path, expected) in [
+            ("a/b/../c/d.md", "a/c/d.md"),
+            ("a/./b/c.md", "a/b/c.md"),
+            ("a/b/c/../../d.md", "a/d.md"),
+            ("a/../../b.md", "b.md"),
+        ] {
+            assert_eq!(normalize(Path::new(path)), Path::new(expected));
+        }
     }
 }
