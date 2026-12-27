@@ -2,6 +2,7 @@
 
 mod errors;
 mod fonts;
+mod graph;
 mod http;
 mod latency;
 mod posts;

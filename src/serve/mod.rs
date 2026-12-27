@@ -5,6 +5,7 @@
 
 mod errors;
 mod follow;
+mod graph;
 mod http;
 mod live;
 mod log;

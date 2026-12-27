@@ -14,12 +14,13 @@ use paxsite_engine::Made;
 use tower::ServiceExt as _;
 use tower_http::services::ServeFile;
 
-use super::{Server, live};
+use super::{Server, graph, live};
 use crate::site::{Output, OutputPath, TextOutput, outputs, rendered_text};
 
 pub fn router(server: Arc<Server>) -> Router {
     Router::new()
         .merge(live::router())
+        .merge(graph::router())
         .fallback(respond)
         .layer(from_fn_with_state(Arc::clone(&server), check_host))
         .with_state(server)

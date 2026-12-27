@@ -3,21 +3,29 @@
 use std::{
     collections::BTreeSet,
     path::PathBuf,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use parking_lot::Mutex;
 use paxsite_engine::{Engine, Event};
+use tokio::sync::watch;
 
 use crate::util::pluralize;
 
-/// Follows a change from when it is made until there is nothing left to do for it.
+/// Follows each change from when it is made until there is nothing left to do for it.
 #[derive(Default)]
-pub struct Log(Mutex<Option<Change>>);
+pub struct Log {
+    current: Mutex<Option<Change>>,
+    /// The last one that has ended.
+    last: watch::Sender<Option<Arc<Change>>>,
+}
 
 /// A query that has run.
 #[derive(Debug, Clone)]
 pub struct Ran {
+    /// See [`paxsite_engine::NodeInfo::id`].
+    pub node: u64,
     pub name: String,
     pub duration: Duration,
     pub has_changed: bool,
@@ -28,7 +36,7 @@ impl Log {
     /// done, the two are now one.
     pub fn change(&self, engine: &Engine, paths: impl IntoIterator<Item = PathBuf>) {
         // Held meanwhile, so that nothing which runs because of it is missed.
-        let mut change = self.0.lock();
+        let mut change = self.current.lock();
         let paths: Vec<_> = paths.into_iter().collect();
         let before = engine.revision();
         if engine.changed(paths.iter().cloned()) == before {
@@ -37,6 +45,7 @@ impl Log {
         let change = change.get_or_insert_with(|| Change {
             paths: BTreeSet::new(),
             start: Instant::now(),
+            duration: Duration::ZERO,
             ran: vec![],
             reloaded: 0,
         });
@@ -45,14 +54,15 @@ impl Log {
 
     pub fn event(&self, event: &Event) {
         if let Event::Ran {
+            node,
             query,
             duration,
             has_changed,
-            ..
         } = event
-            && let Some(change) = &mut *self.0.lock()
+            && let Some(change) = &mut *self.current.lock()
         {
             change.ran.push(Ran {
+                node: *node,
                 name: name(*query),
                 duration: *duration,
                 has_changed: *has_changed,
@@ -61,21 +71,32 @@ impl Log {
     }
 
     pub fn reloaded(&self) {
-        if let Some(change) = &mut *self.0.lock() {
+        if let Some(change) = &mut *self.current.lock() {
             change.reloaded += 1;
         }
     }
 
     /// Ends the change, if there is one.
-    pub fn end(&self) -> Option<Change> {
-        self.0.lock().take()
+    pub fn end(&self) -> Option<Arc<Change>> {
+        let mut change = self.current.lock().take()?;
+        change.duration = change.start.elapsed();
+        let change = Arc::new(change);
+        self.last.send_replace(Some(Arc::clone(&change)));
+        Some(change)
+    }
+
+    /// The last change that has ended, and each one after it.
+    pub fn subscribe(&self) -> watch::Receiver<Option<Arc<Change>>> {
+        self.last.subscribe()
     }
 }
 
 #[derive(Debug)]
 pub struct Change {
     pub paths: BTreeSet<PathBuf>,
-    pub start: Instant,
+    start: Instant,
+    /// Until there was nothing left to do for it.
+    pub duration: Duration,
     /// In the order in which they ended.
     pub ran: Vec<Ran>,
     /// How many open pages.
@@ -96,7 +117,7 @@ impl Change {
             first.unwrap_or_default(),
             self.ran.len(),
             pluralize("node", self.ran.len()),
-            self.start.elapsed(),
+            self.duration,
             self.reloaded,
             pluralize("page", self.reloaded),
         );
