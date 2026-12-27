@@ -4461,8 +4461,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "http",
  "jacquard",
  "jacquard-api",
+ "jacquard-common",
  "paxsite-content",
  "paxsite-engine",
  "paxsite-testing",

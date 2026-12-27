@@ -150,7 +150,7 @@ Redirects have three sources.
 
 ### Bluesky posts and standard.site
 
-The site shows an embedded Bluesky post from its archive. The archive is in the repository, in the directory of the document that embeds the post. If a component finds no archive, it reports the post as missing. `build` fetches missing posts before it renders the site. `serve` fetches them in the background. The engine then reads the new files in the same way as any other file. An existing archive is never replaced.
+The site shows an embedded Bluesky post from its archive. The archive is in the repository, in the directory of the document that embeds the post. If a component finds no archive, it reports the post as missing. `build` fetches missing posts before it renders the site. `serve` fetches them in the background. The engine then reads the new files in the same way as any other file. An existing archive is never replaced. The requests to Bluesky and the types of its answers come from `jacquard`, a library for the AT Protocol.
 
 The `atproto` crate defines the standard.site record of a post. A hash in the frontmatter of the post shows whether the published record is out of date. The record and the hash are computed from the same value. With the feature `publish`, the crate also contains the client that logs in to the account and writes the records. Only `paxsite-cli` enables this feature, so the site is built without the OAuth client.
 

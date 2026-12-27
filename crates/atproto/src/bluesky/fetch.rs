@@ -7,10 +7,15 @@ use std::{
 };
 
 use anyhow::Context;
+use jacquard_api::app_bsky::{
+    embed::{AspectRatio, record_with_media::ViewMedia},
+    feed::{PostView, PostViewEmbed},
+    richtext::facet::FacetFeaturesItem,
+};
 use reqwest::blocking::Client;
 
 use super::{
-    api::{self, Embed, Media, PostView},
+    api,
     archive::{
         BlueskyImage, BlueskyPostData, BlueskyVideo, Facet, FacetFeature, IMAGE_KINDS,
         archive_path, asset_name, ensure_regular_file, exists, parse_archive, store_avatar,
@@ -91,15 +96,15 @@ fn archive(
         Ok(asset_name(post, &file))
     })?;
     let author = &view.author;
-    let avatar = author.avatar.as_deref().map(|url| {
-        let Download { bytes, extension } = download(url, MAX_AVATAR_SIZE)?;
-        store_avatar(root, &author.handle, &bytes, extension)
+    let avatar = author.avatar.as_ref().map(|url| {
+        let Download { bytes, extension } = download(url.as_str(), MAX_AVATAR_SIZE)?;
+        store_avatar(root, author.handle.as_str(), &bytes, extension)
     });
     let avatar = avatar
         .transpose()
         .context("failed to cache the author's avatar")?;
 
-    let data = post_data(post, view, avatar, attached);
+    let data = post_data(post, &view, avatar, attached)?;
     let path = archive_path(directory, post);
     write_archive(&root.join(&path), &data)?;
     let mut files = data.media(directory);
@@ -128,26 +133,27 @@ fn create_archive_directory(directory: &Path, post: PostUrl) -> anyhow::Result<P
 /// The images and the video that are attached to a post. `store` is given the URL of an image
 /// and a name for it without an extension, and gives the name that it has in the archive.
 fn store_media(
-    embed: Option<Embed>,
+    embed: Option<PostViewEmbed>,
     mut store: impl FnMut(&str, &str) -> anyhow::Result<String>,
 ) -> anyhow::Result<Attached> {
     let media = match embed {
-        Some(Embed::Images { images }) => Media::Images { images },
-        Some(Embed::Video(video)) => Media::Video(video),
-        Some(Embed::RecordWithMedia { media }) => media,
-        Some(Embed::Unknown) | None => Media::Unknown,
+        Some(PostViewEmbed::ImagesView(images)) => ViewMedia::ImagesView(images),
+        Some(PostViewEmbed::VideoView(video)) => ViewMedia::VideoView(video),
+        Some(PostViewEmbed::RecordWithMediaView(view)) => view.media,
+        // The page shows only the text of a post with anything else.
+        _ => return Ok(Attached::default()),
     };
     match media {
-        Media::Images { images } => {
-            let images = images.into_iter().enumerate().map(|(index, image)| {
-                let filename = store(&image.fullsize, &format!("image-{index}"))
+        ViewMedia::ImagesView(view) => {
+            let images = view.images.into_iter().enumerate().map(|(index, image)| {
+                let filename = store(image.fullsize.as_str(), &format!("image-{index}"))
                     .with_context(|| format!("failed to cache attached image {}", index + 1))?;
-                let shape = image.aspect_ratio;
+                let shape = image.aspect_ratio.as_ref();
                 Ok(BlueskyImage {
                     filename,
-                    alt: image.alt,
-                    width: shape.map(|shape| shape.width),
-                    height: shape.map(|shape| shape.height),
+                    alt: image.alt.to_string(),
+                    width: shape.and_then(width),
+                    height: shape.and_then(height),
                 })
             });
             Ok(Attached {
@@ -155,22 +161,23 @@ fn store_media(
                 video: None,
             })
         }
-        Media::Video(video) => {
-            let width = video.aspect_ratio.map(|shape| shape.width);
-            let height = video.aspect_ratio.map(|shape| shape.height);
+        ViewMedia::VideoView(video) => {
+            let shape = video.aspect_ratio.as_ref();
+            let (width, height) = (shape.and_then(width), shape.and_then(height));
+            let alt = video.alt.map(String::from).unwrap_or_default();
             let thumbnail = video.thumbnail.map(|url| {
-                let filename = store(&url, "poster").context("failed to cache video thumbnail")?;
+                let filename = store(url.as_str(), "poster");
                 Ok::<_, anyhow::Error>(BlueskyImage {
-                    filename,
-                    alt: video.alt.clone(),
+                    filename: filename.context("failed to cache video thumbnail")?,
+                    alt: alt.clone(),
                     width,
                     height,
                 })
             });
             let video = BlueskyVideo {
-                playlist: video.playlist,
+                playlist: video.playlist.as_str().to_string(),
                 thumbnail: thumbnail.transpose()?,
-                alt: video.alt,
+                alt,
                 width,
                 height,
             };
@@ -179,8 +186,16 @@ fn store_media(
                 ..Default::default()
             })
         }
-        Media::Unknown => Ok(Attached::default()),
+        _ => Ok(Attached::default()),
     }
+}
+
+fn width(shape: &AspectRatio) -> Option<u32> {
+    shape.width.try_into().ok()
+}
+
+fn height(shape: &AspectRatio) -> Option<u32> {
+    shape.height.try_into().ok()
 }
 
 /// Stores an image as `stem` and its extension, and gives that name. An earlier attempt to
@@ -266,39 +281,53 @@ fn read_image_body(reader: impl Read, limit: u64) -> anyhow::Result<Vec<u8>> {
 
 fn post_data(
     post: PostUrl,
-    view: PostView,
+    view: &PostView,
     avatar: Option<String>,
     attached: Attached,
-) -> BlueskyPostData {
-    let feature = |feature| match feature {
-        api::FacetFeature::Link { uri } => Some(FacetFeature::Link { uri }),
-        api::FacetFeature::Mention { did } => Some(FacetFeature::Mention { did }),
-        api::FacetFeature::Tag { tag } => Some(FacetFeature::Tag { tag }),
-        api::FacetFeature::Unknown => None,
+) -> anyhow::Result<BlueskyPostData> {
+    let record = api::record(view)?;
+    let feature = |feature: &FacetFeaturesItem| match feature {
+        FacetFeaturesItem::Link(link) => Some(FacetFeature::Link {
+            uri: link.uri.as_str().to_string(),
+        }),
+        FacetFeaturesItem::Mention(mention) => Some(FacetFeature::Mention {
+            did: mention.did.to_string(),
+        }),
+        FacetFeaturesItem::Tag(tag) => Some(FacetFeature::Tag {
+            tag: tag.tag.to_string(),
+        }),
+        FacetFeaturesItem::Unknown(_) => None,
     };
-    let facets = view.record.facets.unwrap_or_default().into_iter();
-    let facets = facets.map(|facet| Facet {
-        byte_start: facet.index.byte_start,
-        byte_end: facet.index.byte_end,
-        features: facet.features.into_iter().filter_map(feature).collect(),
+    let facets = record.facets.iter().flatten().map(|facet| {
+        Ok(Facet {
+            byte_start: facet.index.byte_start.try_into()?,
+            byte_end: facet.index.byte_end.try_into()?,
+            features: facet.features.iter().filter_map(feature).collect(),
+        })
     });
+    let count = |count: Option<i64>| count.and_then(|count| count.try_into().ok()).unwrap_or(0);
 
-    BlueskyPostData {
+    Ok(BlueskyPostData {
         url: post.url.to_string(),
-        author_display_name: view.author.display_name.unwrap_or_default(),
-        author_handle: view.author.handle,
+        author_display_name: view
+            .author
+            .display_name
+            .as_deref()
+            .unwrap_or("")
+            .to_string(),
+        author_handle: view.author.handle.to_string(),
         author_avatar_filename: avatar,
-        text: view.record.text,
-        facets: facets.collect(),
-        created_at: view.record.created_at,
-        like_count: view.like_count.unwrap_or(0),
-        reply_count: view.reply_count.unwrap_or(0),
-        repost_count: view.repost_count.unwrap_or(0),
-        quote_count: view.quote_count.unwrap_or(0),
+        text: record.text.to_string(),
+        facets: facets.collect::<anyhow::Result<_>>()?,
+        created_at: record.created_at.as_str().to_string(),
+        like_count: count(view.like_count),
+        reply_count: count(view.reply_count),
+        repost_count: count(view.repost_count),
+        quote_count: count(view.quote_count),
         fetched_at: chrono::Utc::now().to_rfc3339(),
         images: attached.images,
         video: attached.video,
-    }
+    })
 }
 
 #[cfg(test)]
@@ -318,6 +347,7 @@ mod tests {
 
     const POST_URL: &str = "https://bsky.app/profile/example.test/post/3test";
     const AVATAR_URL: &str = "https://media.test/avatar";
+    const CID: &str = "bafyreibjifzpqj6o6wcq3hejh7y4z4z2vmiklkvykc57tw3pcbx3kxifpm";
 
     fn post() -> PostUrl<'static> {
         PostUrl::parse(POST_URL).unwrap()
@@ -338,6 +368,7 @@ mod tests {
                     "aspectRatio": {"width": 1600, "height": 900}
                 },
                 {
+                    "thumb": "https://media.test/small.gif",
                     "fullsize": "https://media.test/second.gif",
                     "alt": "Second image"
                 }
@@ -348,7 +379,7 @@ mod tests {
     fn video_embed() -> Value {
         json!({
             "$type": "app.bsky.embed.video#view",
-            "cid": "test-cid",
+            "cid": CID,
             "playlist": "https://video.test/stream/playlist.m3u8",
             "thumbnail": "https://media.test/poster.jpg",
             "alt": "Video description",
@@ -362,7 +393,7 @@ mod tests {
             "media": media,
             "record": {
                 "$type": "app.bsky.embed.record#view",
-                "record": {"arbitraryQuotedPost": "ignored"}
+                "record": {"$type": "app.bsky.embed.future#view", "text": "ignored"}
             }
         })
     }
@@ -370,12 +401,16 @@ mod tests {
     fn post_view(embed: Value) -> PostView {
         serde_json::from_value(json!({
             "uri": "at://did:plc:test/app.bsky.feed.post/3test",
+            "cid": CID,
+            "indexedAt": "2025-02-01T00:00:01Z",
             "author": {
+                "did": "did:plc:test",
                 "handle": "example.test",
                 "displayName": "An author",
                 "avatar": AVATAR_URL
             },
             "record": {
+                "$type": "app.bsky.feed.post",
                 "text": "Some text",
                 "createdAt": "2025-02-01T00:00:00Z"
             },
@@ -484,6 +519,7 @@ mod tests {
     fn video_without_thumbnail_or_optional_metadata_never_fetches() {
         let embed = json!({
             "$type": "app.bsky.embed.video#view",
+            "cid": CID,
             "playlist": "https://video.test/playlist.m3u8"
         });
         let Attached { video, .. } = store_media(post_view(embed).embed, |_, _| {
@@ -511,6 +547,47 @@ mod tests {
             assert!(images.is_empty());
             assert!(video.is_none());
         }
+    }
+
+    #[test]
+    fn an_archive_has_what_the_author_wrote() {
+        let mut view = serde_json::to_value(post_view(Value::Null)).unwrap();
+        let feature = |kind: &str, name: &str, value: &str| {
+            let kind = format!("app.bsky.richtext.facet#{kind}");
+            json!({"$type": kind, name: value})
+        };
+        view["record"]["facets"] = json!([{
+            "index": {"byteStart": 5, "byteEnd": 9},
+            "features": [
+                feature("link", "uri", "https://example.test/a?b=c"),
+                feature("mention", "did", "did:plc:other"),
+                feature("tag", "tag", "tag"),
+                feature("future", "is", "ignored"),
+            ],
+        }]);
+        let view = serde_json::from_value(view).unwrap();
+        let data = post_data(post(), &view, None, Attached::default()).unwrap();
+        assert_eq!(data.author_display_name, "An author");
+        assert_eq!(data.author_handle, "example.test");
+        assert_eq!(data.text, "Some text");
+        // As it is written, since the page shows it.
+        assert_eq!(data.created_at, "2025-02-01T00:00:00Z");
+        assert_eq!((data.like_count, data.reply_count), (999, 0));
+        let features = vec![
+            FacetFeature::Link {
+                uri: "https://example.test/a?b=c".into(),
+            },
+            FacetFeature::Mention {
+                did: "did:plc:other".into(),
+            },
+            FacetFeature::Tag { tag: "tag".into() },
+        ];
+        let facet = Facet {
+            byte_start: 5,
+            byte_end: 9,
+            features,
+        };
+        assert_eq!(data.facets, [facet]);
     }
 
     /// Two directories that embed a post each have an archive of it, and share the avatar.
