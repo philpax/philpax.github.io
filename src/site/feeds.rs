@@ -1,12 +1,12 @@
 use paxsite_content::Stream;
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Query};
 
 use super::{
     documents::Description,
     inputs::generation_date,
     outputs::{Output, Part, Rank, Rendered, TextOutput},
     posts::Posts,
-    resolve::{RESOLVE_LEVEL, resolve},
+    resolve::resolve,
     summaries::DocumentSummary,
 };
 use crate::{
@@ -22,14 +22,8 @@ pub struct Feed(pub Stream);
 
 impl Query for Feed {
     type Output = Rendered;
-    const LEVEL: Level = Level::above(&[
-        Posts::LEVEL,
-        DocumentSummary::LEVEL,
-        Description::LEVEL,
-        RESOLVE_LEVEL,
-    ]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let posts = cx.get(Posts(self.0)).await;
         let summaries = cx.all(posts.iter().cloned().map(DocumentSummary)).await;
         let posts = posts.iter().zip(summaries);

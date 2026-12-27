@@ -10,7 +10,7 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use paxsite_content::is_temporary;
-use paxsite_engine::{Cx, Edit, Engine, Input, Query};
+use paxsite_engine::{Cx, Edit, Engine, Input};
 
 use super::io::{FileState, Io};
 use crate::{gardens, git::HeadCommit, layout::ROOTS};
@@ -77,7 +77,7 @@ pub struct SiteSettings {
 }
 
 /// The date that the site gives as its own: that of the checked-out commit, if there is one.
-pub fn generation_date<Q: Query>(cx: &Cx<Q>) -> DateTime<Utc> {
+pub fn generation_date(cx: &Cx) -> DateTime<Utc> {
     match cx.input(Head) {
         Some(head) => head.time,
         None => cx

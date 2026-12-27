@@ -2,11 +2,11 @@
 
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Query};
 
 use super::{
     bundles::Sheet,
-    files::{SOURCES_LEVEL, Text, files_in, sources},
+    files::{Text, files_in, sources},
     outputs::{Output, Part, Rank},
 };
 use crate::{
@@ -20,14 +20,8 @@ pub struct Gardens;
 
 impl Query for Gardens {
     type Output = Part;
-    const LEVEL: Level = Level::above(&[
-        Table::LEVEL,
-        Eglantine::LEVEL,
-        GardenNames::LEVEL,
-        SOURCES_LEVEL,
-    ]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let (table, library, names) = (
             cx.get(Table).await,
             cx.get(Eglantine).await,
@@ -85,9 +79,8 @@ pub struct UnknownGardens;
 
 impl Query for UnknownGardens {
     type Output = Vec<Diagnostic>;
-    const LEVEL: Level = Level::above(&[Table::LEVEL, Sheet::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let (table, sheet) = (cx.get(Table).await, cx.get(Sheet).await);
         let (Ok(table), Ok(sheet)) = (&*table, &*sheet) else {
             return vec![];
@@ -112,9 +105,8 @@ struct Table;
 
 impl Query for Table {
     type Output = Result<BTreeMap<String, Settings>, Diagnostic>;
-    const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let text = cx.get(Text(gardens::TABLE.into())).await;
         (text.as_ref().as_ref())
             .map_err(Clone::clone)
@@ -128,9 +120,8 @@ struct Eglantine;
 
 impl Query for Eglantine {
     type Output = Result<Arc<Library>, Diagnostic>;
-    const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let root = Path::new(gardens::LIBRARY);
         let mut paths = files_in(&cx, &root.join(gardens::CODE));
         paths.retain(|path| {
@@ -159,9 +150,8 @@ struct GardenNames;
 
 impl Query for GardenNames {
     type Output = Result<Names, Diagnostic>;
-    const LEVEL: Level = Level::above(&[Eglantine::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let library = cx.get(Eglantine).await;
         let library = Arc::clone(library.as_ref().as_ref().map_err(Clone::clone)?);
         let names = cx.blocking(move || library.names()).await;

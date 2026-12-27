@@ -2,13 +2,13 @@
 
 use std::path::PathBuf;
 
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Query};
 
 use super::{
     attachments::{directory_of, files_beside},
     catalogue::Catalogue,
     documents::DocumentFile,
-    files::{ImageSize, SOURCES_LEVEL, sources},
+    files::{ImageSize, sources},
     inputs::Dir,
     outputs::{Output, Part, Rank},
 };
@@ -20,9 +20,8 @@ pub struct NeedsPreview(pub PathBuf);
 
 impl Query for NeedsPreview {
     type Output = bool;
-    const LEVEL: Level = Level::above(&[ImageSize::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let Some(directory) = self.0.parent() else {
             return false;
         };
@@ -42,9 +41,8 @@ pub struct Previews;
 
 impl Query for Previews {
     type Output = Part;
-    const LEVEL: Level = Level::above(&[Catalogue::LEVEL, NeedsPreview::LEVEL, SOURCES_LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let mut images = Vec::new();
         for document in &cx.get(Catalogue).await.in_sections {
             let directory = directory_of(document);

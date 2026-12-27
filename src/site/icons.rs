@@ -1,9 +1,9 @@
 //! The site's icon, in each size that is served.
 
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Query};
 
 use super::{
-    files::{SOURCES_LEVEL, sources},
+    files::sources,
     outputs::{Output, Part, Rank},
 };
 use crate::icon::{self, Icon};
@@ -13,9 +13,8 @@ pub struct Icons;
 
 impl Query for Icons {
     type Output = Part;
-    const LEVEL: Level = Level::above(&[SOURCES_LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let source = sources(&cx, vec![icon::SOURCE.into()]).await.remove(0);
         let mut icons = Part::default();
         for (path, icon) in Icon::all(&source) {

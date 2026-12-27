@@ -4,11 +4,11 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use paxsite_content::{CONFIG, HERO_IMAGE, SitePage, Stream, md::plain_text};
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Query};
 
 use super::{
     documents::DocumentFile,
-    files::{Dates, SOURCES_LEVEL, Text, sources},
+    files::{Dates, Text, sources},
     inputs::Dir,
     outputs::{Output, Page, Part, Rank},
     pages::Pages,
@@ -30,9 +30,8 @@ pub struct Cards;
 
 impl Query for Cards {
     type Output = Part;
-    const LEVEL: Level = Level::above(&[Text::LEVEL, SOURCES_LEVEL, Pages::LEVEL, PageCard::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let mut images = Part::default();
         let tokens = cx.get(Text(styles::tokens_path())).await;
         let look = (tokens.as_ref().as_ref())
@@ -103,14 +102,8 @@ struct PageCard(Page);
 
 impl Query for PageCard {
     type Output = Option<Card>;
-    const LEVEL: Level = Level::above(&[
-        DocumentSummary::LEVEL,
-        TagDescription::LEVEL,
-        Dates::LEVEL,
-        SOURCES_LEVEL,
-    ]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let titled = |text: &str, subtitle: Option<&str>| {
             Card::Title(Title {
                 text: text.to_string(),
@@ -145,7 +138,7 @@ impl Query for PageCard {
     }
 }
 
-async fn document_card<Q: Query>(cx: &Cx<Q>, document: DocumentFile) -> Card {
+async fn document_card(cx: &Cx, document: DocumentFile) -> Card {
     let summary = cx.get(DocumentSummary(document.clone())).await;
     let directory = document.directory();
     let beside = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();

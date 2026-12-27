@@ -14,7 +14,7 @@ use std::{
 
 use parking_lot::Mutex;
 
-use crate::{AnyQuery, Engine, Input, Level, Limits, Query};
+use crate::{AnyQuery, Engine, Input, Limits, Query};
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 struct Number(&'static str);
@@ -23,18 +23,16 @@ impl Input for Number {
     type Value = u64;
 }
 
-/// Declares a query with a tuple of fields, and the one that it reads if there is one, giving
-/// `run` the query and its `Cx`.
+/// Declares a query with a tuple of fields, giving `run` the query and its `Cx`.
 macro_rules! query {
-    ($name:ident($($field:ty),*) -> $output:ty, $(reads $read:ident,)? |$this:pat_param, $cx:ident| $body:expr) => {
+    ($name:ident($($field:ty),*) -> $output:ty, |$this:pat_param, $cx:ident| $body:expr) => {
         #[derive(Clone, PartialEq, Eq, Hash, Debug)]
         struct $name($($field),*);
 
         impl $crate::Query for $name {
             type Output = $output;
-            const LEVEL: $crate::Level = $crate::Level::above(&[$($read::LEVEL)?]);
 
-            async fn run(self, cx: $crate::Cx<Self>) -> $output {
+            async fn run(self, cx: $crate::Cx) -> $output {
                 let ($this, $cx) = (self, &cx);
                 $body
             }
@@ -169,16 +167,6 @@ fn setting_an_equal_value_is_not_a_new_revision() {
 }
 
 #[test]
-fn a_level_is_above_each_that_it_reads() {
-    let low = Level::above(&[]);
-    let middle = Level::above(&[low]);
-    for reads in [[low, middle], [middle, low], [middle, middle]] {
-        assert_eq!(Level::above(&reads).0, middle.0 + 1);
-    }
-    assert!(low.0 < middle.0);
-}
-
-#[test]
 fn simultaneous_edits_are_both_kept() {
     let engine = Arc::new(Logged::new(()));
     let names = ["a", "b", "c", "d"];
@@ -218,7 +206,7 @@ async fn queries_requested_together_run_together() {
         }
         arrived.load(Ordering::SeqCst) == 4
     });
-    query!(Together() -> bool, reads Meet, |_, cx| {
+    query!(Together() -> bool, |_, cx| {
         cx.all((0..4).map(Meet)).await.iter().all(|met| **met)
     });
     assert!(Logged::new(AtomicUsize::new(0)).value(Together()).await);
@@ -238,10 +226,10 @@ async fn simultaneous_requests_share_one_run() {
     assert_eq!(engine.ran(), ["Slow"]);
 }
 
-query!(Parity(&'static str) -> u64, reads Read, |Parity(name), cx| {
+query!(Parity(&'static str) -> u64, |Parity(name), cx| {
     *cx.get(Read(name)).await % 2
 });
-query!(Describe(&'static str) -> String, reads Parity, |Describe(name), cx| {
+query!(Describe(&'static str) -> String, |Describe(name), cx| {
     match *cx.get(Parity(name)).await {
         0 => "even".to_string(),
         _ => "odd".to_string(),
@@ -292,8 +280,8 @@ async fn stale_query_is_looked_into_once() {
     query!(Common() -> u64, |_, cx| {
         (0..200).filter_map(|n| cx.input(Counted(n))).map(|n| *n % 2).sum()
     });
-    query!(Reader(u64) -> u64, reads Common, |Reader(n), cx| *cx.get(Common()).await + n);
-    query!(Readers() -> u64, reads Reader, |_, cx| {
+    query!(Reader(u64) -> u64, |Reader(n), cx| *cx.get(Common()).await + n);
+    query!(Readers() -> u64, |_, cx| {
         cx.all((0..200).map(Reader)).await.iter().map(|n| **n).sum()
     });
     let engine = Logged::new(());
@@ -307,7 +295,7 @@ async fn stale_query_is_looked_into_once() {
     assert!(lookups <= 3 * 200, "{lookups}");
 }
 
-query!(Either() -> u64, reads Read, |Either(), cx| {
+query!(Either() -> u64, |Either(), cx| {
     match *cx.get(Read("which")).await {
         0 => *cx.get(Read("a")).await,
         _ => *cx.get(Read("b")).await,
@@ -359,7 +347,7 @@ async fn late_result_does_not_replace_a_newer_one() {
         cx.io::<HoldOnce>().wait();
         n
     });
-    query!(ReadsHeld() -> u64, reads HeldOnce, |ReadsHeld(), cx| *cx.get(HeldOnce()).await + 100);
+    query!(ReadsHeld() -> u64, |ReadsHeld(), cx| *cx.get(HeldOnce()).await + 100);
     let (hold, holder) = hold();
     let engine = Logged::new(HoldOnce::new(hold));
     engine.edit(|edit| edit.set(Number("a"), 1));
@@ -408,7 +396,7 @@ async fn queued_superseded_queries_never_run() {
         cx.io::<HoldOnce>().wait();
         n
     });
-    query!(Queue() -> u64, reads Queued, |Queue(), cx| {
+    query!(Queue() -> u64, |Queue(), cx| {
         cx.all((0..200).map(Queued)).await.iter().map(|n| **n).sum()
     });
     let (hold, holder) = hold();
@@ -464,9 +452,10 @@ query!(Checked(&'static str) -> u64, |Checked(name), cx| {
     assert!(n != 13, "unlucky");
     n
 });
-query!(ReadsChecked(&'static str) -> u64, reads Checked, |ReadsChecked(name), cx| {
-    *cx.get(Checked(name)).await + 1
-});
+query!(
+    ReadsChecked(&'static str) -> u64,
+    |ReadsChecked(name), cx| *cx.get(Checked(name)).await + 1
+);
 
 #[tokio::test(flavor = "multi_thread")]
 async fn panic_reaches_the_caller() {
@@ -487,7 +476,7 @@ async fn a_panic_that_went_away_by_itself_is_forgotten() {
         assert!(cx.io::<AtomicBool>().swap(true, Ordering::SeqCst), "the first time");
         1
     });
-    query!(SeesFailure() -> bool, reads FailsOnce, |SeesFailure(), cx| {
+    query!(SeesFailure() -> bool, |SeesFailure(), cx| {
         cx.try_all([FailsOnce()]).await[0].is_err()
     });
     let engine = Logged::new(AtomicBool::new(false));
@@ -495,6 +484,36 @@ async fn a_panic_that_went_away_by_itself_is_forgotten() {
     assert_eq!(engine.value(FailsOnce()).await, 1);
     engine.edit(|edit| edit.set(Number("unrelated"), 1));
     assert!(!engine.value(SeesFailure()).await);
+}
+
+/// Two that read each other, and one that reads itself. Whoever asked gets an error that names
+/// every query in the cycle, and nobody waits for ever.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cycle_is_an_error() {
+    query!(Chicken() -> u64, |Chicken(), cx| *cx.get(Egg()).await);
+    query!(Egg() -> u64, |Egg(), cx| {
+        match cx.input(Number("a")).is_some() {
+            true => 1,
+            false => *cx.get(Chicken()).await,
+        }
+    });
+    query!(Itself() -> u64, |Itself(), cx| *cx.get(Itself()).await);
+    let engine = Logged::new(());
+    let ask = async |cycle: [&str; 2]| {
+        let asked = tokio::time::timeout(PATIENCE, engine.get(Chicken())).await;
+        let error = asked.expect("it waited for ever").unwrap_err().to_string();
+        assert!(cycle.iter().any(|cycle| error.contains(cycle)), "{error}");
+    };
+    ask(["Chicken -> Egg -> Chicken", "Egg -> Chicken -> Egg"]).await;
+    let asked = tokio::time::timeout(PATIENCE, engine.get(Itself())).await;
+    let error = asked.expect("it waited for ever").unwrap_err();
+    assert_eq!(error.message, "it waits for itself: Itself -> Itself");
+
+    // An edit can open the cycle, and close it again.
+    engine.edit(|edit| edit.set(Number("a"), 1));
+    assert_eq!(engine.value(Chicken()).await, 1);
+    engine.edit(|edit| edit.remove(Number("a")));
+    ask(["Chicken -> Egg -> Chicken", "Egg -> Chicken -> Egg"]).await;
 }
 
 /// The query itself is fine, but comparing its output with the last one panics.

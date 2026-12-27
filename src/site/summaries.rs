@@ -5,7 +5,7 @@ use paxsite_content::{
     md::{note_excerpt, plain_text},
     parse_markdown,
 };
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Query};
 
 use super::{
     documents::{Declared, Description, DocumentFile, metadata, published},
@@ -24,15 +24,8 @@ pub struct DocumentSummary(pub DocumentFile);
 
 impl Query for DocumentSummary {
     type Output = Summary;
-    const LEVEL: Level = Level::above(&[
-        Dates::LEVEL,
-        Declared::LEVEL,
-        ShownLibraryDate::LEVEL,
-        DocumentTags::LEVEL,
-        Description::LEVEL,
-    ]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let Self(file) = self;
         let dates = cx.get(Dates(file.path().to_path_buf())).await;
         let declared = cx.get(Declared(file.clone())).await;

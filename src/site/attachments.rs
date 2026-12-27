@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use paxsite_content::is_document_asset;
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Query};
 
 use super::{
     catalogue::Catalogue,
@@ -17,9 +17,8 @@ pub struct Attachments;
 
 impl Query for Attachments {
     type Output = Part;
-    const LEVEL: Level = Level::above(&[Catalogue::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let mut attachments = Part::default();
         // Not of the introduction and the credits, which have all of `content/` beside them.
         for document in &cx.get(Catalogue).await.in_sections {
@@ -40,7 +39,7 @@ impl Query for Attachments {
 
 /// The files beside a document that are served with it. Every note in a folder has all of the
 /// folder's.
-pub fn files_beside<Q: Query>(cx: &Cx<Q>, document: &DocumentFile) -> Vec<PathBuf> {
+pub fn files_beside(cx: &Cx, document: &DocumentFile) -> Vec<PathBuf> {
     let directory = document.directory();
     let entries = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
     entries

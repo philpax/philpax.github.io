@@ -13,7 +13,7 @@ use paxsite_content::{
     md::{Component, Node, Root},
     parse_markdown,
 };
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Query};
 
 use super::files::Text;
 use crate::{git::FileDates, route::Route, views::data::Body};
@@ -96,9 +96,8 @@ pub struct Raw(pub DocumentFile);
 
 impl Query for Raw {
     type Output = Result<Source, String>;
-    const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let text = cx.get(Text(self.0.path().to_path_buf())).await;
         let text = text.as_ref().as_ref()?;
         Source::parse(text, self.0.location()).map_err(|e| format!("{e:#}"))
@@ -119,9 +118,8 @@ pub enum Declaration {
 
 impl Query for Declared {
     type Output = Result<Declaration, String>;
-    const LEVEL: Level = Level::above(&[Raw::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         match cx.get(Raw(self.0)).await.as_ref().as_ref()? {
             Source::Document(document) => {
                 Ok(Declaration::Document(Box::new(document.metadata.clone())))
@@ -152,9 +150,8 @@ pub struct DocumentBody(pub DocumentFile);
 
 impl Query for DocumentBody {
     type Output = Body;
-    const LEVEL: Level = Level::above(&[Raw::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         match &*cx.get(Raw(self.0)).await {
             Ok(Source::Document(document)) => body(
                 &document.description_raw,
@@ -204,9 +201,8 @@ pub struct Description(pub DocumentFile);
 
 impl Query for Description {
     type Output = Node;
-    const LEVEL: Level = Level::above(&[DocumentBody::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         cx.get(DocumentBody(self.0)).await.description.clone()
     }
 }

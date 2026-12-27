@@ -1,7 +1,7 @@
 //! Looks up what the Markdown on a page refers to: other documents, images, Bluesky posts, the
 //! music library, and code to highlight.
 
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Query};
 
 use super::{
     documents::DocumentFile,
@@ -24,21 +24,12 @@ pub struct Highlight(pub Code);
 impl Query for Highlight {
     type Output = Highlighted;
 
-    async fn run(self, _cx: Cx<Self>) -> Self::Output {
+    async fn run(self, _cx: Cx) -> Self::Output {
         highlighter().highlight(&self.0.grammar, &self.0.source)
     }
 }
 
-/// What [`resolve`] reads, for the queries that call it.
-pub const RESOLVE_LEVEL: Level = Level::above(&[
-    LinkTarget::LEVEL,
-    NeedsPreview::LEVEL,
-    BlueskyPost::LEVEL,
-    Highlight::LEVEL,
-    Music::LEVEL,
-]);
-
-pub async fn resolve<Q: Query>(cx: &Cx<Q>, gathered: &impl Gathered) -> Resolved {
+pub async fn resolve(cx: &Cx, gathered: &impl Gathered) -> Resolved {
     let mut needs = Needs::default();
     gathered.add_needs(&mut needs);
     let mut resolved = Resolved::default();

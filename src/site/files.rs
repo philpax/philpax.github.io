@@ -7,7 +7,7 @@ use std::{
 };
 
 use chrono::DateTime;
-use paxsite_engine::{Cx, Input, Level, Query, Source};
+use paxsite_engine::{Cx, Input, Query, Source};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -23,7 +23,7 @@ pub struct Text(pub PathBuf);
 impl Query for Text {
     type Output = Result<String, String>;
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         if cx.input(Stamp(self.0.clone())).is_none() {
             return Err("there is no such file".to_string());
         }
@@ -39,7 +39,7 @@ pub struct FileHash(pub PathBuf);
 impl Query for FileHash {
     type Output = Option<String>;
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let stamp = cx.input(Stamp(self.0.clone()))?;
         if let Some(known) = known(&cx, &self.0, *stamp) {
             return Some(known.hash);
@@ -61,7 +61,7 @@ impl Query for FileHash {
     }
 }
 
-pub fn files_in<Q: Query>(cx: &Cx<Q>, directory: &Path) -> Vec<PathBuf> {
+pub fn files_in(cx: &Cx, directory: &Path) -> Vec<PathBuf> {
     let entries = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
     let mut files = Vec::new();
     for (name, kind) in entries.iter() {
@@ -74,11 +74,8 @@ pub fn files_in<Q: Query>(cx: &Cx<Q>, directory: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// What [`sources`] reads, for the queries that call it.
-pub const SOURCES_LEVEL: Level = Level::above(&[FileHash::LEVEL]);
-
 /// Files for slow work to read. One that isn't there is only an error once it is read.
-pub async fn sources<Q: Query>(cx: &Cx<Q>, paths: Vec<PathBuf>) -> Vec<Source> {
+pub async fn sources(cx: &Cx, paths: Vec<PathBuf>) -> Vec<Source> {
     let hashes = cx.all(paths.iter().cloned().map(FileHash)).await;
     paths
         .into_iter()
@@ -97,7 +94,7 @@ pub struct ImageSize(pub PathBuf);
 impl Query for ImageSize {
     type Output = Option<(u32, u32)>;
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let format = image::ImageFormat::from_path(&self.0).ok()?;
         let stamp = cx.input(Stamp(self.0.clone()))?;
         if let Some(known) = known(&cx, &self.0, *stamp) {
@@ -137,7 +134,7 @@ pub struct GitDates(pub PathBuf);
 impl Query for GitDates {
     type Output = Result<Option<FileDates>, String>;
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         // Git is asked about this commit, and not about `HEAD`, which can have moved since.
         let Some(commit) = cx.input(Head) else {
             return Ok(None);
@@ -159,9 +156,8 @@ pub struct Dates(pub PathBuf);
 
 impl Query for Dates {
     type Output = FileDates;
-    const LEVEL: Level = Level::above(&[GitDates::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         if let Ok(Some(dates)) = &*cx.get(GitDates(self.0.clone())).await {
             return *dates;
         }
@@ -178,7 +174,7 @@ impl Query for Dates {
 
 /// What the index says of a file, if the file is still as it was then. One that has been reported
 /// is not looked up, since it can have changed and look the same.
-fn known<Q: Query>(cx: &Cx<Q>, path: &Path, stamp: FileStamp) -> Option<KnownFile> {
+fn known(cx: &Cx, path: &Path, stamp: FileStamp) -> Option<KnownFile> {
     let index = cx.input(HashIndex)?;
     let known = index.get(path)?;
     (stamp.reports == 0 && known.file == stamp.file).then(|| known.clone())

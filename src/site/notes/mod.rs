@@ -10,7 +10,7 @@ use std::{
 use paxsite_content::{
     ARCHIVE_DIRECTORY, DocumentId, INDEX_FILENAME, Location, MD_EXTENSION, notes_dir,
 };
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Query};
 
 use super::{
     documents::{Declaration, Declared, DocumentFile},
@@ -26,9 +26,8 @@ pub struct NoteTree;
 
 impl Query for NoteTree {
     type Output = Folder;
-    const LEVEL: Level = Level::above(&[Declared::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let mut files = Vec::new();
         note_files(&cx, &notes_dir(), &mut files);
         let declared = cx.all(files.iter().cloned().map(Declared)).await;
@@ -48,9 +47,8 @@ pub struct NoteFolders(pub DocumentFile);
 
 impl Query for NoteFolders {
     type Output = Vec<ParentFolder>;
-    const LEVEL: Level = Level::above(&[NoteIds::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         match self.0.is_note() {
             true => parent_folders(self.0.location(), &*cx.get(NoteIds).await),
             false => vec![],
@@ -64,9 +62,8 @@ pub struct NoteChildren(pub DocumentFile);
 
 impl Query for NoteChildren {
     type Output = Vec<DocumentFile>;
-    const LEVEL: Level = Level::above(&[NoteTree::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         if !self.0.is_note() {
             return vec![];
         }
@@ -84,9 +81,8 @@ struct NoteIds;
 
 impl Query for NoteIds {
     type Output = HashSet<DocumentId>;
-    const LEVEL: Level = Level::above(&[NoteTree::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let tree = cx.get(NoteTree).await;
         let notes = tree.notes().into_iter();
         notes.map(|note| note.location().id.clone()).collect()
@@ -94,7 +90,7 @@ impl Query for NoteIds {
 }
 
 /// The notes and the folders in a folder, without the archives of Bluesky posts.
-fn folder_entries<Q: Query>(cx: &Cx<Q>, folder: &Path) -> Vec<(PathBuf, EntryKind)> {
+fn folder_entries(cx: &Cx, folder: &Path) -> Vec<(PathBuf, EntryKind)> {
     let entries = cx.input(Dir(folder.to_path_buf())).unwrap_or_default();
     entries
         .iter()
@@ -107,7 +103,7 @@ fn folder_entries<Q: Query>(cx: &Cx<Q>, folder: &Path) -> Vec<(PathBuf, EntryKin
 }
 
 /// Every note under `folder`, redirects included.
-fn note_files<Q: Query>(cx: &Cx<Q>, folder: &Path, files: &mut Vec<DocumentFile>) {
+fn note_files(cx: &Cx, folder: &Path, files: &mut Vec<DocumentFile>) {
     for (path, kind) in folder_entries(cx, folder) {
         match kind {
             EntryKind::Directory => note_files(cx, &path, files),
@@ -120,7 +116,7 @@ fn note(path: &Path) -> DocumentFile {
     DocumentFile::at(path).expect("a Markdown file is a note")
 }
 
-fn note_folder<Q: Query>(cx: &Cx<Q>, folder: &Path, redirects: &HashSet<&Path>) -> Folder {
+fn note_folder(cx: &Cx, folder: &Path, redirects: &HashSet<&Path>) -> Folder {
     let name_of = |location: &Location| location.display_path.last().cloned().unwrap_or_default();
     let leaf = |file: DocumentFile| match redirects.contains(file.path()) {
         true => Leaf::Redirect(file),

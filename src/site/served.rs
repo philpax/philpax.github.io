@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Query};
 
 use super::{
     embeds::MissingPosts,
@@ -51,9 +51,8 @@ impl ServedPage {
 
 impl Query for Served {
     type Output = ServedPage;
-    const LEVEL: Level = Level::above(&[Pages::LEVEL, Page::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let page = cx.get(Pages).await.get(&self.0).cloned();
         let is_there = page.is_some();
         let source = match &page {
@@ -97,9 +96,8 @@ pub struct SentText(pub TextOutput, pub PathBuf);
 
 impl Query for SentText {
     type Output = Option<Sent>;
-    const LEVEL: Level = Level::above(&[TextOutput::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let rendered = cx.get(self.0).await;
         let text = rendered.text.as_ref()?;
         Some(Sent::of(text, &self.1))
@@ -126,16 +124,8 @@ pub struct SiteState {
 
 impl Query for WholeSite {
     type Output = SiteState;
-    const LEVEL: Level = Level::above(&[
-        MissingPosts::LEVEL,
-        Outputs::LEVEL,
-        SiteReport::LEVEL,
-        IsComplete::LEVEL,
-        WantedFonts::LEVEL,
-        FileHashes::LEVEL,
-    ]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         // All at once, beginning with what the others wait for.
         let (outputs, diagnostics, is_complete, fonts, hashes, missing_posts) = futures_util::join!(
             cx.get(Outputs),

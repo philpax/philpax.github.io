@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Query};
 
 use super::{
     catalogue::Catalogue,
@@ -9,7 +9,7 @@ use super::{
     inputs::Stamp,
     links::LinkErrors,
     music::Music,
-    outputs::{Output, TextOutput},
+    outputs::Output,
     published::{Outputs, PartErrors},
 };
 use crate::diagnostics::Diagnostic;
@@ -23,18 +23,8 @@ pub struct SiteReport;
 
 impl Query for SiteReport {
     type Output = Vec<Diagnostic>;
-    const LEVEL: Level = Level::above(&[
-        PartErrors::LEVEL,
-        Outputs::LEVEL,
-        TextOutput::LEVEL,
-        FileHash::LEVEL,
-        Catalogue::LEVEL,
-        LinkErrors::LEVEL,
-        UnknownGardens::LEVEL,
-        Music::LEVEL,
-    ]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let mut found = BTreeSet::from_iter(cx.get(PartErrors).await.iter().cloned());
 
         let outputs = cx.get(Outputs).await;

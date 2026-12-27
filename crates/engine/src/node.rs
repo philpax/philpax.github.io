@@ -13,9 +13,13 @@ use std::{
 use dashmap::DashMap;
 use futures_util::FutureExt as _;
 use parking_lot::Mutex;
-use tokio::sync::watch;
+use tokio::{sync::watch, time::timeout};
 
-use crate::{Cx, Input, Query, Revision, Shared, inputs::Snapshot};
+use crate::{
+    Cx, Input, Query, Revision, Shared,
+    inputs::Snapshot,
+    waits::{LONG, Waiter, Waits},
+};
 
 /// Names the query that panicked, which can be one that the requested query reads. Requests also
 /// end in this when the runtime shuts down.
@@ -152,18 +156,38 @@ impl<O> Clone for Outcome<O> {
 /// A query that has been asked for: answered already, or being computed.
 pub(crate) enum Begun<O> {
     Now(Outcome<O>),
-    Later(Receiver<O>),
+    Later {
+        node: Arc<dyn AnyNode>,
+        outcome: Receiver<O>,
+    },
 }
 
 impl<O> Begun<O> {
     pub async fn outcome(self) -> Outcome<O> {
         match self {
             Begun::Now(outcome) => outcome,
-            Begun::Later(mut receiver) => match receiver.wait_for(Option::is_some).await {
-                Ok(outcome) => outcome.clone().expect("it was waited for"),
-                Err(_) => Outcome::Superseded,
-            },
+            Begun::Later { mut outcome, .. } => received(&mut outcome).await,
         }
+    }
+
+    /// Like [`Self::outcome`], for a query that needs it. Panics if the two wait for each other.
+    pub async fn outcome_for(self, waiter: &Waiter, waits: &Waits) -> Outcome<O> {
+        let (node, mut outcome) = match self {
+            Begun::Now(outcome) => return outcome,
+            Begun::Later { node, outcome } => (node, outcome),
+        };
+        if let Ok(outcome) = timeout(LONG, received(&mut outcome)).await {
+            return outcome;
+        }
+        let _entered = waits.enter(waiter, node);
+        received(&mut outcome).await
+    }
+}
+
+async fn received<O>(outcome: &mut Receiver<O>) -> Outcome<O> {
+    match outcome.wait_for(Option::is_some).await {
+        Ok(outcome) => outcome.clone().expect("it was waited for"),
+        Err(_) => Outcome::Superseded,
     }
 }
 
@@ -210,6 +234,9 @@ impl<I: Input> AnyInput for InputRead<I> {
 }
 
 pub(crate) trait AnyNode: Send + Sync {
+    /// The query, as `Debug` shows it.
+    fn name(&self) -> String;
+
     fn check(&self, snapshot: &Snapshot) -> Check;
 
     /// Starts this node, waits for it, and says when its value last changed. A panic counts as a
@@ -218,10 +245,15 @@ pub(crate) trait AnyNode: Send + Sync {
         self: Arc<Self>,
         shared: &Arc<Shared>,
         snapshot: &Arc<Snapshot>,
+        waiter: Waiter,
     ) -> futures_util::future::BoxFuture<'static, Check>;
 }
 
 impl<Q: Query> AnyNode for Node<Q> {
+    fn name(&self) -> String {
+        query_name(&self.query)
+    }
+
     fn check(&self, snapshot: &Snapshot) -> Check {
         Node::check(self, snapshot)
     }
@@ -230,10 +262,12 @@ impl<Q: Query> AnyNode for Node<Q> {
         self: Arc<Self>,
         shared: &Arc<Shared>,
         snapshot: &Arc<Snapshot>,
+        waiter: Waiter,
     ) -> futures_util::future::BoxFuture<'static, Check> {
         let begun = self.begin(shared, snapshot);
+        let shared = Arc::clone(shared);
         Box::pin(async move {
-            match begun.outcome().await {
+            match begun.outcome_for(&waiter, &shared.waits).await {
                 Outcome::Ready { changed_at, .. } => Check::Current { changed_at },
                 Outcome::Panicked(_) => Check::Stale,
                 Outcome::Superseded => Check::Superseded,
@@ -282,7 +316,7 @@ impl<Q: Query> Node<Q> {
                 return Begun::Now(outcome);
             }
             if let Some(running) = state.running.iter().find(|r| r.revision == revision) {
-                return Begun::Later(running.outcome.clone());
+                return self.later(running.outcome.clone());
             }
             let (sender, receiver) = watch::channel(None);
             state.running.push(Running {
@@ -298,7 +332,21 @@ impl<Q: Query> Node<Q> {
             (task, receiver)
         };
         tokio::spawn(task.run(Arc::clone(shared), Arc::clone(snapshot)));
-        Begun::Later(receiver)
+        self.later(receiver)
+    }
+
+    fn later(self: &Arc<Self>, outcome: Receiver<Q::Output>) -> Begun<Q::Output> {
+        Begun::Later {
+            node: Arc::clone(self) as Arc<dyn AnyNode>,
+            outcome,
+        }
+    }
+
+    fn waiter(self: &Arc<Self>, snapshot: &Snapshot) -> Waiter {
+        Waiter {
+            node: Arc::clone(self) as Arc<dyn AnyNode>,
+            revision: snapshot.revision,
+        }
     }
 
     /// Finds whether the value is current by looking at what it read, and at what that read
@@ -376,7 +424,11 @@ impl<Q: Query> Node<Q> {
     /// Like [`Self::check`], but brings what the value read up to date first, by running it
     /// if need be. What was asked for together runs together. Otherwise this goes in order,
     /// and stops at the first change, since the query might not ask for the rest again.
-    async fn check_by_running(&self, shared: &Arc<Shared>, snapshot: &Arc<Snapshot>) -> Check {
+    async fn check_by_running(
+        self: &Arc<Self>,
+        shared: &Arc<Shared>,
+        snapshot: &Arc<Snapshot>,
+    ) -> Check {
         let (reads, since) = {
             let state = self.state.lock();
             let Some(memo) = &state.memo else {
@@ -397,7 +449,9 @@ impl<Q: Query> Node<Q> {
                 Read::Queries(nodes) => {
                     let begun: Vec<_> = nodes
                         .iter()
-                        .map(|node| Arc::clone(node).begin_check(shared, snapshot))
+                        .map(|node| {
+                            Arc::clone(node).begin_check(shared, snapshot, self.waiter(snapshot))
+                        })
                         .collect();
                     for begun in begun {
                         match begun.await {
@@ -412,7 +466,11 @@ impl<Q: Query> Node<Q> {
         self.mark_verified(snapshot.revision)
     }
 
-    async fn compute(&self, shared: &Arc<Shared>, snapshot: &Arc<Snapshot>) -> Outcome<Q::Output> {
+    async fn compute(
+        self: &Arc<Self>,
+        shared: &Arc<Shared>,
+        snapshot: &Arc<Snapshot>,
+    ) -> Outcome<Q::Output> {
         match self.check_by_running(shared, snapshot).await {
             Check::Current { .. } => {
                 let state = self.state.lock();
@@ -428,7 +486,12 @@ impl<Q: Query> Node<Q> {
             hook(&self.query);
         }
         let reads = Arc::new(Mutex::new(Reads::default()));
-        let cx = Cx::new(Arc::clone(shared), Arc::clone(snapshot), Arc::clone(&reads));
+        let cx = Cx::new(
+            Arc::clone(shared),
+            Arc::clone(snapshot),
+            Arc::clone(&reads),
+            self.waiter(snapshot),
+        );
         let value = self.query.clone().run(cx).await;
         let reads = std::mem::take(&mut *reads.lock());
         self.store(shared, snapshot.revision, value, reads)

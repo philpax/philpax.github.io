@@ -1,7 +1,7 @@
 //! What lists of documents show. Which documents are in them is asked for apart from this, so that
 //! a page only depends on the summaries it shows.
 
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Query};
 
 use super::{
     documents::DocumentFile,
@@ -17,9 +17,8 @@ pub struct RailTree;
 
 impl Query for RailTree {
     type Output = Vec<Branch>;
-    const LEVEL: Level = Level::above(&[NoteTree::LEVEL, DocumentSummary::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let tree = cx.get(NoteTree).await;
         let notes = tree.notes();
         let summaries = notes.iter().map(|note| DocumentSummary((*note).clone()));
@@ -36,9 +35,8 @@ const RECENT_NOTES: usize = 5;
 
 impl Query for RecentNotes {
     type Output = Vec<DocumentFile>;
-    const LEVEL: Level = Level::above(&[NoteTree::LEVEL, DocumentSummary::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let tree = cx.get(NoteTree).await;
         let mut notes = tree.notes();
         // The section's own page is the index, not a note.
@@ -52,10 +50,7 @@ impl Query for RecentNotes {
     }
 }
 
-/// What [`listed`] reads, for the queries that call it.
-pub const LISTED_LEVEL: Level = Level::above(&[DocumentSummary::LEVEL, NoteFolders::LEVEL]);
-
-pub async fn listed<Q: Query>(cx: &Cx<Q>, documents: &[DocumentFile]) -> Vec<Listed> {
+pub async fn listed(cx: &Cx, documents: &[DocumentFile]) -> Vec<Listed> {
     let summaries = cx.all(documents.iter().cloned().map(DocumentSummary));
     let summaries = summaries.await;
     let folders = cx.all(documents.iter().cloned().map(NoteFolders));

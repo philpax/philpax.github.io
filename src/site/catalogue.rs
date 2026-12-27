@@ -1,7 +1,7 @@
 //! Which documents there are, and what keeps any from being found or dated.
 
 use paxsite_content::{DocumentType, INDEX_FILENAME, SitePage, Stream, notes_dir};
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Query};
 
 use super::{
     documents::{Declared, DocumentFile, metadata},
@@ -36,9 +36,8 @@ impl Documents {
 
 impl Query for Catalogue {
     type Output = Documents;
-    const LEVEL: Level = Level::above(&[Posts::LEVEL, NoteTree::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let mut in_sections = Vec::new();
         for posts in cx.all(Stream::ALL.map(Posts)).await {
             in_sections.extend(posts.iter().cloned());
@@ -62,9 +61,8 @@ pub struct CatalogueErrors;
 
 impl Query for CatalogueErrors {
     type Output = Part;
-    const LEVEL: Level = Level::above(&[Catalogue::LEVEL, Declared::LEVEL, GitDates::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let mut found = Part::default();
         // An empty part of the site is not an error, but losing one by accident is: the next
         // build would delete all of its pages.

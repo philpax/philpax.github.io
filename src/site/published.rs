@@ -12,7 +12,7 @@ use std::{
 
 use futures_util::{FutureExt as _, future::join_all};
 use paxsite_content::standard_site;
-use paxsite_engine::{Cx, Engine, Level, Query};
+use paxsite_engine::{Cx, Engine, Query};
 
 use super::{
     attachments::Attachments,
@@ -27,7 +27,7 @@ use super::{
     icons::Icons,
     inputs::{Stamp, Unreadable},
     io::SiteIo,
-    outputs::{Output, Page, Part, Rank, Rendered, TextOutput},
+    outputs::{Output, Part, Rank, Rendered, TextOutput},
     pages::AllPages,
     previews::Previews,
     static_files::StaticFiles,
@@ -41,9 +41,8 @@ pub struct Outputs;
 
 impl Query for Outputs {
     type Output = BTreeMap<PathBuf, Output>;
-    const LEVEL: Level = Level::above(&[Published::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let published = cx.get(Published).await;
         let outputs = published.outputs();
         outputs
@@ -59,9 +58,8 @@ pub struct IsComplete;
 
 impl Query for IsComplete {
     type Output = bool;
-    const LEVEL: Level = Level::above(&[Published::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         cx.get(Published).await.is_complete()
     }
 }
@@ -72,9 +70,8 @@ pub struct PartErrors;
 
 impl Query for PartErrors {
     type Output = Vec<Diagnostic>;
-    const LEVEL: Level = Level::above(&[Published::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         cx.get(Published).await.problems().to_vec()
     }
 }
@@ -82,10 +79,8 @@ impl Query for PartErrors {
 /// Shared with the query that rendered it, since a page can be large.
 impl Query for TextOutput {
     type Output = Arc<Rendered>;
-    const LEVEL: Level =
-        Level::above(&[Page::LEVEL, Feed::LEVEL, Stylesheet::LEVEL, Script::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         match self {
             Self::Page(page) => cx.get(page).await,
             Self::Feed(stream) => cx.get(Feed(stream)).await,
@@ -113,9 +108,8 @@ pub struct FileHashes;
 
 impl Query for FileHashes {
     type Output = KnownFiles;
-    const LEVEL: Level = Level::above(&[Outputs::LEVEL, FileHash::LEVEL, ImageSize::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let outputs = cx.get(Outputs).await;
         let paths = outputs.values().flat_map(Output::sources);
         let paths: BTreeSet<_> = paths.map(Path::to_path_buf).collect();
@@ -150,20 +144,8 @@ struct Published;
 
 impl Query for Published {
     type Output = Part;
-    const LEVEL: Level = Level::above(&[
-        CatalogueErrors::LEVEL,
-        AllPages::LEVEL,
-        Fonts::LEVEL,
-        Cards::LEVEL,
-        StaticFiles::LEVEL,
-        Attachments::LEVEL,
-        Previews::LEVEL,
-        EmbedMedia::LEVEL,
-        Icons::LEVEL,
-        Gardens::LEVEL,
-    ]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let mut site = Part::default();
         for (path, error) in cx.input(Unreadable).unwrap_or_default().iter() {
             let error = format!("it can't be read: {error}");
@@ -201,6 +183,7 @@ mod tests {
     use super::*;
     use crate::site::{
         HashIndex, Io as _, Served,
+        outputs::Page,
         testing::{TestSite, errors_after},
     };
 

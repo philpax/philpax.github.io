@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Query};
 
 use super::{
     files::Text,
@@ -23,9 +23,8 @@ pub struct Sheet;
 
 impl Query for Sheet {
     type Output = Result<String, Diagnostic>;
-    const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let sources = read(&cx, STYLES, ".css").await?;
         styles::bundle(&sources.into_iter().collect())
     }
@@ -36,9 +35,8 @@ pub struct Script;
 
 impl Query for Script {
     type Output = Rendered;
-    const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let sources = read(&cx, SCRIPTS, ".js").await;
         sources.and_then(|sources| js::bundle(&sources)).into()
     }
@@ -58,8 +56,8 @@ pub fn part() -> Part {
 // --- Private implementation details ---
 
 /// The name and the text of each file in a directory whose name ends in `extension`.
-async fn read<Q: Query>(
-    cx: &Cx<Q>,
+async fn read(
+    cx: &Cx,
     directory: &str,
     extension: &str,
 ) -> Result<Vec<(String, String)>, Diagnostic> {

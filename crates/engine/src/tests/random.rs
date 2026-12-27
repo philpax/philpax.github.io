@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{Cx, Engine, Input, Level, Limits, Panicked, Query, Revision};
+use crate::{Cx, Engine, Input, Limits, Panicked, Query, Revision};
 
 const INPUTS: u64 = 6;
 const LEVELS: u64 = 4;
@@ -199,7 +199,7 @@ impl Naive<'_> {
                         read = mix(&[read, self.value(of, cell).unwrap_or(FAILED)]);
                     }
                 }
-                Step::Panic => return Err(format!("Cell{level}({index})")),
+                Step::Panic => return Err(format!("{:?}", Cell(level, index))),
                 Step::Finish(value) => return Ok(value),
             }
         }
@@ -216,64 +216,44 @@ impl Input for Number {
 
 struct Seed(u64);
 
-/// Declares the cells of one level, which can read those of the levels listed.
-macro_rules! cells {
-    ($name:ident, $level:literal, [$($lower:ident $below:literal),*]) => {
-        #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-        struct $name(u64);
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+struct Cell(u64, u64);
 
-        impl Query for $name {
-            type Output = u64;
-            const LEVEL: Level = Level::above(&[$($lower::LEVEL),*]);
+impl Query for Cell {
+    type Output = u64;
 
-            async fn run(self, cx: Cx<Self>) -> u64 {
-                let seed = cx.io::<Seed>().0;
-                let mut read = 0;
-                for n in 0.. {
-                    dawdle().await;
-                    match step(seed, $level, self.0, n, read) {
-                        Step::Input(input) => {
-                            let value = cx.input(Number(input)).map_or(MISSING, |n| *n);
-                            read = mix(&[read, value]);
-                        }
-                        Step::All(of, _cells) => match of {
-                            $($below => {
-                                for value in cx.all(_cells.into_iter().map($lower)).await {
-                                    read = mix(&[read, *value]);
-                                }
-                            })*
-                            _ => unreachable!("level {of} is not below"),
-                        },
-                        Step::TryAll(of, _cells) => match of {
-                            $($below => {
-                                for value in cx.try_all(_cells.into_iter().map($lower)).await {
-                                    read = mix(&[read, value.map_or(FAILED, |n| *n)]);
-                                }
-                            })*
-                            _ => unreachable!("level {of} is not below"),
-                        },
-                        Step::Panic => panic!("{CELL_PANIC}"),
-                        Step::Finish(value) => return value,
+    async fn run(self, cx: Cx) -> u64 {
+        let Self(level, index) = self;
+        let seed = cx.io::<Seed>().0;
+        let mut read = 0;
+        for n in 0.. {
+            dawdle().await;
+            match step(seed, level, index, n, read) {
+                Step::Input(input) => {
+                    let value = cx.input(Number(input)).map_or(MISSING, |n| *n);
+                    read = mix(&[read, value]);
+                }
+                Step::All(of, cells) => {
+                    for value in cx.all(cells.into_iter().map(|cell| Cell(of, cell))).await {
+                        read = mix(&[read, *value]);
                     }
                 }
-                unreachable!("every cell finishes")
+                Step::TryAll(of, cells) => {
+                    let cells = cells.into_iter().map(|cell| Cell(of, cell));
+                    for value in cx.try_all(cells).await {
+                        read = mix(&[read, value.map_or(FAILED, |n| *n)]);
+                    }
+                }
+                Step::Panic => panic!("{CELL_PANIC}"),
+                Step::Finish(value) => return value,
             }
         }
-    };
+        unreachable!("every cell finishes")
+    }
 }
 
-cells!(Cell0, 0, []);
-cells!(Cell1, 1, [Cell0 0]);
-cells!(Cell2, 2, [Cell0 0, Cell1 1]);
-cells!(Cell3, 3, [Cell0 0, Cell1 1, Cell2 2]);
-
 async fn ask(engine: &Engine, level: u64, index: u64) -> (Revision, Result<u64, Panicked>) {
-    let (revision, answer) = match level {
-        0 => engine.get_with_revision(Cell0(index)).await,
-        1 => engine.get_with_revision(Cell1(index)).await,
-        2 => engine.get_with_revision(Cell2(index)).await,
-        _ => engine.get_with_revision(Cell3(index)).await,
-    };
+    let (revision, answer) = engine.get_with_revision(Cell(level, index)).await;
     (revision, answer.map(|value| *value))
 }
 

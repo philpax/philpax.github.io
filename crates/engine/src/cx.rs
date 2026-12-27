@@ -1,4 +1,4 @@
-use std::{marker::PhantomData, panic::resume_unwind, sync::Arc};
+use std::{panic::resume_unwind, sync::Arc};
 
 use parking_lot::Mutex;
 
@@ -6,40 +6,24 @@ use crate::{
     Input, Query, Shared,
     inputs::Snapshot,
     node::{Begun, Outcome, Panicked, Read, Reads, stop},
+    waits::Waiter,
 };
 
-/// The world as the query `C` sees it: the inputs and the other queries, all in one
-/// revision.
+/// The world as a query sees it: the inputs and the other queries, all in one revision.
 ///
 /// Once a newer revision exists, every read stops the query. It is as if the read never
 /// returned, so a query needs no code for it.
-pub struct Cx<C: Query> {
+pub struct Cx {
     shared: Arc<Shared>,
     snapshot: Arc<Snapshot>,
     reads: Arc<Mutex<Reads>>,
-    query: PhantomData<fn() -> C>,
+    /// The query that this was made for.
+    waiter: Waiter,
 }
 
-impl<C: Query> Cx<C> {
-    /// A query's value. If that query panicked, so does this one.
-    ///
-    /// It must be of a lower level than this one, or the program doesn't build. Here a query reads
-    /// itself, which its level can't list:
-    ///
-    /// ```compile_fail
-    /// #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-    /// struct Loop;
-    /// impl paxsite_engine::Query for Loop {
-    ///     type Output = ();
-    ///     async fn run(self, cx: paxsite_engine::Cx<Self>) {
-    ///         cx.get(Loop).await;
-    ///     }
-    /// }
-    /// let limits = paxsite_engine::Limits::all_cores();
-    /// let engine = paxsite_engine::Engine::new((), ".".into(), ".cache".into(), limits);
-    /// let runtime = tokio::runtime::Runtime::new().unwrap();
-    /// runtime.block_on(engine.get(Loop));
-    /// ```
+impl Cx {
+    /// A query's value. If that query panicked, so does this one. This one also panics if the
+    /// other waits for it, directly or through others.
     pub async fn get<Q: Query>(&self, query: Q) -> Arc<Q::Output> {
         let mut values = self.all([query]).await;
         values.pop().expect("one value for one query")
@@ -100,23 +84,18 @@ impl<C: Query> Cx<C> {
         shared: Arc<Shared>,
         snapshot: Arc<Snapshot>,
         reads: Arc<Mutex<Reads>>,
+        waiter: Waiter,
     ) -> Self {
         Self {
             shared,
             snapshot,
             reads,
-            query: PhantomData,
+            waiter,
         }
     }
 
     /// Starts each query that has no current value.
     fn begin<Q: Query>(&self, queries: impl IntoIterator<Item = Q>) -> Vec<Begun<Q::Output>> {
-        const {
-            assert!(
-                Q::LEVEL.0 < C::LEVEL.0,
-                "a query reads another that is not in its `LEVEL`: add it to `Level::above(..)`"
-            )
-        };
         self.stop_if_superseded();
         let nodes: Vec<_> = queries
             .into_iter()
@@ -132,7 +111,7 @@ impl<C: Query> Cx<C> {
     /// Waits for a query. A panic is recorded in [`Reads::saw_panic`], even if this query goes on
     /// without the value.
     async fn finish<O>(&self, begun: Begun<O>) -> Result<Arc<O>, Panicked> {
-        match begun.outcome().await {
+        match begun.outcome_for(&self.waiter, &self.shared.waits).await {
             Outcome::Ready { value, .. } => Ok(value),
             Outcome::Panicked(panicked) => {
                 self.reads.lock().saw_panic = true;

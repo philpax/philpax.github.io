@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use paxsite_content::md::Component;
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Query};
 use paxsite_music::{LIBRARY_PATH, MusicLibrary};
 
 use super::{
@@ -19,9 +19,8 @@ pub struct Music;
 
 impl Query for Music {
     type Output = Result<Arc<MusicLibrary>, String>;
-    const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let text = cx.get(Text(LIBRARY_PATH.into())).await;
         let library: MusicLibrary = text
             .as_ref()
@@ -38,9 +37,8 @@ pub struct ShownLibraryDate(pub DocumentFile);
 
 impl Query for ShownLibraryDate {
     type Output = Option<DateTime<Utc>>;
-    const LEVEL: Level = Level::above(&[UsesMusicLibrary::LEVEL, MusicDate::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         match *cx.get(UsesMusicLibrary(self.0)).await {
             true => *cx.get(MusicDate).await,
             false => None,
@@ -54,9 +52,8 @@ pub struct MostListened;
 
 impl Query for MostListened {
     type Output = Listening;
-    const LEVEL: Level = Level::above(&[Music::LEVEL, NoteTree::LEVEL, UsesMusicLibrary::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let Ok(library) = &*cx.get(Music).await else {
             return Listening::default();
         };
@@ -77,9 +74,8 @@ struct UsesMusicLibrary(DocumentFile);
 
 impl Query for UsesMusicLibrary {
     type Output = bool;
-    const LEVEL: Level = Level::above(&[DocumentBody::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let body = cx.get(DocumentBody(self.0)).await;
         components(&body.root).any(|component| *component == Component::MusicLibrary)
     }
@@ -92,9 +88,8 @@ struct MusicDate;
 
 impl Query for MusicDate {
     type Output = Option<DateTime<Utc>>;
-    const LEVEL: Level = Level::above(&[Text::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let text = cx.get(Text(LIBRARY_PATH.into())).await;
         paxsite_music::exported_at(text.as_ref().as_ref().ok()?).ok()
     }

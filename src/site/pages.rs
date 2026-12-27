@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use paxhtml::bumpalo::Bump;
 use paxsite_content::{HERO_IMAGE, HERO_TEXT, Location, SitePage, Stream};
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Query};
 
 use super::{
     catalogue::Catalogue,
@@ -13,12 +13,12 @@ use super::{
     files::Text,
     inputs::{Dir, Stamp, generation_date},
     links::RedirectTarget,
-    listings::{LISTED_LEVEL, RailTree, RecentNotes, listed},
+    listings::{RailTree, RecentNotes, listed},
     music::MostListened,
     notes::{NoteChildren, NoteFolders},
     outputs::{Output, Page, Part, Rank, Rendered, TextOutput},
     posts::Posts,
-    resolve::{RESOLVE_LEVEL, resolve},
+    resolve::resolve,
     summaries::DocumentSummary,
     tags::{TagDescription, TagIndex, TagMembers, TagPages},
 };
@@ -39,9 +39,8 @@ pub struct Pages;
 
 impl Query for Pages {
     type Output = BTreeMap<PathBuf, Page>;
-    const LEVEL: Level = Level::above(&[AllPages::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let pages = cx.get(AllPages).await;
         let pages = pages.outputs().filter_map(|(path, output)| match output {
             Output::Text(TextOutput::Page(page)) => Some((path.clone(), page.clone())),
@@ -57,9 +56,8 @@ pub struct AllPages;
 
 impl Query for AllPages {
     type Output = Part;
-    const LEVEL: Level = Level::above(&[DocumentPages::LEVEL, TagPages::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let (documents, tags) = futures_util::join!(cx.get(DocumentPages), cx.get(TagPages));
         let mut pages = site_pages();
         pages.merge(&documents);
@@ -70,25 +68,8 @@ impl Query for AllPages {
 
 impl Query for Page {
     type Output = Rendered;
-    const LEVEL: Level = Level::above(&[
-        TagIndex::LEVEL,
-        TagMembers::LEVEL,
-        TagDescription::LEVEL,
-        Posts::LEVEL,
-        MostListened::LEVEL,
-        RecentNotes::LEVEL,
-        DocumentBody::LEVEL,
-        DocumentSummary::LEVEL,
-        Declared::LEVEL,
-        Text::LEVEL,
-        RailTree::LEVEL,
-        NoteChildren::LEVEL,
-        NoteFolders::LEVEL,
-        LISTED_LEVEL,
-        RESOLVE_LEVEL,
-    ]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         match self {
             Page::Front => front(&cx).await,
             Page::Stream(stream) => index(&cx, stream).await,
@@ -142,13 +123,8 @@ struct DocumentPages;
 
 impl Query for DocumentPages {
     type Output = Part;
-    const LEVEL: Level = Level::above(&[
-        Catalogue::LEVEL,
-        RedirectTarget::LEVEL,
-        DocumentSummary::LEVEL,
-    ]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let mut pages = Part::default();
         let documents = cx.get(Catalogue).await;
         for document in &documents.in_sections {
@@ -186,13 +162,13 @@ impl Query for DocumentPages {
 /// Where a page about the site used to be, which is now on the front page.
 const OLD_ABOUT: &str = "about/index.html";
 
-async fn index<Q: Query>(cx: &Cx<Q>, stream: Stream) -> Rendered {
+async fn index(cx: &Cx, stream: Stream) -> Rendered {
     let posts = listed(cx, &cx.get(Posts(stream)).await).await;
     let page = StreamPage { stream, posts };
     render(cx, vec![], page, views::stream::index).await
 }
 
-async fn front<Q: Query>(cx: &Cx<Q>) -> Rendered {
+async fn front(cx: &Cx) -> Rendered {
     let about = DocumentFile::of_page(SitePage::About);
     let newest = async |stream, count: usize| {
         let all = cx.get(Posts(stream)).await;
@@ -217,7 +193,7 @@ async fn front<Q: Query>(cx: &Cx<Q>) -> Rendered {
     render(cx, errors, page, views::frontpage::index).await
 }
 
-async fn document<Q: Query>(cx: &Cx<Q>, file: DocumentFile) -> Rendered {
+async fn document(cx: &Cx, file: DocumentFile) -> Rendered {
     let errors = unreadable(cx, &file).await;
     if !errors.is_empty() {
         return Rendered::new(String::new(), errors);
@@ -238,11 +214,7 @@ async fn document<Q: Query>(cx: &Cx<Q>, file: DocumentFile) -> Rendered {
     }
 }
 
-async fn document_page<Q: Query>(
-    cx: &Cx<Q>,
-    file: DocumentFile,
-    hero_alt: Option<String>,
-) -> DocumentPage {
+async fn document_page(cx: &Cx, file: DocumentFile, hero_alt: Option<String>) -> DocumentPage {
     let children = cx.get(NoteChildren(file.clone())).await;
     let children = children.iter().cloned().map(DocumentSummary);
     DocumentPage {
@@ -255,7 +227,7 @@ async fn document_page<Q: Query>(
 }
 
 /// Why a document can't be read. None if it isn't there, which `CatalogueErrors` reports.
-async fn unreadable<Q: Query>(cx: &Cx<Q>, file: &DocumentFile) -> Vec<Diagnostic> {
+async fn unreadable(cx: &Cx, file: &DocumentFile) -> Vec<Diagnostic> {
     if cx.input(Stamp(file.path().to_path_buf())).is_none() {
         return vec![];
     }
@@ -266,7 +238,7 @@ async fn unreadable<Q: Query>(cx: &Cx<Q>, file: &DocumentFile) -> Vec<Diagnostic
 }
 
 /// The description of the image that heads a document's page, if there is one beside it.
-async fn hero_alt<Q: Query>(cx: &Cx<Q>, file: &DocumentFile) -> Result<Option<String>, Diagnostic> {
+async fn hero_alt(cx: &Cx, file: &DocumentFile) -> Result<Option<String>, Diagnostic> {
     let directory = file.directory();
     let beside = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
     if !beside.contains_key(HERO_IMAGE) {
@@ -283,8 +255,8 @@ async fn hero_alt<Q: Query>(cx: &Cx<Q>, file: &DocumentFile) -> Result<Option<St
 
 /// Renders a page from what was `gathered` for it, and from the `errors` met in doing so. The view
 /// is no closure, so it can only show what is in there, which is what is looked up.
-async fn render<Q: Query, G: Gathered>(
-    cx: &Cx<Q>,
+async fn render<G: Gathered>(
+    cx: &Cx,
     errors: Vec<Diagnostic>,
     gathered: G,
     view: for<'a> fn(ViewContext<'a>, &G) -> paxhtml::Document<'a>,

@@ -23,7 +23,7 @@ pub const DIRECTORIES: [(&str, Rank); 2] = [
 impl Query for StaticFiles {
     type Output = Part;
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let mut files = Part::default();
         for (directory, rank) in DIRECTORIES {
             let directory = Path::new(directory);

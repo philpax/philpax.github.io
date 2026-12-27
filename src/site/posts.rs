@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use paxsite_content::{INDEX_FILENAME, Stream};
-use paxsite_engine::{Cx, Level, Query};
+use paxsite_engine::{Cx, Query};
 
 use super::{
     documents::{Declared, DocumentFile, metadata, published},
@@ -15,9 +15,8 @@ pub struct Posts(pub Stream);
 
 impl Query for Posts {
     type Output = Vec<DocumentFile>;
-    const LEVEL: Level = Level::above(&[Declared::LEVEL, Dates::LEVEL]);
 
-    async fn run(self, cx: Cx<Self>) -> Self::Output {
+    async fn run(self, cx: Cx) -> Self::Output {
         let drafts = cx.input(Settings).is_some_and(|settings| settings.drafts);
         let mut files = Vec::new();
         for folder in post_folders(&cx, self.0) {
@@ -45,7 +44,7 @@ impl Query for Posts {
 }
 
 /// The folders that should each hold a post of the stream.
-pub fn post_folders<Q: Query>(cx: &Cx<Q>, stream: Stream) -> Vec<PathBuf> {
+pub fn post_folders(cx: &Cx, stream: Stream) -> Vec<PathBuf> {
     let directory = stream.content_dir();
     let entries = cx.input(Dir(directory.clone())).unwrap_or_default();
     entries
