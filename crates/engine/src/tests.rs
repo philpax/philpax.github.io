@@ -46,7 +46,7 @@ fn engine(more: impl Send + Sync + 'static, limits: Limits) -> Engine {
     let nowhere = LocalDisk {
         root: "nowhere".into(),
     };
-    Engine::new(Arc::new(nowhere), "nowhere".into(), world, limits)
+    Engine::new(Arc::new(nowhere), "nowhere".into(), limits).with_context(world)
 }
 
 impl Engine {
@@ -63,7 +63,7 @@ impl Engine {
         let numbers: Vec<_> = numbers.map(|(name, n)| (name.to_string(), n)).collect();
         let names: Vec<_> = numbers.iter().map(|(name, _)| name.into()).collect();
         self.change(names, || {
-            let world: &World = self.shared.context.downcast_ref().unwrap();
+            let world: &World = self.shared.contexts[0].downcast_ref().unwrap();
             let mut all = world.numbers.lock();
             for (name, number) in numbers {
                 match number {

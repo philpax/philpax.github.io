@@ -42,7 +42,7 @@ impl Reader {
                 log.lock().push(words.concat().join(" "));
             }
         };
-        let engine = Engine::new(Arc::new(disk), cache, (), Limits::all_cores()).with_hook(hook);
+        let engine = Engine::new(Arc::new(disk), cache, Limits::all_cores()).with_hook(hook);
         Self {
             directory,
             engine,
@@ -146,7 +146,7 @@ async fn hashes_are_remembered_until_the_file_changes() {
         root: reader.directory.path().join("root"),
     };
     let cache = reader.directory.path().join("cache");
-    let next = Engine::new(Arc::new(disk), cache, (), Limits::all_cores());
+    let next = Engine::new(Arc::new(disk), cache, Limits::all_cores());
     assert_eq!(*hash(&next, "a").await, Ok("remembered a".to_string()));
     // Nothing about it looks different.
     next.changed(["a".into()]);

@@ -13,7 +13,7 @@ use paxsite_engine::{Engine, Limits, LocalDisk, files::file_hash};
 
 use crate::{
     counts::pluralize,
-    diagnostics::Diagnostic,
+    diagnostics::{self, Diagnostic},
     output::{self, Contents},
     site::{Output, RealOutside, Settings, Site, everything, outputs},
 };
@@ -56,7 +56,7 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
         for (path, contents) in made.await {
             match contents {
                 Ok(contents) => _ = files.insert(path, contents),
-                Err(error) => _ = failed.insert(Diagnostic::failed_to_make(&path, &error)),
+                Err(error) => _ = failed.insert(diagnostics::failed_to_make(&path, &error)),
             }
         }
         report(&failed)?;

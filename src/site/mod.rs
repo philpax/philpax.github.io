@@ -70,7 +70,7 @@ impl Site {
             settings,
             outside: Arc::clone(&outside),
         };
-        let engine = Engine::new(Arc::clone(&disk), cache, context, limits);
+        let engine = Engine::new(Arc::clone(&disk), cache, limits).with_context(context);
         Self {
             engine: engine.with_hook(on_event),
             disk,

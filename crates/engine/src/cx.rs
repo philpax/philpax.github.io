@@ -1,4 +1,4 @@
-use std::{io, panic::resume_unwind, path::Path, sync::Arc};
+use std::{any::type_name, io, panic::resume_unwind, path::Path, sync::Arc};
 
 use parking_lot::Mutex;
 
@@ -80,16 +80,16 @@ impl Cx {
         self.reads.lock().list.push(Read::Path(path.to_path_buf()));
     }
 
-    /// What the engine was made with. It must not change, or the queries that use it go stale.
+    /// What the engine was given of this type (see [`crate::Engine::with_context`]). It must not
+    /// change, or the queries that use it go stale.
     ///
     /// # Panics
     ///
-    /// If the engine was made with another type.
+    /// If the engine was given nothing of this type.
     pub fn context<T: Send + Sync + 'static>(&self) -> &T {
-        self.shared
-            .context
-            .downcast_ref()
-            .expect("the engine was made with this type")
+        let mut contexts = self.shared.contexts.iter();
+        let context = contexts.find_map(|context| context.downcast_ref());
+        context.unwrap_or_else(|| panic!("the engine has no {}", type_name::<T>()))
     }
 
     /// Keeps `report` with the result of this query, for [`crate::Engine::reports`]: what is wrong

@@ -27,7 +27,7 @@
 //!
 //! # tokio::runtime::Runtime::new().unwrap().block_on(async {
 //! let disk = Arc::new(LocalDisk { root: ".".into() });
-//! let engine = Engine::new(disk, ".cache".into(), (), Limits::all_cores());
+//! let engine = Engine::new(disk, ".cache".into(), Limits::all_cores());
 //! println!("{}", engine.get(total()).await.unwrap());
 //! // `words("b.txt")` runs again. If its count is the same, `total` does not.
 //! engine.changed(["b.txt".into()]);
@@ -39,6 +39,7 @@
 extern crate self as paxsite_engine;
 
 mod cx;
+mod diagnostic;
 mod disk;
 pub mod files;
 mod hash;
@@ -59,6 +60,7 @@ use parking_lot::{Mutex, RwLock};
 use tokio::sync::{Semaphore, watch};
 
 pub use cx::Cx;
+pub use diagnostic::{Diagnostic, Severity};
 pub use disk::{Disk, Entries, EntryKind, FileState, LocalDisk, Readable, is_temporary};
 pub use hash::{hex, sha256};
 pub use make::{Artifact, Made, Make, Source, artifact_hash};
@@ -196,7 +198,7 @@ struct Shared {
     disk: Arc<dyn Disk>,
     read_paths: Mutex<ReadPaths>,
     known_hashes: KnownHashes,
-    context: Box<dyn Any + Send + Sync>,
+    contexts: Vec<Box<dyn Any + Send + Sync>>,
     hook: Option<Hook>,
     blocking: Arc<Semaphore>,
     makes: Makes,
@@ -204,13 +206,8 @@ struct Shared {
 
 impl Engine {
     /// What can be done without next time is kept in `cache`: the results of [`Make`]s and the
-    /// hashes of files. `context` is for the queries, which get it with [`Cx::context`].
-    pub fn new(
-        disk: Arc<dyn Disk>,
-        cache: PathBuf,
-        context: impl Send + Sync + 'static,
-        limits: Limits,
-    ) -> Self {
+    /// hashes of files.
+    pub fn new(disk: Arc<dyn Disk>, cache: PathBuf, limits: Limits) -> Self {
         let makes = Makes::new(Arc::clone(&disk), cache.clone(), limits.makes.max(1));
         Self {
             shared: Arc::new(Shared {
@@ -221,12 +218,22 @@ impl Engine {
                 disk,
                 read_paths: Mutex::default(),
                 known_hashes: KnownHashes::load(cache.join("hashes.json")),
-                context: Box::new(context),
+                contexts: vec![],
                 hook: None,
                 blocking: Arc::new(Semaphore::new(limits.blocking.max(1))),
                 makes,
             }),
         }
+    }
+
+    /// Adds something that the queries get with [`Cx::context`], which finds it by its type.
+    ///
+    /// # Panics
+    ///
+    /// If the engine has been cloned.
+    pub fn with_context(mut self, context: impl Send + Sync + 'static) -> Self {
+        self.before_use().contexts.push(Box::new(context));
+        self
     }
 
     /// Calls `hook` with each [`Event`], for tests and logs.
@@ -235,10 +242,12 @@ impl Engine {
     ///
     /// If the engine has been cloned.
     pub fn with_hook(mut self, hook: impl Fn(Event) + Send + Sync + 'static) -> Self {
-        Arc::get_mut(&mut self.shared)
-            .expect("the hook is set before the engine is shared")
-            .hook = Some(Box::new(hook));
+        self.before_use().hook = Some(Box::new(hook));
         self
+    }
+
+    fn before_use(&mut self) -> &mut Shared {
+        Arc::get_mut(&mut self.shared).expect("an engine is set up before it is shared")
     }
 
     /// Says that what is at these paths, given from the root of the disk, may no longer be what it

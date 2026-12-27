@@ -1,63 +1,12 @@
-//! Problems found in the content, collected so that all of them can be reported at once.
+//! Problems found while a page is rendered, and how to print them.
 
-use std::{
-    cell::RefCell,
-    path::{Path, PathBuf},
-};
+use std::{cell::RefCell, path::Path};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Severity {
-    /// If there are any, a build writes nothing.
-    Error,
-    Warning,
-}
+pub use paxsite_engine::{Diagnostic, Severity};
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Diagnostic {
-    pub severity: Severity,
-    /// The file to fix, from the site root.
-    pub source: Option<PathBuf>,
-    pub message: String,
-}
-
-impl std::fmt::Display for Diagnostic {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self.severity {
-            Severity::Error => "error: ",
-            Severity::Warning => "warning: ",
-        })?;
-        if let Some(source) = &self.source {
-            write!(f, "{}: ", source.display())?;
-        }
-        f.write_str(&self.message)
-    }
-}
-
-impl Diagnostic {
-    pub fn error(source: impl Into<PathBuf>, message: impl Into<String>) -> Self {
-        Self {
-            severity: Severity::Error,
-            source: Some(source.into()),
-            message: message.into(),
-        }
-    }
-
-    /// An error that isn't in any one file.
-    pub fn general(message: impl ToString) -> Self {
-        Self {
-            severity: Severity::Error,
-            source: None,
-            message: message.to_string(),
-        }
-    }
-
-    pub fn failed_to_make(output: &Path, error: &anyhow::Error) -> Self {
-        Self::general(format!("failed to make {}: {error:#}", output.display()))
-    }
-
-    pub fn is_error(&self) -> bool {
-        self.severity == Severity::Error
-    }
+/// `output` is from the root of the output.
+pub fn failed_to_make(output: &Path, error: &anyhow::Error) -> Diagnostic {
+    Diagnostic::general(format!("failed to make {}: {error:#}", output.display()))
 }
 
 /// Prints a warning about something that the site can do without.

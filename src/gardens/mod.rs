@@ -239,7 +239,7 @@ mod tests {
 
         // Without those that are in the cache.
         let cache = TestDir::new("gardens");
-        let engine = Engine::new(disk, cache.path().into(), (), Limits::all_cores());
+        let engine = Engine::new(disk, cache.path().into(), Limits::all_cores());
         let outputs = site.engine().get(outputs()).await.unwrap();
         let gardens = outputs.values().filter_map(|output| match output {
             Output::Made(artifact) if artifact.kind() == Garden::KIND => Some(artifact.clone()),

@@ -17,7 +17,7 @@ use crate::{Artifact, Disk, Engine, Limits, LocalDisk, Make, Source, artifact_ha
 fn engine(dir: &TestDir) -> Engine {
     let root = dir.path().join("root");
     let disk = Arc::new(LocalDisk { root });
-    Engine::new(disk, dir.path().join("cache"), (), Limits::all_cores())
+    Engine::new(disk, dir.path().join("cache"), Limits::all_cores())
 }
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);

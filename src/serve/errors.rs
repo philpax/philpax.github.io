@@ -13,7 +13,7 @@ use tokio::sync::watch;
 
 use super::{Server, live::News};
 use crate::{
-    diagnostics::Diagnostic,
+    diagnostics::{self, Diagnostic},
     site::{MissingPost, Output, outputs},
 };
 
@@ -108,7 +108,7 @@ impl Server {
             Some(error) => {
                 let failed = Failed {
                     artifact: artifact.clone(),
-                    error: Diagnostic::failed_to_make(path, error),
+                    error: diagnostics::failed_to_make(path, error),
                 };
                 known.failed.insert(path.to_path_buf(), failed);
             }
