@@ -1,21 +1,15 @@
 # paxsite
 
-A custom SSG backed by `paxhtml`, a HTML templating library.
+The source of [philpax.me](https://philpax.me), and the static site generator that builds it. The generator uses `paxhtml`, an HTML templating library.
+
+Clone the repository with `--recurse-submodules`, or run `git submodule update --init`. The gardens in the page margins come from a submodule.
 
     cargo serve
 
-serves the site at <http://localhost:8192> and reloads open pages as its content, styles or scripts change.
+serves the site at <http://localhost:8192>, and reloads open pages after each change to the content, the styles or the scripts.
 
     cargo run --release
 
-builds it into `public/`, writing only what changed. If the site has errors, it prints them and writes nothing. See CONTRIBUTING.md for the other options, and for how it all works.
+builds the site into `public/`. If the site has errors, the command prints them and writes nothing.
 
-The gardens in the margins come from a submodule, so clone with `--recurse-submodules`, or run `git submodule update --init`.
-
-## Fonts
-
-The faces are cut at build time from the variable originals in `assets/source/fonts/`: each is subset to the characters the pages set in it and instanced to the weights and optical sizes the stylesheet uses, then served as WOFF2. The results are cached in `.cache/artifacts/font/`, so a build that doesn't change the text reuses them. Building HarfBuzz for this needs a C++ compiler. See CONTRIBUTING.md for details.
-
-## Music library
-
-`assets/baked/music.txt` is exported from Navidrome (0.64 or later) with `cargo run -p music-export`, using the server and credentials in Blackbird's config (`~/.config/blackbird/config.toml`). See CONTRIBUTING.md for details.
+[CONTRIBUTING.md](CONTRIBUTING.md) describes the setup, the commands, the content and the publishing of posts. [docs/architecture.md](docs/architecture.md) describes how the site is built.
