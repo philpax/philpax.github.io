@@ -9,3 +9,9 @@ tags = ["website"]
 <!-- more -->
 
 For more details, see the [Credits](../../../credits.md).
+
+## Media
+
+<BlueskyPost post="https://bsky.app/profile/philpax.me/post/3n5mepdlduk2t" />
+
+<BlueskyPost post="https://bsky.app/profile/philpax.me/post/3n5mtx4gsl22s" />
