@@ -1,21 +1,14 @@
 //! The site's icon, in the sizes that are served.
 
-use std::path::PathBuf;
-
 use anyhow::Context as _;
 use image::ImageFormat;
 use paxsite_engine::{Disk, Make, Source};
 use serde::Serialize;
 
-use crate::{
-    resize::{self, Size},
-    route::Asset,
-};
+use crate::resize::{self, Size};
 
 /// The original, from the site root.
 pub const SOURCE: &str = "assets/source/icon.png";
-/// The width of `icon.png`.
-const SIZE: u32 = 128;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Icon {
@@ -26,16 +19,22 @@ pub struct Icon {
 }
 
 impl Icon {
-    /// Every size that is served, with its path from the root of the output.
-    pub fn all(source: &Source) -> [(PathBuf, Self); 2] {
-        [(Asset::Icon, SIZE, false), (Asset::Favicon, 32, true)].map(|(asset, size, favicon)| {
-            let icon = Self {
-                source: source.clone(),
-                size,
-                favicon,
-            };
-            (asset.output(), icon)
-        })
+    /// The icon that pages show, as a PNG.
+    pub fn large(source: Source) -> Self {
+        Self {
+            source,
+            size: 128,
+            favicon: false,
+        }
+    }
+
+    /// The icon for browsers to show beside the title of a page.
+    pub fn favicon(source: Source) -> Self {
+        Self {
+            source,
+            size: 32,
+            favicon: true,
+        }
     }
 }
 
@@ -63,21 +62,21 @@ impl Make for Icon {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use paxsite_engine::{LocalDisk, sha256};
 
     use super::*;
 
     #[test]
     fn sizes_and_formats() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let disk = LocalDisk {
+            root: paxsite_testing::repository().into(),
+        };
         let source = Source {
             path: SOURCE.into(),
-            hash: sha256(&std::fs::read(root.join(SOURCE)).unwrap()),
+            hash: sha256(&disk.read(SOURCE.as_ref()).unwrap()),
         };
-        let icons = Icon::all(&source).map(|(path, icon)| {
-            let made = icon.make(&LocalDisk { root: root.into() }).unwrap();
+        let icons = [Icon::large(source.clone()), Icon::favicon(source)].map(|icon| {
+            let made = icon.make(&disk).unwrap();
             let format = image::guess_format(&made).unwrap();
             let size = match format {
                 // Read from the header: `image` only opens ICO files that have transparency.
@@ -87,14 +86,11 @@ mod tests {
                     (made.width(), made.height())
                 }
             };
-            (path, format, size)
+            (format, size)
         });
         assert_eq!(
             icons,
-            [
-                ("icon.png".into(), ImageFormat::Png, (128, 128)),
-                ("favicon.ico".into(), ImageFormat::Ico, (32, 32)),
-            ]
+            [(ImageFormat::Png, (128, 128)), (ImageFormat::Ico, (32, 32)),]
         );
     }
 }

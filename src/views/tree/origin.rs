@@ -3,11 +3,9 @@
 use std::path::Path;
 
 use paxsite_content::{Kind, Location, Url};
+use paxsite_images::previews;
 
-use crate::{
-    previews,
-    route::{Route, absolute},
-};
+use crate::route::{Route, absolute};
 
 /// Whether a URL is that of an image beside a document, of a kind that may have previews.
 pub fn is_local_image(url: Url) -> bool {

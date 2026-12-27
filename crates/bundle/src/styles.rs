@@ -1,3 +1,5 @@
+//! Bundles stylesheets.
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -10,32 +12,26 @@ use lightningcss::{
     stylesheet::{MinifyOptions, ParserOptions, PrinterOptions, StyleSheet},
 };
 
-use crate::{diagnostics::Diagnostic, layout::STYLES, syntax};
+use paxsite_engine::{Diagnostic, normalize};
 
-/// The sheet's design tokens, from the site root. The preview images are drawn with them too.
-pub fn tokens_path() -> PathBuf {
-    Path::new(STYLES).join("tokens.css")
+/// The stylesheets that the site is made of.
+pub struct Sources {
+    /// Where they are, from the root of the site. Errors name the files by this.
+    pub directory: PathBuf,
+    /// Their texts, by their paths in the directory. Some can be generated.
+    pub files: BTreeMap<String, String>,
 }
 
-/// The sheet's source files in [`STYLES`], by name.
-pub type Sources = BTreeMap<String, String>;
-
-/// Bundles `site.css` and what it imports into one minified sheet. It can import `syntax.css`,
-/// which is generated. The `@font-face` rules come from `crate::fonts` and are prepended by the
-/// caller.
-pub fn bundle(sources: &Sources) -> Result<String, Diagnostic> {
-    let files = Files {
-        sources,
-        syntax: syntax::theme::css(),
-    };
+/// Bundles `site.css` and what it imports into one minified sheet.
+pub fn bundle(files: &Sources) -> Result<String, Diagnostic> {
     // No browser targets, so newer syntax such as `light-dark()` and `@scope` is kept.
-    let mut sheet = Bundler::new(&files, None, ParserOptions::default())
+    let mut sheet = Bundler::new(files, None, ParserOptions::default())
         .bundle(Path::new(ENTRY))
         .map_err(|error| {
             // Lightning CSS reads the files in parallel, and returns whichever error it meets
             // first.
-            first_error(&files, ENTRY, &mut BTreeSet::new())
-                .unwrap_or_else(|| diagnostic(error.kind.to_string(), error.loc))
+            first_error(files, ENTRY, &mut BTreeSet::new())
+                .unwrap_or_else(|| files.diagnostic(error.kind.to_string(), error.loc))
         })?;
     if let Some(at) = unreadable_media(&sheet.rules) {
         let location = ErrorLocation {
@@ -43,78 +39,63 @@ pub fn bundle(sources: &Sources) -> Result<String, Diagnostic> {
             line: at.line,
             column: at.column,
         };
-        return Err(diagnostic(
-            "this media query can't be read".to_string(),
-            Some(location),
-        ));
+        return Err(files.diagnostic("this media query can't be read".to_string(), Some(location)));
     }
     sheet
         .minify(MinifyOptions::default())
-        .map_err(|error| diagnostic(error.kind.to_string(), error.loc))?;
+        .map_err(|error| files.diagnostic(error.kind.to_string(), error.loc))?;
     let printed = sheet
         .to_css(PrinterOptions {
             minify: true,
             ..Default::default()
         })
-        .map_err(|error| diagnostic(error.kind.to_string(), error.loc))?;
+        .map_err(|error| files.diagnostic(error.kind.to_string(), error.loc))?;
     Ok(printed.code)
-}
-
-#[cfg(test)]
-pub fn site_sources() -> Sources {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(STYLES);
-    let paths = std::fs::read_dir(directory).unwrap();
-    let paths = paths.map(|entry| entry.unwrap().path());
-    paths
-        .filter(|path| path.extension().is_some_and(|extension| extension == "css"))
-        .map(|path| {
-            let name = path.file_name().unwrap().to_str().unwrap();
-            (name.to_string(), std::fs::read_to_string(&path).unwrap())
-        })
-        .collect()
 }
 
 // --- Private implementation details ---
 
 /// The file the bundle starts from.
 const ENTRY: &str = "site.css";
-/// The highlighter's generated theme.
-const SYNTAX: &str = "syntax.css";
-
-struct Files<'a> {
-    sources: &'a Sources,
-    syntax: String,
-}
-
-impl Files<'_> {
+impl Sources {
     fn get(&self, name: &str) -> Option<&str> {
-        match name {
-            SYNTAX => Some(&self.syntax),
-            _ => self.sources.get(name).map(String::as_str),
+        self.files.get(name).map(String::as_str)
+    }
+
+    /// Lightning CSS counts lines from 0, but columns from 1.
+    fn diagnostic(&self, message: String, location: Option<ErrorLocation>) -> Diagnostic {
+        match location {
+            Some(at) => Diagnostic::error(
+                self.directory.join(at.filename),
+                format!("line {}, column {}: {message}", at.line + 1, at.column),
+            ),
+            None => Diagnostic::error(&self.directory, message),
         }
     }
 }
 
+/// By its path from the root of the site.
 #[derive(Debug)]
-struct NoSuchFile(String);
+pub struct NoSuchFile(PathBuf);
 impl std::fmt::Display for NoSuchFile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "no such file: {STYLES}/{}", self.0)
+        write!(f, "no such file: {}", self.0.display())
     }
 }
 impl std::error::Error for NoSuchFile {}
 
-impl SourceProvider for Files<'_> {
+impl SourceProvider for Sources {
     type Error = NoSuchFile;
 
     fn read<'a>(&'a self, file: &Path) -> Result<&'a str, Self::Error> {
         let name = file.to_string_lossy();
-        self.get(&name).ok_or_else(|| NoSuchFile(name.into_owned()))
+        self.get(&name)
+            .ok_or_else(|| NoSuchFile(self.directory.join(file)))
     }
 
     fn resolve(&self, specifier: &str, importer: &Path) -> Result<ResolveResult, Self::Error> {
         let directory = importer.parent().unwrap_or(Path::new(""));
-        let path = paxsite_engine::normalize(&directory.join(specifier));
+        let path = normalize(&directory.join(specifier));
         // Checked here, so that the error is placed at the import.
         self.read(&path)?;
         Ok(ResolveResult::File(path))
@@ -123,14 +104,14 @@ impl SourceProvider for Files<'_> {
 
 /// The first error in reading order, in the file `name` and those it imports that are not in
 /// `seen`.
-fn first_error(files: &Files, name: &str, seen: &mut BTreeSet<String>) -> Option<Diagnostic> {
+fn first_error(files: &Sources, name: &str, seen: &mut BTreeSet<String>) -> Option<Diagnostic> {
     let options = ParserOptions {
         filename: name.to_string(),
         ..Default::default()
     };
     let sheet = match StyleSheet::parse(files.get(name)?, options) {
         Ok(sheet) => sheet,
-        Err(error) => return Some(diagnostic(error.kind.to_string(), error.loc)),
+        Err(error) => return Some(files.diagnostic(error.kind.to_string(), error.loc)),
     };
     sheet.rules.0.iter().find_map(|rule| {
         let CssRule::Import(import) = rule else {
@@ -149,7 +130,7 @@ fn first_error(files: &Files, name: &str, seen: &mut BTreeSet<String>) -> Option
                     line: import.loc.line,
                     column: import.loc.column,
                 };
-                Some(diagnostic(error.to_string(), Some(location)))
+                Some(files.diagnostic(error.to_string(), Some(location)))
             }
         }
     })
@@ -176,39 +157,42 @@ fn unreadable_media(rules: &CssRuleList) -> Option<Location> {
     })
 }
 
-/// Lightning CSS counts lines from 0, but columns from 1.
-fn diagnostic(message: String, location: Option<ErrorLocation>) -> Diagnostic {
-    match location {
-        Some(at) => Diagnostic::error(
-            Path::new(STYLES).join(at.filename),
-            format!("line {}, column {}: {message}", at.line + 1, at.column),
-        ),
-        None => Diagnostic::error(STYLES, message),
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use paxsite_testing::site_styles;
+
     use super::*;
 
     /// `site.css`, and another file that it can import.
     fn sources(site: &str) -> Sources {
-        Sources::from([
-            ("site.css".into(), site.into()),
-            ("a.css".into(), ".a { color: red; }".into()),
-        ])
+        let files = [("site.css", site), ("a.css", ".a { color: red; }")];
+        let files = files.map(|(name, text)| (name.to_string(), text.to_string()));
+        of(files.into())
+    }
+
+    fn of(files: BTreeMap<String, String>) -> Sources {
+        Sources {
+            directory: "assets/styles".into(),
+            files,
+        }
+    }
+
+    /// The site's own, with the generated one that they import.
+    fn site() -> Sources {
+        let mut files = site_styles();
+        files.insert("syntax.css".into(), String::new());
+        of(files)
     }
 
     #[test]
     fn files_are_bundled_in_order() {
-        let css = "@import './a.css'; @import './syntax.css'; .b { color: blue; }";
+        let css = "@import './a.css'; .b { color: blue; }";
         let css = bundle(&sources(css)).unwrap();
         let at = |text: &str| {
             css.find(text)
                 .unwrap_or_else(|| panic!("no {text} in {css}"))
         };
-        assert!(at(".a{color:red}") < at("--code-background"));
-        assert!(at("--code-background") < at(".b{color:"));
+        assert!(at(".a{color:red}") < at(".b{color:"));
         assert!(!css.contains("@import"));
     }
 
@@ -230,7 +214,7 @@ mod tests {
 
     #[test]
     fn a_sheet_without_its_first_file_is_an_error() {
-        let error = bundle(&Sources::new()).unwrap_err();
+        let error = bundle(&of(BTreeMap::new())).unwrap_err();
         assert_eq!(
             error.to_string(),
             "error: assets/styles: no such file: assets/styles/site.css"
@@ -241,7 +225,9 @@ mod tests {
     #[test]
     fn of_several_errors_the_first_is_given() {
         let mut sources = sources("@import './a.css';\n@import './gone.css';");
-        sources.insert("a.css".into(), "\n.a { color: red; } }".into());
+        sources
+            .files
+            .insert("a.css".into(), "\n.a { color: red; } }".into());
         for _ in 0..50 {
             let error = bundle(&sources).unwrap_err().to_string();
             assert!(error.contains("/a.css: line 2, "), "{error}");
@@ -291,7 +277,7 @@ mod tests {
     /// then drop the whole declaration.
     #[test]
     fn scroll_timelines_stay_out_of_the_shorthand() {
-        let css = bundle(&site_sources()).unwrap();
+        let css = bundle(&site()).unwrap();
         let shorthands: Vec<_> = css
             .split(['{', '}', ';'])
             .filter(|declaration| declaration.starts_with("animation:"))
@@ -303,11 +289,11 @@ mod tests {
 
     #[test]
     fn content_strings_survive_minifying() {
-        let sources = site_sources();
+        let sources = site();
         let characters = |css: &str| -> std::collections::BTreeSet<char> {
-            crate::fonts::css_content_strings(css).chars().collect()
+            paxsite_fonts::css_content_strings(css).chars().collect()
         };
-        let source: String = sources.values().map(String::as_str).collect();
+        let source: String = sources.files.values().map(String::as_str).collect();
         let css = bundle(&sources).unwrap();
         assert!(!characters(&source).is_empty());
         assert_eq!(characters(&css), characters(&source));
@@ -315,7 +301,7 @@ mod tests {
 
     #[test]
     fn every_file_is_imported() {
-        let sources = site_sources();
+        let sources = site_styles();
         for name in sources.keys().filter(|name| *name != ENTRY) {
             let import = format!("@import './{name}';");
             assert!(sources[ENTRY].contains(&import), "{name}");
@@ -325,7 +311,7 @@ mod tests {
     /// Container queries can't read the tokens that these widths come from.
     #[test]
     fn widths_that_are_written_out_are_those_of_the_tokens() {
-        let sheet = site_sources();
+        let sheet = site_styles();
         let tokens = &sheet["tokens.css"];
         // In rem. Lightning CSS does the sums once every token is replaced by what it stands for.
         let sum = |expression: &str| {

@@ -1,0 +1,13 @@
+[package]
+name = "paxsite-bundle"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+lightningcss = { workspace = true }
+oxc = { workspace = true }
+paxsite-engine = { workspace = true }
+
+[dev-dependencies]
+paxsite-fonts = { workspace = true }
+paxsite-testing = { workspace = true }

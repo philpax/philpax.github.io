@@ -1,16 +1,21 @@
 //! The site's icon, in each size that is served.
 
 use paxsite_engine::{Cx, files::sources, query};
+use paxsite_images::icon::{self, Icon};
 
 use super::outputs::{File, Output};
-use crate::icon::{self, Icon};
+use crate::route::Asset;
 
 /// The site's icon in each size.
 #[query]
 pub async fn icons(cx: &Cx) -> Vec<File> {
     let source = sources(cx, [icon::SOURCE.into()]).await.remove(0);
-    let icons = Icon::all(&source).into_iter();
-    icons
-        .map(|(path, icon)| File::new(path, Output::made(icon), Some(&source.path)))
-        .collect()
+    let file = |asset: Asset, icon: Icon| {
+        let source = Some(&*source.path);
+        File::new(asset.output(), Output::made(icon), source)
+    };
+    vec![
+        file(Asset::Icon, Icon::large(source.clone())),
+        file(Asset::Favicon, Icon::favicon(source.clone())),
+    ]
 }

@@ -1,6 +1,9 @@
 //! The images that stand for pages where they are shared: which page has which.
 
-use std::sync::Arc;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use chrono::{DateTime, Utc};
 use paxsite_content::{
@@ -13,30 +16,28 @@ use paxsite_engine::{
     files::{self, sources},
     query,
 };
+use paxsite_images::{
+    icon,
+    share::{self, Card, Colours, Og, Style, Theme, Title},
+};
 
 use super::{
     outputs::{File, Output, Page},
     pages::pages,
 };
-use crate::{
-    diagnostics::Diagnostic,
-    icon,
-    og_image::{self, Card, Colours, Og, Style, Theme, Title},
-    styles,
-    views::not_found,
-};
+use crate::{diagnostics::Diagnostic, layout::STYLES, views::not_found};
 
 /// The image of every page. There are none if the tokens can't be read.
 #[query]
 pub async fn cards(cx: &Cx) -> Vec<File> {
-    let tokens = cx.get(files::text(styles::tokens_path())).await;
+    let tokens = cx.get(files::text(tokens_path())).await;
     let look = (tokens.as_ref().as_ref())
         .map_err(ToString::to_string)
         .and_then(|tokens| Look::parse(tokens).map_err(|error| format!("{error:#}")));
     let look = match look {
         Ok(look) => look,
         Err(error) => {
-            cx.report(Diagnostic::error(styles::tokens_path(), error));
+            cx.report(Diagnostic::error(tokens_path(), error));
             return vec![];
         }
     };
@@ -44,7 +45,7 @@ pub async fn cards(cx: &Cx) -> Vec<File> {
         author: CONFIG.author.to_string(),
         theme: look.theme,
         icon: sources(cx, [icon::SOURCE.into()]).await.remove(0),
-        fonts: sources(cx, og_image::font_paths()).await,
+        fonts: sources(cx, share::font_paths()).await,
     });
 
     let pages = cx.get(pages()).await;
@@ -76,6 +77,11 @@ pub async fn cards(cx: &Cx) -> Vec<File> {
 }
 
 // --- Private implementation details ---
+
+/// The images are drawn with the colours and the measures of the stylesheet.
+fn tokens_path() -> PathBuf {
+    Path::new(STYLES).join("tokens.css")
+}
 
 struct Look {
     theme: Theme,

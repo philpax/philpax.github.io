@@ -1,3 +1,5 @@
+//! Bundles scripts.
+
 use std::path::Path;
 
 use oxc::{
@@ -10,15 +12,16 @@ use oxc::{
     span::SourceType,
 };
 
-use crate::{diagnostics::Diagnostic, layout::SCRIPTS};
+use paxsite_engine::Diagnostic;
 
-/// Joins `scripts`, given as names and sources, and minifies the result. A script can call the
+/// Joins `scripts`, given as names and sources, and minifies the result. Errors name the files in
+/// `directory`, which is given from the root of the site. A script can call the
 /// functions of any other, whatever their order, but can use their constants only once the page has
 /// loaded.
-pub fn bundle(scripts: &[(String, String)]) -> Result<String, Diagnostic> {
+pub fn bundle(directory: &Path, scripts: &[(String, String)]) -> Result<String, Diagnostic> {
     // Each is parsed on its own first, so that an error is placed in its file.
     for (name, source) in scripts {
-        parse(&Allocator::default(), name, source)?;
+        parse(&Allocator::default(), &directory.join(name), source)?;
     }
 
     let joined = scripts
@@ -27,7 +30,7 @@ pub fn bundle(scripts: &[(String, String)]) -> Result<String, Diagnostic> {
         .collect::<Vec<_>>()
         .join("\n");
     let allocator = Allocator::default();
-    let mut program = parse(&allocator, "the joined scripts", &joined)?;
+    let mut program = parse(&allocator, &directory.join("the joined scripts"), &joined)?;
     let minified = Minifier::new(MinifierOptions {
         // The scripts share the page's global scope, so top-level names stay.
         mangle: Some(MangleOptions {
@@ -54,7 +57,7 @@ pub fn bundle(scripts: &[(String, String)]) -> Result<String, Diagnostic> {
 /// running it.
 fn parse<'a>(
     allocator: &'a Allocator,
-    name: &str,
+    file: &Path,
     source: &'a str,
 ) -> Result<Program<'a>, Diagnostic> {
     let parsed = Parser::new(allocator, source, SourceType::script())
@@ -81,7 +84,7 @@ fn parse<'a>(
         format!("line {line}, column {column}: ")
     });
     Err(Diagnostic::error(
-        Path::new(SCRIPTS).join(name),
+        file,
         format!("{}{}", place.unwrap_or_default(), error.message),
     ))
 }
@@ -102,7 +105,7 @@ mod tests {
                 "window.result = shared( 1 );".to_string(),
             ),
         ];
-        let script = bundle(&scripts).unwrap();
+        let script = bundle(Path::new("assets/scripts"), &scripts).unwrap();
         assert!(
             !script.contains("comment") && !script.contains('\n'),
             "{script}"
@@ -117,7 +120,7 @@ mod tests {
             ("a.js".to_string(), "let a = 1;".to_string()),
             ("b.js".to_string(), "let b = 2;\n  let c = ;".to_string()),
         ];
-        let error = bundle(&scripts).unwrap_err();
+        let error = bundle(Path::new("assets/scripts"), &scripts).unwrap_err();
         assert_eq!(
             error.source.as_deref(),
             Some(Path::new("assets/scripts/b.js"))
@@ -132,7 +135,9 @@ mod tests {
             let scripts: Vec<_> = (scripts.iter().enumerate())
                 .map(|(n, source)| (format!("{n}.js"), source.to_string()))
                 .collect();
-            bundle(&scripts).unwrap_err().to_string()
+            bundle(Path::new("assets/scripts"), &scripts)
+                .unwrap_err()
+                .to_string()
         };
         for source in ["let a; let a;", "break;", "let a = /(/;", "return;"] {
             assert!(error(&[source]).contains("0.js: "), "{source}");

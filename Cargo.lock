@@ -4420,30 +4420,28 @@ name = "paxsite"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "arborium",
- "arborium-theme",
  "axum",
  "base64 0.22.1",
  "chrono",
  "clap",
  "futures-util",
  "image",
- "lightningcss",
- "memchr",
  "mime_guess",
- "mkwebfont_hb-subset",
  "notify",
  "oxc",
  "parking_lot",
  "paxhtml",
  "paxsite-atproto",
+ "paxsite-bundle",
  "paxsite-content",
  "paxsite-engine",
+ "paxsite-fonts",
+ "paxsite-images",
  "paxsite-music",
+ "paxsite-syntax",
  "paxsite-testing",
  "percent-encoding",
  "reqwest",
- "resvg",
  "rquickjs",
  "rss",
  "scraper",
@@ -4455,8 +4453,6 @@ dependencies = [
  "toml",
  "tower",
  "tower-http 0.7.1",
- "ttf-parser",
- "ttf2woff2",
 ]
 
 [[package]]
@@ -4473,6 +4469,17 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+]
+
+[[package]]
+name = "paxsite-bundle"
+version = "0.1.0"
+dependencies = [
+ "lightningcss",
+ "oxc",
+ "paxsite-engine",
+ "paxsite-fonts",
+ "paxsite-testing",
 ]
 
 [[package]]
@@ -4541,10 +4548,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "paxsite-fonts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "mkwebfont_hb-subset",
+ "paxsite-engine",
+ "paxsite-testing",
+ "scraper",
+ "serde",
+ "ttf-parser",
+ "ttf2woff2",
+]
+
+[[package]]
+name = "paxsite-images"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "image",
+ "paxsite-engine",
+ "paxsite-fonts",
+ "paxsite-testing",
+ "percent-encoding",
+ "resvg",
+ "serde",
+ "ttf-parser",
+]
+
+[[package]]
 name = "paxsite-music"
 version = "0.1.0"
 dependencies = [
  "chrono",
+]
+
+[[package]]
+name = "paxsite-syntax"
+version = "0.1.0"
+dependencies = [
+ "arborium",
+ "arborium-theme",
+ "paxsite-engine",
+ "toml",
 ]
 
 [[package]]

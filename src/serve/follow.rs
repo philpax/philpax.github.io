@@ -6,6 +6,7 @@ use futures_util::future::join_all;
 use paxsite_atproto::bluesky::MissingPost;
 use paxsite_content::Location;
 use paxsite_engine::Make as _;
+use paxsite_images::icon::Icon;
 use tokio::{
     task::{JoinHandle, spawn_blocking},
     time::sleep,
@@ -14,7 +15,6 @@ use tokio::{
 use super::{OnSettled, Server, watcher::Changes};
 use crate::{
     gardens::Garden,
-    icon::Icon,
     site::{Output, everything, outputs},
 };
 

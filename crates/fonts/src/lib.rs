@@ -13,7 +13,6 @@ mod text;
 pub use axes::{Axis, instance};
 pub use text::Characters;
 use text::Role;
-#[cfg(test)]
 pub use text::css_content_strings;
 
 /// Original fonts and their licences, from the site root.
@@ -269,7 +268,7 @@ mod tests {
     use super::*;
 
     fn tokens() -> String {
-        crate::styles::site_sources()["tokens.css"].clone()
+        paxsite_testing::site_styles()["tokens.css"].clone()
     }
 
     #[test]
@@ -347,7 +346,7 @@ mod tests {
     /// A page looks the same with either, as far as its characters go.
     #[test]
     fn a_cut_has_the_characters_asked_for_and_a_whole_font_has_all() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = paxsite_testing::repository();
         let face = FACES.iter().find(|face| face.name == "figtree").unwrap();
         let disk = LocalDisk { root: root.into() };
         let read = disk.read(&face.path()).unwrap();

@@ -8,8 +8,6 @@ use std::{
 
 use scraper::{ElementRef, Html, Node, Selector};
 
-use crate::route::Asset;
-
 /// Which of the sheet's faces a font is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Role {
@@ -30,7 +28,6 @@ pub enum Role {
 pub struct Characters(BTreeMap<Role, BTreeSet<char>>);
 
 impl Characters {
-    /// Pages that don't load the sheet need none.
     pub fn of_page(html: &str) -> Self {
         static SELECTORS: LazyLock<[(Role, Selector); 5]> = LazyLock::new(|| {
             Role::ALL.map(|role| {
@@ -39,9 +36,6 @@ impl Characters {
                 (role, selector)
             })
         });
-        if !html.contains(&Asset::Stylesheet.url()) {
-            return Self::default();
-        }
         let document = Html::parse_document(html);
         let of_role = |(role, selector): &(Role, Selector)| {
             let mut characters = BTreeSet::new();
@@ -282,7 +276,7 @@ mod tests {
     /// If they differ, a font could lack characters that a new rule sets in it.
     #[test]
     fn the_selectors_are_those_of_the_sheet() {
-        let sheet: String = (crate::styles::site_sources().values())
+        let sheet: String = (paxsite_testing::site_styles().values())
             .flat_map(|source| source.split("/*"))
             .map(|part| part.split_once("*/").map_or(part, |(_, rest)| rest))
             .collect();
@@ -326,12 +320,6 @@ mod tests {
         let c = Characters::of_page(html);
         assert!(has(&c, Role::Body, "ōø"));
         assert!(!has(&c, Role::Body, "Ë") && has(&c, Role::Ui, "Ë"));
-    }
-
-    #[test]
-    fn pages_without_the_sheet_ask_nothing() {
-        let html = "<html><body><h1>Redirecting…</h1></body></html>";
-        assert_eq!(Characters::of_page(html), Characters::default());
     }
 
     #[test]

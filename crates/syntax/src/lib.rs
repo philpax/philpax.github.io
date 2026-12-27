@@ -1,3 +1,5 @@
+//! Highlights code, and gives the stylesheet for that.
+
 use std::sync::{Arc, LazyLock};
 
 use arborium::{Config, GrammarStore, Highlighter, HtmlFormat};
@@ -126,8 +128,8 @@ mod tests {
     #[test]
     fn every_grammar_is_optimised_in_development() {
         let [manifest, lockfile] = [
-            include_str!("../../Cargo.toml"),
-            include_str!("../../Cargo.lock"),
+            include_str!("../../../Cargo.toml"),
+            include_str!("../../../Cargo.lock"),
         ]
         .map(|file| toml::from_str::<toml::Value>(file).unwrap());
         let optimised = manifest["profile"]["dev"]["package"].as_table().unwrap();

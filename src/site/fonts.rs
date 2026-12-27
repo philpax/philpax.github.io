@@ -2,6 +2,7 @@
 
 use futures_util::future::join_all;
 use paxsite_engine::{Cx, files::sources, query};
+use paxsite_fonts::{self as fonts, Characters, Font, FontFile};
 
 use super::{
     bundles::{script, sheet},
@@ -9,11 +10,7 @@ use super::{
     outputs::{File, Output, Page, Rendered},
     pages::pages,
 };
-use crate::{
-    diagnostics::Diagnostic,
-    fonts::{self, Characters, Font, FontFile},
-    gardens,
-};
+use crate::{diagnostics::Diagnostic, gardens, route::Asset};
 
 /// The files of the fonts that the stylesheet names.
 #[query]
@@ -93,7 +90,10 @@ async fn needed_fonts(cx: &Cx) -> Vec<Font> {
 #[query]
 async fn page_characters(cx: &Cx, page: Page) -> Characters {
     let page = cx.get(page).await;
-    Characters::of_page(page.text.as_deref().unwrap_or_default())
+    // One that leads to another has no style.
+    let has_sheet = page.loads.contains(&Asset::Stylesheet.output());
+    let html = page.text.as_deref().filter(|_| has_sheet);
+    Characters::of_page(html.unwrap_or_default())
 }
 
 #[cfg(test)]

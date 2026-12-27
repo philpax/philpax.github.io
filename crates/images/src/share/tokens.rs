@@ -204,7 +204,7 @@ fn oklch_to_srgb(l: f64, c: f64, h: f64) -> Rgb {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::og_image::layout::hex;
+    use crate::share::layout::hex;
 
     const CSS: &str = "--hue-post: 297;\n--c-post-solid: oklch(42% 0.185 var(--hue-post));\n--c-post: light-dark(var(--c-post-solid), oklch(74% 0.115 var(--hue-post)));\n--canvas-dark: oklch(17% 0.022 297);\n--icon-post: url(\"data:image/svg+xml,%3Csvg stroke='%23000'/%3E\");";
 

@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result};
 use paxsite_engine::{Disk, Source};
 use resvg::usvg::fontdb;
 
-use crate::fonts::{self, Axis};
+use paxsite_fonts::{self as fonts, Axis};
 
 /// The original of each face that previews use, from the site root.
 pub fn paths() -> Vec<PathBuf> {

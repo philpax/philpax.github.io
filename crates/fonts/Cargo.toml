@@ -1,0 +1,18 @@
+[package]
+name = "paxsite-fonts"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = { workspace = true }
+# HarfBuzz subsetter and instancer (the `sys` module exposes the axis calls the safe API lacks),
+# WOFF2 encoder, HTML parser.
+mkwebfont_hb-subset = "0.5"
+scraper = "0.27"
+ttf2woff2 = { version = "0.13", default-features = false }
+serde = { workspace = true }
+paxsite-engine = { workspace = true }
+
+[dev-dependencies]
+paxsite-testing = { workspace = true }
+ttf-parser = { workspace = true }

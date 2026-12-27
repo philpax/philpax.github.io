@@ -4,6 +4,7 @@
 mod test_dir;
 
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -35,12 +36,38 @@ pub fn git_at(directory: &Path, time: &str, arguments: &[&str]) {
     run_git(directory, arguments, &times);
 }
 
+/// The directory of this repository.
+pub fn repository() -> &'static Path {
+    let own = Path::new(env!("CARGO_MANIFEST_DIR"));
+    own.ancestors().nth(2).unwrap()
+}
+
+/// The site's own stylesheets, by their paths in `assets/styles/`.
+pub fn site_styles() -> BTreeMap<String, String> {
+    fn add(root: &Path, directory: &Path, styles: &mut BTreeMap<String, String>) {
+        for entry in std::fs::read_dir(root.join(directory)).unwrap() {
+            let entry = entry.unwrap();
+            let path = directory.join(entry.file_name());
+            if entry.path().is_dir() {
+                add(root, &path, styles);
+            } else if path.extension().is_some_and(|extension| extension == "css") {
+                let text = std::fs::read_to_string(entry.path()).unwrap();
+                styles.insert(path.to_str().unwrap().to_string(), text);
+            }
+        }
+    }
+    let mut styles = BTreeMap::new();
+    add(
+        &repository().join("assets/styles"),
+        Path::new(""),
+        &mut styles,
+    );
+    styles
+}
+
 /// The parts of the fixture site: where each is on disk, and its path from the site root.
 pub fn fixture() -> impl Iterator<Item = (PathBuf, &'static Path)> {
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .unwrap();
+    let repository = repository();
     let own = (repository.join("tests/fixture"), Path::new(""));
     let shared = SHARED.iter().map(Path::new);
     std::iter::once(own).chain(shared.map(|path| (repository.join(path), path)))

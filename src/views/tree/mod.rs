@@ -8,7 +8,9 @@ mod render;
 
 use std::sync::Arc;
 
-use crate::{syntax::Highlighted, views::components::Ready};
+use paxsite_syntax::Highlighted;
+
+use crate::views::components::Ready;
 
 pub use origin::{Origin, is_local_image};
 pub use outline::OutlineEntry;

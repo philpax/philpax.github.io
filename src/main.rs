@@ -5,21 +5,13 @@ use clap::{Parser, Subcommand};
 mod build;
 mod counts;
 mod diagnostics;
-mod fonts;
 mod gardens;
-mod icon;
-mod js;
 mod layout;
-mod og_image;
 mod output;
 mod paths;
-mod previews;
-mod resize;
 mod route;
 mod serve;
 mod site;
-mod styles;
-mod syntax;
 mod views;
 
 /// Builds philpax.me.

@@ -12,13 +12,13 @@ use paxsite_content::{
     tree::{self, Anchors, Node, plain_text},
 };
 use paxsite_engine::{Cx, Diagnostic};
+use paxsite_images::previews;
+use paxsite_syntax::{self as syntax, highlight, highlighter};
 
 use super::{Code, Heading, Origin, Piece, Text, is_local_image};
 use crate::{
-    previews,
     route::Route,
     site::needs_preview,
-    syntax::{self, highlight, highlighter},
     views::components::{Definition, definition},
 };
 

@@ -2,24 +2,27 @@
 
 use std::path::Path;
 
+use paxsite_bundle::{scripts, styles};
 use paxsite_content::listing;
 use paxsite_engine::{Cx, EntryKind, files, query};
 
 use super::outputs::{File, Output, Rendered, TextOutput};
 use crate::{
     diagnostics::Diagnostic,
-    js,
     layout::{SCRIPTS, STYLES},
     route::Asset,
-    styles,
 };
 
 /// The stylesheet without its `@font-face` rules, or `None` if it has errors.
 #[query]
 pub async fn sheet(cx: &Cx) -> Option<String> {
     let sources = read(cx, STYLES, ".css").await?;
-    let sources = sources.into_iter().map(|source| (source.name, source.text));
-    let sheet = styles::bundle(&sources.collect());
+    let files = sources.into_iter().map(|source| (source.name, source.text));
+    let highlighting = ("syntax.css".to_string(), paxsite_syntax::theme::css());
+    let sheet = styles::bundle(&styles::Sources {
+        directory: STYLES.into(),
+        files: files.chain([highlighting]).collect(),
+    });
     sheet.map_err(|error| cx.report(error)).ok()
 }
 
@@ -30,7 +33,7 @@ pub async fn script(cx: &Cx) -> Rendered {
         return Rendered::default();
     };
     let sources = sources.into_iter().map(|source| (source.name, source.text));
-    let script = js::bundle(&sources.collect::<Vec<_>>());
+    let script = scripts::bundle(Path::new(SCRIPTS), &sources.collect::<Vec<_>>());
     Rendered {
         text: script.map_err(|error| cx.report(error)).ok(),
         ..Rendered::default()

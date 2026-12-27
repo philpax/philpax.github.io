@@ -8,9 +8,13 @@ members = [".", "crates/*"]
 
 [workspace.dependencies]
 paxsite-atproto = { path = "crates/atproto" }
+paxsite-bundle = { path = "crates/bundle" }
 paxsite-content = { path = "crates/content" }
 paxsite-engine = { path = "crates/engine" }
+paxsite-fonts = { path = "crates/fonts" }
+paxsite-images = { path = "crates/images" }
 paxsite-music = { path = "crates/music" }
+paxsite-syntax = { path = "crates/syntax" }
 paxsite-testing = { path = "crates/testing" }
 futures-util = "0.3"
 tokio = "1"
@@ -76,7 +80,6 @@ paxsite-music = { workspace = true }
 
 # serve
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
-memchr = "2"
 mime_guess = "2"
 notify = "9"
 parking_lot = "0.12"
@@ -88,36 +91,31 @@ anyhow = { workspace = true }
 base64 = { workspace = true }
 chrono = { workspace = true, features = ["serde"] }
 rss = { version = "2.0.7", features = ["atom"] }
-serde = { workspace = true, features = ["rc"] }
+serde = { workspace = true }
 serde_json = { workspace = true }
-arborium = { workspace = true }
-arborium-theme = { workspace = true }
 toml = { workspace = true }
 paxsite-atproto = { workspace = true }
+paxsite-bundle = { workspace = true }
 paxsite-content = { workspace = true }
 paxsite-engine = { workspace = true }
-image = { workspace = true }
-resvg = { workspace = true }
-ttf-parser = { workspace = true }
+paxsite-fonts = { workspace = true }
+paxsite-images = { workspace = true }
+paxsite-syntax = { workspace = true }
 sha2 = { workspace = true }
 futures-util = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
-lightningcss = { workspace = true }
 oxc = { workspace = true }
 # Runs the library that grows the gardens in the margins.
 rquickjs = { version = "0.14", features = ["loader"] }
-# Fonts: HarfBuzz subsetter/instancer (the `sys` module exposes the axis calls
-# the safe API lacks), WOFF2 encoder, HTML parser.
-mkwebfont_hb-subset = "0.5"
-scraper = "0.27"
-ttf2woff2 = { version = "0.13", default-features = false }
 clap = { version = "4.6.10", features = ["derive"] }
 
 [dev-dependencies]
+image = { workspace = true }
 paxsite-content = { workspace = true, features = ["testing"] }
 paxsite-testing = { workspace = true }
 tokio-tungstenite = "0.29"
 reqwest = { workspace = true }
+scraper = "0.27"
 
 [profile.dev.package]
 image.opt-level = 3
@@ -148,7 +146,7 @@ arborium-sysroot.opt-level = 3
 arborium-theme.opt-level = 3
 arborium-toml.opt-level = 3
 arborium-tree-sitter.opt-level = 3
-# Font subsetting (see src/fonts/).
+# Font subsetting (see crates/fonts/).
 mkwebfont_hb-subset.opt-level = 3
 ttf2woff2.opt-level = 3
 brotli.opt-level = 3

@@ -1,20 +1,19 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use paxsite_content::SectionId;
 use paxsite_engine::{LocalDisk, sha256};
 
 use super::*;
-use crate::{icon, styles};
+use crate::icon;
 
 #[test]
 fn a_card_is_drawn_in_its_sections_colours() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = paxsite_testing::repository();
     let disk = LocalDisk { root: root.into() };
     let source = |path: PathBuf| Source {
         hash: sha256(&std::fs::read(root.join(&path)).unwrap()),
         path,
     };
-    let tokens = std::fs::read_to_string(root.join(styles::tokens_path())).unwrap();
+    let tokens = std::fs::read_to_string(root.join("assets/styles/tokens.css")).unwrap();
     let theme = Theme::parse(&tokens).unwrap();
     let canvas = theme.palette.canvas;
     let style = Arc::new(Style {
@@ -29,8 +28,8 @@ fn a_card_is_drawn_in_its_sections_colours() {
         let is_near = |p: &&image::Rgba<u8>| (0..3).all(|i| near(p[i], colour[i]));
         image.pixels().filter(is_near).count()
     };
-    let [post, tag] = ["blog", "tags"].map(SectionId::named).map(|section| {
-        let colours = Arc::new(Colours::parse(&tokens, section.name).unwrap());
+    let [post, tag] = ["blog", "tags"].map(|section| {
+        let colours = Arc::new(Colours::parse(&tokens, section).unwrap());
         let card = Card::Title(Title {
             text: "A title".into(),
             ..Default::default()

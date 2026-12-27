@@ -4,14 +4,14 @@ use std::path::PathBuf;
 
 use paxsite_content::{DocumentFile, catalogue, listing};
 use paxsite_engine::{Cx, files::sources, query};
+use paxsite_images::{
+    image_size,
+    previews::{self, Preview},
+};
 
 use super::{
     attachments::{directory_of, files_beside},
     outputs::{File, Output},
-};
-use crate::{
-    previews::{self, Preview},
-    resize::Size,
 };
 
 /// Whether an image is large and beside a document, and so has previews.
@@ -49,18 +49,6 @@ pub async fn previews(cx: &Cx) -> Vec<File> {
         }
     }
     previews
-}
-
-// --- Private implementation details ---
-
-/// The size of an image, or `None` if it isn't one.
-#[query]
-async fn image_size(cx: &Cx, path: PathBuf) -> Option<Size> {
-    let format = image::ImageFormat::from_path(&path).ok()?;
-    // Only its first bytes are read.
-    let reader = image::ImageReader::with_format(cx.open(&path).ok()?, format);
-    let (width, height) = reader.into_dimensions().ok()?;
-    Some(Size { width, height })
 }
 
 #[cfg(test)]
