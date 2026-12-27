@@ -12,10 +12,10 @@ use crate::{
         notes::ProjectStatus,
         tags::{Tag, document_tags},
     },
-    md::{Node, note_excerpt, plain_text},
     music::shown_library_date,
     parse_markdown,
     repository::dates,
+    tree::{Node, note_excerpt, plain_text},
 };
 
 /// What other pages show of a document, which few edits change.

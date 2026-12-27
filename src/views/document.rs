@@ -1,19 +1,93 @@
 //! One renderer for posts, updates and notes. What is beside them on their pages is up to
 //! `posts.rs` and `notes.rs`.
 
+use std::sync::Arc;
+
 use paxhtml::{Element, bumpalo::Bump, html};
-use paxsite_content::{Kind, SectionId, notes::ParentFolder};
+use paxsite_content::{
+    Body, DocumentFile, HERO_IMAGE, HERO_TEXT, Kind, SectionId, Summary, document_body,
+    document_summary,
+    notes::{ParentFolder, note_children, note_folders},
+    tree::plain_text,
+};
+use paxsite_engine::{Cx, Diagnostic, files};
 
 use super::{
-    ViewContext,
-    components::{document_meta, gap, notes_index},
-    data::DocumentPage,
+    components::{A, AProps, Heading, HeadingProps, document_meta, gap, link_or_text, notes_index},
+    frame::PageInfo,
+    listings::Listed,
+    tree::{Origin, OutlineEntry, Text, prepare, prepare_line},
 };
-use crate::{
-    components::{A, AProps, Heading, HeadingProps, link_or_text},
-    markdown::{self, Origin, OutlineEntry},
-    route::Route,
-};
+use crate::route::Route;
+
+/// What the page of a document shows.
+pub struct DocumentPage {
+    pub summary: Arc<Summary>,
+    pub title: Text,
+    pub short: Option<Text>,
+    pub text: Text,
+    /// For search engines and link previews, without markup.
+    pub description: String,
+    pub word_count: usize,
+    /// The description of the image that heads the page, if there is one.
+    pub hero_alt: Option<String>,
+    /// Those that a note is in, outermost first.
+    pub folders: Arc<Vec<ParentFolder>>,
+    /// The notes listed at its end.
+    pub children: Vec<Listed>,
+}
+
+impl DocumentPage {
+    pub async fn load(cx: &Cx, document: &DocumentFile) -> Self {
+        let (summary, body, folders, children) = futures_util::join!(
+            cx.get(document_summary(document)),
+            cx.get(document_body(document)),
+            cx.get(note_folders(document)),
+            cx.get(note_children(document)),
+        );
+        let Body {
+            root, description, ..
+        } = &*body;
+        let path = document.path();
+        let line = |markdown| prepare_line(cx, markdown, Origin::any_page(path));
+        let (title, text, hero_alt, children) = futures_util::join!(
+            line(&summary.title_markdown),
+            prepare(cx, root, Origin::own_page(path)),
+            hero_alt(cx, document),
+            Listed::load_all(cx, &children),
+        );
+        Self {
+            title,
+            short: match &summary.short {
+                Some(short) => Some(line(short).await),
+                None => None,
+            },
+            text,
+            description: plain_text(summary.short.as_ref().unwrap_or(description)),
+            word_count: body.word_count,
+            hero_alt,
+            folders,
+            children,
+            summary,
+        }
+    }
+
+    pub fn info(&self) -> PageInfo {
+        let summary = &self.summary;
+        PageInfo {
+            tags: summary.tags.as_ref().map(|tags| tags.join(", ")),
+            published: (!summary.location.is_of(Kind::Notes)).then_some(summary.datetime),
+            modified: summary.last_modified,
+            is_draft: summary.draft,
+            record: summary.standard_site_uri.clone(),
+            ..PageInfo::new(
+                Route::from(&summary.location),
+                Some(summary.title.clone()),
+                self.description.clone(),
+            )
+        }
+    }
+}
 
 /// The heading of a document's contents, in the aside, the disclosure and the notes rail.
 pub const CONTENTS: &str = "Contents";
@@ -26,10 +100,9 @@ pub struct Rendered<'a> {
     pub contents: Option<Element<'a>>,
 }
 
-pub fn render<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Rendered<'a> {
-    let bump = context.bump;
-    let text = context.document(&document.body.root, &document.summary.source_path);
-    let contents = contents(context, document);
+pub fn render<'a>(bump: &'a Bump, document: &DocumentPage) -> Rendered<'a> {
+    let text = document.text.blocks(bump);
+    let contents = contents(bump, document);
     let disclosure = contents.clone().map(|contents| {
         html! { in bump;
             <details class="document-toc">
@@ -40,11 +113,11 @@ pub fn render<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Rendered
     });
     let article = html! { in bump;
         <article class="document-content page-column">
-            {head(context, document)}
+            {head(bump, document)}
             {disclosure}
             <div class="document-body prose">
                 {text}
-                {notes_index(context, &document.children)}
+                {notes_index(bump, &document.children)}
             </div>
         </article>
     };
@@ -53,19 +126,32 @@ pub fn render<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Rendered
 
 // --- Private implementation details ---
 
-fn head<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Element<'a> {
-    let bump = context.bump;
+/// The description of the image that heads a document's page, if there is one beside it.
+async fn hero_alt(cx: &Cx, document: &DocumentFile) -> Option<String> {
+    let directory = document.directory();
+    if !*cx.get(files::exists(directory.join(HERO_IMAGE))).await {
+        return None;
+    }
+    match &*cx.get(files::text(directory.join(HERO_TEXT))).await {
+        Ok(alt) => Some(alt.clone()),
+        Err(error) => {
+            let error = format!("no description of {HERO_IMAGE} in {HERO_TEXT}: {error}");
+            cx.report(Diagnostic::error(document.path(), error));
+            None
+        }
+    }
+}
+
+fn head<'a>(bump: &'a Bump, document: &DocumentPage) -> Element<'a> {
     let summary = &document.summary;
-    let title = context.line(&summary.title_markdown, &summary.source_path);
-    let short = summary
-        .short
-        .as_ref()
-        .map(|short| html! { in bump; <p>{context.line(short, &summary.source_path)}</p> });
+    let title = document.title.line(bump);
+    let short = document.short.as_ref();
+    let short = short.map(|short| html! { in bump; <p>{short.line(bump)}</p> });
     let hero = document.hero_alt.as_deref().map(|alt| {
         let url = summary
             .location
             .route_path()
-            .with_filename(paxsite_content::HERO_IMAGE)
+            .with_filename(HERO_IMAGE)
             .url_path();
         html! { in bump; <img src={url} alt={alt} /> }
     });
@@ -81,19 +167,16 @@ fn head<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Element<'a> {
                 <Heading level={1} id={"page-title".to_string()}>{title}</Heading>
                 {short}
             </hgroup>
-            {document_meta(bump, summary, document.body.word_count)}
+            {document_meta(bump, summary, document.word_count)}
             {hero}
         </header>
     }
 }
 
 /// Posts need more than one heading to have contents. Notes, which have no aside, need one.
-fn contents<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Option<Element<'a>> {
-    let bump = context.bump;
-    let summary = &document.summary;
-    let origin = Origin::own_page(&summary.source_path);
-    let headings = markdown::outline(bump, context.markdown, &document.body.root, origin);
-    let minimum = match summary.location.is_of(Kind::Notes) {
+fn contents<'a>(bump: &'a Bump, document: &DocumentPage) -> Option<Element<'a>> {
+    let headings = document.text.outline(bump);
+    let minimum = match document.summary.location.is_of(Kind::Notes) {
         true => 1,
         false => 2,
     };
@@ -149,44 +232,51 @@ fn breadcrumb<'a>(bump: &'a Bump, section: SectionId, folders: &[ParentFolder]) 
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use crate::site::tests::TestSite;
 
-    use paxsite_content::Summary;
-
-    use super::*;
-    use crate::views::testing::{self, document_page, note};
-
-    #[test]
-    fn note_body_automatically_appends_child_excerpts_after_all_prose() {
-        let child = Summary {
-            excerpt: Some("A < B & C.".into()),
-            ..note(&["Projects", "blackbird"])
-        };
-        let mut index = document_page(
-            note(&["Projects", "index"]),
-            "Intro.",
-            Some("# Final heading\n\nThe final parent paragraph."),
-        );
-        index.children = vec![Arc::new(child.clone())];
-        let body = |page: &DocumentPage| {
-            let (html, errors) = testing::render(|context| render(context, page).article);
-            assert_eq!(errors, [""; 0]);
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_page_of_a_folder_lists_its_notes_after_its_text() {
+        let site = TestSite::of(&[
+            (
+                "content/notes/Projects/index.md",
+                "Intro.\n\n<!-- more -->\n\n# Final heading\n\nThe final paragraph.",
+            ),
+            (
+                "content/notes/Projects/blackbird.md",
+                "A < B & C. More.\n\n<!-- more -->\n\nBody.",
+            ),
+        ]);
+        let body = async |note: &str| {
+            let html = site
+                .page(&format!("content/notes/Projects/{note}.md"))
+                .await;
             let start = html.find("<div class=\"document-body prose\"").unwrap();
             html[start..].to_string()
         };
-
-        let html = body(&index);
+        let html = body("index").await;
         assert_eq!(html.matches("class=\"notes-index-entry\"").count(), 1);
         assert!(!html.contains("class=\"metadata"));
         assert!(html.contains("href=\"/notes/projects/blackbird/\""));
         assert!(html.contains("<p>A &lt; B &amp; C.</p>"));
         let index_start = html.find("<nav class=\"notes-index embed\"").unwrap();
-        assert!(html.find("The final parent paragraph.").unwrap() < index_start);
+        assert!(html.find("The final paragraph.").unwrap() < index_start);
         assert!(html[..index_start].trim_end().ends_with("</section>"));
-        assert_eq!(html.matches("class=\"notes-index embed\"").count(), 1);
 
-        let html = body(&document_page(child, "Not a folder.", Some("Body.")));
-        assert!(!html.contains("notes-index"));
-        assert!(html.contains("Body."));
+        let html = body("blackbird").await;
+        assert!(!html.contains("notes-index") && html.contains("Body."));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_post_says_when_it_was_published_and_a_note_when_it_was_changed() {
+        let site = TestSite::fixture();
+        for (path, published, modified) in [
+            ("content/blog/first-post/index.md", 1, 0),
+            ("content/notes/Projects/Engine.md", 0, 1),
+        ] {
+            let html = site.page(path).await;
+            let count = |name: &str| html.matches(&format!("\"article:{name}_time\"")).count();
+            let counts = (count("published"), count("modified"));
+            assert_eq!(counts, (published, modified), "{path}");
+        }
     }
 }

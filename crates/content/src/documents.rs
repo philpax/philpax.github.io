@@ -11,9 +11,8 @@ use chrono::{DateTime, Utc};
 use paxsite_engine::{Cx, Diagnostic, files, query};
 
 use crate::{
-    DocumentMetadata, FileDates, Location, Source, inner_text,
-    md::{Component, Node, Root},
-    parse_markdown,
+    Component, DocumentMetadata, FileDates, Location, Source, parse_markdown,
+    tree::{Node, Root, inner_text},
 };
 
 /// The path of a document, with the place on the site that follows from it. There need not be such

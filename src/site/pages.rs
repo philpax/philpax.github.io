@@ -1,37 +1,34 @@
-//! The pages. Each first gathers everything it shows, and then renders it in one go: the
-//! elements of a page live in an arena, which can't be held while waiting for something.
+//! Which pages there are, and what is on each.
 
 use std::{
     collections::{BTreeMap, HashMap},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
-use futures_util::future::join_all;
-use paxhtml::bumpalo::Bump;
+use paxhtml::{Document, Element, bumpalo::Bump};
 use paxsite_content::{
-    CONFIG, DocumentFile, HERO_IMAGE, HERO_TEXT, Kind, SectionId, catalogue, declared,
-    document_body, document_summary, documents_of, generation_date, introduction_path, newest,
-    notes::{note_children, note_folders, note_tree},
-    posts::posts,
+    CONFIG, Kind, SectionId, catalogue, declared, document_summary, documents_of, generation_date,
+    notes::note_tree,
     redirect_target, redirects, redirects_path,
-    tags::{Tag, tag_description, tag_index, tag_members, tags_file, tags_path},
+    tags::{Tag, tag_index, tags_file, tags_path},
 };
-use paxsite_engine::{Cx, Query, files, query};
+use paxsite_engine::{Cx, Diagnostic, Query, query};
 
-use super::{
-    listings::{listed, rail_tree},
-    music::most_listened,
-    outputs::{File, Output, Page, Rendered, by_path},
-    resolve::resolve,
-};
+use super::outputs::{File, Output, Page, Rendered, by_path};
 use crate::{
-    diagnostics::{Diagnostic, Diagnostics},
-    markdown,
     paths::INDEX,
     route::Route,
     views::{
-        self, ViewContext,
-        data::{Block, DocumentPage, FrontPage, Gathered, NotePage, PostsPage, TagPage, TagsPage},
+        ViewContext,
+        document::DocumentPage,
+        frame,
+        frontpage::{self, FrontPage},
+        loads::loads_of,
+        not_found,
+        notes::{self, NotePage},
+        page,
+        posts::{self, PostsPage},
+        tags::{self, TagPage, TagsPage},
     },
 };
 
@@ -52,23 +49,68 @@ pub async fn pages(cx: &Cx) -> BTreeMap<PathBuf, File> {
 impl Query for Page {
     type Output = Rendered;
 
+    /// Loads what the page shows, and then draws it in one go: the elements of a page live in an
+    /// arena, which can't be held while waiting for something.
     async fn run(self, cx: &Cx) -> Self::Output {
-        match self {
-            Page::Front => front(cx).await,
-            Page::Index(section) => index(cx, section).await,
-            Page::Tag(tag) => {
-                let documents = cx.get(tag_members(tag.clone())).await;
-                let page = TagPage {
-                    description: Option::clone(&*cx.get(tag_description(tag.clone())).await),
-                    documents: listed(cx, &documents).await,
-                    tag,
-                };
-                render(cx, page, views::tags::tag).await
+        let generation_date = generation_date(cx).await;
+        let directory = directory_of(&self);
+        let draw = |view: &dyn for<'a> Fn(ViewContext<'a>) -> Element<'a>| {
+            let bump = Bump::new();
+            let page = view(ViewContext {
+                bump: &bump,
+                generation_date,
+            });
+            let loads = loads_of(&page, &directory);
+            let html = Document::new_with_doctype(&bump, page).write_to_string();
+            Rendered::new(html.expect("writing to memory succeeds"), loads)
+        };
+        let page = match self {
+            Self::Front => {
+                let page = FrontPage::load(cx).await;
+                draw(&|context| frontpage::index(context, &page))
             }
-            Page::Document(file) => document(cx, file).await,
-            Page::NotFound => render(cx, (), views::not_found::index).await,
-            Page::Moved(route) => render(cx, route, views::frame::redirect).await,
-        }
+            Self::Index(section) => match section.kind {
+                Kind::Posts => {
+                    let page = PostsPage::load(cx, section).await;
+                    draw(&|context| posts::index(context, &page))
+                }
+                Kind::Tags => {
+                    let page = TagsPage::load(cx, section).await;
+                    draw(&|context| tags::index(context, &page))
+                }
+                Kind::Notes | Kind::Page => unreachable!("a document is the page of the section"),
+            },
+            Self::Tag(tag) => {
+                let page = TagPage::load(cx, tag).await;
+                draw(&|context| tags::tag(context, &page))
+            }
+            Self::Document(document) => {
+                // What is wrong with it is reported where it is read.
+                if cx.get(declared(&document)).await.is_none() {
+                    return Rendered::default();
+                }
+                let section = document.location().section;
+                let section = section.expect("the introduction has no page of its own");
+                match section.kind {
+                    Kind::Posts => {
+                        let page = DocumentPage::load(cx, &document).await;
+                        draw(&|context| posts::post(context, &page))
+                    }
+                    Kind::Notes => {
+                        let page = NotePage::load(cx, section, &document).await;
+                        draw(&|context| notes::note(context, &page))
+                    }
+                    Kind::Page => {
+                        let page = DocumentPage::load(cx, &document).await;
+                        draw(&|context| page::page(context, &page))
+                    }
+                    Kind::Tags => unreachable!("a section of tags has no documents"),
+                }
+            }
+            Self::NotFound => draw(&not_found::index),
+            Self::Moved(route) => draw(&|context| frame::redirect(context, &route)),
+        };
+        page.unless_errors(cx)
     }
 }
 
@@ -161,127 +203,11 @@ async fn alternates(cx: &Cx) -> Vec<File> {
     alternates.collect()
 }
 
-async fn index(cx: &Cx, section: SectionId) -> Rendered {
-    match section.kind {
-        Kind::Posts => {
-            let posts = listed(cx, &cx.get(posts(section)).await).await;
-            render(cx, PostsPage { section, posts }, views::posts::index).await
-        }
-        Kind::Tags => {
-            let index = cx.get(tag_index()).await;
-            let tags = index
-                .iter()
-                .map(|(tag, documents)| (tag.clone(), documents.len()));
-            let page = TagsPage {
-                section,
-                tags: tags.collect(),
-            };
-            render(cx, page, views::tags::index).await
-        }
-        Kind::Notes | Kind::Page => unreachable!("a document is the page of the section"),
-    }
-}
-
-async fn front(cx: &Cx) -> Rendered {
-    let introduction = DocumentFile::at(&introduction_path()).expect("it is a document");
-    let blocks = CONFIG.sections().filter_map(|section| {
-        let count = section.on_front_page.as_ref()?.count;
-        Some(async move {
-            Block {
-                section,
-                documents: listed(cx, &cx.get(newest(section, count)).await).await,
-            }
-        })
-    });
-    // At once: reading the music library takes longer than most pages do.
-    let (listening, introduction, blocks) = futures_util::join!(
-        cx.get(most_listened()),
-        cx.get(document_body(introduction)),
-        join_all(blocks),
-    );
-    let page = FrontPage {
-        introduction,
-        blocks,
-        listening,
-    };
-    render(cx, page, views::frontpage::index).await
-}
-
-async fn document(cx: &Cx, file: DocumentFile) -> Rendered {
-    if cx.get(declared(&file)).await.is_none() {
-        return Rendered::default();
-    }
-    let hero_alt = match hero_alt(cx, &file).await {
-        Ok(alt) => alt,
-        Err(error) => {
-            cx.report(error);
-            return Rendered::default();
-        }
-    };
-    let children = cx.get(note_children(&file)).await;
-    let page = DocumentPage {
-        summary: cx.get(document_summary(&file)).await,
-        body: cx.get(document_body(&file)).await,
-        hero_alt,
-        folders: cx.get(note_folders(&file)).await,
-        children: cx.all(children.iter().map(document_summary)).await,
-    };
-    let section = file.location().section;
-    let section = section.expect("the introduction has no page of its own");
-    match section.kind {
-        Kind::Posts => render(cx, page, views::posts::post).await,
-        Kind::Notes => {
-            let tree = cx.get(rail_tree(section)).await;
-            let page = NotePage {
-                section,
-                note: page,
-                tree,
-            };
-            render(cx, page, views::notes::note).await
-        }
-        Kind::Page => render(cx, page, views::page::page).await,
-        Kind::Tags => unreachable!("a section of tags has no documents"),
-    }
-}
-
-/// The description of the image that heads a document's page, if there is one beside it.
-async fn hero_alt(cx: &Cx, file: &DocumentFile) -> Result<Option<String>, Diagnostic> {
-    let directory = file.directory();
-    if !*cx.get(files::exists(directory.join(HERO_IMAGE))).await {
-        return Ok(None);
-    }
-    match &*cx.get(files::text(directory.join(HERO_TEXT))).await {
-        Ok(alt) => Ok(Some(alt.clone())),
-        Err(error) => Err(Diagnostic::error(
-            file.path(),
-            format!("no description of {HERO_IMAGE} in {HERO_TEXT}: {error}"),
-        )),
-    }
-}
-
-/// Renders a page from what was `gathered` for it. The view is no closure, so it can only show what
-/// is in there, which is what is looked up.
-async fn render<G: Gathered>(
-    cx: &Cx,
-    gathered: G,
-    view: for<'a> fn(ViewContext<'a>, &G) -> paxhtml::Document<'a>,
-) -> Rendered {
-    let resolved = resolve(cx, &gathered).await;
-    let generation_date = generation_date(cx).await;
-    let bump = Bump::new();
-    let found = Diagnostics::default();
-    let context = ViewContext {
-        bump: &bump,
-        markdown: markdown::Context {
-            diagnostics: &found,
-            resolved: &resolved,
-        },
-        generation_date,
-    };
-    let html = view(context, &gathered)
-        .write_to_string()
-        .expect("writing to memory succeeds");
-    Rendered::checked(cx, html, found.take())
+/// Where the page's relative URLs start, in the output.
+fn directory_of(page: &Page) -> PathBuf {
+    let output = page.route().map(|route| route.output());
+    let directory = output.as_deref().and_then(Path::parent);
+    directory.map(Path::to_path_buf).unwrap_or_default()
 }
 
 #[cfg(test)]

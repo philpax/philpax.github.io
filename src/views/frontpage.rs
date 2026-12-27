@@ -1,23 +1,92 @@
-use paxhtml::{Attribute, Document, Element, bumpalo::Bump, html};
+//! The front page.
+
+use std::sync::Arc;
+
+use futures_util::future::join_all;
+use paxhtml::{Attribute, Element, bumpalo::Bump, html};
 use paxsite_content::{
-    CONFIG, FrontPage as SectionBlock, ListStyle, SectionId, introduction_path, slugify,
+    CONFIG, DocumentFile, FrontPage as SectionBlock, ListStyle, SectionId, document_body,
+    introduction_path, newest, slugify,
 };
+use paxsite_engine::Cx;
 
 use super::{
     ViewContext,
-    data::{Block, FrontPage, ListenedAlbum},
+    components::{A, AProps, Heading, HeadingProps, link_or_text},
     frame::{self, PageInfo},
-    listings::{dated_list, summary_list},
+    listings::{Listed, dated_list, summary_list},
+    tree::{Origin, Text, prepare},
 };
 use crate::{
-    components::{A, AProps, Heading, HeadingProps, link_or_text},
     route::{Asset, Route},
+    site::most_listened,
 };
 
-pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> Document<'a> {
+pub struct FrontPage {
+    pub introduction: Text,
+    pub blocks: Vec<Block>,
+    pub listening: Arc<Listening>,
+}
+
+/// The newest documents of a section.
+pub struct Block {
+    pub section: SectionId,
+    pub documents: Vec<Listed>,
+}
+
+impl FrontPage {
+    pub async fn load(cx: &Cx) -> Self {
+        let path = introduction_path();
+        let introduction = DocumentFile::at(&path).expect("it is a document");
+        let introduction = async {
+            let body = cx.get(document_body(introduction)).await;
+            prepare(cx, &body.root, Origin::own_page(&path)).await
+        };
+        let blocks = CONFIG.sections().filter_map(|section| {
+            let count = section.on_front_page.as_ref()?.count;
+            Some(async move {
+                let newest = cx.get(newest(section, count)).await;
+                Block {
+                    section,
+                    documents: Listed::load_all(cx, &newest).await,
+                }
+            })
+        });
+        // At once: reading the music library takes longer than most pages do.
+        let (listening, introduction, blocks) =
+            futures_util::join!(cx.get(most_listened()), introduction, join_all(blocks));
+        Self {
+            introduction,
+            blocks,
+            listening,
+        }
+    }
+}
+
+/// The front page's listening block.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Listening {
+    pub title: &'static str,
+    /// The page of the whole library.
+    pub href: Option<String>,
+    pub albums: Vec<ListenedAlbum>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListenedAlbum {
+    pub artist: String,
+    pub album: String,
+    pub plays: u64,
+    /// Cover art URL, if the export saved one.
+    pub cover: Option<String>,
+    /// The album's and artist's locations in the library.
+    pub album_href: Option<String>,
+    pub artist_href: Option<String>,
+}
+
+pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> Element<'a> {
     let bump = context.bump;
     let listening = &page.listening;
-    let introduction = context.document(&page.introduction.root, &introduction_path());
     // Elsewhere buttons: `(image in static/88x31, site)`.
     let list_88x31 = [
         ("philpax.png", "https://philpax.me"),
@@ -37,10 +106,10 @@ pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> Document<'a> {
             <div class="frame-narrow home-page stack">
                 <section class="page-column" ariaLabel="Introduction">
                     <Heading level={1} id={"page-title".to_string()}>"I've seen things you people wouldn't believe..."</Heading>
-                    <div class="prose">{introduction}</div>
+                    <div class="prose">{page.introduction.blocks(bump)}</div>
                 </section>
 
-                #{page.blocks.iter().filter_map(|block| section_block(context, block))}
+                #{page.blocks.iter().filter_map(|block| section_block(bump, block))}
 
                 {(!listening.albums.is_empty()).then(|| block(bump, BlockProps {
                     title: listening.title,
@@ -81,7 +150,7 @@ struct BlockProps<'s> {
 }
 
 /// The newest documents of a section. `None` if the section has no place on the front page.
-fn section_block<'a>(context: ViewContext<'a>, block: &Block) -> Option<Element<'a>> {
+fn section_block<'a>(bump: &'a Bump, block: &Block) -> Option<Element<'a>> {
     let Block { section, documents } = block;
     let SectionBlock { title, style, .. } = section.on_front_page.as_ref()?;
     let props = BlockProps {
@@ -91,10 +160,10 @@ fn section_block<'a>(context: ViewContext<'a>, block: &Block) -> Option<Element<
         colours: Colours::Section(*section),
     };
     let list = match style {
-        ListStyle::Summaries => summary_list(context, documents, "5"),
-        ListStyle::Dated => dated_list(context, documents),
+        ListStyle::Summaries => summary_list(bump, documents, "5"),
+        ListStyle::Dated => dated_list(bump, documents),
     };
-    Some(self::block(context.bump, props, list))
+    Some(self::block(bump, props, list))
 }
 
 enum Colours {

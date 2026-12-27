@@ -99,6 +99,16 @@ impl Cx {
         self.reads.lock().reports.push(Arc::new(report));
     }
 
+    /// Whether this query has reported anything of this type that is as asked for.
+    pub fn has_reported<T: Send + Sync + 'static>(&self, is_it: impl Fn(&T) -> bool) -> bool {
+        let reads = self.reads.lock();
+        let mut reports = reads
+            .reports
+            .iter()
+            .filter_map(|report| report.downcast_ref());
+        reports.any(is_it)
+    }
+
     /// The file that a [`Make`](crate::Make) gives (see [`crate::Engine::make`]). An edit stops
     /// this query and not the work. If that fails, this query runs again in the next revision,
     /// whatever changes.

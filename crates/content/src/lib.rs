@@ -1,8 +1,8 @@
 //! What the sources of the site say: its sections, its documents and their text, its tags, and the
 //! links between them.
 
-pub mod bluesky;
 mod catalogue;
+mod component;
 mod config;
 mod context;
 mod directories;
@@ -12,17 +12,18 @@ mod frontmatter;
 mod kinds;
 mod links;
 mod location;
-pub mod md;
+mod markdown;
 mod music;
 mod redirects;
 mod repository;
 mod sections;
-pub mod standard_site;
 mod summaries;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+pub mod tree;
 
 pub use catalogue::{Documents, catalogue};
+pub use component::{Attribute, Component};
 pub use config::{CONFIG, Config};
 pub use context::{Settings, settings};
 pub use directories::{files_below, listing, required_entries};
@@ -40,7 +41,7 @@ pub use location::{
     ARCHIVE_DIRECTORY, CONTENT_DIR, DocumentId, HERO_IMAGE, HERO_TEXT, INDEX_FILENAME, Location,
     MD_EXTENSION, introduction_path, is_document_asset, is_temporary,
 };
-pub use md::{inner_text, markdown_to_plaintext, parse_markdown};
+pub use markdown::{markdown_to_plaintext, parse_markdown};
 pub use music::uses_music_library;
 pub use paxhtml::util::slugify;
 pub use redirects::{redirects, redirects_path};

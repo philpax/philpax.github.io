@@ -7,7 +7,6 @@ use paxsite_music::LIBRARY_PATH;
 use crate::{
     DocumentFile,
     documents::{components, document_body},
-    md::Component,
 };
 
 /// When the library that a document shows was exported. `None` if it shows none.
@@ -23,10 +22,13 @@ pub async fn shown_library_date(cx: &Cx, document: DocumentFile) -> Option<DateT
 #[query]
 pub async fn uses_music_library(cx: &Cx, document: DocumentFile) -> bool {
     let body = cx.get(document_body(document)).await;
-    components(&body.root).any(|component| *component == Component::MusicLibrary)
+    components(&body.root).any(|component| component.name == MUSIC_LIBRARY)
 }
 
 // --- Private implementation details ---
+
+/// The component that shows it.
+const MUSIC_LIBRARY: &str = "MusicLibrary";
 
 /// When the library was exported, according to its first line. The file's own dates won't do: it
 /// can be written again for other reasons.

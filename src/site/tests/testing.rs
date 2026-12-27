@@ -10,17 +10,14 @@ use std::{
 
 use anyhow::Context as _;
 use chrono::DateTime;
-use paxsite_content::{
-    Git, HEAD, Reference, Settings,
-    bluesky::{PostUrl, archive_path, parse_archive},
-    testing::TestRepository,
-};
+use paxsite_atproto::bluesky::{PostUrl, archive_path, parse_archive};
+use paxsite_content::{Git, HEAD, Reference, Settings, testing::TestRepository};
 use paxsite_engine::{
     AnyQuery, Diagnostic, Disk as _, Event, Limits, LocalDisk, MemoryDisk, Query, Revision,
 };
 use paxsite_testing::TestDir;
 
-use super::super::{Fonts, Network, RealNetwork, Site, everything};
+use super::super::{Fonts, Network, RealNetwork, Site, everything, outputs::Page};
 use crate::build;
 
 pub use paxsite_content::testing::{document, post};
@@ -139,6 +136,12 @@ impl TestSite {
             Ok(value) => (*value).clone(),
             Err(panicked) => panic!("{panicked}"),
         }
+    }
+
+    /// The HTML of the page of a document, given by its path.
+    pub async fn page(&self, path: &str) -> String {
+        let page = self.get(Page::Document(document(path))).await;
+        page.text.unwrap()
     }
 
     /// The queries that have run since this was last called.

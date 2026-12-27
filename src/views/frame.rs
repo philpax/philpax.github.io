@@ -1,14 +1,15 @@
 //! The frame of every page: its metadata, its header and its footer.
 
 use chrono::{DateTime, Utc};
-use paxhtml::{Attribute, Document, Element, bumpalo::Bump, html};
-use paxsite_content::{CONFIG, Kind, SectionId, md::plain_text, standard_site};
+use paxhtml::{Attribute, Element, bumpalo::Bump, html};
+use paxsite_atproto::standard_site;
+use paxsite_content::{CONFIG, SectionId};
 
-use super::{ViewContext, data::DocumentPage};
-use crate::{
+use super::{
+    ViewContext,
     components::{A, AProps, display_date},
-    route::{Asset, Route, absolute},
 };
+use crate::route::{Asset, Route, absolute};
 
 /// A page's metadata, for browsers, search engines and link previews.
 pub struct PageInfo {
@@ -49,26 +50,9 @@ impl PageInfo {
         };
         Self::new(Route::Section(section), title, description)
     }
-
-    pub fn of(document: &DocumentPage) -> Self {
-        let summary = &document.summary;
-        let description = summary.short.as_ref().unwrap_or(&document.body.description);
-        Self {
-            tags: summary.tags.as_ref().map(|tags| tags.join(", ")),
-            published: (!summary.location.is_of(Kind::Notes)).then_some(summary.datetime),
-            modified: summary.last_modified,
-            is_draft: summary.draft,
-            record: summary.standard_site_uri.clone(),
-            ..Self::new(
-                Route::from(&summary.location),
-                Some(summary.title.clone()),
-                plain_text(description),
-            )
-        }
-    }
 }
 
-pub fn page<'a>(context: ViewContext<'a>, info: PageInfo, content: Element<'a>) -> Document<'a> {
+pub fn page<'a>(context: ViewContext<'a>, info: PageInfo, content: Element<'a>) -> Element<'a> {
     let bump = context.bump;
     // The filter's second input: the macro would write `in2` as `in-2`.
     let in2 = |input: &str| [Attribute::new(bump, "in2", input)];
@@ -82,63 +66,60 @@ pub fn page<'a>(context: ViewContext<'a>, info: PageInfo, content: Element<'a>) 
         Some(title) => format!("{}: {title}", CONFIG.name),
         None => CONFIG.name.to_string(),
     };
-    Document::new_with_doctype(
-        bump,
-        html! { in bump;
-            <html lang={CONFIG.language}>
-                <head>
-                    <title>{title}</title>
-                    <meta charset="utf-8" />
-                    <meta name="viewport" content="width=device-width, initial-scale=1" />
-                    {canonical_url.map(|url| html! { in bump;
-                        <link rel="canonical" href={url} />
-                    })}
-                    {info.is_draft.then(|| html! { in bump;
-                        <meta name="robots" content="noindex, nofollow" />
-                    })}
-                    #{social_meta(&info).into_iter().map(|(name, value)| html! { in bump;
-                        <meta property={name} content={value} />
-                    })}
-                    {feed.map(|section| html! { in bump;
-                        <link rel="alternate" href={Asset::Feed(section).url()} r#type="application/rss+xml" title={CONFIG.name} />
-                    })}
-                    {info.record.map(|uri| html! { in bump;
-                        <link rel={standard_site::DOCUMENT_NSID} href={uri} />
-                    })}
-                    <link rel="stylesheet" href={Asset::Stylesheet.url()} />
-                    // Not deferred: it applies the reader's chosen theme before anything is drawn.
-                    <script src={Asset::Script.url()}></script>
-                </head>
-                <body class="site" {data_section}>
-                    <a class="skip-link" href="#content">"Skip to content"</a>
-                    {header(bump, section)}
-                    <main id="content">
-                        {content}
-                    </main>
-                    // The gardens in the margins: decorative, shown only on wide windows. Beside
-                    // main rather than in it, so they run to the foot of the page. The filter
-                    // inks each drawing in the section's colour (see margins.css).
-                    <div class="margin-gardens" ariaHidden="true">
-                        <div class="garden-start"></div>
-                        <div class="garden-end"></div>
-                        <svg width="0" height="0">
-                            <filter id="garden-ink" colorInterpolationFilters="sRGB">
-                                <feColorMatrix r#type="luminanceToAlpha" result="luminance"></feColorMatrix>
-                                <feComposite r#in="luminance" {in2("SourceAlpha")} operator="in" result="drawing"></feComposite>
-                                <feFlood></feFlood>
-                                <feComposite {in2("drawing")} operator="in"></feComposite>
-                            </filter>
-                        </svg>
-                    </div>
-                    {footer(context)}
-                </body>
-            </html>
-        },
-    )
+    html! { in bump;
+        <html lang={CONFIG.language}>
+            <head>
+                <title>{title}</title>
+                <meta charset="utf-8" />
+                <meta name="viewport" content="width=device-width, initial-scale=1" />
+                {canonical_url.map(|url| html! { in bump;
+                    <link rel="canonical" href={url} />
+                })}
+                {info.is_draft.then(|| html! { in bump;
+                    <meta name="robots" content="noindex, nofollow" />
+                })}
+                #{social_meta(&info).into_iter().map(|(name, value)| html! { in bump;
+                    <meta property={name} content={value} />
+                })}
+                {feed.map(|section| html! { in bump;
+                    <link rel="alternate" href={Asset::Feed(section).url()} r#type="application/rss+xml" title={CONFIG.name} />
+                })}
+                {info.record.map(|uri| html! { in bump;
+                    <link rel={standard_site::DOCUMENT_NSID} href={uri} />
+                })}
+                <link rel="stylesheet" href={Asset::Stylesheet.url()} />
+                // Not deferred: it applies the reader's chosen theme before anything is drawn.
+                <script src={Asset::Script.url()}></script>
+            </head>
+            <body class="site" {data_section}>
+                <a class="skip-link" href="#content">"Skip to content"</a>
+                {header(bump, section)}
+                <main id="content">
+                    {content}
+                </main>
+                // The gardens in the margins: decorative, shown only on wide windows. Beside
+                // main rather than in it, so they run to the foot of the page. The filter
+                // inks each drawing in the section's colour (see margins.css).
+                <div class="margin-gardens" ariaHidden="true">
+                    <div class="garden-start"></div>
+                    <div class="garden-end"></div>
+                    <svg width="0" height="0">
+                        <filter id="garden-ink" colorInterpolationFilters="sRGB">
+                            <feColorMatrix r#type="luminanceToAlpha" result="luminance"></feColorMatrix>
+                            <feComposite r#in="luminance" {in2("SourceAlpha")} operator="in" result="drawing"></feComposite>
+                            <feFlood></feFlood>
+                            <feComposite {in2("drawing")} operator="in"></feComposite>
+                        </filter>
+                    </svg>
+                </div>
+                {footer(context)}
+            </body>
+        </html>
+    }
 }
 
 /// A page in one narrow column, such as an index.
-pub fn narrow<'a>(context: ViewContext<'a>, info: PageInfo, content: Element<'a>) -> Document<'a> {
+pub fn narrow<'a>(context: ViewContext<'a>, info: PageInfo, content: Element<'a>) -> Element<'a> {
     let content = html! { in context.bump;
         <div class="frame-narrow page-column">{content}</div>
     };
@@ -146,33 +127,30 @@ pub fn narrow<'a>(context: ViewContext<'a>, info: PageInfo, content: Element<'a>
 }
 
 /// A page that leads to another, for an address that is no longer in use.
-pub fn redirect<'a>(context: ViewContext<'a>, to: &Route) -> Document<'a> {
+pub fn redirect<'a>(context: ViewContext<'a>, to: &Route) -> Element<'a> {
     let bump = context.bump;
     let url = to.url();
-    Document::new_with_doctype(
-        bump,
-        html! { in bump;
-            <html lang={CONFIG.language}>
-                <head>
-                    <title>"Redirecting..."</title>
-                    <meta charset="utf-8" />
-                    <meta httpEquiv="refresh" content={format!("0; url={url}")} />
-                    // Search engines already take the refresh for a permanent redirect. This only
-                    // confirms it.
-                    <link rel="canonical" href={absolute(&url)} />
-                    <meta property="og:image" content={absolute(&to.preview_url())} />
-                </head>
-                <body>
-                    <p>"Redirecting..."</p>
-                    <p>
-                        <a href={url} title="Click here if you are not redirected">
-                            "Click here"
-                        </a>
-                    </p>
-                </body>
-            </html>
-        },
-    )
+    html! { in bump;
+        <html lang={CONFIG.language}>
+            <head>
+                <title>"Redirecting..."</title>
+                <meta charset="utf-8" />
+                <meta httpEquiv="refresh" content={format!("0; url={url}")} />
+                // Search engines already take the refresh for a permanent redirect. This only
+                // confirms it.
+                <link rel="canonical" href={absolute(&url)} />
+                <meta property="og:image" content={absolute(&to.preview_url())} />
+            </head>
+            <body>
+                <p>"Redirecting..."</p>
+                <p>
+                    <a href={url} title="Click here if you are not redirected">
+                        "Click here"
+                    </a>
+                </p>
+            </body>
+        </html>
+    }
 }
 
 // --- Private implementation details ---
@@ -261,7 +239,7 @@ fn footer<'a>(context: ViewContext<'a>) -> Element<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::views::testing::{self, document_page, render_document};
+    use crate::views::testing::render_page;
 
     fn attribute(html: &str, selector: &str, name: &str) -> Option<String> {
         let html = scraper::Html::parse_document(html);
@@ -273,7 +251,7 @@ mod tests {
     #[test]
     fn a_redirect_leads_to_the_page_and_shows_its_preview() {
         let tag = Route::Tag("canonical".into());
-        let (html, _) = render_document(|context| redirect(context, &tag));
+        let html = render_page(|context| redirect(context, &tag));
         let of = |selector, name| attribute(&html, selector, name).unwrap();
         assert_eq!(
             of("meta[http-equiv='refresh']", "content"),
@@ -296,10 +274,8 @@ mod tests {
 
     #[test]
     fn only_a_page_with_one_address_says_what_it_is() {
-        let html = |info: fn() -> PageInfo| {
-            let (html, _) = render_document(|context| page(context, info(), Element::Empty));
-            html
-        };
+        let html =
+            |info: fn() -> PageInfo| render_page(|context| page(context, info(), Element::Empty));
         let canonical = |html: &str| attribute(html, "link[rel='canonical']", "href");
         let tags = html(|| PageInfo::new(tags_page(), None, ""));
         assert_eq!(canonical(&tags).unwrap(), "https://philpax.me/tags/");
@@ -311,28 +287,5 @@ mod tests {
         });
         assert_eq!(canonical(&draft), None);
         assert!(attribute(&draft, "meta[name='robots']", "content").is_some());
-    }
-
-    #[test]
-    fn a_post_says_when_it_was_published_and_a_note_when_it_was_changed() {
-        let html = |summary| {
-            let document = document_page(summary, "", Some(""));
-            let info = PageInfo::of(&document);
-            let (html, _) = render_document(|context| page(context, info, Element::Empty));
-            html
-        };
-        let time = |html: &str, name: &str| {
-            let selector = format!("meta[property='article:{name}_time']");
-            attribute(html, &selector, "content")
-        };
-        let post = html(testing::post("a"));
-        let published = Some("2025-01-01T00:00:00+00:00".to_string());
-        assert_eq!(time(&post, "published"), published);
-        let note = html(testing::note(&["a"]));
-        let modified = Some("2025-01-02T00:00:00+00:00".to_string());
-        assert_eq!(
-            (time(&note, "published"), time(&note, "modified")),
-            (None, modified)
-        );
     }
 }

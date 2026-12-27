@@ -12,6 +12,7 @@ use super::{
 use crate::{
     diagnostics::Diagnostic,
     fonts::{self, Characters, Font, FontFile},
+    gardens,
 };
 
 /// The files of the fonts that the stylesheet names.
@@ -30,14 +31,13 @@ pub async fn fonts(cx: &Cx) -> Vec<File> {
 pub async fn stylesheet(cx: &Cx) -> Rendered {
     let fonts = cx.get(font_files()).await;
     let sheet = cx.get(sheet()).await;
-    let with_fonts = |sheet: &String| {
-        [&fonts::rules(&fonts), sheet]
-            .map(String::as_str)
-            .join("\n")
+    let Some(sheet) = &*sheet else {
+        return Rendered::default();
     };
-    Rendered {
-        text: sheet.as_ref().as_ref().map(with_fonts),
-    }
+    let fonts_loaded = fonts.iter().map(|font| font.path.clone());
+    let gardens = gardens::named_in(sheet).into_iter().map(gardens::output);
+    let text = [fonts::rules(&fonts), sheet.clone()].join("\n");
+    Rendered::new(text, fonts_loaded.chain(gardens).collect())
 }
 
 // --- Private implementation details ---

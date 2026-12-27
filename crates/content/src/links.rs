@@ -12,7 +12,7 @@ use crate::{
     catalogue::catalogue,
     context::settings,
     documents::{Declaration, declared, document_body},
-    md::{self, Node},
+    tree::{self, Node},
 };
 
 /// A URL as a document in `directory` writes it. Several documents can be rendered on one
@@ -113,7 +113,7 @@ pub async fn redirect_target(cx: &Cx, document: DocumentFile) -> Option<Location
 pub async fn anchors(cx: &Cx, document: DocumentFile) -> Option<BTreeSet<String>> {
     cx.get(declared(&document)).await.as_ref().as_ref()?;
     let body = cx.get(document_body(document)).await;
-    Some(md::Anchors::of(&body.root).into_all().collect())
+    Some(tree::Anchors::of(&body.root).into_all().collect())
 }
 
 /// Reports the links in a document that lead to no page, or to no heading of one.

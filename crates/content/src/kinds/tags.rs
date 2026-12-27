@@ -13,8 +13,8 @@ use crate::{
     catalogue::catalogue,
     context::settings,
     documents::{declared, metadata},
-    md::Node,
     parse_markdown,
+    tree::Node,
 };
 
 pub type Tag = String;

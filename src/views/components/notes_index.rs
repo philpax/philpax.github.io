@@ -1,30 +1,21 @@
-use std::sync::Arc;
+use paxhtml::{Element, bumpalo::Bump, html};
+use paxsite_content::slugify;
 
-use paxhtml::{Element, html};
-use paxsite_content::{Summary, slugify};
+use super::{A, AProps, Heading, HeadingProps, gap, status_class};
+use crate::views::listings::Listed;
 
-use crate::{
-    components::{A, AProps, Heading, HeadingProps},
-    views::{
-        ViewContext,
-        components::{gap, status_class},
-    },
-};
-
-pub fn notes_index<'a>(context: ViewContext<'a>, entries: &[Arc<Summary>]) -> Element<'a> {
+pub fn notes_index<'a>(bump: &'a Bump, entries: &[Listed]) -> Element<'a> {
     if entries.is_empty() {
         return Element::Empty;
     }
-    let bump = context.bump;
     html! { in bump;
         <nav class="notes-index embed" ariaLabel="Notes in this folder">
             <ul class="stack" style={gap("4")}>
-                #{entries.iter().map(|document| {
-                    let title = context.line(&document.title_markdown, &document.source_path);
+                #{entries.iter().map(|Listed { summary: document, title, short, .. }| {
                     html! { in bump;
                         <li class="notes-index-entry">
                             <Heading level={3} id={slugify(&document.title)} contains_link={true}>
-                                <A href={document.url_path()}>{title}</A>
+                                <A href={document.url_path()}>{title.line(bump)}</A>
                                 {document.status.as_ref().map(|status| html! { in bump;
                                     <span class="notes-index-status">
                                         <span class={status_class(status)}>
@@ -39,7 +30,7 @@ pub fn notes_index<'a>(context: ViewContext<'a>, entries: &[Arc<Summary>]) -> El
                                     </span>
                                 })}
                             </Heading>
-                            {document.excerpt.as_deref().map(|excerpt| html! { in bump; <p>{excerpt}</p> })}
+                            {short.as_ref().map(|short| html! { in bump; <p>{short.line(bump)}</p> })}
                         </li>
                     }
                 })}

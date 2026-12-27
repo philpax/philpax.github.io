@@ -1,23 +1,60 @@
-use paxhtml::{Document, Element, html};
+use paxhtml::{Element, bumpalo::Bump, html};
 use paxsite_content::{
-    CONFIG, slugify,
-    tags::{tags_path, tags_section},
+    CONFIG, SectionId, slugify,
+    tags::{Tag, tag_description, tag_index, tag_members, tags_path, tags_section},
 };
+use paxsite_engine::Cx;
 
 use super::{
     ViewContext,
-    components::{tag_label, tag_link},
-    data::{Listed, TagPage, TagsPage},
+    components::{A, AProps, tag_label, tag_link},
     frame::{PageInfo, narrow},
-    listings::{index_row, page_head, section_head, summary_list},
+    listings::{Listed, index_row, page_head, section_head, summary_list},
+    tree::{Origin, Text, prepare_line},
 };
-use crate::{
-    components::{A, AProps},
-    counts::pluralize,
-    route::Route,
-};
+use crate::{counts::pluralize, route::Route};
 
-pub fn index<'a>(context: ViewContext<'a>, page: &TagsPage) -> Document<'a> {
+pub struct TagsPage {
+    pub section: SectionId,
+    /// Every tag, with the number of documents that have it.
+    pub tags: Vec<(Tag, usize)>,
+}
+
+impl TagsPage {
+    pub async fn load(cx: &Cx, section: SectionId) -> Self {
+        let index = cx.get(tag_index()).await;
+        let tags = index
+            .iter()
+            .map(|(tag, documents)| (tag.clone(), documents.len()));
+        Self {
+            section,
+            tags: tags.collect(),
+        }
+    }
+}
+
+pub struct TagPage {
+    pub tag: Tag,
+    pub description: Option<Text>,
+    pub documents: Vec<Listed>,
+}
+
+impl TagPage {
+    pub async fn load(cx: &Cx, tag: Tag) -> Self {
+        let documents = cx.get(tag_members(tag.clone())).await;
+        let description = cx.get(tag_description(tag.clone())).await;
+        Self {
+            description: match &*description {
+                Some(text) => Some(prepare_line(cx, text, Origin::any_page(&tags_path())).await),
+                None => None,
+            },
+            documents: Listed::load_all(cx, &documents).await,
+            tag,
+        }
+    }
+}
+
+pub fn index<'a>(context: ViewContext<'a>, page: &TagsPage) -> Element<'a> {
     let bump = context.bump;
     let mut tags = page.tags.clone();
     tags.sort_by(|(a, a_count), (b, b_count)| b_count.cmp(a_count).then_with(|| a.cmp(b)));
@@ -50,11 +87,11 @@ pub fn index<'a>(context: ViewContext<'a>, page: &TagsPage) -> Document<'a> {
     narrow(context, PageInfo::of_section(page.section), content)
 }
 
-pub fn tag<'a>(context: ViewContext<'a>, page: &TagPage) -> Document<'a> {
+pub fn tag<'a>(context: ViewContext<'a>, page: &TagPage) -> Element<'a> {
     let bump = context.bump;
     let tag = &page.tag;
-    let description =
-        (page.description.as_ref()).map(|description| context.line(description, &tags_path()));
+    let description = page.description.as_ref();
+    let description = description.map(|description| description.line(bump));
     let content = html! { in bump;
         <>
             {page_head(bump, tag_label(bump, tag), description)}
@@ -62,7 +99,7 @@ pub fn tag<'a>(context: ViewContext<'a>, page: &TagPage) -> Document<'a> {
             {page.documents.is_empty().then(|| html! { in bump;
                 <p class="empty-message">"nothing has this tag"</p>
             })}
-            {tag_groups(context, &page.documents)}
+            {tag_groups(bump, &page.documents)}
         </>
     };
     let info = PageInfo {
@@ -78,8 +115,7 @@ pub fn tag<'a>(context: ViewContext<'a>, page: &TagPage) -> Document<'a> {
 
 // --- Private implementation details ---
 
-fn tag_groups<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Element<'a> {
-    let bump = context.bump;
+fn tag_groups<'a>(bump: &'a Bump, documents: &[Listed]) -> Element<'a> {
     html! { in bump;
         <div class="index-groups">
             #{CONFIG.sections().filter_map(|section| {
@@ -96,7 +132,7 @@ fn tag_groups<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Element<'a>
                     &slugify(&label),
                     html! { in bump; {label} },
                     None,
-                    summary_list(context, group, "8"),
+                    summary_list(bump, group, "8"),
                 ))
             })}
         </div>
@@ -105,13 +141,11 @@ fn tag_groups<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Element<'a>
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use chrono::TimeZone as _;
-    use paxsite_content::{Kind, SectionId, Summary, parse_markdown};
+    use paxsite_content::{Kind, SectionId, Summary};
 
     use super::*;
-    use crate::views::testing::{self, render, render_document};
+    use crate::views::testing::{self, listed, render, render_page};
 
     /// Published and last changed on these days of January 2025.
     fn document(section: &str, title: &str, day: u32, modified_day: u32) -> Listed {
@@ -124,27 +158,21 @@ mod tests {
         summary.location.section = Some(section);
         summary = Summary {
             title: title.into(),
-            title_markdown: parse_markdown(title),
             datetime: date(day),
             last_modified: Some(date(modified_day)),
             tags: Some(vec!["shared".into()]),
             ..summary
         };
-        Listed {
-            summary: Arc::new(summary),
-            folders: Arc::default(),
-        }
+        listed(summary, &[])
     }
 
     fn render_tag(documents: Vec<Listed>) -> String {
         let page = TagPage {
             tag: "shared".into(),
-            description: Some(parse_markdown("Shared subject")),
+            description: Some(Text::plain("Shared subject".into())),
             documents,
         };
-        let (html, errors) = render_document(|context| tag(context, &page));
-        assert_eq!(errors, [""; 0]);
-        html
+        render_page(|context| tag(context, &page))
     }
 
     #[test]
@@ -154,7 +182,7 @@ mod tests {
             section: tags_section(),
             tags: tags.map(|(tag, count)| (tag.into(), count)).into(),
         };
-        let (html, _) = render_document(|context| index(context, &tags));
+        let html = render_page(|context| index(context, &tags));
         let at = |tag: &str| html.find(&format!("href=\"/tags/{tag}/\"")).unwrap();
         assert!(at("c") < at("a") && at("a") < at("b"));
     }
@@ -177,7 +205,6 @@ mod tests {
         assert!(html[notes..].contains("2025-01-04T00:00:00+00:00"));
     }
 
-    /// The missing description is reported once for the site, and not by the page.
     #[test]
     fn a_tag_can_have_no_description_and_no_documents() {
         let page = TagPage {
@@ -185,9 +212,8 @@ mod tests {
             description: None,
             documents: vec![],
         };
-        let (html, errors) = render_document(|context| tag(context, &page));
+        let html = render_page(|context| tag(context, &page));
         assert!(html.contains("nothing has this tag"));
-        assert_eq!(errors, [""; 0]);
     }
 
     #[test]
@@ -206,7 +232,7 @@ mod tests {
             document("notes", "New note", 1, 4),
             document("blog", "New post", 2, 2),
         ];
-        let (html, _) = render(|context| tag_groups(context, &documents));
+        let html = render(|bump| tag_groups(bump, &documents));
         assert!(html.find("New post").unwrap() < html.find("Old post").unwrap());
         assert!(html.find("New note").unwrap() < html.find("Old note").unwrap());
     }

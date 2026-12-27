@@ -2,10 +2,8 @@
 
 use std::path::PathBuf;
 
-use paxsite_content::{
-    Reference,
-    bluesky::{self, PostUrl},
-};
+use paxsite_atproto::bluesky::{self, PostUrl};
+use paxsite_content::Reference;
 
 /// What the site's own queries are told of the run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

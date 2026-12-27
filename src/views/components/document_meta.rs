@@ -4,12 +4,8 @@ use paxsite_content::{
     notes::{ParentFolder, ProjectStatus},
 };
 
-use super::tag_list;
-use crate::{
-    components::{A, AProps, display_date},
-    counts::with_commas,
-    views::data::Listed,
-};
+use super::{A, AProps, display_date, tag_list};
+use crate::{counts::with_commas, views::listings::Listed};
 
 /// The facts and tags under the title of a document's own page.
 pub fn document_meta<'a>(bump: &'a Bump, document: &Summary, word_count: usize) -> Element<'a> {
@@ -30,7 +26,10 @@ pub fn document_meta<'a>(bump: &'a Bump, document: &Summary, word_count: usize) 
 }
 
 /// The facts and tags under a document's title in a list.
-pub fn summary_meta<'a>(bump: &'a Bump, Listed { summary, folders }: &Listed) -> Element<'a> {
+pub fn summary_meta<'a>(bump: &'a Bump, document: &Listed) -> Element<'a> {
+    let Listed {
+        summary, folders, ..
+    } = document;
     let segments = [
         Some(date(bump, summary)),
         status(bump, summary),
@@ -140,21 +139,15 @@ fn tags<'a>(bump: &'a Bump, document: &Summary) -> Option<Segment<'a>> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use paxsite_content::notes::ProjectStatusKind;
 
     use super::*;
-    use crate::views::testing::{folder, note, post, render};
+    use crate::views::testing::{folder, listed, note, post, render};
 
     /// The text of a document's row on its own page and in a list.
     fn rows(document: &Summary, folders: &[ParentFolder]) -> [String; 2] {
-        let listed = Listed {
-            summary: Arc::new(document.clone()),
-            folders: Arc::new(folders.to_vec()),
-        };
-        let (page, _) = render(|context| document_meta(context.bump, document, 1234));
-        let (list, _) = render(|context| summary_meta(context.bump, &listed));
+        let page = render(|bump| document_meta(bump, document, 1234));
+        let list = render(|bump| summary_meta(bump, &listed(document.clone(), folders)));
         let text = |html: String| {
             let html = scraper::Html::parse_fragment(&html);
             let text: String = html.root_element().text().collect();
@@ -228,7 +221,7 @@ mod tests {
     #[test]
     fn only_folders_with_a_page_are_links() {
         let folders = vec![folder("AI", Some("/notes/ai/")), folder("No page", None)];
-        let (html, _) = render(|context| folder_path(context.bump, &folders).unwrap());
+        let html = render(|bump| folder_path(bump, &folders).unwrap());
         assert!(html.contains("<a href=\"/notes/ai/\""), "{html}");
         assert_eq!(html.matches("<a ").count(), 1, "{html}");
     }

@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 mod build;
-mod components;
 mod counts;
 mod diagnostics;
 mod fonts;
@@ -11,7 +10,6 @@ mod gardens;
 mod icon;
 mod js;
 mod layout;
-mod markdown;
 mod og_image;
 mod output;
 mod paths;

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use paxsite_content::{
     CONFIG, DocumentFile, HERO_IMAGE, Kind, SectionId, Summary, dates, document_summary,
-    md::plain_text,
     tags::{tag_description, tags_section},
+    tree::plain_text,
 };
 use paxsite_engine::{
     Cx,

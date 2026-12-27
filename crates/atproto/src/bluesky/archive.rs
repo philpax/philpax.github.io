@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::url::PostUrl;
-use crate::location::{ARCHIVE_DIRECTORY, CONTENT_DIR};
+use paxsite_content::{ARCHIVE_DIRECTORY, CONTENT_DIR};
 
 /// A post as it was when it was archived.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

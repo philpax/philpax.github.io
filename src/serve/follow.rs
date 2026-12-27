@@ -3,6 +3,7 @@
 use std::{collections::BTreeSet, path::PathBuf, time::Duration};
 
 use futures_util::future::join_all;
+use paxsite_atproto::bluesky::MissingPost;
 use paxsite_content::Location;
 use paxsite_engine::Make as _;
 use tokio::{
@@ -14,7 +15,7 @@ use super::{OnSettled, Server, watcher::Changes};
 use crate::{
     gardens::Garden,
     icon::Icon,
-    site::{MissingPost, Output, everything, outputs},
+    site::{Output, everything, outputs},
 };
 
 /// What belongs to the one task that follows the files. Nothing else tells the graph of changes.

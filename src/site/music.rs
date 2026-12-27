@@ -7,7 +7,7 @@ use paxsite_engine::{Cx, files, query};
 use paxsite_music::{LIBRARY_PATH, MusicLibrary};
 
 use crate::diagnostics::Diagnostic;
-use crate::views::data::{ListenedAlbum, Listening};
+use crate::views::frontpage::{ListenedAlbum, Listening};
 
 /// The music library, or `None` if it can't be read.
 #[query]

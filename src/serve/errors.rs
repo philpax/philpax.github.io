@@ -7,6 +7,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use paxsite_atproto::bluesky::MissingPost;
 use paxsite_content::Location;
 use paxsite_engine::{Artifact, Made};
 use tokio::sync::watch;
@@ -14,7 +15,7 @@ use tokio::sync::watch;
 use super::{Server, live::News};
 use crate::{
     diagnostics::{self, Diagnostic},
-    site::{MissingPost, Output, outputs},
+    site::{Output, outputs},
 };
 
 /// Every known error. Whatever finds one adds it here instead of printing it, so that it is

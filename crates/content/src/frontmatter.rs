@@ -116,7 +116,7 @@ impl FrontMatter {
         Ok(())
     }
 
-    /// Takes the AT-URI of the document's record, and its [`crate::standard_site::Record::hash`].
+    /// Takes the AT-URI of the document's record, and the hash of the record.
     pub fn set_standard_site(&mut self, uri: &str, hash: &str) -> anyhow::Result<()> {
         let table = self.table("standard_site")?;
         set(table, "uri", uri);

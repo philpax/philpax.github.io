@@ -1,12 +1,79 @@
-use paxhtml::bumpalo::Bump;
-use paxsite_content::bluesky::{self, BlueskyPostData, Facet, FacetFeature};
-
-use crate::{
-    components::{A, AProps},
-    markdown::Origin,
+use paxhtml::{Element, bumpalo::Bump};
+use paxsite_atproto::bluesky::{
+    self, BlueskyPostData, Embed, Facet, FacetFeature, MissingPost, bluesky_post,
 };
+use serde::Deserialize;
 
-pub fn bluesky_placeholder<'bump>(bump: &'bump Bump, url: &str) -> paxhtml::Element<'bump> {
+use super::{A, AProps, Component};
+use crate::views::tree::{Loading, Origin, Rendering};
+
+/// `<BlueskyPost post="https://bsky.app/profile/handle/post/rkey" />`, from its archive in the
+/// directory of the document. If there is none, this reports it as a [`MissingPost`], and shows a
+/// link to it for now.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlueskyPost {
+    pub post: String,
+}
+
+impl BlueskyPost {
+    /// Of its tag.
+    pub const NAME: &str = "BlueskyPost";
+}
+
+impl Component for BlueskyPost {
+    /// With the URLs of its images in place of the names of their files.
+    type Loaded = Option<BlueskyPostData>;
+
+    const IS_BLOCK: bool = true;
+
+    async fn load(&self, loading: &Loading<'_>) -> Result<Self::Loaded, String> {
+        let post = loading.reference(&self.post);
+        match &*loading.cx.get(bluesky_post(post.clone())).await {
+            Embed::Archived(post) => Ok(Some(with_urls(post, loading.origin))),
+            Embed::Missing => {
+                let url = &self.post;
+                loading.warn(format!("the Bluesky post {url} has not been fetched yet"));
+                loading.cx.report(MissingPost {
+                    post,
+                    document: loading.origin.source_path().to_path_buf(),
+                });
+                Ok(None)
+            }
+            Embed::Invalid(error) => Err(format!("the Bluesky post {}: {error}", self.post)),
+        }
+    }
+
+    fn render<'a>(
+        &self,
+        Rendering { bump, .. }: Rendering<'a>,
+        post: &Self::Loaded,
+        _: Element<'a>,
+    ) -> Element<'a> {
+        match post {
+            Some(post) => card(bump, post),
+            None => placeholder(bump, &self.post),
+        }
+    }
+}
+
+// --- Private implementation details ---
+
+fn with_urls(post: &BlueskyPostData, origin: Origin) -> BlueskyPostData {
+    let mut post = post.clone();
+    let avatar = post.author_avatar_filename.iter_mut();
+    let poster = post
+        .video
+        .iter_mut()
+        .filter_map(|video| video.thumbnail.as_mut());
+    let images = post.images.iter_mut().chain(poster);
+    for file in images.map(|image| &mut image.filename).chain(avatar) {
+        *file = origin.resolve(file);
+    }
+    post
+}
+
+fn placeholder<'bump>(bump: &'bump Bump, url: &str) -> Element<'bump> {
     paxhtml::html! { in bump;
         <figure class="social-card embed">
             <blockquote><a href={url}>"This Bluesky post"</a>" has not been fetched yet."</blockquote>
@@ -14,15 +81,10 @@ pub fn bluesky_placeholder<'bump>(bump: &'bump Bump, url: &str) -> paxhtml::Elem
     }
 }
 
-/// An archived Bluesky post. Its images are local, but its video is streamed from Bluesky. `origin`
-/// is that of the document whose directory has the archive.
-pub fn bluesky_post<'bump>(
-    bump: &'bump Bump,
-    post: &BlueskyPostData,
-    origin: Origin,
-) -> paxhtml::Element<'bump> {
+/// An archived post. Its images are local, but its video is streamed from Bluesky.
+fn card<'bump>(bump: &'bump Bump, post: &BlueskyPostData) -> Element<'bump> {
     let avatar = post.author_avatar_filename.as_ref().map(|filename| {
-        paxhtml::html! { in bump; <img src={origin.resolve(filename)} alt="" /> }
+        paxhtml::html! { in bump; <img src={filename.as_str()} alt="" /> }
     });
     let name = Some(post.author_display_name.as_str())
         .filter(|name| !name.is_empty())
@@ -45,9 +107,9 @@ pub fn bluesky_post<'bump>(
             {(!post.images.is_empty()).then(|| paxhtml::html! { in bump;
                 <div class="social-card-images">
                     #{post.images.iter().enumerate().map(|(index, image)| paxhtml::html! { in bump;
-                        <a href={origin.resolve(&image.filename)}
+                        <a href={image.filename.as_str()}
                             {image.alt.trim().is_empty().then(|| paxhtml::Attribute::new(bump, "aria-label", &format!("View image {}", index + 1)))}>
-                            <img src={origin.resolve(&image.filename)} alt={image.alt.as_str()} loading="lazy"
+                            <img src={image.filename.as_str()} alt={image.alt.as_str()} loading="lazy"
                                 {image.width.map(|width| paxhtml::Attribute::new(bump, "width", &width.to_string()))}
                                 {image.height.map(|height| paxhtml::Attribute::new(bump, "height", &height.to_string()))} />
                         </a>
@@ -59,7 +121,7 @@ pub fn bluesky_post<'bump>(
                     <video controls playsinline preload="none" dataHls={video.playlist.as_str()}
                         tabindex="0"
                         ariaLabel={if video.alt.is_empty() { "Bluesky video" } else { video.alt.as_str() }}
-                        {video.thumbnail.as_ref().map(|image| paxhtml::Attribute::new(bump, "poster", &origin.resolve(&image.filename)))}
+                        {video.thumbnail.as_ref().map(|image| paxhtml::Attribute::new(bump, "poster", &image.filename))}
                         {video.width.map(|width| paxhtml::Attribute::new(bump, "width", &width.to_string()))}
                         {video.height.map(|height| paxhtml::Attribute::new(bump, "height", &height.to_string()))}>
                         "Video playback is not supported by this browser."
@@ -118,8 +180,8 @@ fn render_rich_text<'bump>(
         if let Some(feature) = facet.features.first() {
             let href = match feature {
                 FacetFeature::Link { uri } => uri.clone(),
-                FacetFeature::Mention { did } => paxsite_content::bluesky::profile_url(did),
-                FacetFeature::Tag { tag } => paxsite_content::bluesky::hashtag_url(tag),
+                FacetFeature::Mention { did } => bluesky::profile_url(did),
+                FacetFeature::Tag { tag } => bluesky::hashtag_url(tag),
             };
             elements.push(paxhtml::html! { in bump; <a href={href}>{facet_text}</a> });
         } else {
@@ -142,7 +204,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use paxsite_content::bluesky::{BlueskyImage, BlueskyVideo};
+    use bluesky::{BlueskyImage, BlueskyVideo};
 
     fn post() -> BlueskyPostData {
         serde_json::from_value(serde_json::json!({
@@ -171,7 +233,7 @@ mod tests {
 
     fn render_from(post: &BlueskyPostData, origin: Origin) -> String {
         let bump = Bump::new();
-        paxhtml::Document::new(&bump, [bluesky_post(&bump, post, origin)])
+        paxhtml::Document::new(&bump, [card(&bump, &with_urls(post, origin))])
             .write_to_string()
             .unwrap()
     }

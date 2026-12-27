@@ -2,13 +2,14 @@
 //! what exists: a build deletes whatever this leaves out.
 
 use std::{
-    collections::{BTreeMap, btree_map::Entry as MapEntry},
+    collections::{BTreeMap, BTreeSet, btree_map::Entry as MapEntry},
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use futures_util::{FutureExt as _, future::join_all};
-use paxsite_content::{DocumentFile, SectionId, standard_site, tags::Tag};
+use paxsite_atproto::standard_site;
+use paxsite_content::{DocumentFile, SectionId, tags::Tag};
 use paxsite_engine::{Artifact, Cx, Make, Query, query};
 
 use super::{
@@ -104,23 +105,22 @@ impl Page {
 pub struct Rendered {
     /// `None` if there are errors, which the query has reported.
     pub text: Option<String>,
+    /// The files that a browser loads because of it, by their paths in the output.
+    pub loads: BTreeSet<PathBuf>,
 }
 
 impl Rendered {
-    pub fn new(text: impl Into<String>) -> Self {
+    pub fn new(text: impl Into<String>, loads: BTreeSet<PathBuf>) -> Self {
         let text = Some(text.into());
-        Self { text }
+        Self { text, loads }
     }
 
-    /// Reports what was found while writing `text`, and drops it if any of that is an error, so
-    /// that it can't be published.
-    pub fn checked(cx: &Cx, text: String, found: Vec<Diagnostic>) -> Self {
-        let has_errors = found.iter().any(Diagnostic::is_error);
-        for diagnostic in found {
-            cx.report(diagnostic);
-        }
+    /// Drops the text if the query has reported any error, so that it can't be published.
+    pub fn unless_errors(self, cx: &Cx) -> Self {
+        let has_errors = cx.has_reported(Diagnostic::is_error);
         Self {
-            text: (!has_errors).then_some(text),
+            text: self.text.filter(|_| !has_errors),
+            ..self
         }
     }
 }
@@ -220,7 +220,7 @@ impl Query for TextOutput {
             Self::Feed(section) => cx.get(feeds::feed(section)).await,
             Self::Stylesheet => cx.get(stylesheet()).await,
             Self::Script => cx.get(bundles::script()).await,
-            Self::Fixed(text) => Arc::new(Rendered::new(text)),
+            Self::Fixed(text) => Arc::new(Rendered::new(text, BTreeSet::new())),
         }
     }
 }

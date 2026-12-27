@@ -1,16 +1,83 @@
 use chrono::NaiveDate;
-use paxhtml::{bumpalo::Bump, html};
-use paxsite_content::md::{Component, Node, PrMeta, plain_text};
+use paxhtml::{Element, bumpalo::Bump, html};
+use paxsite_content::tree::{Node, plain_text};
+use serde::Deserialize;
 
-use super::pr_meta::{pr_anchor, timeline_anchor};
-use crate::components::{display_date, month_day};
+use super::{
+    Component, display_date, month_day,
+    pr_meta::{PrMeta, PullRequest, pr_anchor, timeline_anchor},
+};
+use crate::views::tree::{Loading, Rendering};
 
-/// A timeline of every pull request that the document at `root` mentions, or nothing if there are
-/// none. Rows and mentions link to each other.
-pub fn pr_timeline<'bump>(bump: &'bump Bump, root: &Node) -> paxhtml::Element<'bump> {
-    let entries = entries(root);
+/// `<PrTimeline />`: a timeline of every pull request that the document mentions with a
+/// [`PrMeta`], or nothing if there are none. Rows and mentions link to each other.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrTimeline {}
+
+impl Component for PrTimeline {
+    type Loaded = Vec<PrEntry>;
+
+    const IS_BLOCK: bool = true;
+
+    async fn load(&self, loading: &Loading<'_>) -> Result<Vec<PrEntry>, String> {
+        let mut entries = Vec::new();
+        add_entries(loading.root, &mut String::new(), &mut entries);
+        Ok(entries)
+    }
+
+    fn render<'a>(
+        &self,
+        rendering: Rendering<'a>,
+        entries: &Vec<PrEntry>,
+        _: Element<'a>,
+    ) -> Element<'a> {
+        pr_timeline(rendering.bump, entries)
+    }
+}
+
+pub struct PrEntry {
+    /// See [`PullRequest::id`].
+    id: String,
+    /// The top-level heading that it is under.
+    project: String,
+    meta: PullRequest,
+}
+
+// --- Private implementation details ---
+
+/// Adds the pull requests that are mentioned in a node. `project` is the last top-level heading
+/// before it, and then the last in it.
+fn add_entries(node: &Node, project: &mut String, entries: &mut Vec<PrEntry>) {
+    if let Node::Heading(heading) = node
+        && heading.depth == 1
+    {
+        *project = plain_text(node);
+    }
+    let children = node.children();
+    for (index, child) in children.iter().enumerate() {
+        let before = &children[..index];
+        let before = &before[index - PrMeta::count_before(before)..];
+        // The mention itself reports what is wrong with it.
+        if let Node::Component(component) = child
+            && component.name == "PrMeta"
+            && let Ok(meta) = component.read::<PrMeta>()
+            && let Ok(meta) = meta.pull_request(before)
+            && let Some(id) = meta.id.clone()
+        {
+            entries.push(PrEntry {
+                id,
+                project: project.clone(),
+                meta,
+            });
+        }
+        add_entries(child, project, entries);
+    }
+}
+
+fn pr_timeline<'bump>(bump: &'bump Bump, entries: &[PrEntry]) -> Element<'bump> {
     if entries.is_empty() {
-        return paxhtml::Element::Empty;
+        return Element::Empty;
     }
 
     let mut sorted: Vec<&PrEntry> = entries.iter().collect();
@@ -47,49 +114,19 @@ pub fn pr_timeline<'bump>(bump: &'bump Bump, root: &Node) -> paxhtml::Element<'b
     }
 }
 
-// --- Private implementation details ---
-
-struct PrEntry {
-    id: String,
-    title: String,
-    /// The top-level heading that it is under.
-    project: String,
-    meta: PrMeta,
-}
-
-fn entries(root: &Node) -> Vec<PrEntry> {
-    let mut entries = Vec::new();
-    let mut project = String::new();
-    for node in root.descendants() {
-        match node {
-            Node::Heading(heading) if heading.depth == 1 => project = plain_text(node),
-            Node::Component(Component::PullRequest { id, children, meta }) => {
-                let link = children.first();
-                entries.push(PrEntry {
-                    id: id.clone(),
-                    title: link.map(plain_text).unwrap_or_default(),
-                    project: project.clone(),
-                    meta: meta.clone(),
-                });
-            }
-            _ => {}
-        }
-    }
-    entries
-}
-
 fn pr_row<'bump>(
     bump: &'bump Bump,
     e: &PrEntry,
     t_start: NaiveDate,
     total_days: u32,
-) -> paxhtml::Element<'bump> {
-    let PrMeta {
+) -> Element<'bump> {
+    let PullRequest {
         start,
         end,
         add,
         sub,
         closed,
+        ..
     } = e.meta;
     let day_offset = (start - t_start).num_days() as u32;
     let span = (end - start).num_days() as u32 + 1;
@@ -104,7 +141,7 @@ fn pr_row<'bump>(
     let title_attr = format!(
         "{}: {} ({dates}, +{add}, \u{2212}{sub}{})",
         e.project,
-        e.title,
+        e.meta.title,
         if closed { ", closed" } else { "" }
     );
     let closed = closed.then(|| paxhtml::Attribute::new(bump, "data-closed", "true"));
@@ -120,7 +157,7 @@ fn pr_row<'bump>(
             <span class="timeline-sub">{format!("\u{2212}{sub}")}</span>
             <span class="timeline-title">
                 <span class="timeline-project">{format!("{}: ", e.project)}</span>
-                {e.title.clone()}
+                {e.meta.title.clone()}
             </span>
         </a>
     }

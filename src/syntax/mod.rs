@@ -1,15 +1,25 @@
 use std::sync::{Arc, LazyLock};
 
 use arborium::{Config, GrammarStore, Highlighter, HtmlFormat};
+use paxsite_engine::{Cx, query};
 
 pub mod theme;
 
-/// Where a piece of code appears. Only block code reports unknown languages;
-/// inline code is usually untagged prose, so a colon in it is not a request.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum CodeKind {
-    Block,
-    Inline,
+/// Code in a language that can be highlighted.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Code {
+    pub grammar: String,
+    pub source: String,
+}
+
+/// HTML, or what went wrong.
+pub type Highlighted = Result<String, String>;
+
+/// Highlights a piece of code. Most of the time a page takes goes into this, so each piece is
+/// done on its own, and only once.
+#[query]
+pub async fn highlight(_cx: &Cx, code: Code) -> Highlighted {
+    highlighter().highlight(&code.grammar, &code.source)
 }
 
 /// The highlighter, shared because loading its grammars takes far longer than using them.
@@ -108,7 +118,7 @@ mod tests {
         assert!(syntax.grammar(Some("regex")).is_some());
         assert!(syntax.grammar(Some("crystal")).is_some());
 
-        // Anything else is prose, not a language: see `CodeKind::Inline`.
+        // Anything else is prose, not a language.
         assert!(syntax.grammar(Some("std")).is_none());
     }
 

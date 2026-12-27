@@ -1,14 +1,53 @@
-use paxhtml::{bumpalo::Bump, html};
-use paxsite_music::{Album, MusicLibrary, Track};
+use std::sync::Arc;
 
-use crate::counts::with_commas;
+use paxhtml::{Element, bumpalo::Bump, html};
+use paxsite_music::{Album, Track};
+use serde::Deserialize;
+
+use super::Component;
+use crate::{
+    counts::with_commas,
+    site::music,
+    views::tree::{Loading, Rendering},
+};
+
+/// `<MusicLibrary />`: all of the music library. A document that shows it is as new as the library
+/// (see [`paxsite_content::uses_music_library`]).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MusicLibrary {}
+
+impl Component for MusicLibrary {
+    /// `None` if the library can't be read, which is an error of the site.
+    type Loaded = Option<Arc<paxsite_music::MusicLibrary>>;
+
+    const IS_BLOCK: bool = true;
+
+    async fn load(&self, loading: &Loading<'_>) -> Result<Self::Loaded, String> {
+        Ok(Option::clone(&*loading.cx.get(music()).await))
+    }
+
+    fn render<'a>(
+        &self,
+        rendering: Rendering<'a>,
+        library: &Self::Loaded,
+        _: Element<'a>,
+    ) -> Element<'a> {
+        let library = library.as_ref();
+        library.map_or(Element::Empty, |library| {
+            music_library(rendering.bump, library)
+        })
+    }
+}
+
+// --- Private implementation details ---
 
 /// The music library, laid out like Blackbird, the player it comes from. The front page links to
-/// the fragment IDs of albums and artists (`MusicLibrary::anchors`).
+/// the fragment IDs of albums and artists (see [`paxsite_music::MusicLibrary::anchors`]).
 ///
 /// The YouTube search links of albums and tracks are written by the site's script: there are tens
 /// of thousands, and they would double the size of the page.
-pub fn music_library<'a>(bump: &'a Bump, library: &MusicLibrary) -> paxhtml::Element<'a> {
+fn music_library<'a>(bump: &'a Bump, library: &paxsite_music::MusicLibrary) -> Element<'a> {
     let albums = &library.albums;
     let album_count = albums.len();
     let track_count = albums.iter().map(|g| g.tracks.len()).sum::<usize>();
@@ -59,7 +98,7 @@ fn album<'a>(
     album: &Album,
     anchor: &str,
     artist_anchor: Option<&str>,
-) -> paxhtml::Element<'a> {
+) -> Element<'a> {
     let starred = album
         .starred
         .then(|| paxhtml::Attribute::boolean(bump, "data-starred"));
@@ -83,7 +122,7 @@ fn album<'a>(
     }
 }
 
-fn track<'a>(bump: &'a Bump, track: &Track) -> paxhtml::Element<'a> {
+fn track<'a>(bump: &'a Bump, track: &Track) -> Element<'a> {
     let number = match (track.disc_number, track.track) {
         (Some(disc_number), Some(track_number)) => format!("{disc_number}.{track_number}"),
         (Some(disc_number), None) => format!("{disc_number}.?"),
@@ -121,12 +160,7 @@ fn track<'a>(bump: &'a Bump, track: &Track) -> paxhtml::Element<'a> {
     }
 }
 
-fn length<'a>(
-    bump: &'a Bump,
-    class: &str,
-    seconds: Option<u32>,
-    starred: bool,
-) -> paxhtml::Element<'a> {
+fn length<'a>(bump: &'a Bump, class: &str, seconds: Option<u32>, starred: bool) -> Element<'a> {
     html! { in bump;
         <span class={class}>
             <span class="duration">{seconds.map(seconds_to_hms_string).unwrap_or_default()}</span>

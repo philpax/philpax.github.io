@@ -132,8 +132,8 @@ struct Taxonomies {
 pub struct StandardSite {
     /// AT-URI of the document record, e.g. `at://did:plc:.../site.standard.document/<rkey>`.
     pub uri: String,
-    /// The hash of the record at the time it was last written (see
-    /// [`crate::standard_site::Record::hash`]). A mismatch means the record is stale.
+    /// The hash of the record at the time it was last written. Another one means that the record is
+    /// out of date.
     pub hash: String,
 }
 
@@ -142,7 +142,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::{FrontMatter, md, notes::ProjectStatusKind};
+    use crate::{FrontMatter, notes::ProjectStatusKind, tree};
 
     fn parse(path: &str, text: &str) -> anyhow::Result<ParsedDocument> {
         let location = Location::of(Path::new(path)).unwrap();
@@ -272,7 +272,7 @@ mod tests {
                 let body = note.description_raw;
                 assert!(body.starts_with(&format!("{newline}## Abstract")));
                 assert_eq!(
-                    md::note_excerpt(&md::parse_markdown(&body)).as_deref(),
+                    tree::note_excerpt(&crate::parse_markdown(&body)).as_deref(),
                     Some("The idea.")
                 );
             }

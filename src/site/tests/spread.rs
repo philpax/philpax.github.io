@@ -5,11 +5,13 @@ use paxsite_content::{CheckedLinks, DocumentBody, Raw, checked_links};
 use paxsite_engine::files::Text;
 
 use super::*;
-use crate::site::{
-    Output,
-    feeds::Feed,
-    outputs::{Page, outputs},
-    resolve::Highlight,
+use crate::{
+    site::{
+        Output,
+        feeds::Feed,
+        outputs::{Page, outputs},
+    },
+    syntax::Highlight,
 };
 
 const ENGINE: &str = "content/notes/Projects/Engine.md";

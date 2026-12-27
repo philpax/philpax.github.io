@@ -163,7 +163,7 @@ mod tests {
     use super::*;
 
     /// Written in ways that the tool itself wouldn't use.
-    const POST: &str = "+++\ntitle = 'A post' # Not final\nmood = \"good\"\n\
+    const POST: &str = "+++\ntitle = 'A post' # Not final\n# Written on a train.\n\
                         datetime = 2025-02-02T00:00:00.25Z\n\
                         [taxonomies]\ntags=[\"songs\", \"ai\"]\n+++\n\nText.\n";
 

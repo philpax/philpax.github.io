@@ -49,7 +49,7 @@ use jacquard::{
     },
     prelude::{JacquardResolver, XrpcClient},
 };
-use paxsite_content::standard_site::{DOCUMENT_NSID, PUBLICATION_NSID, PUBLICATION_RKEY, Record};
+use paxsite_atproto::standard_site::{DOCUMENT_NSID, PUBLICATION_NSID, PUBLICATION_RKEY, Record};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -279,7 +279,8 @@ fn rkey_of(uri: &str) -> Result<&str> {
 
 #[cfg(test)]
 mod tests {
-    use paxsite_content::{Location, Source, standard_site::publication_uri};
+    use paxsite_atproto::standard_site::publication_uri;
+    use paxsite_content::{Location, Source};
     use serde_json::json;
 
     use super::*;

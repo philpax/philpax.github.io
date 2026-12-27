@@ -33,6 +33,7 @@ pub async fn script(cx: &Cx) -> Rendered {
     let script = js::bundle(&sources.collect::<Vec<_>>());
     Rendered {
         text: script.map_err(|error| cx.report(error)).ok(),
+        ..Rendered::default()
     }
 }
 

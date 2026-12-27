@@ -137,7 +137,7 @@ All documents accept the fields `title`, `short`, `datetime`, `draft`, `authored
 
 The text of a document is a tree of nodes, separate from the nodes of the query graph. The node types include paragraphs, headings, links, images, code, footnotes and components. `tree.rs` defines the tree. `markdown.rs` converts Markdown to the tree with comrak. The tree is separate from comrak's own tree because query results must be owned, comparable and shareable between threads, and comrak's tree is not. Other formats can be converted to the same tree.
 
-A component is a node with a name, attributes and children. The `content` crate accepts any component name. The root crate defines the components that exist.
+A component is a node with a name, attributes and children. The `content` crate accepts any component name. The root crate defines the components that exist. The date of a note that shows the music library depends on the export of the library, so `MusicLibrary` is the one component that `content` knows by name.
 
 ### Redirects
 
@@ -167,16 +167,16 @@ Two different files with the same output path are an error. The error names both
 
 The query for a page requests all data that the page shows, and then calls the view of the page. A view is a synchronous function that performs no reads. Views are synchronous because paxhtml allocates elements in an arena, and an async query cannot hold the arena while it waits. The type of the data that a view takes is defined in the same file as the view.
 
-Views accept text only as a prepared tree. `prepare` converts a content tree to a prepared tree. In a prepared tree, each link has its URL, each image has its preview, each piece of code has its highlighting, and each component has the data that it loaded. A view cannot show an unprepared tree, because the types do not allow it. `prepare` reports each link that has no destination.
+Views accept text only as a prepared tree. `prepare` converts a content tree to a prepared tree. In a prepared tree, each link has its URL, each image has its preview, each piece of code has its highlighting, and each component has the data that it loaded. A view cannot show an unprepared tree, because the types do not allow it. `prepare` reports each mistake in a component, a footnote or the HTML. The query `checked_links` reports each link that leads to no page or to no heading, for all documents.
 
-Rendering a page records the files that the page loads. The version of a page is a hash of its HTML and of those files.
+The query for a page also returns the files that a browser loads for the page. It takes them from the elements of the page before it writes the HTML. The version of a page is a hash of its HTML and of those files.
 
 ### Components
 
 A component for use in Markdown is one file in `src/views/components/` and one entry in the list in `src/views/components/mod.rs`. The component is a struct with two functions.
 
 - The fields of the struct are the attributes of the tag. Deserialising the struct produces the error for a missing, unknown or invalid attribute.
-- `load` is async and can run queries.
+- `load` is async and can run queries. If it fails, the error is one of the document.
 - `render` is synchronous. It draws the component with `html!` from the data that `load` returned.
 
 A component for use in views is a paxhtml component: a function and its props. Some components are used both in Markdown and in views. The file of such a component also defines a function and props with the same name, and `render` calls the function. The function and the props are added when a view first needs the component. The query for the page loads the data for the props.

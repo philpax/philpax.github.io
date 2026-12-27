@@ -18,7 +18,7 @@ use super::{
     },
     url::PostUrl,
 };
-use crate::location::ARCHIVE_DIRECTORY;
+use paxsite_content::ARCHIVE_DIRECTORY;
 
 /// Archives a post in `directory`, that of the documents that embed it, unless it is archived
 /// already. Gives the files of the new archive, if there is one. Fails if the existing archive

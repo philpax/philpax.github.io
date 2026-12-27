@@ -3,10 +3,7 @@
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 
-use crate::{
-    config::CONFIG, document::ParsedDocument, kinds::tags::Tag, location::Location,
-    md::markdown_to_plaintext,
-};
+use paxsite_content::{CONFIG, Location, ParsedDocument, markdown_to_plaintext, tags::Tag};
 
 /// Collection NSID for the publication record.
 pub const PUBLICATION_NSID: &str = "site.standard.publication";
@@ -49,7 +46,7 @@ pub struct Record<'a> {
 
 impl<'a> Record<'a> {
     /// The record of a post in the site's publication. Aliases among its tags must have been
-    /// replaced already, with [`crate::TagConfig::canonicalize`].
+    /// replaced already, with [`paxsite_content::tags::TagConfig::canonicalize`].
     pub fn of(location: &'a Location, document: &'a ParsedDocument) -> Self {
         let metadata = &document.metadata;
         Self {
@@ -107,7 +104,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::Source;
+    use paxsite_content::Source;
 
     const POST: &str = "+++\ntitle = \"A post\"\nshort = \"Short\"\ndatetime = 2025-02-02T00:00:00Z\n\
                         [taxonomies]\ntags = [\"a\", \"b\"]\n+++\n\nOne *two*.\n\n<!-- more -->\n\n\

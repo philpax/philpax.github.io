@@ -6,48 +6,70 @@
 use std::{collections::HashMap, sync::Arc};
 
 use chrono::{DateTime, Utc};
-use paxhtml::{Document, Element, bumpalo::Bump, html};
+use paxhtml::{Element, bumpalo::Bump, html};
 use paxsite_content::{
-    DocumentFile, DocumentId, SectionId, Summary,
-    notes::{Child, Folder, Leaf},
+    DocumentFile, DocumentId, MORE_SEPARATOR, SectionId, Summary, document_body, document_summary,
+    notes::{Child, Folder, Leaf, note_tree},
     slugify,
 };
+use paxsite_engine::{Cx, Diagnostic, query};
 
 use super::{
     ViewContext,
-    data::{DocumentPage, NotePage},
-    document::{self, CONTENTS, Rendered},
-    frame::{self, PageInfo},
-};
-use crate::{
     components::{A, AProps, display_timestamp},
-    route::Route,
+    document::{self, CONTENTS, DocumentPage, Rendered},
+    frame,
 };
+use crate::route::Route;
 
-pub fn note<'a>(context: ViewContext<'a>, page: &NotePage) -> Document<'a> {
+pub struct NotePage {
+    pub section: SectionId,
+    pub note: DocumentPage,
+    /// The rail beside it.
+    pub tree: Arc<Vec<Branch>>,
+}
+
+impl NotePage {
+    pub async fn load(cx: &Cx, section: SectionId, note: &DocumentFile) -> Self {
+        // The excerpt of a note comes from its description.
+        if !cx.get(document_body(note)).await.has_separator {
+            let error = format!("no {MORE_SEPARATOR} to end the note's description");
+            cx.report(Diagnostic::error(note.path(), error));
+        }
+        let (note, tree) =
+            futures_util::join!(DocumentPage::load(cx, note), cx.get(rail_tree(section)));
+        Self {
+            section,
+            note,
+            tree,
+        }
+    }
+}
+
+/// The rail beside every note. It has no excerpts, so that editing one doesn't render every
+/// note again.
+#[query]
+pub async fn rail_tree(cx: &Cx, section: SectionId) -> Vec<Branch> {
+    let tree = cx.get(note_tree(section)).await;
+    let notes = tree.notes();
+    let summaries = notes.iter().map(|note| document_summary(*note));
+    let summaries = cx.all(summaries).await;
+    branches(&tree, &[], &notes.into_iter().zip(summaries).collect())
+}
+
+pub fn note<'a>(context: ViewContext<'a>, page: &NotePage) -> Element<'a> {
     let bump = context.bump;
     let NotePage {
         section,
         note,
         tree,
     } = page;
-    let summary = &note.summary;
-    if !note.body.has_separator {
-        context.markdown.diagnostics.error(
-            &summary.source_path,
-            format!(
-                "no {} to end the note's description",
-                paxsite_content::MORE_SEPARATOR
-            ),
-        );
-    }
-
-    let Rendered { article, contents } = document::render(context, note);
-    let rail = rail(context, *section, note, tree, contents);
+    let Rendered { article, contents } = document::render(bump, note);
+    let rail = rail(bump, *section, note, tree, contents);
 
     frame::page(
         context,
-        PageInfo::of(note),
+        note.info(),
         html! { in bump;
             <div class="frame page-grid notes-layout">
                 // Wide pages only: hides the rail. The script after it restores the reader's last
@@ -79,7 +101,7 @@ pub struct Branch {
 /// A folder's children as rows of the rail: folders first, then notes, each by name. A folder
 /// holding only its own page is a note. `path` is the folder's own, as slugs, and `summaries`
 /// has every note.
-pub fn branches(
+fn branches(
     folder: &Folder,
     path: &[String],
     summaries: &HashMap<&DocumentFile, Arc<Summary>>,
@@ -126,13 +148,12 @@ pub fn branches(
 // --- Private implementation details ---
 
 fn rail<'a>(
-    context: ViewContext<'a>,
+    bump: &'a Bump,
     section: SectionId,
     current: &DocumentPage,
     tree: &[Branch],
     contents: Option<Element<'a>>,
 ) -> Element<'a> {
-    let bump = context.bump;
     // Notes with child pages keep the tree open on narrow screens.
     let open = (!current.children.is_empty()).then(|| paxhtml::Attribute::boolean(bump, "checked"));
     html! { in bump;
@@ -234,20 +255,14 @@ fn row_inner<'a>(bump: &'a Bump, branch: &Branch) -> Element<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::views::testing::{self, document_page, render_document};
+    use crate::site::tests::{TestSite, report};
 
-    #[test]
-    fn a_note_without_a_more_separator_is_an_error() {
-        let page = NotePage {
-            section: SectionId::named("notes"),
-            note: document_page(testing::note(&["A"]), "All of it.", None),
-            tree: Arc::default(),
-        };
-        let (html, errors) = render_document(|context| note(context, &page));
-        assert!(html.contains("All of it."));
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_note_without_a_more_separator_is_an_error() {
+        let site = TestSite::fixture();
+        site.save("content/notes/A.md", "All of it.");
         assert_eq!(
-            errors,
+            report(&site).await,
             ["error: content/notes/A.md: no <!-- more --> to end the note's description"]
         );
     }

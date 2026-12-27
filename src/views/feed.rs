@@ -3,38 +3,44 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
+use futures_util::future::join_all;
 use paxhtml::bumpalo::Bump;
-use paxsite_content::{CONFIG, SectionId, Summary, md::Node};
-
-use super::data::Gathered;
-use crate::{
-    markdown::{self, Mode, Needs, Origin},
-    route::{Asset, absolute},
+use paxsite_content::{
+    CONFIG, DocumentFile, SectionId, Summary, description, document_summary, posts::posts,
 };
+use paxsite_engine::Cx;
+
+use super::tree::{Origin, Text, prepare};
+use crate::route::{Asset, absolute};
 
 pub struct Item {
     pub summary: Arc<Summary>,
-    /// The Markdown before the separator.
-    pub description: Arc<Node>,
+    /// What comes before the separator.
+    pub description: Text,
 }
 
-impl Gathered for Item {
-    fn add_needs(&self, needs: &mut Needs) {
-        let Self {
+impl Item {
+    /// A feed never has drafts, even on a site with them.
+    pub async fn load_all(cx: &Cx, section: SectionId) -> Vec<Self> {
+        let posts = cx.get(posts(section)).await;
+        let items = join_all(posts.iter().map(|post| Self::load(cx, post))).await;
+        items.into_iter().flatten().collect()
+    }
+
+    async fn load(cx: &Cx, post: &DocumentFile) -> Option<Self> {
+        let summary = cx.get(document_summary(post)).await;
+        if summary.draft {
+            return None;
+        }
+        let description = cx.get(description(post)).await;
+        Some(Self {
+            description: prepare(cx, &description, Origin::feed(post.path())).await,
             summary,
-            description,
-        } = self;
-        summary.add_needs(needs);
-        needs.add(description, &summary.source_path);
+        })
     }
 }
 
-pub fn feed(
-    section: SectionId,
-    items: &[Item],
-    context: markdown::Context,
-    generation_date: DateTime<Utc>,
-) -> String {
+pub fn feed(section: SectionId, items: &[Item], generation_date: DateTime<Utc>) -> String {
     let atom_ext = rss::extension::atom::AtomExtensionBuilder::default()
         .link(rss::extension::atom::Link {
             rel: "self".into(),
@@ -43,7 +49,7 @@ pub fn feed(
             ..Default::default()
         })
         .build();
-    let items = items.iter().map(|item| build_item(context, item));
+    let items = items.iter().map(build_item);
     let channel = rss::ChannelBuilder::default()
         .title(format!("{} [{}]", CONFIG.name, section.name))
         .link(CONFIG.base_url)
@@ -63,13 +69,11 @@ pub fn feed(
 
 // --- Private implementation details ---
 
-fn build_item(context: markdown::Context, item: &Item) -> rss::Item {
+fn build_item(item: &Item) -> rss::Item {
     let summary = &item.summary;
     let url = absolute(&summary.url_path());
     let bump = Bump::new();
-    let origin = Origin::feed(&summary.source_path);
-    let description = markdown::render(&bump, context, &item.description, origin, Mode::Blocks);
-    let description = paxhtml::Document::new(&bump, [description])
+    let description = paxhtml::Document::new(&bump, [item.description.blocks(&bump)])
         .write_to_string()
         .expect("writing to memory succeeds");
 

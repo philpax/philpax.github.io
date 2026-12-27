@@ -16,10 +16,8 @@ use std::{
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use parking_lot::Mutex;
-use paxsite_content::{
-    Reference,
-    bluesky::{PostUrl, archive_path},
-};
+use paxsite_atproto::bluesky::{PostUrl, archive_path};
+use paxsite_content::Reference;
 use paxsite_engine::{Entries, FileState, Readable};
 use paxsite_testing::{TestDir, copy_fixture, git};
 use reqwest::{StatusCode, redirect::Policy};
