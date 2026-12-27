@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, query};
 
 use super::{
     embeds::MissingPosts,
@@ -21,10 +21,6 @@ use crate::{
     artifacts::sha256, diagnostics::Diagnostic, fonts::Font, markdown::Reference,
     paths::output_path,
 };
-
-/// The page at a path in the output, or the one that says there is none.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Served(pub PathBuf);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ServedPage {
@@ -49,24 +45,22 @@ impl ServedPage {
     }
 }
 
-impl Query for Served {
-    type Output = ServedPage;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let page = cx.get(Pages).await.get(&self.0).cloned();
-        let is_there = page.is_some();
-        let source = match &page {
-            Some(Page::Document(file)) => Some(file.path().to_path_buf()),
-            _ => None,
-        };
-        let rendered = cx.get(page.unwrap_or(Page::NotFound)).await;
-        let sent = rendered.text.as_ref().map(|html| Sent::of(html, &self.0));
-        ServedPage {
-            is_there,
-            rendered,
-            sent,
-            source,
-        }
+/// The page at a path in the output, or the one that says there is none.
+#[query]
+pub async fn served(cx: &Cx, path: PathBuf) -> ServedPage {
+    let page = cx.get(Pages).await.get(&path).cloned();
+    let is_there = page.is_some();
+    let source = match &page {
+        Some(Page::Document(file)) => Some(file.path().to_path_buf()),
+        _ => None,
+    };
+    let rendered = cx.get(page.unwrap_or(Page::NotFound)).await;
+    let sent = rendered.text.as_ref().map(|html| Sent::of(html, &path));
+    ServedPage {
+        is_there,
+        rendered,
+        sent,
+        source,
     }
 }
 
@@ -91,23 +85,12 @@ impl Sent {
 }
 
 /// The [`Sent`] of a text at a path in the output. `None` if the text has errors.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct SentText(pub TextOutput, pub PathBuf);
-
-impl Query for SentText {
-    type Output = Option<Sent>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let rendered = cx.get(self.0).await;
-        let text = rendered.text.as_ref()?;
-        Some(Sent::of(text, &self.1))
-    }
+#[query]
+pub async fn sent_text(cx: &Cx, output: TextOutput, path: PathBuf) -> Option<Sent> {
+    let rendered = cx.get(output).await;
+    let text = rendered.text.as_ref()?;
+    Some(Sent::of(text, &path))
 }
-
-/// Everything about the site. Asking for this runs every query but those that only an open page
-/// needs.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct WholeSite;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SiteState {
@@ -122,27 +105,26 @@ pub struct SiteState {
     pub missing_posts: Arc<BTreeMap<Reference, PathBuf>>,
 }
 
-impl Query for WholeSite {
-    type Output = SiteState;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        // All at once, beginning with what the others wait for.
-        let (outputs, diagnostics, is_complete, fonts, hashes, missing_posts) = futures_util::join!(
-            cx.get(Outputs),
-            cx.get(SiteReport),
-            cx.get(IsComplete),
-            cx.get(WantedFonts),
-            cx.get(FileHashes),
-            cx.get(MissingPosts)
-        );
-        SiteState {
-            diagnostics,
-            is_complete: *is_complete,
-            outputs,
-            fonts,
-            hashes,
-            missing_posts,
-        }
+/// Everything about the site. Asking for this runs every query but those that only an open page
+/// needs.
+#[query]
+pub async fn whole_site(cx: &Cx) -> SiteState {
+    // All at once, beginning with what the others wait for.
+    let (outputs, diagnostics, is_complete, fonts, hashes, missing_posts) = futures_util::join!(
+        cx.get(Outputs),
+        cx.get(SiteReport),
+        cx.get(IsComplete),
+        cx.get(WantedFonts),
+        cx.get(FileHashes),
+        cx.get(MissingPosts)
+    );
+    SiteState {
+        diagnostics,
+        is_complete: *is_complete,
+        outputs,
+        fonts,
+        hashes,
+        missing_posts,
     }
 }
 

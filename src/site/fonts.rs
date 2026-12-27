@@ -1,6 +1,6 @@
 //! Which characters the pages set in each face, and the stylesheet with the rules for them.
 
-use paxsite_engine::{Cx, Input, Query};
+use paxsite_engine::{Cx, Input, query};
 
 use super::{
     bundles::{Script, Sheet},
@@ -24,79 +24,56 @@ impl Input for FontCut {
 }
 
 /// The files of the fonts in [`FontCut`].
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Fonts;
-
-impl Query for Fonts {
-    type Output = Part;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let mut part = Part::default();
-        // Reported even before any font has been cut.
-        for path in fonts::source_paths() {
-            if cx.input(Stamp(path.clone())).is_none() {
-                part.problem(Diagnostic::error(path, "there is no such file"));
-            }
+#[query]
+pub async fn fonts(cx: &Cx) -> Part {
+    let mut part = Part::default();
+    // Reported even before any font has been cut.
+    for path in fonts::source_paths() {
+        if cx.input(Stamp(path.clone())).is_none() {
+            part.problem(Diagnostic::error(path, "there is no such file"));
         }
-        for font in cx.input(FontCut).unwrap_or_default().iter() {
-            let (path, source) = (font.output(), Some(&*font.source.path));
-            part.add(path, Rank::Own, Output::made(font.clone()), source);
-        }
-        part
     }
+    for font in cx.input(FontCut).unwrap_or_default().iter() {
+        let (path, source) = (font.output(), Some(&*font.source.path));
+        part.add(path, Rank::Own, Output::made(font.clone()), source);
+    }
+    part
 }
 
 /// The fonts that cover what the pages say now.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct WantedFonts;
-
-impl Query for WantedFonts {
-    type Output = Vec<Font>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let pages = cx.get(Pages).await;
-        let pages = pages.values().cloned().map(PageCharacters);
-        let mut characters = Characters::default();
-        // `SiteReport` has the error of a page that panics.
-        for page in cx.try_all(pages).await.into_iter().flatten() {
-            characters.merge(&page);
-        }
-        let (sheet, script) = (cx.get(Sheet).await, cx.get(Script).await);
-        let sheet = sheet.as_ref().as_ref().map_or("", String::as_str);
-        characters.add_generated(sheet, script.text.as_deref().unwrap_or_default());
-
-        let sources = sources(cx, fonts::source_paths().collect()).await;
-        fonts::covering(&characters, sources)
+#[query]
+pub async fn wanted_fonts(cx: &Cx) -> Vec<Font> {
+    let pages = cx.get(Pages).await;
+    let pages = pages.values().cloned().map(PageCharacters);
+    let mut characters = Characters::default();
+    // `SiteReport` has the error of a page that panics.
+    for page in cx.try_all(pages).await.into_iter().flatten() {
+        characters.merge(&page);
     }
+    let (sheet, script) = (cx.get(Sheet).await, cx.get(Script).await);
+    let sheet = sheet.as_ref().as_ref().map_or("", String::as_str);
+    characters.add_generated(sheet, script.text.as_deref().unwrap_or_default());
+
+    let sources = sources(cx, fonts::source_paths().collect()).await;
+    fonts::covering(&characters, sources)
 }
 
 /// The [`Sheet`], after the rules for the fonts in [`FontCut`].
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Stylesheet;
-
-impl Query for Stylesheet {
-    type Output = Rendered;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let cut = cx.input(FontCut).unwrap_or_default();
-        let sheet = Result::clone(&*cx.get(Sheet).await);
-        let sheet = sheet.map(|sheet| [fonts::rules(&cut), sheet].join("\n"));
-        sheet.into()
-    }
+#[query]
+pub async fn stylesheet(cx: &Cx) -> Rendered {
+    let cut = cx.input(FontCut).unwrap_or_default();
+    let sheet = Result::clone(&*cx.get(Sheet).await);
+    let sheet = sheet.map(|sheet| [fonts::rules(&cut), sheet].join("\n"));
+    sheet.into()
 }
 
 // --- Private implementation details ---
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct PageCharacters(Page);
-
-impl Query for PageCharacters {
-    type Output = Characters;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let page = cx.get(self.0).await;
-        Characters::of_page(page.text.as_deref().unwrap_or_default())
-    }
+/// The characters that a page sets in each face.
+#[query]
+async fn page_characters(cx: &Cx, page: Page) -> Characters {
+    let page = cx.get(page).await;
+    Characters::of_page(page.text.as_deref().unwrap_or_default())
 }
 
 #[cfg(test)]

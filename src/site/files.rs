@@ -7,7 +7,7 @@ use std::{
 };
 
 use chrono::DateTime;
-use paxsite_engine::{Cx, Input, Query, Source};
+use paxsite_engine::{Cx, Input, Source, query};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -17,48 +17,37 @@ use super::{
 };
 use crate::{artifacts::hex, git::FileDates};
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Text(pub PathBuf);
-
-impl Query for Text {
-    type Output = Result<String, String>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        if cx.input(Stamp(self.0.clone())).is_none() {
-            return Err("there is no such file".to_string());
-        }
-        let contents = (cx.io::<SiteIo>().read(&self.0)).map_err(|e| e.to_string())?;
-        String::from_utf8(contents).map_err(|_| "the file is not UTF-8 text".to_string())
+/// The text of a file, or why it can't be read.
+#[query]
+pub async fn text(cx: &Cx, path: PathBuf) -> Result<String, String> {
+    if cx.input(Stamp(path.clone())).is_none() {
+        return Err("there is no such file".to_string());
     }
+    let contents = (cx.io::<SiteIo>().read(&path)).map_err(|e| e.to_string())?;
+    String::from_utf8(contents).map_err(|_| "the file is not UTF-8 text".to_string())
 }
 
 /// The SHA-256 of a file in hexadecimal, or `None` if it can't be read.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct FileHash(pub PathBuf);
-
-impl Query for FileHash {
-    type Output = Option<String>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let stamp = cx.input(Stamp(self.0.clone()))?;
-        if let Some(known) = known(cx, &self.0, *stamp) {
-            return Some(known.hash);
-        }
-        let io = SiteIo::clone(cx.io());
-        // Media can be large.
-        cx.blocking(move || {
-            let mut file = io.open(&self.0).ok()?;
-            let mut hasher = Sha256::new();
-            let mut buffer = vec![0; 1 << 16];
-            loop {
-                match file.read(&mut buffer).ok()? {
-                    0 => return Some(hex(&hasher.finalize())),
-                    read => hasher.update(&buffer[..read]),
-                }
-            }
-        })
-        .await
+#[query]
+pub async fn file_hash(cx: &Cx, path: PathBuf) -> Option<String> {
+    let stamp = cx.input(Stamp(path.clone()))?;
+    if let Some(known) = known(cx, &path, *stamp) {
+        return Some(known.hash);
     }
+    let io = SiteIo::clone(cx.io());
+    // Media can be large.
+    cx.blocking(move || {
+        let mut file = io.open(&path).ok()?;
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0; 1 << 16];
+        loop {
+            match file.read(&mut buffer).ok()? {
+                0 => return Some(hex(&hasher.finalize())),
+                read => hasher.update(&buffer[..read]),
+            }
+        }
+    })
+    .await
 }
 
 pub fn files_in(cx: &Cx, directory: &Path) -> Vec<PathBuf> {
@@ -88,24 +77,18 @@ pub async fn sources(cx: &Cx, paths: Vec<PathBuf>) -> Vec<Source> {
 }
 
 /// The width and height of an image, or `None` if it isn't one.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ImageSize(pub PathBuf);
-
-impl Query for ImageSize {
-    type Output = Option<(u32, u32)>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let format = image::ImageFormat::from_path(&self.0).ok()?;
-        let stamp = cx.input(Stamp(self.0.clone()))?;
-        if let Some(known) = known(cx, &self.0, *stamp) {
-            return known.image_size;
-        }
-        // Only its first bytes are read.
-        let file = cx.io::<SiteIo>().open(&self.0).ok()?;
-        image::ImageReader::with_format(file, format)
-            .into_dimensions()
-            .ok()
+#[query]
+pub async fn image_size(cx: &Cx, path: PathBuf) -> Option<(u32, u32)> {
+    let format = image::ImageFormat::from_path(&path).ok()?;
+    let stamp = cx.input(Stamp(path.clone()))?;
+    if let Some(known) = known(cx, &path, *stamp) {
+        return known.image_size;
     }
+    // Only its first bytes are read.
+    let file = cx.io::<SiteIo>().open(&path).ok()?;
+    image::ImageReader::with_format(file, format)
+        .into_dimensions()
+        .ok()
 }
 
 /// What was found out about files in earlier runs, so that hundreds of megabytes of media need
@@ -128,45 +111,33 @@ pub type KnownFiles = HashMap<PathBuf, KnownFile>;
 
 /// When a file was first and last committed. `None` if it never was, and an error if Git can't say.
 /// An edit can't change that, so Git is only asked again after a new commit.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct GitDates(pub PathBuf);
-
-impl Query for GitDates {
-    type Output = Result<Option<FileDates>, String>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        // Git is asked about this commit, and not about `HEAD`, which can have moved since.
-        let Some(commit) = cx.input(Head) else {
-            return Ok(None);
-        };
-        let (io, path) = (SiteIo::clone(cx.io()), self.0.clone());
-        let dates = cx.blocking(move || io.commit_dates(&path, &commit.id));
-        dates.await.map_err(|error| {
-            // Only a failure depends on the file, so that saving it asks Git again.
-            cx.input(Stamp(self.0));
-            format!("{error:#}")
-        })
-    }
+#[query]
+pub async fn git_dates(cx: &Cx, path: PathBuf) -> Result<Option<FileDates>, String> {
+    // Git is asked about this commit, and not about `HEAD`, which can have moved since.
+    let Some(commit) = cx.input(Head) else {
+        return Ok(None);
+    };
+    let (io, file) = (SiteIo::clone(cx.io()), path.clone());
+    let dates = cx.blocking(move || io.commit_dates(&file, &commit.id));
+    dates.await.map_err(|error| {
+        // Only a failure depends on the file, so that saving it asks Git again.
+        cx.input(Stamp(path));
+        format!("{error:#}")
+    })
 }
 
 /// When a file was first and last committed. Both are when it was last modified if it never was,
 /// or if Git can't say, which `CatalogueErrors` reports.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Dates(pub PathBuf);
-
-impl Query for Dates {
-    type Output = FileDates;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        if let Ok(Some(dates)) = &*cx.get(GitDates(self.0.clone())).await {
-            return *dates;
-        }
-        let modified = cx.input(Stamp(self.0)).map(|stamp| stamp.file.modified);
-        let modified = modified.unwrap_or(DateTime::UNIX_EPOCH);
-        FileDates {
-            first_commit: modified,
-            last_commit: modified,
-        }
+#[query]
+pub async fn dates(cx: &Cx, path: PathBuf) -> FileDates {
+    if let Ok(Some(dates)) = &*cx.get(GitDates(path.clone())).await {
+        return *dates;
+    }
+    let modified = cx.input(Stamp(path)).map(|stamp| stamp.file.modified);
+    let modified = modified.unwrap_or(DateTime::UNIX_EPOCH);
+    FileDates {
+        first_commit: modified,
+        last_commit: modified,
     }
 }
 

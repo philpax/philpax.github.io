@@ -10,7 +10,7 @@ use std::{
 use paxsite_content::{
     ARCHIVE_DIRECTORY, DocumentId, INDEX_FILENAME, Location, MD_EXTENSION, notes_dir,
 };
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, query};
 
 use super::{
     documents::{Declaration, Declared, DocumentFile},
@@ -21,72 +21,49 @@ use tree::{Child, Leaf, child_notes, parent_folders};
 
 pub use tree::{Folder, branches};
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct NoteTree;
-
-impl Query for NoteTree {
-    type Output = Folder;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let mut files = Vec::new();
-        note_files(cx, &notes_dir(), &mut files);
-        let declared = cx.all(files.iter().cloned().map(Declared)).await;
-        let redirects: HashSet<&Path> = files
-            .iter()
-            .zip(declared)
-            .filter(|(_, declared)| matches!(**declared, Ok(Declaration::Redirect(_))))
-            .map(|(file, _)| file.path())
-            .collect();
-        note_folder(cx, &notes_dir(), &redirects)
-    }
+/// The notes, by the folders that hold them.
+#[query]
+pub async fn note_tree(cx: &Cx) -> Folder {
+    let mut files = Vec::new();
+    note_files(cx, &notes_dir(), &mut files);
+    let declared = cx.all(files.iter().cloned().map(Declared)).await;
+    let redirects: HashSet<&Path> = files
+        .iter()
+        .zip(declared)
+        .filter(|(_, declared)| matches!(**declared, Ok(Declaration::Redirect(_))))
+        .map(|(file, _)| file.path())
+        .collect();
+    note_folder(cx, &notes_dir(), &redirects)
 }
 
 /// The folders that a note is in. Empty for any other document.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct NoteFolders(pub DocumentFile);
-
-impl Query for NoteFolders {
-    type Output = Vec<ParentFolder>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        match self.0.is_note() {
-            true => parent_folders(self.0.location(), &*cx.get(NoteIds).await),
-            false => vec![],
-        }
+#[query]
+pub async fn note_folders(cx: &Cx, document: DocumentFile) -> Vec<ParentFolder> {
+    match document.is_note() {
+        true => parent_folders(document.location(), &*cx.get(NoteIds).await),
+        false => vec![],
     }
 }
 
 /// The notes to list on a folder's own page. Empty for any other document.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct NoteChildren(pub DocumentFile);
-
-impl Query for NoteChildren {
-    type Output = Vec<DocumentFile>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        if !self.0.is_note() {
-            return vec![];
-        }
-        let tree = cx.get(NoteTree).await;
-        let children = child_notes(&tree, &self.0.location().id);
-        children.into_iter().cloned().collect()
+#[query]
+pub async fn note_children(cx: &Cx, document: DocumentFile) -> Vec<DocumentFile> {
+    if !document.is_note() {
+        return vec![];
     }
+    let tree = cx.get(NoteTree).await;
+    let children = child_notes(&tree, &document.location().id);
+    children.into_iter().cloned().collect()
 }
 
 // --- Private implementation details ---
 
 /// The id of every note that has a page.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct NoteIds;
-
-impl Query for NoteIds {
-    type Output = HashSet<DocumentId>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let tree = cx.get(NoteTree).await;
-        let notes = tree.notes().into_iter();
-        notes.map(|note| note.location().id.clone()).collect()
-    }
+#[query]
+async fn note_ids(cx: &Cx) -> HashSet<DocumentId> {
+    let tree = cx.get(NoteTree).await;
+    let notes = tree.notes().into_iter();
+    notes.map(|note| note.location().id.clone()).collect()
 }
 
 /// The notes and the folders in a folder, without the archives of Bluesky posts.

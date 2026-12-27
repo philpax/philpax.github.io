@@ -1,7 +1,7 @@
 //! Looks up what the Markdown on a page refers to: other documents, images, Bluesky posts, the
 //! music library, and code to highlight.
 
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, query};
 
 use super::{
     documents::DocumentFile,
@@ -18,15 +18,9 @@ use crate::{
 
 /// Highlights a piece of code. Most of the time a page takes goes into this, so each piece is
 /// done on its own, and only once.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Highlight(pub Code);
-
-impl Query for Highlight {
-    type Output = Highlighted;
-
-    async fn run(self, _cx: &Cx) -> Self::Output {
-        highlighter().highlight(&self.0.grammar, &self.0.source)
-    }
+#[query]
+pub async fn highlight(_cx: &Cx, code: Code) -> Highlighted {
+    highlighter().highlight(&code.grammar, &code.source)
 }
 
 pub async fn resolve(cx: &Cx, gathered: &impl Gathered) -> Resolved {

@@ -11,7 +11,7 @@ use paxsite_content::{
     bluesky::{PostUrl, archive_path, parse_archive},
     md::Component,
 };
-use paxsite_engine::{Cx, Panicked, Query};
+use paxsite_engine::{Cx, Panicked, query};
 
 use super::{
     Scanner, Site,
@@ -29,154 +29,124 @@ use crate::{
 
 /// The images and videos' posters of the embedded posts, beside each page that shows them, and the
 /// pictures of their authors.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct EmbedMedia;
-
-impl Query for EmbedMedia {
-    type Output = Part;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let documents = cx.get(Catalogue).await;
-        let embeds = cx.all(documents.all().cloned().map(Embeds)).await;
-        let mut posts = Vec::new();
-        for (document, embeds) in documents.all().zip(&embeds) {
-            posts.extend(embeds.iter().map(|post| (document, post)));
-        }
-        let archives = cx.all(posts.iter().map(|(_, post)| BlueskyPost((*post).clone())));
-        let archives = archives.await;
-        let missing = cx.all(posts.iter().map(|(_, post)| MissingMedia((*post).clone())));
-        let missing = missing.await;
-
-        let mut media = Part::default();
-        let mut reported = BTreeSet::new();
-        for ((document, post), (embed, missing)) in
-            posts.into_iter().zip(archives.iter().zip(missing))
-        {
-            let mut report = |error: String| {
-                // Once, however many documents in a directory embed it.
-                if reported.insert((post, error.clone())) {
-                    media.problem(Diagnostic::error(document.path(), error));
-                }
-            };
-            for file in missing.iter() {
-                let file = file.display();
-                report(format!("the archive of {} has no {file}", post.url));
-            }
-            if let Some(error) = embed.error(&post.url) {
-                report(error);
-            }
-            let Embed::Archived(archive) = &**embed else {
-                continue;
-            };
-            let page = directory_of(document);
-            let avatar = archive.avatar_path();
-            let avatar = avatar.map(|path| (path.to_path_buf(), Path::new(CONTENT_DIR).join(path)));
-            let beside = archive.local_asset_filenames();
-            let beside = beside.map(|name| (page.join(name), document.directory().join(name)));
-            for (path, file) in beside.chain(avatar) {
-                if !missing.contains(&file) {
-                    let source = Some(document.path());
-                    media.add(path, Rank::Document, Output::File(file), source);
-                }
-            }
-        }
-        media
+#[query]
+pub async fn embed_media(cx: &Cx) -> Part {
+    let documents = cx.get(Catalogue).await;
+    let embeds = cx.all(documents.all().cloned().map(Embeds)).await;
+    let mut posts = Vec::new();
+    for (document, embeds) in documents.all().zip(&embeds) {
+        posts.extend(embeds.iter().map(|post| (document, post)));
     }
+    let archives = cx.all(posts.iter().map(|(_, post)| BlueskyPost((*post).clone())));
+    let archives = archives.await;
+    let missing = cx.all(posts.iter().map(|(_, post)| MissingMedia((*post).clone())));
+    let missing = missing.await;
+
+    let mut media = Part::default();
+    let mut reported = BTreeSet::new();
+    for ((document, post), (embed, missing)) in posts.into_iter().zip(archives.iter().zip(missing))
+    {
+        let mut report = |error: String| {
+            // Once, however many documents in a directory embed it.
+            if reported.insert((post, error.clone())) {
+                media.problem(Diagnostic::error(document.path(), error));
+            }
+        };
+        for file in missing.iter() {
+            let file = file.display();
+            report(format!("the archive of {} has no {file}", post.url));
+        }
+        if let Some(error) = embed.error(&post.url) {
+            report(error);
+        }
+        let Embed::Archived(archive) = &**embed else {
+            continue;
+        };
+        let page = directory_of(document);
+        let avatar = archive.avatar_path();
+        let avatar = avatar.map(|path| (path.to_path_buf(), Path::new(CONTENT_DIR).join(path)));
+        let beside = archive.local_asset_filenames();
+        let beside = beside.map(|name| (page.join(name), document.directory().join(name)));
+        for (path, file) in beside.chain(avatar) {
+            if !missing.contains(&file) {
+                let source = Some(document.path());
+                media.add(path, Rank::Document, Output::File(file), source);
+            }
+        }
+    }
+    media
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Embeds(pub DocumentFile);
-
-impl Query for Embeds {
-    type Output = BTreeSet<Reference>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let body = cx.get(DocumentBody(self.0.clone())).await;
-        let posts = components(&body.root).filter_map(|component| match component {
-            Component::BlueskyPost { url } => Some(Reference {
-                directory: self.0.directory().to_path_buf(),
-                url: url.clone(),
-            }),
-            _ => None,
-        });
-        posts.collect()
-    }
+/// The Bluesky posts that a document embeds.
+#[query]
+pub async fn embeds(cx: &Cx, document: DocumentFile) -> BTreeSet<Reference> {
+    let body = cx.get(DocumentBody(document.clone())).await;
+    let posts = components(&body.root).filter_map(|component| match component {
+        Component::BlueskyPost { url } => Some(Reference {
+            directory: document.directory().to_path_buf(),
+            url: url.clone(),
+        }),
+        _ => None,
+    });
+    posts.collect()
 }
 
 /// An embedded post, from the archive in the directory of the document that embeds it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct BlueskyPost(pub Reference);
-
-impl Query for BlueskyPost {
-    type Output = Embed;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let Reference { directory, url } = &self.0;
-        let post = match PostUrl::parse(url) {
-            Ok(post) => post,
-            Err(e) => return Embed::Invalid(format!("{e:#}")),
-        };
-        let archive = archive_path(directory, post);
-        if cx.input(Stamp(archive.clone())).is_none() {
-            return Embed::Missing;
-        }
-        let text = cx.get(Text(archive)).await;
-        let text = match &*text {
-            Ok(text) => text,
-            Err(error) => return Embed::Invalid(format!("can't read its archive: {error}")),
-        };
-        match parse_archive(text, post) {
-            Ok(post) => Embed::Archived(Box::new(post)),
-            Err(e) => Embed::Invalid(format!("{e:#}")),
-        }
+#[query]
+pub async fn bluesky_post(cx: &Cx, post: Reference) -> Embed {
+    let Reference { directory, url } = &post;
+    let post = match PostUrl::parse(url) {
+        Ok(post) => post,
+        Err(e) => return Embed::Invalid(format!("{e:#}")),
+    };
+    let archive = archive_path(directory, post);
+    if cx.input(Stamp(archive.clone())).is_none() {
+        return Embed::Missing;
+    }
+    let text = cx.get(Text(archive)).await;
+    let text = match &*text {
+        Ok(text) => text,
+        Err(error) => return Embed::Invalid(format!("can't read its archive: {error}")),
+    };
+    match parse_archive(text, post) {
+        Ok(post) => Embed::Archived(Box::new(post)),
+        Err(e) => Embed::Invalid(format!("{e:#}")),
     }
 }
 
 /// The media of an archived post that isn't there, from the site root.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct MissingMedia(pub Reference);
-
-impl Query for MissingMedia {
-    type Output = Vec<PathBuf>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let post = cx.get(BlueskyPost(self.0.clone())).await;
-        let Embed::Archived(post) = &*post else {
-            return vec![];
-        };
-        let mut files = post.media(&self.0.directory);
-        files.retain(|file| cx.input(Stamp(file.clone())).is_none());
-        files
-    }
+#[query]
+pub async fn missing_media(cx: &Cx, post: Reference) -> Vec<PathBuf> {
+    let embed = cx.get(BlueskyPost(post.clone())).await;
+    let Embed::Archived(archive) = &*embed else {
+        return vec![];
+    };
+    let mut files = archive.media(&post.directory);
+    files.retain(|file| cx.input(Stamp(file.clone())).is_none());
+    files
 }
 
 /// The embedded posts to fetch, which have no archive, each with a document that embeds it. One
 /// whose archive is broken or lacks media is an error of the site instead: an archive is never
 /// replaced.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct MissingPosts;
-
-impl Query for MissingPosts {
-    type Output = BTreeMap<Reference, PathBuf>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let documents = cx.get(Catalogue).await;
-        let embeds = cx.all(documents.all().cloned().map(Embeds)).await;
-        let mut posts = BTreeMap::new();
-        for (document, embeds) in documents.all().zip(&embeds) {
-            for post in embeds.iter() {
-                let document = || document.path().to_path_buf();
-                posts.entry(post.clone()).or_insert_with(document);
-            }
+#[query]
+pub async fn missing_posts(cx: &Cx) -> BTreeMap<Reference, PathBuf> {
+    let documents = cx.get(Catalogue).await;
+    let embeds = cx.all(documents.all().cloned().map(Embeds)).await;
+    let mut posts = BTreeMap::new();
+    for (document, embeds) in documents.all().zip(&embeds) {
+        for post in embeds.iter() {
+            let document = || document.path().to_path_buf();
+            posts.entry(post.clone()).or_insert_with(document);
         }
-        let archives = cx.all(posts.keys().cloned().map(BlueskyPost)).await;
-        let mut archives = archives.into_iter();
-        posts.retain(|_, _| {
-            let archive = archives.next().expect("one answer for each post");
-            *archive == Embed::Missing
-        });
-        posts
     }
+    let archives = cx.all(posts.keys().cloned().map(BlueskyPost)).await;
+    let mut archives = archives.into_iter();
+    posts.retain(|_, _| {
+        let archive = archives.next().expect("one answer for each post");
+        *archive == Embed::Missing
+    });
+    posts
 }
 
 impl Site {

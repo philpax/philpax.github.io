@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use paxsite_content::{INDEX_FILENAME, Stream};
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, query};
 
 use super::{
     documents::{Declared, DocumentFile, metadata, published},
@@ -10,37 +10,31 @@ use super::{
 };
 
 /// The posts of a stream, newest first. Without drafts, unless the site has them.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Posts(pub Stream);
-
-impl Query for Posts {
-    type Output = Vec<DocumentFile>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let drafts = cx.input(Settings).is_some_and(|settings| settings.drafts);
-        let mut files = Vec::new();
-        for folder in post_folders(cx, self.0) {
-            let index = folder.join(INDEX_FILENAME);
-            if cx.input(Stamp(index.clone())).is_some() {
-                files.extend(DocumentFile::at(&index));
-            }
+#[query]
+pub async fn posts(cx: &Cx, stream: Stream) -> Vec<DocumentFile> {
+    let drafts = cx.input(Settings).is_some_and(|settings| settings.drafts);
+    let mut files = Vec::new();
+    for folder in post_folders(cx, stream) {
+        let index = folder.join(INDEX_FILENAME);
+        if cx.input(Stamp(index.clone())).is_some() {
+            files.extend(DocumentFile::at(&index));
         }
-        let declared = cx.all(files.iter().cloned().map(Declared)).await;
-        let paths = files.iter().map(|file| Dates(file.path().to_path_buf()));
-        let dates = cx.all(paths).await;
-
-        let mut posts = Vec::new();
-        for (file, (declared, dates)) in files.into_iter().zip(declared.iter().zip(dates)) {
-            let is_draft = metadata(declared).is_some_and(|metadata| metadata.draft);
-            if drafts || !is_draft {
-                posts.push((published(declared, &dates), file));
-            }
-        }
-        posts.sort_by(|(a_date, a), (b_date, b)| {
-            (b_date.cmp(a_date)).then_with(|| a.location().id.cmp(&b.location().id))
-        });
-        posts.into_iter().map(|(_, file)| file).collect()
     }
+    let declared = cx.all(files.iter().cloned().map(Declared)).await;
+    let paths = files.iter().map(|file| Dates(file.path().to_path_buf()));
+    let dates = cx.all(paths).await;
+
+    let mut posts = Vec::new();
+    for (file, (declared, dates)) in files.into_iter().zip(declared.iter().zip(dates)) {
+        let is_draft = metadata(declared).is_some_and(|metadata| metadata.draft);
+        if drafts || !is_draft {
+            posts.push((published(declared, &dates), file));
+        }
+    }
+    posts.sort_by(|(a_date, a), (b_date, b)| {
+        (b_date.cmp(a_date)).then_with(|| a.location().id.cmp(&b.location().id))
+    });
+    posts.into_iter().map(|(_, file)| file).collect()
 }
 
 /// The folders that should each hold a post of the stream.

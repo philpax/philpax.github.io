@@ -1,5 +1,5 @@
 use paxsite_content::Stream;
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, query};
 
 use super::{
     documents::Description,
@@ -17,38 +17,32 @@ use crate::{
 };
 
 /// An RSS feed. It never has drafts, even on a site with them.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Feed(pub Stream);
+#[query]
+pub async fn feed(cx: &Cx, stream: Stream) -> Rendered {
+    let posts = cx.get(Posts(stream)).await;
+    let summaries = cx.all(posts.iter().cloned().map(DocumentSummary)).await;
+    let posts = posts.iter().zip(summaries);
+    let posts: Vec<_> = posts.filter(|(_, summary)| !summary.draft).collect();
+    let descriptions = posts.iter().map(|(post, _)| Description((*post).clone()));
+    let descriptions = cx.all(descriptions).await;
+    let items: Vec<_> = posts
+        .into_iter()
+        .map(|(_, summary)| summary)
+        .zip(descriptions)
+        .map(|(summary, description)| Item {
+            summary,
+            description,
+        })
+        .collect();
 
-impl Query for Feed {
-    type Output = Rendered;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let posts = cx.get(Posts(self.0)).await;
-        let summaries = cx.all(posts.iter().cloned().map(DocumentSummary)).await;
-        let posts = posts.iter().zip(summaries);
-        let posts: Vec<_> = posts.filter(|(_, summary)| !summary.draft).collect();
-        let descriptions = posts.iter().map(|(post, _)| Description((*post).clone()));
-        let descriptions = cx.all(descriptions).await;
-        let items: Vec<_> = posts
-            .into_iter()
-            .map(|(_, summary)| summary)
-            .zip(descriptions)
-            .map(|(summary, description)| Item {
-                summary,
-                description,
-            })
-            .collect();
-
-        let resolved = resolve(cx, &items).await;
-        let found = Diagnostics::default();
-        let context = markdown::Context {
-            diagnostics: &found,
-            resolved: &resolved,
-        };
-        let xml = feed::feed(self.0, &items, context, generation_date(cx));
-        Rendered::new(xml, found.take())
-    }
+    let resolved = resolve(cx, &items).await;
+    let found = Diagnostics::default();
+    let context = markdown::Context {
+        diagnostics: &found,
+        resolved: &resolved,
+    };
+    let xml = feed::feed(stream, &items, context, generation_date(cx));
+    Rendered::new(xml, found.take())
 }
 
 pub fn part() -> Part {

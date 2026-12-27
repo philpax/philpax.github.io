@@ -12,7 +12,7 @@ use std::{
 
 use futures_util::{FutureExt as _, future::join_all};
 use paxsite_content::standard_site;
-use paxsite_engine::{Cx, Engine, Query};
+use paxsite_engine::{Cx, Engine, Query, query};
 
 use super::{
     attachments::Attachments,
@@ -36,44 +36,26 @@ use crate::diagnostics::Diagnostic;
 
 /// Every file of the site, by its path from the root of the output. What is wrong with them is left
 /// out, so that queries which read this don't run again when only that has changed.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Outputs;
-
-impl Query for Outputs {
-    type Output = BTreeMap<PathBuf, Output>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let published = cx.get(Published).await;
-        let outputs = published.outputs();
-        outputs
-            .map(|(path, output)| (path.clone(), output.clone()))
-            .collect()
-    }
+#[query]
+pub async fn outputs(cx: &Cx) -> BTreeMap<PathBuf, Output> {
+    let published = cx.get(Published).await;
+    let outputs = published.outputs();
+    outputs
+        .map(|(path, output)| (path.clone(), output.clone()))
+        .collect()
 }
 
 /// Whether [`Outputs`] has every file that it should. After an error in deciding which there are,
 /// any can be missing.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct IsComplete;
-
-impl Query for IsComplete {
-    type Output = bool;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        cx.get(Published).await.is_complete()
-    }
+#[query]
+pub async fn is_complete(cx: &Cx) -> bool {
+    cx.get(Published).await.is_complete()
 }
 
 /// What is wrong with the parts of the site, apart from what is found in rendering a text.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct PartErrors;
-
-impl Query for PartErrors {
-    type Output = Vec<Diagnostic>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        cx.get(Published).await.problems().to_vec()
-    }
+#[query]
+pub async fn part_errors(cx: &Cx) -> Vec<Diagnostic> {
+    cx.get(Published).await.problems().to_vec()
 }
 
 /// Shared with the query that rendered it, since a page can be large.
@@ -103,77 +85,66 @@ impl TextOutput {
 
 /// What is known of every file that is published as it is, or that slow work reads. Saved for
 /// the next run (see [`super::HashIndex`]).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct FileHashes;
-
-impl Query for FileHashes {
-    type Output = KnownFiles;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let outputs = cx.get(Outputs).await;
-        let paths = outputs.values().flat_map(Output::sources);
-        let paths: BTreeSet<_> = paths.map(Path::to_path_buf).collect();
-        let hashes = cx.all(paths.iter().cloned().map(FileHash)).await;
-        let sizes = cx.all(paths.iter().cloned().map(ImageSize)).await;
-        let known = paths.into_iter().zip(hashes.iter().zip(sizes));
-        known
-            .filter_map(|(path, (hash, image_size))| {
-                let file = cx.input(Stamp(path.clone()))?.file;
-                // Left out if the file has changed since, or its old state could be saved with the
-                // hash of its new contents. The change is reported later, so this need not depend
-                // on it.
-                cx.io::<SiteIo>()
-                    .stamp(&path)
-                    .ok()
-                    .filter(|now| *now == file)?;
-                let known = KnownFile {
-                    file,
-                    hash: Option::clone(hash)?,
-                    image_size: *image_size,
-                };
-                Some((path, known))
-            })
-            .collect()
-    }
+#[query]
+pub async fn file_hashes(cx: &Cx) -> KnownFiles {
+    let outputs = cx.get(Outputs).await;
+    let paths = outputs.values().flat_map(Output::sources);
+    let paths: BTreeSet<_> = paths.map(Path::to_path_buf).collect();
+    let hashes = cx.all(paths.iter().cloned().map(FileHash)).await;
+    let sizes = cx.all(paths.iter().cloned().map(ImageSize)).await;
+    let known = paths.into_iter().zip(hashes.iter().zip(sizes));
+    known
+        .filter_map(|(path, (hash, image_size))| {
+            let file = cx.input(Stamp(path.clone()))?.file;
+            // Left out if the file has changed since, or its old state could be saved with the
+            // hash of its new contents. The change is reported later, so this need not depend
+            // on it.
+            cx.io::<SiteIo>()
+                .stamp(&path)
+                .ok()
+                .filter(|now| *now == file)?;
+            let known = KnownFile {
+                file,
+                hash: Option::clone(hash)?,
+                image_size: *image_size,
+            };
+            Some((path, known))
+        })
+        .collect()
 }
 
 // --- Private implementation details ---
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct Published;
-
-impl Query for Published {
-    type Output = Part;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let mut site = Part::default();
-        for (path, error) in cx.input(Unreadable).unwrap_or_default().iter() {
-            let error = format!("it can't be read: {error}");
-            site.problem(Diagnostic::error(path, error));
-        }
-        let parts = [
-            cx.get(CatalogueErrors).boxed(),
-            cx.get(AllPages).boxed(),
-            cx.get(Fonts).boxed(),
-            cx.get(Cards).boxed(),
-            cx.get(StaticFiles).boxed(),
-            cx.get(Attachments).boxed(),
-            cx.get(Previews).boxed(),
-            cx.get(EmbedMedia).boxed(),
-            cx.get(Icons).boxed(),
-            cx.get(Gardens).boxed(),
-        ];
-        for part in join_all(parts).await {
-            site.merge(&part);
-        }
-        site.merge(&feeds::part());
-        site.merge(&bundles::part());
-        // Points at the publication's standard.site record.
-        let path = Path::new(".well-known").join(standard_site::PUBLICATION_NSID);
-        let uri = Output::Text(TextOutput::Fixed(standard_site::publication_uri()));
-        site.add(path, Rank::Own, uri, None);
-        site
+/// Every file of the site, with what is wrong with its parts.
+#[query]
+async fn published(cx: &Cx) -> Part {
+    let mut site = Part::default();
+    for (path, error) in cx.input(Unreadable).unwrap_or_default().iter() {
+        let error = format!("it can't be read: {error}");
+        site.problem(Diagnostic::error(path, error));
     }
+    let parts = [
+        cx.get(CatalogueErrors).boxed(),
+        cx.get(AllPages).boxed(),
+        cx.get(Fonts).boxed(),
+        cx.get(Cards).boxed(),
+        cx.get(StaticFiles).boxed(),
+        cx.get(Attachments).boxed(),
+        cx.get(Previews).boxed(),
+        cx.get(EmbedMedia).boxed(),
+        cx.get(Icons).boxed(),
+        cx.get(Gardens).boxed(),
+    ];
+    for part in join_all(parts).await {
+        site.merge(&part);
+    }
+    site.merge(&feeds::part());
+    site.merge(&bundles::part());
+    // Points at the publication's standard.site record.
+    let path = Path::new(".well-known").join(standard_site::PUBLICATION_NSID);
+    let uri = Output::Text(TextOutput::Fixed(standard_site::publication_uri()));
+    site.add(path, Rank::Own, uri, None);
+    site
 }
 
 #[cfg(test)]

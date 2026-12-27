@@ -13,7 +13,7 @@ use paxsite_content::{
     md::{Component, Node, Root},
     parse_markdown,
 };
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, query};
 
 use super::files::Text;
 use crate::{git::FileDates, route::Route, views::data::Body};
@@ -91,23 +91,12 @@ impl fmt::Debug for DocumentFile {
 }
 
 /// What a document's file says, or why it can't be read.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Raw(pub DocumentFile);
-
-impl Query for Raw {
-    type Output = Result<Source, String>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let text = cx.get(Text(self.0.path().to_path_buf())).await;
-        let text = text.as_ref().as_ref()?;
-        Source::parse(text, self.0.location()).map_err(|e| format!("{e:#}"))
-    }
+#[query]
+pub async fn raw(cx: &Cx, document: DocumentFile) -> Result<Source, String> {
+    let text = cx.get(Text(document.path().to_path_buf())).await;
+    let text = text.as_ref().as_ref()?;
+    Source::parse(text, document.location()).map_err(|e| format!("{e:#}"))
 }
-
-/// A document's frontmatter, or why it can't be read. Few edits change it, so whatever doesn't show
-/// the text should ask for this and not for [`Raw`].
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Declared(pub DocumentFile);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Declaration {
@@ -116,16 +105,15 @@ pub enum Declaration {
     Redirect(String),
 }
 
-impl Query for Declared {
-    type Output = Result<Declaration, String>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        match cx.get(Raw(self.0)).await.as_ref().as_ref()? {
-            Source::Document(document) => {
-                Ok(Declaration::Document(Box::new(document.metadata.clone())))
-            }
-            Source::Redirect(target) => Ok(Declaration::Redirect(target.clone())),
+/// A document's frontmatter, or why it can't be read. Few edits change it, so whatever doesn't show
+/// the text should ask for this and not for [`Raw`].
+#[query]
+pub async fn declared(cx: &Cx, document: DocumentFile) -> Result<Declaration, String> {
+    match cx.get(Raw(document)).await.as_ref().as_ref()? {
+        Source::Document(document) => {
+            Ok(Declaration::Document(Box::new(document.metadata.clone())))
         }
+        Source::Redirect(target) => Ok(Declaration::Redirect(target.clone())),
     }
 }
 
@@ -145,20 +133,14 @@ pub fn published(declared: &Result<Declaration, String>, dates: &FileDates) -> D
 }
 
 /// A document's Markdown. Empty if it can't be read, or only redirects.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct DocumentBody(pub DocumentFile);
-
-impl Query for DocumentBody {
-    type Output = Body;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        match &*cx.get(Raw(self.0)).await {
-            Ok(Source::Document(document)) => body(
-                &document.description_raw,
-                document.rest_of_content_raw.as_deref(),
-            ),
-            _ => body("", None),
-        }
+#[query]
+pub async fn document_body(cx: &Cx, document: DocumentFile) -> Body {
+    match &*cx.get(Raw(document)).await {
+        Ok(Source::Document(document)) => body(
+            &document.description_raw,
+            document.rest_of_content_raw.as_deref(),
+        ),
+        _ => body("", None),
     }
 }
 
@@ -196,15 +178,9 @@ pub fn body(description: &str, rest: Option<&str>) -> Body {
 }
 
 /// A document's Markdown before the separator, which is all that a feed shows of it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Description(pub DocumentFile);
-
-impl Query for Description {
-    type Output = Node;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        cx.get(DocumentBody(self.0)).await.description.clone()
-    }
+#[query]
+pub async fn description(cx: &Cx, document: DocumentFile) -> Node {
+    cx.get(DocumentBody(document)).await.description.clone()
 }
 
 pub fn components(root: &Node) -> impl Iterator<Item = &Component> {

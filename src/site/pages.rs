@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use paxhtml::bumpalo::Bump;
 use paxsite_content::{HERO_IMAGE, HERO_TEXT, Location, SitePage, Stream};
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, Query, query};
 
 use super::{
     catalogue::Catalogue,
@@ -34,36 +34,24 @@ use crate::{
 
 /// Every page, by the path of its file from the root of the output. Unlike [`super::Outputs`], this
 /// doesn't wait for the other files.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Pages;
-
-impl Query for Pages {
-    type Output = BTreeMap<PathBuf, Page>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let pages = cx.get(AllPages).await;
-        let pages = pages.outputs().filter_map(|(path, output)| match output {
-            Output::Text(TextOutput::Page(page)) => Some((path.clone(), page.clone())),
-            _ => None,
-        });
-        pages.collect()
-    }
+#[query]
+pub async fn pages(cx: &Cx) -> BTreeMap<PathBuf, Page> {
+    let pages = cx.get(AllPages).await;
+    let pages = pages.outputs().filter_map(|(path, output)| match output {
+        Output::Text(TextOutput::Page(page)) => Some((path.clone(), page.clone())),
+        _ => None,
+    });
+    pages.collect()
 }
 
 /// The pages as a part of the site, with what is wrong with them.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct AllPages;
-
-impl Query for AllPages {
-    type Output = Part;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let (documents, tags) = futures_util::join!(cx.get(DocumentPages), cx.get(TagPages));
-        let mut pages = site_pages();
-        pages.merge(&documents);
-        pages.merge(&tags);
-        pages
-    }
+#[query]
+pub async fn all_pages(cx: &Cx) -> Part {
+    let (documents, tags) = futures_util::join!(cx.get(DocumentPages), cx.get(TagPages));
+    let mut pages = site_pages();
+    pages.merge(&documents);
+    pages.merge(&tags);
+    pages
 }
 
 impl Query for Page {
@@ -118,45 +106,39 @@ fn site_pages() -> Part {
 
 /// The page of each document in a section, and what leads to it from elsewhere: notes that only
 /// redirect, and the address that its title gives if that is another.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct DocumentPages;
-
-impl Query for DocumentPages {
-    type Output = Part;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let mut pages = Part::default();
-        let documents = cx.get(Catalogue).await;
-        for document in &documents.in_sections {
-            pages.add_page(Page::Document(document.clone()), Some(document.path()));
-        }
-        let targets = documents.redirects.iter().cloned().map(RedirectTarget);
-        let targets = cx.all(targets).await;
-        for (redirect, target) in documents.redirects.iter().zip(targets) {
-            match &*target {
-                Ok(target) => {
-                    let page = Output::page(Page::Moved(target.clone()));
-                    let path = redirect.route().output();
-                    pages.add(path, Rank::Own, page, Some(redirect.path()));
-                }
-                Err(error) => pages.problem(Diagnostic::error(redirect.path(), error)),
-            }
-        }
-        let summaries = documents.in_sections.iter().cloned().map(DocumentSummary);
-        let summaries = cx.all(summaries).await;
-        for (document, summary) in documents.in_sections.iter().zip(summaries) {
-            if let Some(id) = document.location().alternate_id(&summary.title) {
-                let alternate = Location {
-                    id,
-                    ..document.location().clone()
-                };
-                let path = Route::of(&alternate).output();
-                let page = Output::page(Page::Moved(document.route()));
-                pages.add(path, Rank::Alternate, page, Some(document.path()));
-            }
-        }
-        pages
+#[query]
+async fn document_pages(cx: &Cx) -> Part {
+    let mut pages = Part::default();
+    let documents = cx.get(Catalogue).await;
+    for document in &documents.in_sections {
+        pages.add_page(Page::Document(document.clone()), Some(document.path()));
     }
+    let targets = documents.redirects.iter().cloned().map(RedirectTarget);
+    let targets = cx.all(targets).await;
+    for (redirect, target) in documents.redirects.iter().zip(targets) {
+        match &*target {
+            Ok(target) => {
+                let page = Output::page(Page::Moved(target.clone()));
+                let path = redirect.route().output();
+                pages.add(path, Rank::Own, page, Some(redirect.path()));
+            }
+            Err(error) => pages.problem(Diagnostic::error(redirect.path(), error)),
+        }
+    }
+    let summaries = documents.in_sections.iter().cloned().map(DocumentSummary);
+    let summaries = cx.all(summaries).await;
+    for (document, summary) in documents.in_sections.iter().zip(summaries) {
+        if let Some(id) = document.location().alternate_id(&summary.title) {
+            let alternate = Location {
+                id,
+                ..document.location().clone()
+            };
+            let path = Route::of(&alternate).output();
+            let page = Output::page(Page::Moved(document.route()));
+            pages.add(path, Rank::Alternate, page, Some(document.path()));
+        }
+    }
+    pages
 }
 
 /// Where a page about the site used to be, which is now on the front page.

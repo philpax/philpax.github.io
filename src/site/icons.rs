@@ -1,6 +1,6 @@
 //! The site's icon, in each size that is served.
 
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, query};
 
 use super::{
     files::sources,
@@ -8,18 +8,13 @@ use super::{
 };
 use crate::icon::{self, Icon};
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Icons;
-
-impl Query for Icons {
-    type Output = Part;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let source = sources(cx, vec![icon::SOURCE.into()]).await.remove(0);
-        let mut icons = Part::default();
-        for (path, icon) in Icon::all(&source) {
-            icons.add(path, Rank::Default, Output::made(icon), Some(&source.path));
-        }
-        icons
+/// The site's icon in each size.
+#[query]
+pub async fn icons(cx: &Cx) -> Part {
+    let source = sources(cx, vec![icon::SOURCE.into()]).await.remove(0);
+    let mut icons = Part::default();
+    for (path, icon) in Icon::all(&source) {
+        icons.add(path, Rank::Default, Output::made(icon), Some(&source.path));
     }
+    icons
 }

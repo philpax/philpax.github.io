@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, query};
 
 use super::{
     files::Text,
@@ -18,28 +18,17 @@ use crate::{
 };
 
 /// The stylesheet without its `@font-face` rules.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Sheet;
-
-impl Query for Sheet {
-    type Output = Result<String, Diagnostic>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let sources = read(cx, STYLES, ".css").await?;
-        styles::bundle(&sources.into_iter().collect())
-    }
+#[query]
+pub async fn sheet(cx: &Cx) -> Result<String, Diagnostic> {
+    let sources = read(cx, STYLES, ".css").await?;
+    styles::bundle(&sources.into_iter().collect())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Script;
-
-impl Query for Script {
-    type Output = Rendered;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let sources = read(cx, SCRIPTS, ".js").await;
-        sources.and_then(|sources| js::bundle(&sources)).into()
-    }
+/// The script that every page loads.
+#[query]
+pub async fn script(cx: &Cx) -> Rendered {
+    let sources = read(cx, SCRIPTS, ".js").await;
+    sources.and_then(|sources| js::bundle(&sources)).into()
 }
 
 pub fn part() -> Part {

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use paxsite_content::{Tag, TagConfig, md::Node, parse_markdown, tags_path};
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, query};
 
 use super::{
     catalogue::Catalogue,
@@ -18,59 +18,49 @@ use crate::{
 };
 
 /// The page of each tag, and where its old names lead.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct TagPages;
-
-impl Query for TagPages {
-    type Output = Part;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let (index, tags) = futures_util::join!(cx.get(TagIndex), cx.get(TagsFile));
-        let file = tags_path();
-        let mut pages = Part::default();
-        for tag in index.keys() {
-            pages.add_page(Page::Tag(tag.clone()), Some(&file));
-        }
-        for (alias, tag) in &tags.config.aliases {
-            if index.contains_key(tag) {
-                let path = Route::Tag(alias.clone()).output();
-                let page = Output::page(Page::Moved(Route::Tag(tag.clone())));
-                pages.add(path, Rank::Own, page, Some(&file));
-            }
-        }
-
-        if let Some(error) = &tags.error {
-            // Without the file, every tag would seem to lack a description.
-            pages.problem(Diagnostic::error(file, error));
-            return pages;
-        }
-        let described = &tags.config.descriptions;
-        let undescribed: Vec<_> = (index.keys())
-            .filter(|tag| !described.contains_key(*tag))
-            .collect();
-        if !undescribed.is_empty() {
-            let error = format!("no description for {}", quoted(&undescribed));
-            pages.problem(Diagnostic::error(&file, error));
-        }
-        let unused: Vec<_> = (described.keys())
-            .filter(|tag| !index.contains_key(*tag))
-            .collect();
-        // Without drafts, a tag that only drafts have looks unused.
-        let drafts = cx.input(Settings).is_some_and(|settings| settings.drafts);
-        if drafts && !unused.is_empty() {
-            pages.problem(Diagnostic {
-                severity: Severity::Warning,
-                source: Some(file),
-                message: format!("described but unused: {}", quoted(&unused)),
-            });
-        }
-        pages
+#[query]
+pub async fn tag_pages(cx: &Cx) -> Part {
+    let (index, tags) = futures_util::join!(cx.get(TagIndex), cx.get(TagsFile));
+    let file = tags_path();
+    let mut pages = Part::default();
+    for tag in index.keys() {
+        pages.add_page(Page::Tag(tag.clone()), Some(&file));
     }
-}
+    for (alias, tag) in &tags.config.aliases {
+        if index.contains_key(tag) {
+            let path = Route::Tag(alias.clone()).output();
+            let page = Output::page(Page::Moved(Route::Tag(tag.clone())));
+            pages.add(path, Rank::Own, page, Some(&file));
+        }
+    }
 
-/// The tags' descriptions and old names. There are none if the file can't be read.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct TagsFile;
+    if let Some(error) = &tags.error {
+        // Without the file, every tag would seem to lack a description.
+        pages.problem(Diagnostic::error(file, error));
+        return pages;
+    }
+    let described = &tags.config.descriptions;
+    let undescribed: Vec<_> = (index.keys())
+        .filter(|tag| !described.contains_key(*tag))
+        .collect();
+    if !undescribed.is_empty() {
+        let error = format!("no description for {}", quoted(&undescribed));
+        pages.problem(Diagnostic::error(&file, error));
+    }
+    let unused: Vec<_> = (described.keys())
+        .filter(|tag| !index.contains_key(*tag))
+        .collect();
+    // Without drafts, a tag that only drafts have looks unused.
+    let drafts = cx.input(Settings).is_some_and(|settings| settings.drafts);
+    if drafts && !unused.is_empty() {
+        pages.problem(Diagnostic {
+            severity: Severity::Warning,
+            source: Some(file),
+            message: format!("described but unused: {}", quoted(&unused)),
+        });
+    }
+    pages
+}
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct KnownTags {
@@ -78,92 +68,69 @@ pub struct KnownTags {
     pub error: Option<String>,
 }
 
-impl Query for TagsFile {
-    type Output = KnownTags;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let text = cx.get(Text(tags_path())).await;
-        let config = (text.as_ref().as_ref())
-            .map_err(Clone::clone)
-            .and_then(|text| TagConfig::parse(text).map_err(|e| format!("{e:#}")));
-        match config {
-            Ok(config) => KnownTags {
-                config,
-                error: None,
-            },
-            Err(error) => KnownTags {
-                config: TagConfig::default(),
-                error: Some(error),
-            },
-        }
+/// The tags' descriptions and old names. There are none if the file can't be read.
+#[query]
+pub async fn tags_file(cx: &Cx) -> KnownTags {
+    let text = cx.get(Text(tags_path())).await;
+    let config = (text.as_ref().as_ref())
+        .map_err(Clone::clone)
+        .and_then(|text| TagConfig::parse(text).map_err(|e| format!("{e:#}")));
+    match config {
+        Ok(config) => KnownTags {
+            config,
+            error: None,
+        },
+        Err(error) => KnownTags {
+            config: TagConfig::default(),
+            error: Some(error),
+        },
     }
 }
 
 /// The tags of a document, with old names replaced by current ones. `None` if it doesn't mention
 /// tags at all.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct DocumentTags(pub DocumentFile);
-
-impl Query for DocumentTags {
-    type Output = Option<Vec<Tag>>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let declared = cx.get(Declared(self.0)).await;
-        let mut tags = metadata(&declared)?.taxonomies.as_ref()?.tags.clone();
-        cx.get(TagsFile).await.config.canonicalize(&mut tags);
-        Some(tags)
-    }
+#[query]
+pub async fn document_tags(cx: &Cx, document: DocumentFile) -> Option<Vec<Tag>> {
+    let declared = cx.get(Declared(document)).await;
+    let mut tags = metadata(&declared)?.taxonomies.as_ref()?.tags.clone();
+    cx.get(TagsFile).await.config.canonicalize(&mut tags);
+    Some(tags)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct TagIndex;
-
-impl Query for TagIndex {
-    type Output = BTreeMap<Tag, Vec<DocumentFile>>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let documents = cx.get(Catalogue).await;
-        let documents = &documents.in_sections;
-        let tags = cx.all(documents.iter().cloned().map(DocumentTags)).await;
-        let mut index = BTreeMap::<Tag, Vec<DocumentFile>>::new();
-        for (document, tags) in documents.iter().zip(tags) {
-            for tag in tags.iter().flatten() {
-                let members = index.entry(tag.clone()).or_default();
-                members.push(document.clone());
-            }
+/// The documents that have each tag.
+#[query]
+pub async fn tag_index(cx: &Cx) -> BTreeMap<Tag, Vec<DocumentFile>> {
+    let documents = cx.get(Catalogue).await;
+    let documents = &documents.in_sections;
+    let tags = cx.all(documents.iter().cloned().map(DocumentTags)).await;
+    let mut index = BTreeMap::<Tag, Vec<DocumentFile>>::new();
+    for (document, tags) in documents.iter().zip(tags) {
+        for tag in tags.iter().flatten() {
+            let members = index.entry(tag.clone()).or_default();
+            members.push(document.clone());
         }
-        // By path and not by date, so that fewer edits change the index. The tag's page sorts them
-        // by date.
-        for members in index.values_mut() {
-            members.sort();
-        }
-        index
     }
+    // By path and not by date, so that fewer edits change the index. The tag's page sorts them
+    // by date.
+    for members in index.values_mut() {
+        members.sort();
+    }
+    index
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct TagMembers(pub Tag);
-
-impl Query for TagMembers {
-    type Output = Vec<DocumentFile>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let index = cx.get(TagIndex).await;
-        index.get(&self.0).cloned().unwrap_or_default()
-    }
+/// The documents that have a tag.
+#[query]
+pub async fn tag_members(cx: &Cx, tag: Tag) -> Vec<DocumentFile> {
+    let index = cx.get(TagIndex).await;
+    index.get(&tag).cloned().unwrap_or_default()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct TagDescription(pub Tag);
-
-impl Query for TagDescription {
-    type Output = Option<Node>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let tags = cx.get(TagsFile).await;
-        let description = tags.config.descriptions.get(&self.0)?;
-        Some(parse_markdown(description))
-    }
+/// What a tag stands for.
+#[query]
+pub async fn tag_description(cx: &Cx, tag: Tag) -> Option<Node> {
+    let tags = cx.get(TagsFile).await;
+    let description = tags.config.descriptions.get(&tag)?;
+    Some(parse_markdown(description))
 }
 
 // --- Private implementation details ---

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use paxsite_content::{CONFIG, HERO_IMAGE, SitePage, Stream, md::plain_text};
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, query};
 
 use super::{
     documents::DocumentFile,
@@ -25,54 +25,48 @@ use crate::{
 };
 
 /// The image of every page. There are none if the tokens can't be read.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Cards;
-
-impl Query for Cards {
-    type Output = Part;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let mut images = Part::default();
-        let tokens = cx.get(Text(styles::tokens_path())).await;
-        let look = (tokens.as_ref().as_ref())
-            .map_err(Clone::clone)
-            .and_then(|tokens| Look::parse(tokens).map_err(|error| format!("{error:#}")));
-        let look = match look {
-            Ok(look) => look,
-            Err(error) => {
-                images.problem(Diagnostic::error(styles::tokens_path(), error));
-                return images;
-            }
-        };
-        let style = Arc::new(Style {
-            author: CONFIG.author.to_string(),
-            theme: look.theme,
-            icon: sources(cx, vec![icon::SOURCE.into()]).await.remove(0),
-            fonts: sources(cx, og_image::font_paths()).await,
-        });
-
-        let pages = cx.get(Pages).await;
-        let cards = cx.all(pages.values().cloned().map(PageCard)).await;
-        for (page, card) in pages.values().zip(cards) {
-            let (Some(route), Some(card)) = (page.route(), Option::clone(&card)) else {
-                continue;
-            };
-            let source = match page {
-                Page::Document(document) => Some(document.path()),
-                _ => None,
-            };
-            let url = route.preview_url();
-            // Outside the sections, a page has the colours of the blog.
-            let section = route.section().unwrap_or(Section::Stream(Stream::Blog));
-            let (_, colours) = (look.sections.iter())
-                .find(|(other, _)| *other == section)
-                .expect("each section has colours");
-            let path = url.trim_start_matches('/').into();
-            let og = Og::new(&url, card, Arc::clone(colours), Arc::clone(&style));
-            images.add(path, Rank::Own, Output::made(og), source);
+#[query]
+pub async fn cards(cx: &Cx) -> Part {
+    let mut images = Part::default();
+    let tokens = cx.get(Text(styles::tokens_path())).await;
+    let look = (tokens.as_ref().as_ref())
+        .map_err(Clone::clone)
+        .and_then(|tokens| Look::parse(tokens).map_err(|error| format!("{error:#}")));
+    let look = match look {
+        Ok(look) => look,
+        Err(error) => {
+            images.problem(Diagnostic::error(styles::tokens_path(), error));
+            return images;
         }
-        images
+    };
+    let style = Arc::new(Style {
+        author: CONFIG.author.to_string(),
+        theme: look.theme,
+        icon: sources(cx, vec![icon::SOURCE.into()]).await.remove(0),
+        fonts: sources(cx, og_image::font_paths()).await,
+    });
+
+    let pages = cx.get(Pages).await;
+    let cards = cx.all(pages.values().cloned().map(PageCard)).await;
+    for (page, card) in pages.values().zip(cards) {
+        let (Some(route), Some(card)) = (page.route(), Option::clone(&card)) else {
+            continue;
+        };
+        let source = match page {
+            Page::Document(document) => Some(document.path()),
+            _ => None,
+        };
+        let url = route.preview_url();
+        // Outside the sections, a page has the colours of the blog.
+        let section = route.section().unwrap_or(Section::Stream(Stream::Blog));
+        let (_, colours) = (look.sections.iter())
+            .find(|(other, _)| *other == section)
+            .expect("each section has colours");
+        let path = url.trim_start_matches('/').into();
+        let og = Og::new(&url, card, Arc::clone(colours), Arc::clone(&style));
+        images.add(path, Rank::Own, Output::made(og), source);
     }
+    images
 }
 
 // --- Private implementation details ---
@@ -97,45 +91,39 @@ impl Look {
 
 /// What is on the image of a page. `None` only for a redirect, which names
 /// the image of the page it leads to.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct PageCard(Page);
-
-impl Query for PageCard {
-    type Output = Option<Card>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let titled = |text: &str, subtitle: Option<&str>| {
+#[query]
+async fn page_card(cx: &Cx, page: Page) -> Option<Card> {
+    let titled = |text: &str, subtitle: Option<&str>| {
+        Card::Title(Title {
+            text: text.to_string(),
+            subtitle: subtitle.map(ToString::to_string),
+            ..Default::default()
+        })
+    };
+    let index = |section: Section| titled(section.name(), section.lede());
+    Some(match page {
+        Page::Front => Card::Wordmark,
+        Page::Stream(stream) => index(Section::Stream(stream)),
+        Page::Tags => index(Section::Tags),
+        Page::Tag(tag) => {
+            let description = cx.get(TagDescription(tag.clone())).await;
             Card::Title(Title {
-                text: text.to_string(),
-                subtitle: subtitle.map(ToString::to_string),
+                text: tag,
+                label: Some(Section::Tags.name()),
+                prefix: Some("#"),
+                subtitle: Option::as_ref(&description).map(plain_text),
                 ..Default::default()
             })
-        };
-        let index = |section: Section| titled(section.name(), section.lede());
-        Some(match self.0 {
-            Page::Front => Card::Wordmark,
-            Page::Stream(stream) => index(Section::Stream(stream)),
-            Page::Tags => index(Section::Tags),
-            Page::Tag(tag) => {
-                let description = cx.get(TagDescription(tag.clone())).await;
-                Card::Title(Title {
-                    text: tag,
-                    label: Some(Section::Tags.name()),
-                    prefix: Some("#"),
-                    subtitle: Option::as_ref(&description).map(plain_text),
-                    ..Default::default()
-                })
-            }
-            Page::Document(document) => document_card(cx, document).await,
-            Page::Credits => {
-                let credits = DocumentFile::of_page(SitePage::Credits);
-                let credits = cx.get(DocumentSummary(credits)).await;
-                titled(&credits.title, Section::Credits.lede())
-            }
-            Page::NotFound => titled(not_found::TITLE, Some(not_found::LEDE)),
-            Page::Moved(_) => return None,
-        })
-    }
+        }
+        Page::Document(document) => document_card(cx, document).await,
+        Page::Credits => {
+            let credits = DocumentFile::of_page(SitePage::Credits);
+            let credits = cx.get(DocumentSummary(credits)).await;
+            titled(&credits.title, Section::Credits.lede())
+        }
+        Page::NotFound => titled(not_found::TITLE, Some(not_found::LEDE)),
+        Page::Moved(_) => return None,
+    })
 }
 
 async fn document_card(cx: &Cx, document: DocumentFile) -> Card {

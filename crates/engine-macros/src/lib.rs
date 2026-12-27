@@ -55,7 +55,7 @@ fn expand(function: ItemFn) -> syn::Result<Tokens> {
     }
     let mut inputs = sig.inputs.iter();
     let cx = match inputs.next() {
-        Some(input) => argument(input)?.name,
+        Some(input) => argument(input)?,
         None => {
             return Err(Error::new(
                 sig.span(),
@@ -64,6 +64,11 @@ fn expand(function: ItemFn) -> syn::Result<Tokens> {
         }
     };
     let arguments = inputs.map(argument).collect::<syn::Result<Vec<_>>>()?;
+    let Argument {
+        name: cx,
+        ty: cx_type,
+        ..
+    } = cx;
     let output = match &sig.output {
         ReturnType::Default => quote!(()),
         ReturnType::Type(_, ty) => quote!(#ty),
@@ -125,7 +130,7 @@ fn expand(function: ItemFn) -> syn::Result<Tokens> {
             }
 
             #(#others)*
-            async fn run(self, #cx: &::paxsite_engine::Cx) -> Self::Output {
+            async fn run(self, #cx: #cx_type) -> Self::Output {
                 let #pattern = self;
                 #block
             }

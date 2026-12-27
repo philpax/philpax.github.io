@@ -5,7 +5,7 @@ use paxsite_content::{
     md::{note_excerpt, plain_text},
     parse_markdown,
 };
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, query};
 
 use super::{
     documents::{Declared, Description, DocumentFile, metadata, published},
@@ -19,47 +19,40 @@ use crate::views::data::Summary;
 ///
 /// A document that can't be read is still listed: by the name of its file or folder, and by when
 /// that was first committed.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct DocumentSummary(pub DocumentFile);
-
-impl Query for DocumentSummary {
-    type Output = Summary;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let Self(file) = self;
-        let dates = cx.get(Dates(file.path().to_path_buf())).await;
-        let declared = cx.get(Declared(file.clone())).await;
-        let metadata = metadata(&declared).cloned();
-        let metadata =
-            metadata.unwrap_or_else(|| DocumentMetadata::titled(file.location().title()));
-        // Other pages only show these two of notes. For anything else they are left out, because
-        // the date of a file that isn't committed yet changes with every edit.
-        let (excerpt, last_modified) = match file.is_note() {
-            true => {
-                let description = cx.get(Description(file.clone())).await;
-                // A new export of the library counts as a change to the note that shows it.
-                let library = *cx.get(ShownLibraryDate(file.clone())).await;
-                let last_modified = library.max(Some(dates.last_commit));
-                (note_excerpt(&description), last_modified)
-            }
-            false => (None, None),
-        };
-        let title = parse_markdown(&metadata.title);
-        Summary {
-            source_path: file.path().to_path_buf(),
-            location: file.location().clone(),
-            title: plain_text(&title),
-            title_markdown: title,
-            short: metadata.short.as_deref().map(parse_markdown),
-            excerpt,
-            datetime: published(&declared, &dates),
-            last_modified,
-            tags: Option::clone(&*cx.get(DocumentTags(file)).await),
-            status: metadata.status,
-            authored_by: metadata.authored_by,
-            draft: metadata.draft,
-            standard_site_uri: metadata.standard_site.map(|record| record.uri),
+#[query]
+pub async fn document_summary(cx: &Cx, document: DocumentFile) -> Summary {
+    let file = document;
+    let dates = cx.get(Dates(file.path().to_path_buf())).await;
+    let declared = cx.get(Declared(file.clone())).await;
+    let metadata = metadata(&declared).cloned();
+    let metadata = metadata.unwrap_or_else(|| DocumentMetadata::titled(file.location().title()));
+    // Other pages only show these two of notes. For anything else they are left out, because
+    // the date of a file that isn't committed yet changes with every edit.
+    let (excerpt, last_modified) = match file.is_note() {
+        true => {
+            let description = cx.get(Description(file.clone())).await;
+            // A new export of the library counts as a change to the note that shows it.
+            let library = *cx.get(ShownLibraryDate(file.clone())).await;
+            let last_modified = library.max(Some(dates.last_commit));
+            (note_excerpt(&description), last_modified)
         }
+        false => (None, None),
+    };
+    let title = parse_markdown(&metadata.title);
+    Summary {
+        source_path: file.path().to_path_buf(),
+        location: file.location().clone(),
+        title: plain_text(&title),
+        title_markdown: title,
+        short: metadata.short.as_deref().map(parse_markdown),
+        excerpt,
+        datetime: published(&declared, &dates),
+        last_modified,
+        tags: Option::clone(&*cx.get(DocumentTags(file)).await),
+        status: metadata.status,
+        authored_by: metadata.authored_by,
+        draft: metadata.draft,
+        standard_site_uri: metadata.standard_site.map(|record| record.uri),
     }
 }
 

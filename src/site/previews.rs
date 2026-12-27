@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, query};
 
 use super::{
     attachments::{directory_of, files_beside},
@@ -15,54 +15,43 @@ use super::{
 use crate::previews::{self, Preview};
 
 /// Whether an image is large and beside a document, and so has previews.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct NeedsPreview(pub PathBuf);
-
-impl Query for NeedsPreview {
-    type Output = bool;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let Some(directory) = self.0.parent() else {
-            return false;
-        };
-        let beside = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
-        let has_document =
-            (beside.keys()).any(|name| DocumentFile::at(&directory.join(name)).is_some());
-        has_document
-            && cx
-                .get(ImageSize(self.0.clone()))
-                .await
-                .is_some_and(|size| previews::needs_preview(&self.0, size))
-    }
+#[query]
+pub async fn needs_preview(cx: &Cx, path: PathBuf) -> bool {
+    let Some(directory) = path.parent() else {
+        return false;
+    };
+    let beside = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
+    let has_document =
+        (beside.keys()).any(|name| DocumentFile::at(&directory.join(name)).is_some());
+    has_document
+        && cx
+            .get(ImageSize(path.clone()))
+            .await
+            .is_some_and(|size| previews::needs_preview(&path, size))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Previews;
-
-impl Query for Previews {
-    type Output = Part;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let mut images = Vec::new();
-        for document in &cx.get(Catalogue).await.in_sections {
-            let directory = directory_of(document);
-            let files = files_beside(cx, document).into_iter();
-            images.extend(files.map(|image| (directory.clone(), image)));
-        }
-        let needed = images.iter().map(|(_, image)| NeedsPreview(image.clone()));
-        let mut needed = cx.all(needed).await.into_iter();
-        images.retain(|_| *needed.next().expect("one answer for each image"));
-
-        let paths = images.iter().map(|(_, image)| image.clone()).collect();
-        let mut previews = Part::default();
-        for ((directory, _), image) in images.into_iter().zip(sources(cx, paths).await) {
-            for (name, preview) in Preview::both(&image) {
-                let (path, preview) = (directory.join(name), Output::made(preview));
-                previews.add(path, Rank::Document, preview, Some(&image.path));
-            }
-        }
-        previews
+/// The smaller versions of large images.
+#[query]
+pub async fn previews(cx: &Cx) -> Part {
+    let mut images = Vec::new();
+    for document in &cx.get(Catalogue).await.in_sections {
+        let directory = directory_of(document);
+        let files = files_beside(cx, document).into_iter();
+        images.extend(files.map(|image| (directory.clone(), image)));
     }
+    let needed = images.iter().map(|(_, image)| NeedsPreview(image.clone()));
+    let mut needed = cx.all(needed).await.into_iter();
+    images.retain(|_| *needed.next().expect("one answer for each image"));
+
+    let paths = images.iter().map(|(_, image)| image.clone()).collect();
+    let mut previews = Part::default();
+    for ((directory, _), image) in images.into_iter().zip(sources(cx, paths).await) {
+        for (name, preview) in Preview::both(&image) {
+            let (path, preview) = (directory.join(name), Output::made(preview));
+            previews.add(path, Rank::Document, preview, Some(&image.path));
+        }
+    }
+    previews
 }
 
 #[cfg(test)]

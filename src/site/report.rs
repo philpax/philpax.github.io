@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, query};
 
 use super::{
     catalogue::Catalogue,
@@ -18,49 +18,43 @@ use crate::diagnostics::Diagnostic;
 ///
 /// Most of it is found by going through every output and every part of the site. Only what neither
 /// of them shows is asked for by name.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct SiteReport;
+#[query]
+pub async fn site_report(cx: &Cx) -> Vec<Diagnostic> {
+    let mut found = BTreeSet::from_iter(cx.get(PartErrors).await.iter().cloned());
 
-impl Query for SiteReport {
-    type Output = Vec<Diagnostic>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let mut found = BTreeSet::from_iter(cx.get(PartErrors).await.iter().cloned());
-
-        let outputs = cx.get(Outputs).await;
-        let texts = outputs.values().filter_map(|output| match output {
-            Output::Text(text) => Some(text.clone()),
-            Output::Made(_) | Output::File(_) => None,
-        });
-        for text in cx.try_all(texts).await {
-            match text {
-                Ok(text) => found.extend(text.diagnostics.iter().cloned()),
-                Err(panicked) => _ = found.insert(Diagnostic::general(panicked)),
-            }
+    let outputs = cx.get(Outputs).await;
+    let texts = outputs.values().filter_map(|output| match output {
+        Output::Text(text) => Some(text.clone()),
+        Output::Made(_) | Output::File(_) => None,
+    });
+    for text in cx.try_all(texts).await {
+        match text {
+            Ok(text) => found.extend(text.diagnostics.iter().cloned()),
+            Err(panicked) => _ = found.insert(Diagnostic::general(panicked)),
         }
-        // Anything else that is wrong with these shows only once they are made.
-        let files: BTreeSet<_> = outputs.values().flat_map(Output::sources).collect();
-        let hashes = files.iter().map(|path| FileHash(path.to_path_buf()));
-        let hashes = cx.all(hashes).await;
-        for (path, hash) in files.into_iter().zip(hashes) {
-            if hash.is_none() {
-                let error = match cx.input(Stamp(path.to_path_buf())) {
-                    Some(_) => "it can't be read",
-                    None => "there is no such file",
-                };
-                found.insert(Diagnostic::error(path, error));
-            }
-        }
-
-        let documents = cx.get(Catalogue).await;
-        let links = cx.all(documents.all().cloned().map(LinkErrors));
-        found.extend(links.await.iter().flat_map(|errors| errors.iter().cloned()));
-        found.extend(cx.get(UnknownGardens).await.iter().cloned());
-        if let Err(error) = &*cx.get(Music).await {
-            found.insert(Diagnostic::error(paxsite_music::LIBRARY_PATH, error));
-        }
-        found.into_iter().collect()
     }
+    // Anything else that is wrong with these shows only once they are made.
+    let files: BTreeSet<_> = outputs.values().flat_map(Output::sources).collect();
+    let hashes = files.iter().map(|path| FileHash(path.to_path_buf()));
+    let hashes = cx.all(hashes).await;
+    for (path, hash) in files.into_iter().zip(hashes) {
+        if hash.is_none() {
+            let error = match cx.input(Stamp(path.to_path_buf())) {
+                Some(_) => "it can't be read",
+                None => "there is no such file",
+            };
+            found.insert(Diagnostic::error(path, error));
+        }
+    }
+
+    let documents = cx.get(Catalogue).await;
+    let links = cx.all(documents.all().cloned().map(LinkErrors));
+    found.extend(links.await.iter().flat_map(|errors| errors.iter().cloned()));
+    found.extend(cx.get(UnknownGardens).await.iter().cloned());
+    if let Err(error) = &*cx.get(Music).await {
+        found.insert(Diagnostic::error(paxsite_music::LIBRARY_PATH, error));
+    }
+    found.into_iter().collect()
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ use std::{
 };
 
 use paxsite_content::md::Node;
-use paxsite_engine::{Cx, Query};
+use paxsite_engine::{Cx, query};
 
 use super::{
     catalogue::Catalogue,
@@ -21,79 +21,56 @@ use crate::{
 
 /// The page that shows a document. `None` if there is no such page: nothing is there, it's a
 /// draft on a site without them, or it only redirects. Links to any of those are broken.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct LinkTarget(pub DocumentFile);
-
-impl Query for LinkTarget {
-    type Output = Option<Route>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        cx.input(Stamp(self.0.path().to_path_buf()))?;
-        match &*cx.get(Declared(self.0.clone())).await {
-            Ok(Declaration::Document(metadata)) if metadata.draft => {
-                cx.input(Settings).filter(|settings| settings.drafts)?;
-            }
-            Ok(Declaration::Redirect(_)) => return None,
-            // One that can't be read has a page, which says why.
-            Ok(Declaration::Document(_)) | Err(_) => {}
+#[query]
+pub async fn link_target(cx: &Cx, document: DocumentFile) -> Option<Route> {
+    cx.input(Stamp(document.path().to_path_buf()))?;
+    match &*cx.get(Declared(document.clone())).await {
+        Ok(Declaration::Document(metadata)) if metadata.draft => {
+            cx.input(Settings).filter(|settings| settings.drafts)?;
         }
-        Some(self.0.route())
+        Ok(Declaration::Redirect(_)) => return None,
+        // One that can't be read has a page, which says why.
+        Ok(Declaration::Document(_)) | Err(_) => {}
     }
+    Some(document.route())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct RedirectTarget(pub DocumentFile);
-
-impl Query for RedirectTarget {
-    type Output = Result<Route, String>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let Ok(Declaration::Redirect(target)) = &*cx.get(Declared(self.0.clone())).await else {
-            return Err("it does not redirect".to_string());
-        };
-        if target.contains('#') {
-            return Err(format!(
-                "it redirects to {target:?}, but can only lead to a whole page"
-            ));
-        }
-        let page = match linked_document(&self.0, target) {
-            Some(document) => Option::clone(&*cx.get(LinkTarget(document)).await),
-            None => None,
-        };
-        page.ok_or_else(|| format!("it redirects to {target:?}, where there is no page"))
+/// The page that a note redirects to.
+#[query]
+pub async fn redirect_target(cx: &Cx, document: DocumentFile) -> Result<Route, String> {
+    let Ok(Declaration::Redirect(target)) = &*cx.get(Declared(document.clone())).await else {
+        return Err("it does not redirect".to_string());
+    };
+    if target.contains('#') {
+        return Err(format!(
+            "it redirects to {target:?}, but can only lead to a whole page"
+        ));
     }
+    let page = match linked_document(&document, target) {
+        Some(document) => Option::clone(&*cx.get(LinkTarget(document)).await),
+        None => None,
+    };
+    page.ok_or_else(|| format!("it redirects to {target:?}, where there is no page"))
 }
 
 /// The fragments that links to a document can have, or `None` if it can't be read.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Anchors(pub DocumentFile);
-
-impl Query for Anchors {
-    type Output = Option<BTreeSet<String>>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        cx.get(Raw(self.0.clone())).await.as_ref().as_ref().ok()?;
-        let body = cx.get(DocumentBody(self.0)).await;
-        Some(markdown::Anchors::of(&body.root).into_all().collect())
-    }
+#[query]
+pub async fn anchors(cx: &Cx, document: DocumentFile) -> Option<BTreeSet<String>> {
+    cx.get(Raw(document.clone())).await.as_ref().as_ref().ok()?;
+    let body = cx.get(DocumentBody(document)).await;
+    Some(markdown::Anchors::of(&body.root).into_all().collect())
 }
 
 /// The links in a document that lead to no page, or to no heading of one.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct LinkErrors(pub DocumentFile);
-
-impl Query for LinkErrors {
-    type Output = Vec<Diagnostic>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let mut errors = Vec::new();
-        for url in cx.get(Links(self.0.clone())).await.iter() {
-            if let Some(error) = link_error(cx, &self.0, url).await {
-                errors.push(Diagnostic::error(self.0.path(), error));
-            }
+#[query]
+pub async fn link_errors(cx: &Cx, document: DocumentFile) -> Vec<Diagnostic> {
+    let mut errors = Vec::new();
+    for url in cx.get(Links(document.clone())).await.iter() {
+        if let Some(error) = link_error(cx, &document, url).await {
+            errors.push(Diagnostic::error(document.path(), error));
         }
-        errors
     }
+    errors
 }
 
 /// The file that a relative URL leads to, from the site root.
@@ -106,35 +83,24 @@ pub fn linked_file(reference: &Reference) -> PathBuf {
 // --- Private implementation details ---
 
 /// The URL of every link in a document, as it is written.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct Links(DocumentFile);
-
-impl Query for Links {
-    type Output = Vec<String>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let body = cx.get(DocumentBody(self.0)).await;
-        let links = body.root.descendants().filter_map(|node| match node {
-            Node::Link(link) => Some(link.url.clone()),
-            _ => None,
-        });
-        links.collect()
-    }
+#[query]
+async fn links(cx: &Cx, document: DocumentFile) -> Vec<String> {
+    let body = cx.get(DocumentBody(document)).await;
+    let links = body.root.descendants().filter_map(|node| match node {
+        Node::Link(link) => Some(link.url.clone()),
+        _ => None,
+    });
+    links.collect()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct DocumentUrls;
-
-impl Query for DocumentUrls {
-    type Output = HashMap<String, DocumentFile>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let documents = cx.get(Catalogue).await;
-        let documents = documents.all();
-        documents
-            .map(|document| (document.location().url_path(), document.clone()))
-            .collect()
-    }
+/// The document at each URL.
+#[query]
+async fn document_urls(cx: &Cx) -> HashMap<String, DocumentFile> {
+    let documents = cx.get(Catalogue).await;
+    let documents = documents.all();
+    documents
+        .map(|document| (document.location().url_path(), document.clone()))
+        .collect()
 }
 
 /// The document that a relative URL in another one leads to, if one can be there.
