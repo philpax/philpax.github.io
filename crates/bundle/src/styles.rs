@@ -180,7 +180,9 @@ mod tests {
     /// The site's own, with the generated one that they import.
     fn site() -> Sources {
         let mut files = site_styles();
-        files.insert("syntax.css".into(), String::new());
+        for generated in ["syntax.css", "sections/all.css"] {
+            files.insert(generated.into(), String::new());
+        }
         of(files)
     }
 
@@ -302,7 +304,10 @@ mod tests {
     #[test]
     fn every_file_is_imported() {
         let sources = site_styles();
-        for name in sources.keys().filter(|name| *name != ENTRY) {
+        for name in sources
+            .keys()
+            .filter(|name| *name != ENTRY && !name.contains('/'))
+        {
             let import = format!("@import './{name}';");
             assert!(sources[ENTRY].contains(&import), "{name}");
         }

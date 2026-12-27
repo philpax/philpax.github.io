@@ -1,4 +1,4 @@
-//! The site's colours, marks and measures, read from the sheet's tokens. The
+//! The site's colours, marks and measures, read from its stylesheets. The
 //! images always use the dark theme (the second `light-dark()` value).
 
 use anyhow::Context as _;
@@ -74,16 +74,16 @@ impl Theme {
 }
 
 impl Colours {
-    /// `token` is the section's name in the tokens, such as `post`. `css` is the text of
-    /// `tokens.css`.
-    pub fn parse(css: &str, token: &str) -> anyhow::Result<Self> {
-        let mark = format!("--icon-{token}");
+    /// `css` is the stylesheet of the section, and the one that computes the colours of each section
+    /// from that.
+    pub fn parse(css: &str) -> anyhow::Result<Self> {
+        const ICON: &str = "--icon";
         Ok(Self {
-            accent: colour(css, &format!("--c-{token}"))?,
-            solid: colour(css, &format!("--c-{token}-solid"))?,
-            mark: value(css, &mark)
+            accent: colour(css, "--section-colour")?,
+            solid: colour(css, "--section-solid")?,
+            mark: value(css, ICON)
                 .is_ok()
-                .then(|| icon(css, &mark))
+                .then(|| icon(css, ICON))
                 .transpose()?,
         })
     }
@@ -108,7 +108,7 @@ fn measure(css: &str, name: &str) -> anyhow::Result<f64> {
 fn value<'a>(css: &'a str, name: &str) -> anyhow::Result<&'a str> {
     let start = css
         .find(&format!("{name}:"))
-        .with_context(|| format!("the tokens have no {name}"))?
+        .with_context(|| format!("there is no {name}"))?
         + name.len()
         + 1;
     let end = css[start..]
@@ -206,16 +206,16 @@ mod tests {
     use super::*;
     use crate::share::layout::hex;
 
-    const CSS: &str = "--hue-post: 297;\n--c-post-solid: oklch(42% 0.185 var(--hue-post));\n--c-post: light-dark(var(--c-post-solid), oklch(74% 0.115 var(--hue-post)));\n--canvas-dark: oklch(17% 0.022 297);\n--icon-post: url(\"data:image/svg+xml,%3Csvg stroke='%23000'/%3E\");";
+    const CSS: &str = "--section-hue: 297;\n--section-solid: oklch(42% 0.185 var(--section-hue));\n--section-colour: light-dark(var(--section-solid), oklch(74% 0.115 var(--section-hue)));\n--canvas-dark: oklch(17% 0.022 297);\n--icon: url(\"data:image/svg+xml,%3Csvg stroke='%23000'/%3E\");";
 
     #[test]
     fn reads_the_dark_value_and_looks_up_vars() {
         assert_eq!(
-            hex(colour(CSS, "--c-post").unwrap()),
+            hex(colour(CSS, "--section-colour").unwrap()),
             hex(oklch_to_srgb(0.74, 0.115, 297.0))
         );
         assert_eq!(
-            hex(colour(CSS, "--c-post-solid").unwrap()),
+            hex(colour(CSS, "--section-solid").unwrap()),
             hex(oklch_to_srgb(0.42, 0.185, 297.0))
         );
     }
@@ -244,6 +244,6 @@ mod tests {
 
     #[test]
     fn icons_are_drawn_in_white() {
-        assert_eq!(icon(CSS, "--icon-post").unwrap(), "<svg stroke='#fff'/>");
+        assert_eq!(icon(CSS, "--icon").unwrap(), "<svg stroke='#fff'/>");
     }
 }

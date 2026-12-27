@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 anyhow = { workspace = true }
+lightningcss = { workspace = true }
 # HarfBuzz subsetter and instancer (the `sys` module exposes the axis calls the safe API lacks),
 # WOFF2 encoder, HTML parser.
 mkwebfont_hb-subset = "0.5"

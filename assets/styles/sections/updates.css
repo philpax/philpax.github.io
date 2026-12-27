@@ -1,0 +1,12 @@
+/* Teal, with a feed. */
+:scope {
+  --section-hue: 196;
+  --section-chroma: 0.105;
+  --section-chroma-dark: 0.095;
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.2 8.4a4.6 4.6 0 0 1 4.6 4.6'/%3E%3Cpath d='M3.2 4.4a8.6 8.6 0 0 1 8.6 8.6'/%3E%3Ccircle cx='3.5' cy='12.6' r='1.1' fill='%23000' stroke='none'/%3E%3C/svg%3E");
+
+  --garden-start: url('/margins/barbeau.svg');
+  --garden-end: url('/margins/jasmin.svg');
+  --garden-start-reach: url('/margins/barbeau-wide.svg');
+  --garden-end-reach: url('/margins/jasmin-wide.svg');
+}

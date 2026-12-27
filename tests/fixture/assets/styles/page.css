@@ -1,7 +1,20 @@
 .site {
   color: var(--ink);
+  font-family: var(--f-ui);
   --garden-start: url('/margins/ancolie.svg');
+}
+.site-brand {
+  font-family: var(--f-wordmark);
+}
+.prose {
+  font-family: var(--f-body);
 }
 .prose a::after {
   content: '\2197';
+}
+.site :where(h1, h2, h3) {
+  font-family: var(--f-display);
+}
+.site code {
+  font-family: var(--f-mono);
 }

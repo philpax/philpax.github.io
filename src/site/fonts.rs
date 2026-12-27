@@ -2,7 +2,7 @@
 
 use futures_util::future::join_all;
 use paxsite_engine::{Cx, files::sources, query};
-use paxsite_fonts::{self as fonts, Characters, Font, FontFile};
+use paxsite_fonts::{self as fonts, Characters, Families, Font, FontFile};
 
 use super::{
     bundles::{script, sheet},
@@ -10,7 +10,7 @@ use super::{
     outputs::{File, Output, Page, Rendered},
     pages::pages,
 };
-use crate::{diagnostics::Diagnostic, gardens, route::Asset};
+use crate::{diagnostics::Diagnostic, gardens, layout::STYLES, route::Asset};
 
 /// The files of the fonts that the stylesheet names.
 #[query]
@@ -86,14 +86,27 @@ async fn needed_fonts(cx: &Cx) -> Vec<Font> {
     fonts::cut(&characters, sources)
 }
 
-/// The characters that a page sets in each face.
+/// Which elements the stylesheet sets in which family, or `None` if that can't be found out.
+#[query]
+async fn sheet_families(cx: &Cx) -> Option<Families> {
+    let sheet = cx.get(sheet()).await;
+    Families::of(Option::as_ref(&sheet)?)
+        .map_err(|error| cx.report(Diagnostic::error(STYLES, error.to_string())))
+        .ok()
+}
+
+/// The characters that a page sets in each family.
 #[query]
 async fn page_characters(cx: &Cx, page: Page) -> Characters {
     let page = cx.get(page).await;
     // One that leads to another has no style.
     let has_sheet = page.loads.contains(&Asset::Stylesheet.output());
     let html = page.text.as_deref().filter(|_| has_sheet);
-    Characters::of_page(html.unwrap_or_default())
+    let families = cx.get(sheet_families()).await;
+    match (html, &*families) {
+        (Some(html), Some(families)) => Characters::of_page(html, families),
+        _ => Characters::default(),
+    }
 }
 
 #[cfg(test)]

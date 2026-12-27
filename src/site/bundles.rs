@@ -1,29 +1,43 @@
 //! The stylesheet and the script that every page loads.
 
-use std::path::Path;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use paxsite_bundle::{scripts, styles};
-use paxsite_content::listing;
+use paxsite_content::{CONFIG, SectionId, listing};
 use paxsite_engine::{Cx, EntryKind, files, query};
 
 use super::outputs::{File, Output, Rendered, TextOutput};
 use crate::{
     diagnostics::Diagnostic,
-    layout::{SCRIPTS, STYLES},
+    layout::{SCRIPTS, SECTION_STYLES, STYLES},
     route::Asset,
 };
 
 /// The stylesheet without its `@font-face` rules, or `None` if it has errors.
 #[query]
 pub async fn sheet(cx: &Cx) -> Option<String> {
-    let sources = read(cx, STYLES, ".css").await?;
-    let files = sources.into_iter().map(|source| (source.name, source.text));
-    let highlighting = ("syntax.css".to_string(), paxsite_syntax::theme::css());
+    let (sources, sections) = futures_util::join!(read(cx, STYLES, ".css"), section_styles(cx));
+    let sources = sources?.into_iter().chain(sections?);
+    let highlighting = SourceText {
+        name: "syntax.css".to_string(),
+        text: paxsite_syntax::theme::css(),
+    };
+    let files = sources.chain([highlighting]);
     let sheet = styles::bundle(&styles::Sources {
         directory: STYLES.into(),
-        files: files.chain([highlighting]).collect(),
+        files: files.map(|source| (source.name, source.text)).collect(),
     });
     sheet.map_err(|error| cx.report(error)).ok()
+}
+
+/// The stylesheet of a section, from the site root.
+pub fn section_style_path(section: SectionId) -> PathBuf {
+    Path::new(SECTION_STYLES)
+        .join(section.name)
+        .with_extension("css")
 }
 
 /// The script that every page loads.
@@ -49,6 +63,48 @@ pub fn files() -> [File; 2] {
 }
 
 // --- Private implementation details ---
+
+/// The stylesheets of the sections, each limited to where it applies, and one that imports them
+/// all. `None` if any is missing or is that of no section.
+async fn section_styles(cx: &Cx) -> Option<Vec<SourceText>> {
+    let found = read(cx, SECTION_STYLES, ".css").await?;
+    let mut others: BTreeMap<_, _> = found
+        .into_iter()
+        .map(|file| (file.name, file.text))
+        .collect();
+    let mut is_complete = true;
+    let mut error = |path: PathBuf, error: &str| {
+        cx.report(Diagnostic::error(path, error));
+        is_complete = false;
+    };
+    let mut files = Vec::new();
+    let mut imports = String::new();
+    for (index, section) in CONFIG.sections().enumerate() {
+        let name = format!("{}.css", section.name);
+        let Some(text) = others.remove(&name) else {
+            error(section_style_path(section), "there is no such file");
+            continue;
+        };
+        // A page outside the sections looks like the first, but for what the tokens say.
+        let root = if index == 0 { ":where(:root), " } else { "" };
+        let name_only = section.name;
+        let scope = format!("{root}[data-section='{name_only}'], [data-to='{name_only}']");
+        imports += &format!("@import './{name}';\n");
+        files.push(SourceText {
+            name: format!("sections/{name}"),
+            text: text.replace(":scope", &scope),
+        });
+    }
+    for name in others.keys() {
+        let path = Path::new(SECTION_STYLES).join(name);
+        error(path, "there is no section of this name");
+    }
+    files.push(SourceText {
+        name: "sections/all.css".to_string(),
+        text: imports,
+    });
+    is_complete.then_some(files)
+}
 
 struct SourceText {
     name: String,
@@ -83,7 +139,7 @@ async fn read(cx: &Cx, directory: &str, extension: &str) -> Option<Vec<SourceTex
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::site::tests::{TestSite, problems};
+    use crate::site::tests::{TestSite, errors_after, problems};
 
     const SITE: &str = "assets/styles/site.css";
 
@@ -117,5 +173,20 @@ mod tests {
         let bundle = site.get(script()).await.text.unwrap();
         assert!(bundle.contains("window.added="), "{bundle}");
         assert!(!bundle.contains("tested"), "{bundle}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_section_has_a_stylesheet_and_nothing_else_has() {
+        let errors = errors_after(|site| {
+            site.remove("assets/styles/sections/tags.css");
+            site.save("assets/styles/sections/gone.css", "");
+        });
+        assert_eq!(
+            errors.await,
+            [
+                "error: assets/styles/sections/gone.css: there is no section of this name",
+                "error: assets/styles/sections/tags.css: there is no such file",
+            ]
+        );
     }
 }

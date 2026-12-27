@@ -3,9 +3,7 @@
 use paxhtml::{Element, builder::Builder, bumpalo::Bump, html};
 
 use super::{Code, Heading, Piece, Text};
-use crate::views::components::{
-    self as shown, HeadingProps, code_block, destination_class, footnote,
-};
+use crate::views::components::{self as shown, HeadingProps, code_block, data_to, footnote};
 
 /// Where a piece of text is drawn.
 #[derive(Clone, Copy)]
@@ -114,13 +112,13 @@ impl<'a> Rendering<'a> {
                 if self.is_entry {
                     return children;
                 }
-                let class = match url.starts_with('#') {
-                    true => Some("link-here".to_string()),
-                    false => destination_class(url),
+                let look = match url.starts_with('#') {
+                    true => Some(b.attr(("class", "link-here"))),
+                    false => data_to(bump, url),
                 };
                 let attrs = [
                     Some(b.attr(("href", url.as_str()))),
-                    class.map(|class| b.attr(("class", class.as_str()))),
+                    look,
                     (title.as_ref()).map(|title| b.attr(("title", title.as_str()))),
                 ];
                 b.a(attrs.into_iter().flatten())(children)

@@ -22,6 +22,7 @@ use paxsite_images::{
 };
 
 use super::{
+    bundles::section_style_path,
     outputs::{File, Output, Page},
     pages::pages,
 };
@@ -30,20 +31,12 @@ use crate::{diagnostics::Diagnostic, layout::STYLES, views::not_found};
 /// The image of every page. There are none if the tokens can't be read.
 #[query]
 pub async fn cards(cx: &Cx) -> Vec<File> {
-    let tokens = cx.get(files::text(tokens_path())).await;
-    let look = (tokens.as_ref().as_ref())
-        .map_err(ToString::to_string)
-        .and_then(|tokens| Look::parse(tokens).map_err(|error| format!("{error:#}")));
-    let look = match look {
-        Ok(look) => look,
-        Err(error) => {
-            cx.report(Diagnostic::error(tokens_path(), error));
-            return vec![];
-        }
+    let Some(look) = &*cx.get(look()).await else {
+        return vec![];
     };
     let style = Arc::new(Style {
         author: CONFIG.author.to_string(),
-        theme: look.theme,
+        theme: look.theme.clone(),
         icon: sources(cx, [icon::SOURCE.into()]).await.remove(0),
         fonts: sources(cx, share::font_paths()).await,
     });
@@ -78,27 +71,45 @@ pub async fn cards(cx: &Cx) -> Vec<File> {
 
 // --- Private implementation details ---
 
-/// The images are drawn with the colours and the measures of the stylesheet.
-fn tokens_path() -> PathBuf {
-    Path::new(STYLES).join("tokens.css")
-}
-
-struct Look {
+#[derive(PartialEq)]
+struct Looks {
     theme: Theme,
     sections: Vec<(SectionId, Arc<Colours>)>,
 }
 
-impl Look {
-    fn parse(tokens: &str) -> anyhow::Result<Self> {
-        let sections = CONFIG.sections().map(|section| {
-            let colours = Colours::parse(tokens, section.name)?;
-            Ok((section, Arc::new(colours)))
-        });
-        Ok(Self {
-            theme: Theme::parse(tokens)?,
-            sections: sections.collect::<anyhow::Result<_>>()?,
-        })
+/// The colours and the measures of the stylesheet, or `None` if any can't be read.
+#[query]
+async fn look(cx: &Cx) -> Option<Looks> {
+    let tokens = styles(cx, "tokens.css".into()).await?;
+    let theme = Theme::parse(&tokens);
+    let theme = reported(cx, Path::new(STYLES).join("tokens.css"), theme);
+    let shared = styles(cx, "sections.css".into()).await?;
+    let mut sections = Vec::new();
+    for section in CONFIG.sections() {
+        let path = section_style_path(section);
+        let own = cx.get(files::text(&path)).await;
+        // One that isn't there is an error of the stylesheet.
+        let own = own.as_ref().as_ref().ok()?;
+        let colours = Colours::parse(&[own, &shared].map(String::as_str).join("\n"));
+        sections.push((section, Arc::new(reported(cx, path, colours)?)));
     }
+    Some(Looks {
+        theme: theme?,
+        sections,
+    })
+}
+
+/// One of the shared stylesheets. `None` if it can't be read, which is an error of the stylesheet
+/// that imports it.
+async fn styles(cx: &Cx, name: PathBuf) -> Option<String> {
+    let text = cx.get(files::text(Path::new(STYLES).join(name))).await;
+    Result::clone(&*text).ok()
+}
+
+fn reported<T>(cx: &Cx, path: PathBuf, result: anyhow::Result<T>) -> Option<T> {
+    result
+        .map_err(|error| cx.report(Diagnostic::error(path, format!("{error:#}"))))
+        .ok()
 }
 
 /// What is on the image of a page. `None` only for a redirect, which names
@@ -211,7 +222,7 @@ mod tests {
         assert_eq!(site.get(cards()).await, []);
         assert_eq!(
             problems(&site, cards()).await,
-            ["error: assets/styles/tokens.css: the tokens have no --canvas-dark"]
+            ["error: assets/styles/tokens.css: there is no --canvas-dark"]
         );
     }
 }

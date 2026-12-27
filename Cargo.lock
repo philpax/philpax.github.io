@@ -4552,6 +4552,7 @@ name = "paxsite-fonts"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "lightningcss",
  "mkwebfont_hb-subset",
  "paxsite-engine",
  "paxsite-testing",

@@ -69,7 +69,7 @@ async fn links_lead_to_pages_and_images_to_their_sizes() {
                     <CityPoster image=\"wide.png\"></CityPoster>";
     let html = content.get(shown(markdown, NOTE, Place::Page)).await;
     for expected in [
-        r##"href="/notes/a/#part" class="link-notes""##,
+        r##"href="/notes/a/#part" data-to="notes""##,
         // This is reported with all other links.
         r#"href="gone.md""#,
         r#"<a href="wide.png"><img src="wide_preview.png""#,
@@ -106,13 +106,13 @@ async fn a_link_within_the_page_says_so() {
     let html = page(markdown).await;
     for expected in [
         r##"<a href="#below" class="link-here">below</a>"##,
-        r#"<a href="/blog/" class="link-blog">the blog</a>"#,
+        r#"<a href="/blog/" data-to="blog">the blog</a>"#,
     ] {
         assert!(html.contains(expected), "no {expected} in {html}");
     }
     // On any other page, it leads to the document.
     let (html, _) = show(&[], markdown, Place::Line).await;
-    let expected = r##"<a href="/notes/test/#below" class="link-notes">below</a>"##;
+    let expected = r##"<a href="/notes/test/#below" data-to="notes">below</a>"##;
     assert!(html.contains(expected), "{html}");
 }
 
@@ -134,7 +134,7 @@ async fn a_document_is_drawn_in_sections_without_a_container() {
     assert_eq!(html.matches("<section>").count(), 1);
     assert!(!html.contains(r#"class="prose""#));
     for expected in [
-        r##"<h2 id="a-heading-with-a-link"><a class="heading-anchor" href="#a-heading-with-a-link"># </a>A heading with <a href="/notes/foo" class="link-notes">a link</a></h2>"##,
+        r##"<h2 id="a-heading-with-a-link"><a class="heading-anchor" href="#a-heading-with-a-link"># </a>A heading with <a href="/notes/foo" data-to="notes">a link</a></h2>"##,
         r#"<pre><span class="code-language">rust</span><code>"#,
     ] {
         assert!(html.contains(expected), "no {expected} in {html}");

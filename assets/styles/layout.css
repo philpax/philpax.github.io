@@ -12,7 +12,6 @@ html {
 /* The root is the container for width queries: the site responds to its own
    width, not the window's. */
 .site {
-  --hue: var(--c-blog);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -198,12 +197,11 @@ html {
 /* Primary nav: a box per section, in its solid hue so white text holds in both
    themes. The current section is a shade, not a weight, to avoid reflow. */
 .site > header nav {
-  --c-blog: var(--c-blog-solid);
-  --c-updates: var(--c-updates-solid);
-  --c-notes: var(--c-notes-solid);
-  --c-tags: var(--c-tags-solid);
   min-width: 0;
   max-width: 100%;
+}
+.site > header nav [data-to] {
+  --hue: var(--section-solid);
 }
 /* Too narrow for its row, it scrolls rather than wraps or clips. */
 .site > header nav ul {

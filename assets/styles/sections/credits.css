@@ -1,0 +1,9 @@
+/* Green, without an icon. */
+:scope {
+  --section-hue: 145;
+  --section-chroma: 0.12;
+  --section-chroma-dark: 0.105;
+
+  --garden-start: url('/margins/lierre.svg');
+  --garden-end: url('/margins/trefle.svg');
+}

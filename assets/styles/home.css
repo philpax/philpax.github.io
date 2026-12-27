@@ -65,7 +65,10 @@
   font-size: var(--text-xs);
   font-weight: var(--font-weight-bold);
   color: white;
-  background: var(--cover);
+}
+/* In place of a picture. */
+span.listening-cover {
+  background: var(--accent-solid);
 }
 img.listening-cover {
   object-fit: cover;

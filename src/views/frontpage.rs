@@ -203,7 +203,7 @@ fn listening_list<'a>(bump: &'a Bump, albums: &[ListenedAlbum]) -> Element<'a> {
                         <img class="listening-cover" src={src.clone()} alt="" loading="lazy" />
                     },
                     None => html! { in bump;
-                        <span class="listening-cover" ariaHidden="true" style={cover_style(i)}>
+                        <span class="listening-cover" ariaHidden="true" {cover_colour(bump, i)}>
                             {initials(&album.album)}
                         </span>
                     },
@@ -230,10 +230,9 @@ fn listening_list<'a>(bump: &'a Bump, albums: &[ListenedAlbum]) -> Element<'a> {
 }
 
 /// Albums without a picture have the colours of the sections, in turn.
-fn cover_style(index: usize) -> String {
-    let section = CONFIG.sections().cycle().nth(index);
-    let name = section.map_or("", |section| section.name);
-    format!("--cover: var(--c-{name}-solid)")
+fn cover_colour(bump: &Bump, index: usize) -> Option<Attribute<'_>> {
+    let section = CONFIG.sections().cycle().nth(index)?;
+    Some(Attribute::new(bump, "data-section", section.name))
 }
 
 /// The first letters of a title's first two words, or its first two letters if one word.

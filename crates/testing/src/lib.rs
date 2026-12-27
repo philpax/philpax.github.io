@@ -109,10 +109,11 @@ fn run_git(directory: &Path, arguments: &[&str], environment: &[(&str, &str)]) {
 }
 
 /// What the fixture takes from the site itself, since it is large or has to be the same.
-const SHARED: [&str; 5] = [
+const SHARED: [&str; 6] = [
     "assets/source/fonts",
     "assets/source/icon.png",
     "assets/source/eglantine/figures/abeille.png",
     "assets/source/eglantine/src",
+    "assets/styles/sections.css",
     "assets/styles/tokens.css",
 ];

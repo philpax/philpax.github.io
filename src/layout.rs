@@ -13,6 +13,8 @@ pub const ROOTS: &[&str] = &[CONTENT_DIR, STATIC, BAKED, STYLES, SCRIPTS, SOURCE
 /// Files that are published as they are.
 pub const STATIC: &str = "static";
 pub const STYLES: &str = "assets/styles";
+/// Has a stylesheet for each section, by its name.
+pub const SECTION_STYLES: &str = "assets/styles/sections";
 pub const SCRIPTS: &str = "assets/scripts";
 
 pub const CACHE: &str = ".cache";

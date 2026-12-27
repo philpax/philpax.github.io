@@ -8,11 +8,12 @@ use paxsite_engine::{Artifact, Disk, Make, Source, sha256};
 use serde::Serialize;
 
 mod axes;
+mod families;
 mod subset;
 mod text;
 pub use axes::{Axis, instance};
+pub use families::Families;
 pub use text::Characters;
-use text::Role;
 pub use text::css_content_strings;
 
 /// Original fonts and their licences, from the site root.
@@ -65,7 +66,7 @@ pub fn cut(characters: &Characters, sources: Vec<Source>) -> Vec<Font> {
         make: Artifact::new(CutFont {
             source,
             axes: face.axes,
-            characters: characters.of_role(face.role).collect(),
+            characters: characters.of_family(face.family).collect(),
         }),
     });
     fonts.collect()
@@ -148,12 +149,14 @@ fn failure(source: &Source) -> String {
 struct Face {
     /// The served file's stem.
     name: &'static str,
-    /// The family `tokens.css` names.
+    /// The family that the stylesheet names.
     family: &'static str,
     italic: bool,
     /// The file under `SOURCE_DIR`.
     source: &'static str,
-    role: Role,
+    /// Whether it only sets text that is on the pages when they are built, and nothing that the
+    /// stylesheet or the script draws.
+    is_static: bool,
     /// An axis that isn't here keeps its full range. The face's `font-weight` in the sheet is that of the weight axis, or 400
     /// without one.
     axes: &'static [Axis],
@@ -178,7 +181,7 @@ const FACES: &[Face] = &[
         family: "Source Serif 4 Variable",
         italic: false,
         source: "sourceserif4/SourceSerif4[opsz,wght].ttf",
-        role: Role::Body,
+        is_static: false,
         // Prose 17px, small text down to 12px, standfirst 20px.
         axes: &[
             Axis::Range(WEIGHT, 400.0, 700.0),
@@ -190,7 +193,7 @@ const FACES: &[Face] = &[
         family: "Source Serif 4 Variable",
         italic: true,
         source: "sourceserif4/SourceSerif4-Italic[opsz,wght].ttf",
-        role: Role::Body,
+        is_static: false,
         axes: &[
             Axis::Range(WEIGHT, 400.0, 700.0),
             Axis::Range(OPTICAL_SIZE, 12.0, 20.0),
@@ -201,7 +204,7 @@ const FACES: &[Face] = &[
         family: "Fraunces Variable",
         italic: false,
         source: "fraunces/Fraunces[SOFT,WONK,opsz,wght].ttf",
-        role: Role::Display,
+        is_static: false,
         // Headings `--text-lg` (20px) to `--text-4xl` (42px).
         axes: &[
             Axis::Range(WEIGHT, 400.0, 600.0),
@@ -215,7 +218,7 @@ const FACES: &[Face] = &[
         family: "Figtree Variable",
         italic: false,
         source: "figtree/Figtree[wght].ttf",
-        role: Role::Ui,
+        is_static: false,
         axes: &[Axis::Range(WEIGHT, 400.0, 700.0)],
     },
     Face {
@@ -223,7 +226,7 @@ const FACES: &[Face] = &[
         family: "Alegreya Variable",
         italic: false,
         source: "alegreya/Alegreya[wght].ttf",
-        role: Role::Wordmark,
+        is_static: true,
         axes: &[Axis::Pin(WEIGHT, 600.0)],
     },
     Face {
@@ -231,7 +234,7 @@ const FACES: &[Face] = &[
         family: "Iosevka",
         italic: false,
         source: "iosevka/Iosevka-Regular.ttf",
-        role: Role::Mono,
+        is_static: false,
         axes: &[],
     },
 ];
@@ -272,18 +275,6 @@ mod tests {
     }
 
     #[test]
-    fn every_family_is_one_the_sheet_names() {
-        let tokens = tokens();
-        for face in FACES {
-            assert!(
-                tokens.contains(&format!("'{}'", face.family)),
-                "{} is not in tokens.css",
-                face.family
-            );
-        }
-    }
-
-    #[test]
     fn every_weight_token_is_covered() {
         let weights: Vec<f32> = tokens()
             .lines()
@@ -292,7 +283,7 @@ mod tests {
             .map(|(_, v)| v.trim().trim_end_matches(';').parse().unwrap())
             .collect();
         assert!(!weights.is_empty());
-        for face in FACES.iter().filter(|f| f.role != Role::Wordmark) {
+        for face in FACES.iter().filter(|face| !face.is_static) {
             let Some((min, max)) = face.axes.iter().find_map(|a| match *a {
                 Axis::Range(WEIGHT, min, max) => Some((min, max)),
                 _ => None,
@@ -320,10 +311,10 @@ mod tests {
                 _ => None,
             });
             // The smallest and the largest size that the sheet sets the face in.
-            let sizes = match face.role {
-                Role::Body => Some(("--text-xs", "--text-lg")),
-                Role::Display => Some(("--text-lg", "--text-4xl")),
-                Role::Ui | Role::Mono | Role::Wordmark => None,
+            let sizes = match face.name {
+                "source-serif-4" | "source-serif-4-italic" => Some(("--text-xs", "--text-lg")),
+                "fraunces" => Some(("--text-lg", "--text-4xl")),
+                _ => None,
             };
             let sizes = sizes.map(|(least, most)| (pixels(least), pixels(most)));
             assert_eq!(range, sizes, "{}", face.name);

@@ -67,10 +67,7 @@
 }
 
 /* The section mark, drawn in the colour of the text it leads. */
-.prose a.link-blog::before,
-.prose a.link-updates::before,
-.prose a.link-notes::before,
-.prose a.link-tags::before,
+.prose a[data-to]::before,
 .site > header nav a::before,
 .home-page [data-section] > header > h2::before {
   content: '';

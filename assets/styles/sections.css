@@ -1,54 +1,38 @@
 /* ========================================================================
-   SECTIONS — each section's colour and mark, chosen by where a page is and
-   where a link goes. Custom properties only.
+   SECTIONS — the colours and the icon of a section, on its pages and on the
+   links that lead to it. Each section has a file of its own in sections/,
+   which says how it differs from the others. In that, `:scope` stands for a
+   page of the section (`data-section`), and for a link to one (`data-to`).
+   For the first section it also stands for the root, so that a page outside
+   the sections looks like that one. Custom properties only.
    ======================================================================== */
 
-/* Where a page is: the section on the root, or on a block within it. */
-[data-section='blog'] {
-  --accent: var(--c-blog);
-  --accent-soft: var(--w-post);
-  --accent-solid: var(--c-blog-solid);
-  --icon: var(--icon-blog);
-  --garden-start: url('/margins/vesce.svg');
-  --garden-end: url('/margins/pensee.svg');
-  /* These reach across an empty side or margin column (see margins.css). */
-  --garden-start-reach: url('/margins/vesce-wide.svg');
-  --garden-end-reach: url('/margins/gesse.svg');
+/* Imports the file of each section. */
+@import './sections/all.css';
+
+:root,
+[data-section],
+[data-to] {
+  /* At the light theme's lightness in both themes, for boxes that carry white
+     text (the wordmark, the nav). */
+  --section-solid: oklch(42% var(--section-chroma) var(--section-hue));
+  --section-colour: light-dark(
+    var(--section-solid),
+    oklch(74% var(--section-chroma-dark) var(--section-hue))
+  );
+  /* The same hue at surface weight. */
+  --section-wash: light-dark(
+    oklch(94.5% 0.032 var(--section-hue)),
+    oklch(29.5% 0.058 var(--section-hue))
+  );
 }
-[data-section='updates'] {
-  --accent: var(--c-updates);
-  --accent-soft: var(--w-update);
-  --accent-solid: var(--c-updates-solid);
-  --icon: var(--icon-updates);
-  --garden-start: url('/margins/barbeau.svg');
-  --garden-end: url('/margins/jasmin.svg');
-  --garden-start-reach: url('/margins/barbeau-wide.svg');
-  --garden-end-reach: url('/margins/jasmin-wide.svg');
-}
-[data-section='notes'] {
-  --accent: var(--c-notes);
-  --accent-soft: var(--w-note);
-  --accent-solid: var(--c-notes-solid);
-  --icon: var(--icon-notes);
-  --garden-start: url('/margins/fougere.svg');
-  --garden-end: url('/margins/pervenche.svg');
-  /* No wide one for the start: the rail always fills the side column. */
-  --garden-end-reach: url('/margins/capillaire.svg');
-}
-[data-section='tags'] {
-  --accent: var(--c-tags);
-  --accent-soft: var(--w-tag);
-  --accent-solid: var(--c-tags-solid);
-  --icon: var(--icon-tags);
-  --garden-start: url('/margins/rose.svg');
-  --garden-end: url('/margins/pavot.svg');
-}
-[data-section='credits'] {
-  --accent: var(--c-credits);
-  --accent-soft: var(--w-credits);
-  --accent-solid: var(--c-credits-solid);
-  --garden-start: url('/margins/lierre.svg');
-  --garden-end: url('/margins/trefle.svg');
+
+/* Where a page is: the section on the page, or on a block within it. */
+:root,
+[data-section] {
+  --accent: var(--section-colour);
+  --accent-soft: var(--section-wash);
+  --accent-solid: var(--section-solid);
 }
 /* A tone is an accent for a block that is not a section. */
 [data-tone='elsewhere'] {
@@ -67,24 +51,12 @@
   --tint: color-mix(in oklab, var(--accent-soft) 72%, var(--canvas));
 }
 
-/* Where a link goes: each internal link carries one of these. One to elsewhere
-   on the page stays in its section. */
+/* Where a link goes. One to another site has the colour of the root, and one to
+   elsewhere on the page stays in its section. */
+:root,
+[data-to] {
+  --hue: var(--section-colour);
+}
 .link-here {
   --hue: var(--accent);
-}
-.link-blog {
-  --hue: var(--c-blog);
-  --icon: var(--icon-blog);
-}
-.link-updates {
-  --hue: var(--c-updates);
-  --icon: var(--icon-updates);
-}
-.link-notes {
-  --hue: var(--c-notes);
-  --icon: var(--icon-notes);
-}
-.link-tags {
-  --hue: var(--c-tags);
-  --icon: var(--icon-tags);
 }

@@ -26,10 +26,10 @@
       <div class="frame"><a href="/" class="site-brand"><img src="/icon.png" alt="" width="32" height="32">philpax</a>
         <nav aria-label="Primary">
           <ul>
-            <li><a href="/blog/" class="link-blog" aria-current="page">Writing</a></li>
-            <li><a href="/updates/" class="link-updates">Updates</a></li>
-            <li><a href="/notes/" class="link-notes">Notes</a></li>
-            <li><a href="/tags/" class="link-tags">Tags</a></li>
+            <li><a href="/blog/" data-to="blog" aria-current="page">Writing</a></li>
+            <li><a href="/updates/" data-to="updates">Updates</a></li>
+            <li><a href="/notes/" data-to="notes">Notes</a></li>
+            <li><a href="/tags/" data-to="tags">Tags</a></li>
           </ul>
         </nav>
       </div>
@@ -49,13 +49,13 @@
               <div class="metadata-segment metadata-draft"><span aria-hidden="true"> / </span><em>draft</em></div>
               <div class="metadata-segment metadata-tags"><span aria-hidden="true"> / </span>
                 <ul class="tag-list">
-                  <li><a href="/tags/building/" class="tag-link link-tags" style="--tag-hue: 14.4"><span class="tag-prefix" aria-hidden="true">#</span>building</a></li>
+                  <li><a href="/tags/building/" class="tag-link" data-to="tags" style="--tag-hue: 14.4"><span class="tag-prefix" aria-hidden="true">#</span>building</a></li>
                 </ul>
               </div>
             </div>
           </header>
           <div class="document-body prose">
-            <p>A draft that links to <a href="/blog/first-post/" class="link-blog">the first post</a>.</p>
+            <p>A draft that links to <a href="/blog/first-post/" data-to="blog">the first post</a>.</p>
           </div>
         </article>
       </div>

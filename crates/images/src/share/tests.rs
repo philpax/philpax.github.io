@@ -13,8 +13,8 @@ fn a_card_is_drawn_in_its_sections_colours() {
         hash: sha256(&std::fs::read(root.join(&path)).unwrap()),
         path,
     };
-    let tokens = std::fs::read_to_string(root.join("assets/styles/tokens.css")).unwrap();
-    let theme = Theme::parse(&tokens).unwrap();
+    let styles = paxsite_testing::site_styles();
+    let theme = Theme::parse(&styles["tokens.css"]).unwrap();
     let canvas = theme.palette.canvas;
     let style = Arc::new(Style {
         author: "Someone".into(),
@@ -29,7 +29,17 @@ fn a_card_is_drawn_in_its_sections_colours() {
         image.pixels().filter(is_near).count()
     };
     let [post, tag] = ["blog", "tags"].map(|section| {
-        let colours = Arc::new(Colours::parse(&tokens, section).unwrap());
+        let colours = Arc::new(
+            Colours::parse(
+                &[
+                    &styles[&format!("sections/{section}.css")],
+                    &styles["sections.css"],
+                ]
+                .map(String::as_str)
+                .join("\n"),
+            )
+            .unwrap(),
+        );
         let card = Card::Title(Title {
             text: "A title".into(),
             ..Default::default()

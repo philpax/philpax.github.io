@@ -26,10 +26,10 @@
       <div class="frame"><a href="/" class="site-brand"><img src="/icon.png" alt="" width="32" height="32">philpax</a>
         <nav aria-label="Primary">
           <ul>
-            <li><a href="/blog/" class="link-blog">Writing</a></li>
-            <li><a href="/updates/" class="link-updates">Updates</a></li>
-            <li><a href="/notes/" class="link-notes" aria-current="page">Notes</a></li>
-            <li><a href="/tags/" class="link-tags">Tags</a></li>
+            <li><a href="/blog/" data-to="blog">Writing</a></li>
+            <li><a href="/updates/" data-to="updates">Updates</a></li>
+            <li><a href="/notes/" data-to="notes" aria-current="page">Notes</a></li>
+            <li><a href="/tags/" data-to="tags">Tags</a></li>
           </ul>
         </nav>
       </div>
@@ -37,14 +37,14 @@
     <main id="content">
       <div class="frame page-grid notes-layout"><input type="checkbox" id="rail-hide" class="rail-hide-box sr-only" autocomplete="off" aria-label="Hide the notes index"><script>restoreRail()</script><label for="rail-hide" class="rail-show" title="Show the notes index"><span class="rail-icon" aria-hidden="true"></span></label>
         <nav aria-label="Notes" class="notes-rail stack">
-          <div class="rail-heading"><a href="/notes/" class="link-notes">Index</a><label for="rail-hide" class="rail-hide" title="Hide the notes index"><span class="rail-icon" aria-hidden="true"></span></label></div><input type="checkbox" id="rail-toggle" class="rail-toggle-box sr-only" autocomplete="off" checked><label for="rail-toggle" class="rail-toggle">Index</label>
+          <div class="rail-heading"><a href="/notes/" data-to="notes">Index</a><label for="rail-hide" class="rail-hide" title="Hide the notes index"><span class="rail-icon" aria-hidden="true"></span></label></div><input type="checkbox" id="rail-toggle" class="rail-toggle-box sr-only" autocomplete="off" checked><label for="rail-toggle" class="rail-toggle">Index</label>
           <div id="notes-tree" class="rail-tree stack"><label hidden><span class="sr-only">Filter notes by title or section</span><input type="search" placeholder="title or section" class="rail-search"></label>
             <ul class="notes-level stack">
               <li><input type="checkbox" id="rail-loose" class="rail-branch sr-only" autocomplete="off">
                 <div class="rail-row-wrap"><label for="rail-loose" class="rail-chevron"><span class="sr-only">Loose</span></label><label for="rail-loose" class="rail-row"><span class="rail-row-label">Loose</span><time datetime="2025-01-10T10:00:00+00:00" title="2025-01-10 10:00 UTC" class="rail-age">2025-01</time></label></div>
                 <ul class="notes-level stack">
                   <li>
-                    <div class="rail-row-wrap"><a href="/notes/loose/untitled-thing/" class="rail-row link-notes"><span class="rail-row-label">Untitled thing</span><time datetime="2025-01-10T10:00:00+00:00" title="2025-01-10 10:00 UTC" class="rail-age">2025-01</time></a></div>
+                    <div class="rail-row-wrap"><a href="/notes/loose/untitled-thing/" class="rail-row" data-to="notes"><span class="rail-row-label">Untitled thing</span><time datetime="2025-01-10T10:00:00+00:00" title="2025-01-10 10:00 UTC" class="rail-age">2025-01</time></a></div>
                   </li>
                 </ul>
               </li>
@@ -52,31 +52,31 @@
                 <div class="rail-row-wrap"><label for="rail-media" class="rail-chevron"><span class="sr-only">Media</span></label><label for="rail-media" class="rail-row"><span class="rail-row-label">Media</span><time datetime="2025-01-10T10:00:00+00:00" title="2025-01-10 10:00 UTC" class="rail-age">2025-01</time></label></div>
                 <ul class="notes-level stack">
                   <li>
-                    <div class="rail-row-wrap"><a href="/notes/media/music/" class="rail-row link-notes"><span class="rail-row-label">Music</span><time datetime="2025-01-10T10:00:00+00:00" title="2025-01-10 10:00 UTC" class="rail-age">2025-01</time></a></div>
+                    <div class="rail-row-wrap"><a href="/notes/media/music/" class="rail-row" data-to="notes"><span class="rail-row-label">Music</span><time datetime="2025-01-10T10:00:00+00:00" title="2025-01-10 10:00 UTC" class="rail-age">2025-01</time></a></div>
                   </li>
                 </ul>
               </li>
               <li><input type="checkbox" id="rail-projects" class="rail-branch sr-only" autocomplete="off" checked>
-                <div class="rail-row-wrap"><label for="rail-projects" class="rail-chevron"><span class="sr-only">Projects</span></label><a href="/notes/projects/" class="rail-row link-notes" aria-current="page"><span class="rail-row-label">Projects</span><time datetime="2025-02-20T10:00:00+00:00" title="2025-02-20 10:00 UTC" class="rail-age">2025-02</time></a></div>
+                <div class="rail-row-wrap"><label for="rail-projects" class="rail-chevron"><span class="sr-only">Projects</span></label><a href="/notes/projects/" class="rail-row" data-to="notes" aria-current="page"><span class="rail-row-label">Projects</span><time datetime="2025-02-20T10:00:00+00:00" title="2025-02-20 10:00 UTC" class="rail-age">2025-02</time></a></div>
                 <ul class="notes-level stack">
                   <li><input type="checkbox" id="rail-projects/tools" class="rail-branch sr-only" autocomplete="off">
-                    <div class="rail-row-wrap"><label for="rail-projects/tools" class="rail-chevron"><span class="sr-only">Tools</span></label><a href="/notes/projects/tools/" class="rail-row link-notes"><span class="rail-row-label">Tools</span><time datetime="2025-01-10T10:00:00+00:00" title="2025-01-10 10:00 UTC" class="rail-age">2025-01</time></a></div>
+                    <div class="rail-row-wrap"><label for="rail-projects/tools" class="rail-chevron"><span class="sr-only">Tools</span></label><a href="/notes/projects/tools/" class="rail-row" data-to="notes"><span class="rail-row-label">Tools</span><time datetime="2025-01-10T10:00:00+00:00" title="2025-01-10 10:00 UTC" class="rail-age">2025-01</time></a></div>
                     <ul class="notes-level stack">
                       <li>
-                        <div class="rail-row-wrap"><a href="/notes/projects/tools/deep/" class="rail-row link-notes"><span class="rail-row-label">Deep</span><time datetime="2025-01-10T10:00:00+00:00" title="2025-01-10 10:00 UTC" class="rail-age">2025-01</time></a></div>
+                        <div class="rail-row-wrap"><a href="/notes/projects/tools/deep/" class="rail-row" data-to="notes"><span class="rail-row-label">Deep</span><time datetime="2025-01-10T10:00:00+00:00" title="2025-01-10 10:00 UTC" class="rail-age">2025-01</time></a></div>
                       </li>
                       <li>
-                        <div class="rail-row-wrap"><a href="/notes/projects/tools/hammer/" class="rail-row link-notes"><span class="rail-row-label">Hammer</span><time datetime="2025-01-10T10:00:00+00:00" title="2025-01-10 10:00 UTC" class="rail-age">2025-01</time></a></div>
+                        <div class="rail-row-wrap"><a href="/notes/projects/tools/hammer/" class="rail-row" data-to="notes"><span class="rail-row-label">Hammer</span><time datetime="2025-01-10T10:00:00+00:00" title="2025-01-10 10:00 UTC" class="rail-age">2025-01</time></a></div>
                       </li>
                     </ul>
                   </li>
                   <li>
-                    <div class="rail-row-wrap"><a href="/notes/projects/engine/" class="rail-row link-notes"><span class="rail-row-label">Engine</span><time datetime="2025-02-20T10:00:00+00:00" title="2025-02-20 10:00 UTC" class="rail-age">2025-02</time></a></div>
+                    <div class="rail-row-wrap"><a href="/notes/projects/engine/" class="rail-row" data-to="notes"><span class="rail-row-label">Engine</span><time datetime="2025-02-20T10:00:00+00:00" title="2025-02-20 10:00 UTC" class="rail-age">2025-02</time></a></div>
                   </li>
                 </ul>
               </li>
               <li>
-                <div class="rail-row-wrap"><a href="/notes/postcards/" class="rail-row link-notes"><span class="rail-row-label">Postcards</span><time datetime="2025-01-10T10:00:00+00:00" title="2025-01-10 10:00 UTC" class="rail-age">2025-01</time></a></div>
+                <div class="rail-row-wrap"><a href="/notes/postcards/" class="rail-row" data-to="notes"><span class="rail-row-label">Postcards</span><time datetime="2025-01-10T10:00:00+00:00" title="2025-01-10 10:00 UTC" class="rail-age">2025-01</time></a></div>
               </li>
             </ul>
             <p class="rail-empty" role="status" hidden>nothing by that name</p>
@@ -95,7 +95,7 @@
           <header class="document-header">
             <nav aria-label="Breadcrumb" class="breadcrumb">
               <ol>
-                <li><a href="/notes/" class="link-notes">Notes</a></li>
+                <li><a href="/notes/" data-to="notes">Notes</a></li>
               </ol>
             </nav>
             <hgroup>
@@ -106,7 +106,7 @@
               <div class="metadata-segment metadata-words"><span aria-hidden="true"> / </span><span>13 words</span></div>
               <div class="metadata-segment metadata-tags"><span aria-hidden="true"> / </span>
                 <ul class="tag-list">
-                  <li><a href="/tags/building/" class="tag-link link-tags" style="--tag-hue: 14.4"><span class="tag-prefix" aria-hidden="true">#</span>building</a></li>
+                  <li><a href="/tags/building/" class="tag-link" data-to="tags" style="--tag-hue: 14.4"><span class="tag-prefix" aria-hidden="true">#</span>building</a></li>
                 </ul>
               </div>
             </div>
@@ -139,11 +139,11 @@
             <nav class="notes-index embed" aria-label="Notes in this folder">
               <ul class="stack" style="--stack: var(--s-4)">
                 <li class="notes-index-entry">
-                  <h3 id="tools"><a class="heading-anchor" href="#tools"># </a><a href="/notes/projects/tools/" class="link-notes">Tools</a><span class="notes-index-status"><span class="status status-paused"><span class="status-year">2023</span><span class="status-separator" aria-hidden="true"> | </span>paused</span></span></h3>
+                  <h3 id="tools"><a class="heading-anchor" href="#tools"># </a><a href="/notes/projects/tools/" data-to="notes">Tools</a><span class="notes-index-status"><span class="status status-paused"><span class="status-year">2023</span><span class="status-separator" aria-hidden="true"> | </span>paused</span></span></h3>
                   <p>Tools without a full stop</p>
                 </li>
                 <li class="notes-index-entry">
-                  <h3 id="engine"><a class="heading-anchor" href="#engine"># </a><a href="/notes/projects/engine/" class="link-notes">Engine</a><span class="notes-index-status"><span class="status status-active">active</span></span></h3>
+                  <h3 id="engine"><a class="heading-anchor" href="#engine"># </a><a href="/notes/projects/engine/" data-to="notes">Engine</a><span class="notes-index-status"><span class="status status-active">active</span></span></h3>
                   <p>The engine runs queries.</p>
                 </li>
               </ul>

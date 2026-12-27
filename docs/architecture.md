@@ -189,9 +189,9 @@ html! { in bump;
 
 ### Styles, scripts and fonts
 
-`assets/styles/sections/` contains one stylesheet for each section. It defines the hue, the icon and the margin gardens of the section. The bundler applies the stylesheet to the pages of the section and to links that lead to the section. Rules that all sections share compute the other colours from the hue. Share images use the same colours. A section without a stylesheet is an error. A stylesheet without a section is also an error.
+`assets/styles/sections/` contains one stylesheet for each section. It defines the hue and the chroma of the section's colour, its icon, and its margin gardens. `:scope` in the stylesheet stands for the pages of the section (`data-section`) and for links that lead to the section (`data-to`). `sections.css` computes the other colours of every section from the hue and the chroma. Share images use the same colours. A page outside the sections, such as the front page, has the colours of the first section. A section without a stylesheet is an error. A stylesheet without a section is also an error.
 
-The `fonts` crate reads from the bundled stylesheet which elements use each font. `build` cuts each font to the characters that the pages show in that font. `serve` uses fonts with all characters, and with the same weights and optical sizes. The stylesheet of `serve` therefore does not depend on the pages. A character that `build` omits by mistake is not noticeable in `serve`.
+The `fonts` crate reads from the bundled stylesheet which elements use each font. A rule that sets a font can therefore only have a selector that does not depend on the state of an element, such as `:hover`. `build` cuts each font to the characters that the pages show in that font. `serve` uses fonts with all characters, and with the same weights and optical sizes. The stylesheet of `serve` therefore does not depend on the pages. A character that `build` omits by mistake is not noticeable in `serve`.
 
 ### Gardens
 

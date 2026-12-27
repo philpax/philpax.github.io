@@ -1,62 +1,46 @@
-//! Finds the characters each face must cover: the pages' text (by the elements the sheet sets
-//! in each face) plus what the sheet and script draw.
+//! Finds the characters that each family of fonts must cover: the text of the pages, by the elements
+//! that the stylesheet sets in it, and what the stylesheet and the script draw.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::LazyLock,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
-use scraper::{ElementRef, Html, Node, Selector};
+use scraper::{ElementRef, Html, Node};
 
-/// Which of the sheet's faces a font is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Role {
-    /// `--f-ui`, the default: everything.
-    Ui,
-    /// `--f-display`: headings.
-    Display,
-    /// `--f-body`: prose and the other reading text.
-    Body,
-    /// `--f-mono`: code.
-    Mono,
-    /// `--f-wordmark`: the site's name.
-    Wordmark,
-}
+use crate::{FACES, Families};
 
-/// Characters each role's face must cover.
+/// The characters that each family must cover.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct Characters(BTreeMap<Role, BTreeSet<char>>);
+pub struct Characters(BTreeMap<String, BTreeSet<char>>);
 
 impl Characters {
-    pub fn of_page(html: &str) -> Self {
-        static SELECTORS: LazyLock<[(Role, Selector); 5]> = LazyLock::new(|| {
-            Role::ALL.map(|role| {
-                let selectors = role.selectors().join(", ");
-                let selector = Selector::parse(&selectors).expect("role selectors are valid");
-                (role, selector)
-            })
-        });
+    /// The characters of a page with the stylesheet that `families` is of. The family of the whole
+    /// page gets all of them, since the script can move text to anywhere.
+    pub fn of_page(html: &str, families: &Families) -> Self {
         let document = Html::parse_document(html);
-        let of_role = |(role, selector): &(Role, Selector)| {
-            let mut characters = BTreeSet::new();
-            for element in document.select(selector) {
-                // Embeds sit in prose but take the chrome's face; their own reading text
-                // (a caption, a quote) is matched by the selector itself.
-                element_characters(element, *role == Role::Body, &mut characters);
+        let mut characters = Self::default();
+        for body in document.root_element().child_elements() {
+            if body.value().name() != "body" {
+                continue;
             }
-            (*role, characters)
-        };
-        Self(SELECTORS.iter().map(of_role).collect())
+            let root = Set::of(body, &Set::default(), families);
+            let mut text = BTreeSet::new();
+            characters.add(body, &root, families, &mut text);
+            for family in root.0 {
+                characters.0.entry(family).or_default().extend(&text);
+            }
+        }
+        characters
     }
 
     pub fn merge(&mut self, other: &Characters) {
-        for (role, characters) in &other.0 {
-            self.0.entry(*role).or_default().extend(characters);
+        for (family, characters) in &other.0 {
+            let all = self.0.entry(family.clone()).or_default();
+            all.extend(characters);
         }
     }
 
-    /// Adds what the sheet and the script put on the page, printable ASCII, and then the other
-    /// case of every character. The wordmark only sets the site's name.
+    /// Adds what the stylesheet and the script put on a page, printable ASCII, and then the other
+    /// case of every character. A face that only sets what is on the pages needs none of it but the
+    /// last.
     pub fn add_generated(&mut self, sheet: &str, script: &str) {
         let generated: BTreeSet<char> = css_content_strings(sheet)
             .chars()
@@ -65,9 +49,9 @@ impl Characters {
             .chain(' '..='~')
             .filter(|c| !c.is_control())
             .collect();
-        for role in Role::ALL {
-            let characters = self.0.entry(role).or_default();
-            if role != Role::Wordmark {
+        for face in FACES {
+            let characters = self.0.entry(face.family.to_string()).or_default();
+            if !face.is_static {
                 characters.extend(&generated);
             }
             // The sheet's `text-transform` can draw a character in its other case.
@@ -78,81 +62,69 @@ impl Characters {
     }
 
     /// In order, each once.
-    pub fn of_role(&self, role: Role) -> impl Iterator<Item = char> {
-        self.0.get(&role).into_iter().flatten().copied()
+    pub fn of_family(&self, family: &str) -> impl Iterator<Item = char> {
+        self.0.get(family).into_iter().flatten().copied()
+    }
+
+    /// Adds the text in an element that is set in `own`, and to `all` as well.
+    fn add(
+        &mut self,
+        element: ElementRef<'_>,
+        own: &Set,
+        families: &Families,
+        all: &mut BTreeSet<char>,
+    ) {
+        let tag = element.value();
+        if matches!(tag.name(), "script" | "style") {
+            return;
+        }
+        let mut text = BTreeSet::new();
+        for attribute in RENDERED_ATTRIBUTES {
+            text.extend(tag.attr(attribute).unwrap_or_default().chars());
+        }
+        for child in element.children() {
+            match child.value() {
+                Node::Text(child) => text.extend(child.chars()),
+                Node::Element(_) => {
+                    if let Some(child) = ElementRef::wrap(child) {
+                        self.add(child, &Set::of(child, own, families), families, all);
+                    }
+                }
+                _ => {}
+            }
+        }
+        text.retain(|c| !c.is_control());
+        for family in &own.0 {
+            self.0.entry(family.clone()).or_default().extend(&text);
+        }
+        all.extend(text);
     }
 }
 
 // --- Private implementation details ---
 
-impl Role {
-    const ALL: [Self; 5] = [
-        Self::Ui,
-        Self::Display,
-        Self::Body,
-        Self::Mono,
-        Self::Wordmark,
-    ];
+/// The families that an element can be set in. More than one if that isn't certain.
+#[derive(Default, Clone)]
+struct Set(BTreeSet<String>);
 
-    /// The elements that the face sets, by the selectors of the sheet's rules for it; a test
-    /// compares the two. The UI face is the default and takes everything; the others take
-    /// everything inside their elements, even if a nested rule switches back.
-    fn selectors(self) -> &'static [&'static str] {
-        match self {
-            Self::Ui => &[".site"],
-            Self::Display => &[".site h1", ".site h2", ".site h3"],
-            Self::Body => &[
-                ".prose",
-                ".page-head p",
-                ".summary > p",
-                ".social-card blockquote",
-                ".document-header hgroup p",
-                ".notes-index-entry > p",
-            ],
-            Self::Mono => &[".site :where(code, kbd, samp, pre)"],
-            Self::Wordmark => &[".site-brand"],
-        }
+impl Set {
+    /// `inherited` is that of the element's parent.
+    fn of(element: ElementRef<'_>, inherited: &Self, families: &Families) -> Self {
+        let (conditional, certain): (Vec<_>, Vec<_>) = families
+            .matching(element)
+            .partition(|rule| rule.is_conditional);
+        let mut set = match certain.is_empty() {
+            true => inherited.clone(),
+            false => Self::default(),
+        };
+        let rules = certain.into_iter().chain(conditional);
+        set.0.extend(rules.map(|rule| rule.family.clone()));
+        set
     }
 }
 
 /// Attributes that browsers draw as text.
 const RENDERED_ATTRIBUTES: &[&str] = &["alt", "placeholder", "value", "label"];
-
-/// Visible text inside `element`, plus its rendered attributes. With
-/// `skip_embeds`, leaves out what's inside an `.embed` within it.
-fn element_characters(element: ElementRef<'_>, skip_embeds: bool, set: &mut BTreeSet<char>) {
-    for node in element.descendants() {
-        let in_embed = || {
-            std::iter::once(node)
-                .chain(node.ancestors())
-                .take_while(|ancestor| ancestor.id() != element.id())
-                .filter_map(ElementRef::wrap)
-                .any(|ancestor| ancestor.value().classes().any(|class| class == "embed"))
-        };
-        if skip_embeds && in_embed() {
-            continue;
-        }
-        match node.value() {
-            Node::Text(text) => {
-                let hidden = node
-                    .parent()
-                    .and_then(|p| p.value().as_element().map(|e| e.name()))
-                    .is_some_and(|name| matches!(name, "script" | "style"));
-                if !hidden {
-                    set.extend(text.chars().filter(|c| !c.is_control()));
-                }
-            }
-            Node::Element(e) => {
-                for name in RENDERED_ATTRIBUTES {
-                    if let Some(value) = e.attr(name) {
-                        set.extend(value.chars().filter(|c| !c.is_control()));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-}
 
 /// Characters the browser draws itself: `text-overflow` ellipsis, `<q>` quotes,
 /// disclosure markers.
@@ -237,102 +209,66 @@ mod tests {
         assert_eq!(chars, "→😀é");
     }
 
-    fn has(characters: &Characters, role: Role, text: &str) -> bool {
-        let of_role: BTreeSet<char> = characters.of_role(role).collect();
-        text.chars().all(|c| of_role.contains(&c))
+    const SHEET: &str =
+        ":root { --body: 'Body', serif; --ui: 'UI', serif; --display: 'Display', serif;
+            --mono: 'Mono', monospace; --wordmark: 'Wordmark', serif; }
+        .site, .embed { font-family: var(--ui); } .site-brand { font-family: var(--wordmark); }
+        .prose { font-family: var(--body); } h1 { font-family: var(--display); }
+        code { font-family: var(--mono); }";
+
+    fn of_page(html: &str) -> Characters {
+        Characters::of_page(html, &Families::of(SHEET).unwrap())
     }
 
-    /// The selectors of the rules in `sheet` that use `token`.
-    fn selectors_using(sheet: &str, token: &str) -> BTreeSet<String> {
-        let mut selectors = BTreeSet::new();
-        for (at, _) in sheet.match_indices(&format!("var({token})")) {
-            // Find the brace that opens the rule, past any rules nested before the declaration.
-            let mut depth = 0;
-            let open = sheet[..at].rfind(|c| {
-                match c {
-                    '}' => depth += 1,
-                    '{' if depth == 0 => return true,
-                    '{' => depth -= 1,
-                    _ => {}
-                }
-                false
-            });
-            let before = &sheet[..open.unwrap()];
-            let rule = before.rsplit(['{', '}', ';']).next().unwrap();
-            let mut depth = 0;
-            let list = rule.split(|c| {
-                match c {
-                    '(' => depth += 1,
-                    ')' => depth -= 1,
-                    _ => {}
-                }
-                c == ',' && depth == 0
-            });
-            selectors.extend(list.map(|one| one.split_whitespace().collect::<Vec<_>>().join(" ")));
-        }
-        selectors
-    }
-
-    /// If they differ, a font could lack characters that a new rule sets in it.
-    #[test]
-    fn the_selectors_are_those_of_the_sheet() {
-        let sheet: String = (paxsite_testing::site_styles().values())
-            .flat_map(|source| source.split("/*"))
-            .map(|part| part.split_once("*/").map_or(part, |(_, rest)| rest))
-            .collect();
-        for (role, token) in [
-            (Role::Display, "--f-display"),
-            (Role::Body, "--f-body"),
-            (Role::Mono, "--f-mono"),
-            (Role::Wordmark, "--f-wordmark"),
-        ] {
-            let ours: BTreeSet<_> = role.selectors().iter().map(|one| one.to_string()).collect();
-            assert_eq!(selectors_using(&sheet, token), ours, "{token}");
-        }
-        assert!(selectors_using(&sheet, "--f-ui").contains(".site"));
+    fn has(characters: &Characters, family: &str, text: &str) -> bool {
+        let of_family: BTreeSet<char> = characters.of_family(family).collect();
+        text.chars().all(|c| of_family.contains(&c))
     }
 
     #[test]
     fn page_text_goes_to_the_faces_that_set_it() {
-        let html = r#"<html><head><title>Ⓣ</title><link rel="stylesheet" href="/styles.css">
-            <script>var s = "Ⓢ";</script></head><body class="site">
-            <a class="site-brand" href="/"><img alt="Ⓐ">Philpax</a>
+        let html = r#"<html><head><title>Ⓣ</title><script>var s = "Ⓢ";</script></head>
+            <body class="site"><a class="site-brand" href="/"><img alt="Ⓐ">Philpax</a>
             <h1>Héading</h1>
             <div class="prose"><p>Prōse <code>cødé</code></p></div>
-            <input placeholder="Filtér">
+            <input placeholder="Filtér"><script>"Ⓢ"</script>
             </body></html>"#;
-        let c = Characters::of_page(html);
-        assert!(has(&c, Role::Wordmark, "PⒶ") && !has(&c, Role::Wordmark, "H"));
-        assert!(has(&c, Role::Display, "é") && !has(&c, Role::Display, "ō"));
-        assert!(has(&c, Role::Body, "ōø"));
-        assert!(has(&c, Role::Mono, "ø") && !has(&c, Role::Mono, "ō"));
-        assert!(has(&c, Role::Ui, "éōøPⒶ"));
-        assert!(!has(&c, Role::Ui, "Ⓣ") && !has(&c, Role::Ui, "Ⓢ"));
+        let c = of_page(html);
+        assert!(has(&c, "Wordmark", "PⒶ") && !has(&c, "Wordmark", "H"));
+        assert!(has(&c, "Display", "é") && !has(&c, "Display", "ō"));
+        assert!(has(&c, "Body", "ō") && !has(&c, "Body", "ø"));
+        assert!(has(&c, "Mono", "ø") && !has(&c, "Mono", "ō"));
+        assert!(has(&c, "UI", "éōøPⒶ"));
+        assert!(!has(&c, "UI", "Ⓣ") && !has(&c, "UI", "Ⓢ"));
     }
 
     #[test]
-    fn embeds_in_prose_keep_to_the_chrome() {
-        let html = r#"<html><head><link rel="stylesheet" href="/styles.css"></head>
-            <body class="site"><div class="prose"><p>Prōse</p>
-            <figure class="city-poster embed"><span>Ëmbed</span>
+    fn a_rule_inside_another_takes_over() {
+        let html = r#"<body class="site"><div class="prose"><p>Prōse</p>
+            <figure class="embed"><span>Ëmbed</span>
             <figcaption><div class="prose"><p>Captiøn</p></div></figcaption></figure>
-            </div></body></html>"#;
-        let c = Characters::of_page(html);
-        assert!(has(&c, Role::Body, "ōø"));
-        assert!(!has(&c, Role::Body, "Ë") && has(&c, Role::Ui, "Ë"));
+            </div></body>"#;
+        let c = of_page(html);
+        assert!(has(&c, "Body", "ōø") && !has(&c, "Body", "Ë") && has(&c, "UI", "Ë"));
     }
 
     #[test]
     fn generated_characters_and_cases() {
+        let [text, static_text] = [false, true].map(|is_static| {
+            let mut faces = FACES.iter();
+            faces
+                .find(|face| face.is_static == is_static)
+                .unwrap()
+                .family
+        });
         let mut c = Characters::default();
-        c.0.entry(Role::Ui).or_default().insert('É');
-        c.0.entry(Role::Wordmark).or_default().insert('p');
+        c.0.entry(text.into()).or_default().insert('É');
+        c.0.entry(static_text.into()).or_default().insert('p');
         c.add_generated(
             "x::before { content: '\\2197'; }",
             "el.textContent = '\\u2192';",
         );
-        assert!(has(&c, Role::Ui, "é↗→"));
-        assert!(has(&c, Role::Body, "~") && has(&c, Role::Mono, "…"));
-        assert_eq!(c.of_role(Role::Wordmark).collect::<String>(), "Pp");
+        assert!(has(&c, text, "é↗→~…"));
+        assert_eq!(c.of_family(static_text).collect::<String>(), "Pp");
     }
 }
