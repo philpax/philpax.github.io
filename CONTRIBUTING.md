@@ -210,7 +210,7 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 
 ### Build Graph
 
-`src/site/` describes the site as a graph of queries, which `paxsite-engine` runs. `build`, `check` and `serve` ask the same graph for different things, and after an edit only what it affects runs again. [The engine's README](paxsite-engine/README.md) says how it works and how to write a query, and [the plan it was built from](docs/incremental-build.md) why it is the way it is.
+`src/site/` describes the site as a graph of queries, which `paxsite-engine` runs. `build`, `check` and `serve` ask the same graph for different things, and after an edit only what it affects runs again. [The engine's README](paxsite-engine/README.md) says how it works and how to write a query, and [docs/architecture.md](docs/architecture.md) describes how the whole site fits together.
 
 - **Pages gather, then render.** The query for a page (`src/site/pages.rs`) first asks for all that the page shows: its document, the summaries that it lists, the images, links, embeds and code in it. All of it goes into one value from `src/views/data.rs`, a `Gathered`, which says what Markdown it has. What that refers to is looked up, and the view is called with the value. A view is an ordinary function that reads nothing and waits for nothing. A page should ask for summaries rather than whole documents, or it runs again after every edit to any of them.
 - **No query reads the disk by itself**, nor the clock or the environment. `inputs.rs` is the only description of what is on disk: `Dir` has the names in a directory and `Stamp` the state of a file. `Text`, `FileHash` and `ImageSize` in `files.rs` read contents through `cx.io()`, and depend on the `Stamp`.
