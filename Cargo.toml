@@ -4,9 +4,14 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = [".", "music-export", "paxsite-content", "paxsite-cli", "paxsite-engine", "paxsite-music", "paxsite-testing"]
+members = [".", "crates/*"]
 
 [workspace.dependencies]
+paxsite-content = { path = "crates/content" }
+paxsite-engine = { path = "crates/engine" }
+paxsite-music = { path = "crates/music" }
+paxsite-testing = { path = "crates/testing" }
+
 anyhow = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1"
@@ -63,7 +68,7 @@ blackbird-state = { git = "https://github.com/philpax/blackbird.git" }
 
 [dependencies]
 paxhtml = { workspace = true }
-paxsite-music = { path = "paxsite-music" }
+paxsite-music = { workspace = true }
 
 # serve
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
@@ -84,8 +89,8 @@ serde_json = { workspace = true }
 arborium = { workspace = true }
 arborium-theme = { workspace = true }
 toml = { workspace = true }
-paxsite-content = { path = "paxsite-content" }
-paxsite-engine = { path = "paxsite-engine" }
+paxsite-content = { workspace = true }
+paxsite-engine = { workspace = true }
 image = { workspace = true }
 resvg = { workspace = true }
 ttf-parser = { workspace = true }
@@ -104,7 +109,7 @@ ttf2woff2 = { version = "0.13", default-features = false }
 clap = { version = "4.6.10", features = ["derive"] }
 
 [dev-dependencies]
-paxsite-testing = { path = "paxsite-testing" }
+paxsite-testing = { workspace = true }
 tokio-tungstenite = "0.29"
 reqwest = { workspace = true }
 

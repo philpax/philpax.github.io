@@ -17,4 +17,4 @@ sha2 = { workspace = true }
 comrak = { workspace = true }
 
 [dev-dependencies]
-paxsite-testing = { path = "../paxsite-testing" }
+paxsite-testing = { workspace = true }

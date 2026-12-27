@@ -18,7 +18,7 @@ This is short for `cargo run --profile serve -- serve`. It serves the site, draf
 The server doesn't notice changes to the Rust code. To have it built again and restarted after each, with open pages reloading once it is back:
 
 ```sh
-cargo watch -w src -w paxsite-engine/src -w paxsite-content/src -w paxsite-music/src -w Cargo.toml -x serve
+cargo watch -w src -w crates -w Cargo.toml -x serve
 ```
 
 **For agents:**
@@ -74,7 +74,7 @@ This is a static site generator written in Rust that produces a personal blog/no
 
 ### Content Types
 
-The document types, defined in `paxsite-content/src/location.rs`:
+The document types, defined in `crates/content/src/location.rs`:
 
 1. **Blog** (`content/blog/`) - Long-form posts with TOML frontmatter
 2. **Update** (`content/updates/`) - Shorter updates with TOML frontmatter
@@ -148,10 +148,10 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 
 | File | Purpose |
 |------|---------|
-| `paxsite-content/src/location.rs` | Where documents are: `Location::of` gives a document's type, name and URL from the path of its file, and `note_path` leads back. Nothing else derives one from the other |
-| `paxsite-content/src/document.rs` | What a document's file says. `Source::parse` gives a document, or the note that a note redirects to |
-| `paxsite-content/src/frontmatter.rs` | Where frontmatter ends, and editing it without touching the rest of the file |
-| `paxsite-content/src/bluesky/` | Bluesky posts: the API (`api.rs`), fetching (`fetch.rs`), the archives (`archive.rs`) and addresses (`url.rs`) |
+| `crates/content/src/location.rs` | Where documents are: `Location::of` gives a document's type, name and URL from the path of its file, and `note_path` leads back. Nothing else derives one from the other |
+| `crates/content/src/document.rs` | What a document's file says. `Source::parse` gives a document, or the note that a note redirects to |
+| `crates/content/src/frontmatter.rs` | Where frontmatter ends, and editing it without touching the rest of the file |
+| `crates/content/src/bluesky/` | Bluesky posts: the API (`api.rs`), fetching (`fetch.rs`), the archives (`archive.rs`) and addresses (`url.rs`) |
 | `src/site/` | The site as a graph of queries, each run again only when something it read has changed. Each subject has a module, such as `tags.rs` or `embeds.rs`, with its queries, its files in the output and what can be wrong with it. `inputs.rs` is what the graph reads from disk, `pages.rs` which pages there are and what each shows, `published.rs` all the files together, and `report.rs` everything that is wrong |
 | `src/serve/` | The development server: watches the sources, renders what is open first, and tells browsers to reload or what is wrong |
 | `src/markdown/` | Markdown to HTML: the conversion, what it refers to outside itself (`resolved.rs`), and the components that only Markdown has. The views use it, and it knows nothing of them |
@@ -205,7 +205,7 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 
 ### Build Graph
 
-`src/site/` describes the site as a graph of queries, which `paxsite-engine` runs. `build` and `serve` ask the same graph for different things, and after an edit only what it affects runs again. [The engine's README](paxsite-engine/README.md) says how it works and how to write a query, and [docs/architecture.md](docs/architecture.md) describes how the whole site fits together.
+`src/site/` describes the site as a graph of queries, which `paxsite-engine` runs. `build` and `serve` ask the same graph for different things, and after an edit only what it affects runs again. [The engine's README](crates/engine/README.md) says how it works and how to write a query, and [docs/architecture.md](docs/architecture.md) describes how the whole site fits together.
 
 - **Pages gather, then render.** The query for a page (`src/site/pages.rs`) first asks for all that the page shows: its document, the summaries that it lists, the images, links, embeds and code in it. All of it goes into one value from `src/views/data.rs`, a `Gathered`, which says what Markdown it has. What that refers to is looked up, and the view is called with the value. A view is an ordinary function that reads nothing and waits for nothing. A page should ask for summaries rather than whole documents, or it runs again after every edit to any of them.
 - **No query reads the disk by itself**, nor the clock or the environment. `inputs.rs` is the only description of what is on disk: `Dir` has the names in a directory and `Stamp` the state of a file. `Text`, `FileHash` and `ImageSize` in `files.rs` read contents through `cx.io()`, and depend on the `Stamp`.
@@ -276,7 +276,7 @@ Within each module, organize code as follows:
 
 ### Custom Components in Markdown
 
-Custom components are written as PascalCase HTML tags in markdown. `paxsite-content/src/md/component.rs` reads them into the syntax tree, as a `Component`:
+Custom components are written as PascalCase HTML tags in markdown. `crates/content/src/md/component.rs` reads them into the syntax tree, as a `Component`:
 
 **Void (self-closing) components:**
 - `<MusicLibrary />` — Interactive music library display
@@ -302,8 +302,8 @@ Their HTML is in `src/markdown/components/`, and that of the dates in `src/compo
 - The footer shows the post's ISO 8601 UTC datetime, linked to the original post, followed by engagement counts and `archived <datetime>` from the cache's `fetched_at`. Displayed datetimes use seconds without fractional digits; cached timestamps remain unchanged.
 - An archive is written in one step, once all of its media is there, and is never refreshed. Each source directory retains its own archive and local image filenames, including when the same post appears in several directories; avatars are shared.
 - Image downloads have time and size limits. One that fails, the avatar's included, leaves the post without an archive, to be fetched again. Posts are fetched before anything is rendered, so a new one is part of the same build. A post that can't be fetched, or an archive that has lost some of its media, fails the build.
-- `paxsite-content/src/bluesky/archive.rs` owns the archive's format, and says whether one can be used. Fetching is in `fetch.rs` beside it; rendering in `src/markdown/components/bluesky_post.rs`; player setup in `assets/scripts/bluesky.js`. The pinned player version and licence are in `static/vendor/`. Run the player event tests with `node assets/scripts/bluesky.test.cjs`; these use a simulated document and do not start a browser.
-- `paxsite-content/src/bluesky/url.rs` reads and makes every address on Bluesky (`PostUrl`, `profile_url()`, `hashtag_url()`).
+- `crates/content/src/bluesky/archive.rs` owns the archive's format, and says whether one can be used. Fetching is in `fetch.rs` beside it; rendering in `src/markdown/components/bluesky_post.rs`; player setup in `assets/scripts/bluesky.js`. The pinned player version and licence are in `static/vendor/`. Run the player event tests with `node assets/scripts/bluesky.test.cjs`; these use a simulated document and do not start a browser.
+- `crates/content/src/bluesky/url.rs` reads and makes every address on Bluesky (`PostUrl`, `profile_url()`, `hashtag_url()`).
 
 ### Workspace Crates
 
@@ -311,7 +311,7 @@ Their HTML is in `src/markdown/components/`, and that of the dates in `src/compo
 |-------|---------|
 | `paxsite` (root) | Main SSG: markdown rendering, views, build orchestration |
 | `paxsite-content` | Content layer: document types, frontmatter and Markdown parsing, standard.site records, and the Bluesky API and archives |
-| `paxsite-engine` | The incremental query graph that the site is built on (see its [README](paxsite-engine/README.md)). It knows nothing about the site |
+| `paxsite-engine` | The incremental query graph that the site is built on (see its [README](crates/engine/README.md)). It knows nothing about the site |
 | `paxsite-cli` | CLI tool for creating content and publishing to standard.site (the `atproto` module: OAuth localhost public client + record writes) |
 | `paxsite-testing` | What the tests of several crates need: temporary directories, Git repositories in them, and copies of the site in `tests/fixture/`. Only for tests |
 | `paxsite-music` | Music library types shared by the SSG and `music-export`, plus the front page's `most_listened` |
@@ -327,7 +327,7 @@ cargo run -p music-export
 
 (pass a path to write somewhere else). It reads the server URL and credentials from Blackbird's config (`~/.config/blackbird/config.toml`, the `[server]` section), fetches the library over the Subsonic API, and counts each album's scrobbles in the 30 days before the export through Navidrome's native API, which needs Navidrome 0.64 or later. It also saves the covers of the albums the front page shows to `assets/baked/static/music-covers/` (also committed), and removes covers that have dropped off. 
 
-The format is defined in `paxsite-music/src/text.rs`: a line for each album, with a line for each of its tracks below it, and tabs between the fields. `git diff` then shows a change to a track with its title, and names the album above it. Exports up to December 2026 were JSON, in `assets/baked/music.json`. The file was converted without a new export, so the first export after that shows only what changed in the library.
+The format is defined in `crates/music/src/text.rs`: a line for each album, with a line for each of its tracks below it, and tabs between the fields. `git diff` then shows a change to a track with its title, and names the album above it. Exports up to December 2026 were JSON, in `assets/baked/music.json`. The file was converted without a new export, so the first export after that shows only what changed in the library.
 
 ## standard.site Publishing
 

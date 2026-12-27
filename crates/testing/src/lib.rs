@@ -37,7 +37,10 @@ pub fn git_at(directory: &Path, time: &str, arguments: &[&str]) {
 
 /// The parts of the fixture site: where each is on disk, and its path from the site root.
 pub fn fixture() -> impl Iterator<Item = (PathBuf, &'static Path)> {
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap();
     let own = (repository.join("tests/fixture"), Path::new(""));
     let shared = SHARED.iter().map(Path::new);
     std::iter::once(own).chain(shared.map(|path| (repository.join(path), path)))

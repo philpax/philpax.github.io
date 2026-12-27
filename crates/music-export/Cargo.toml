@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-paxsite-music = { path = "../paxsite-music" }
+paxsite-music = { workspace = true }
 blackbird-shared = { workspace = true }
 blackbird-state = { workspace = true }
 
