@@ -39,13 +39,8 @@ Font subsetting builds HarfBuzz from source, so a C++ compiler is needed too. `.
 ### Commands
 
 - `paxsite build [--out DIR] [--drafts]`: Builds the site and exits. This is the default. It builds into `public/` unless `--out` names another directory. It writes only the files that changed, and none if the site has errors. It deletes everything else in that directory, so it refuses one that holds the site or its sources, and any but `public/` that is not empty, unless a `.paxsite-output` file marks it as the builder's. It puts that file into every directory it builds into except `public/`.
-- `paxsite check [--drafts]`: Reports what is wrong with the site without building anything: links and `#anchor`s that lead nowhere, documents, styles and scripts that can't be parsed, tags without a description, files that are missing or can't be read. It prints a line for each and exits non-zero if any is an error. Renaming a heading changes its anchor, which can break links in other documents. `build` fetches new Bluesky posts and then runs the same check. It can still fail after that, if it can't make a font, an image or a garden.
 - `paxsite serve [--port 8192] [--public] [--no-drafts]`: Serves the site and reloads open pages when it changes (see above). It writes nothing to `public/`. `--public` accepts connections from other machines, and requests by any host name; without it, only `localhost` and addresses are answered.
 - `-v` / `--verbose`: Shows the timing of each step, or while serving, what each change took.
-
-```sh
-cargo run -- check --drafts
-```
 
 ### Styles
 
@@ -173,8 +168,8 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 | `src/og_image/` | OpenGraph image generation (1200x630 PNG): a contour field seeded by the image's URL, in its section's colours, or the document's hero image softened into the background where it has one, with the site's faces instanced from `assets/source/fonts/`. `src/site/cards.rs` decides what each page's image says |
 | `src/fonts/` | Font subsetting: characters from the built pages, HarfBuzz instancing, WOFF2, cache, `@font-face` rules |
 | `src/main.rs` | Commands |
-| `src/build.rs` | `build` and `check` |
-| `src/session/` | What `build`, `check` and `serve` share: opening the site with what earlier runs found out, choosing the fonts that its stylesheet names, and saving what the next run can use |
+| `src/build.rs` | `build` |
+| `src/session/` | What `build` and `serve` share: opening the site with what earlier runs found out, choosing the fonts that its stylesheet names, and saving what the next run can use |
 | `src/layout.rs` | Where the sources, the cache and the output are in the site's directory |
 | `src/output/` | Which directories the builder may write to and delete from (`mod.rs`), and writing only what differs (`sync.rs`) |
 | `src/cache.rs` | The files that keep what is remembered between runs, such as the hashes of files |
@@ -210,7 +205,7 @@ A folder's `index.md` automatically ends with a compact index when it has immedi
 
 ### Build Graph
 
-`src/site/` describes the site as a graph of queries, which `paxsite-engine` runs. `build`, `check` and `serve` ask the same graph for different things, and after an edit only what it affects runs again. [The engine's README](paxsite-engine/README.md) says how it works and how to write a query, and [docs/architecture.md](docs/architecture.md) describes how the whole site fits together.
+`src/site/` describes the site as a graph of queries, which `paxsite-engine` runs. `build` and `serve` ask the same graph for different things, and after an edit only what it affects runs again. [The engine's README](paxsite-engine/README.md) says how it works and how to write a query, and [docs/architecture.md](docs/architecture.md) describes how the whole site fits together.
 
 - **Pages gather, then render.** The query for a page (`src/site/pages.rs`) first asks for all that the page shows: its document, the summaries that it lists, the images, links, embeds and code in it. All of it goes into one value from `src/views/data.rs`, a `Gathered`, which says what Markdown it has. What that refers to is looked up, and the view is called with the value. A view is an ordinary function that reads nothing and waits for nothing. A page should ask for summaries rather than whole documents, or it runs again after every edit to any of them.
 - **No query reads the disk by itself**, nor the clock or the environment. `inputs.rs` is the only description of what is on disk: `Dir` has the names in a directory and `Stamp` the state of a file. `Text`, `FileHash` and `ImageSize` in `files.rs` read contents through `cx.io()`, and depend on the `Stamp`.
@@ -396,9 +391,9 @@ action afterwards to remove the record at the old rkey.
 ### Pre-push hook
 
 A pre-push check runs `paxsite-cli check-standard-site`, which blocks a push if any non-draft
-blog/update post is missing or has a stale record. It leaves out `paxsite check`, which would
-compile the whole site builder on a push: a deploy builds the site before publishing it, and stops
-at the same errors. Git won't auto-run committed hooks, so each clone enables it once.
+blog/update post is missing or has a stale record. It does not build the site, which would
+compile the whole site builder on a push: a deploy builds it before publishing, and stops at any
+error. Git won't auto-run committed hooks, so each clone enables it once.
 
 **Git 2.54+** (config-based hooks — the definition lives in `.githooks/hooks.gitconfig`):
 

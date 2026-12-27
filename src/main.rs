@@ -52,12 +52,6 @@ enum Command {
         #[arg(long)]
         drafts: bool,
     },
-    /// Look for errors in the site without building anything.
-    Check {
-        /// Include drafts.
-        #[arg(long)]
-        drafts: bool,
-    },
     /// Serve the site as it is at each moment.
     Serve {
         #[arg(long, default_value_t = 8192)]
@@ -78,7 +72,6 @@ fn main() -> anyhow::Result<()> {
         drafts: false,
     }) {
         Command::Build { out, drafts } => build::build(&out, drafts, cli.verbose),
-        Command::Check { drafts } => build::check(drafts, cli.verbose),
         Command::Serve {
             port,
             public,

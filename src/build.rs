@@ -1,4 +1,4 @@
-//! `paxsite build` and `paxsite check`.
+//! `paxsite build`.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -29,7 +29,7 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
             site,
             mut scanner,
             mut memory,
-        } = open(disk, drafts);
+        } = Session::open(Arc::new(disk), drafts, Purpose::Build, |_| {});
         let engine = site.engine();
         let mut found = site.fetch_posts(&mut scanner).await?;
         steps.done("Read the documents and fetched Bluesky posts");
@@ -72,18 +72,6 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
     })
 }
 
-/// Prints everything that is wrong with the site, and fails if any of it is an error.
-pub fn check(drafts: bool, verbose: bool) -> anyhow::Result<()> {
-    tokio::runtime::Runtime::new()?.block_on(async {
-        let mut steps = Steps::new(verbose);
-        let Session { site, .. } = open(Disk::here(), drafts);
-        report(&site.engine().get(SiteReport).await?)?;
-        steps.done("Checked the site");
-        println!("The site has no errors");
-        Ok(())
-    })
-}
-
 // --- Private implementation details ---
 
 /// The time that each part of a build takes.
@@ -110,10 +98,6 @@ impl Steps {
         }
         self.previous = Instant::now();
     }
-}
-
-fn open(disk: Disk, drafts: bool) -> Session {
-    Session::open(Arc::new(disk), drafts, Purpose::Build, |_| {})
 }
 
 /// Prints what was found, errors first, each once however many pages it is on.

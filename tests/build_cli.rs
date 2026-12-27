@@ -74,20 +74,17 @@ fn errors_exit_1_and_leave_output_untouched() {
     write("content/updates/small-news/index.md", "No frontmatter.");
     write("content/notes/New.md", "[gone](Gone.md)\n\n<!-- more -->\n");
     write("assets/scripts/website.js", "let a = ;");
-    let build = site.run(&["build", "--out", out.to_str().unwrap()]);
-    let check = site.run(&["check"]);
-    for output in [build, check] {
-        assert_eq!(output.status.code(), Some(1));
-        let errors = String::from_utf8(output.stderr).unwrap();
-        for error in [
-            "error: content/updates/small-news/index.md: \
-             invalid markdown file: missing front matter\n",
-            "error: content/notes/New.md: broken .md link 'Gone.md'\n",
-            "error: assets/scripts/website.js: line 1, column 9: ",
-            "Error: the site has 3 errors\n",
-        ] {
-            assert!(errors.contains(error), "no {error:?} in:\n{errors}");
-        }
+    let output = site.run(&["build", "--out", out.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    let errors = String::from_utf8(output.stderr).unwrap();
+    for error in [
+        "error: content/updates/small-news/index.md: \
+         invalid markdown file: missing front matter\n",
+        "error: content/notes/New.md: broken .md link 'Gone.md'\n",
+        "error: assets/scripts/website.js: line 1, column 9: ",
+        "Error: the site has 3 errors\n",
+    ] {
+        assert!(errors.contains(error), "no {error:?} in:\n{errors}");
     }
     assert!(before == read(&out));
 }
@@ -140,7 +137,7 @@ fn a_build_remembers_hashes_and_deletes_old_artifacts() {
     assert!(errors.contains(error), "{errors}");
 }
 
-/// The check can't find these, since only making the files does.
+/// Only making the files finds these.
 #[test]
 #[ignore = "slow: see the top of this file"]
 fn every_output_that_cannot_be_made_is_reported() {
@@ -157,7 +154,6 @@ fn every_output_that_cannot_be_made_is_reported() {
         // The size in its header is still there, so it still gets previews.
         std::fs::write(&path, &bytes[..bytes.len() - 20]).unwrap();
     }
-    assert!(site.run(&["check"]).status.success());
     let output = site.run(&["build", "--out", out.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(1));
     let errors = String::from_utf8(output.stderr).unwrap();
@@ -196,12 +192,10 @@ fn a_file_that_cannot_be_read_fails_the_build() {
         // Root can read everything.
         return;
     }
-    for command in ["check", "build"] {
-        let output = site.run(&[command]);
-        assert_eq!(output.status.code(), Some(1));
-        let errors = String::from_utf8(output.stderr).unwrap();
-        let error = "error: static/secret.txt: it can't be read\n";
-        assert!(errors.contains(error), "{errors}");
-    }
+    let output = site.run(&["build"]);
+    assert_eq!(output.status.code(), Some(1));
+    let errors = String::from_utf8(output.stderr).unwrap();
+    let error = "error: static/secret.txt: it can't be read\n";
+    assert!(errors.contains(error), "{errors}");
     assert!(!site.root().join("public/index.html").exists());
 }

@@ -1,6 +1,5 @@
-//! What `build`, `check` and `serve` have in common: they open the site with what earlier runs found
-//! out about it, choose the fonts that its stylesheet names, and leave to the next run what this one
-//! found out.
+//! What `build` and `serve` have in common: they open the site with what earlier runs found out about
+//! it, choose the fonts that its stylesheet names, and leave to the next run what this one found out.
 
 mod fonts;
 
@@ -19,7 +18,7 @@ pub use fonts::{NewFonts, outputs_with_exact_fonts, recut};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
-    /// To build or check it, with nothing else to do. The fonts of an earlier run are left alone,
+    /// To build it, with nothing else to do. The fonts of an earlier run are left alone,
     /// or what is built would depend on the cache.
     Build,
     /// To answer browsers while it changes. The fonts of an earlier run are close enough to show

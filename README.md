@@ -8,7 +8,7 @@ serves the site at <http://localhost:8192> and reloads open pages as its content
 
     cargo run --release
 
-builds it into `public/`, writing only what changed, and `cargo run -- check` looks for errors without building anything. See CONTRIBUTING.md for the other options, and for how it all works.
+builds it into `public/`, writing only what changed. If the site has errors, it prints them and writes nothing. See CONTRIBUTING.md for the other options, and for how it all works.
 
 The gardens in the margins come from a submodule, so clone with `--recurse-submodules`, or run `git submodule update --init`.
 
