@@ -32,10 +32,19 @@ jobs:
         with:
           out: public
 
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+      # What `actions/upload-pages-artifact` does, but without compressing the images and videos
+      # again, which takes three times as long.
+      - name: Archive the site
+        run: tar --dereference --hard-dereference --directory public -cf "$RUNNER_TEMP/artifact.tar" .
+
+      - name: Upload the site
+        uses: actions/upload-artifact@v4
         with:
-          path: ./public
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
 
   deploy:
     needs: build

@@ -48,6 +48,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
+          # The dates on the share images come from the history. With others, the deploy could not
+          # use the images that this job makes.
+          fetch-depth: 0
           submodules: true
 
       - name: Build the site
