@@ -15,7 +15,7 @@ use tower::ServiceExt as _;
 use tower_http::services::ServeFile;
 
 use super::{Server, live};
-use crate::site::{Output, OutputPath, TextOutput, outputs};
+use crate::site::{Output, OutputPath, TextOutput, outputs, rendered_text};
 
 pub fn router(server: Arc<Server>) -> Router {
     Router::new()
@@ -84,7 +84,7 @@ impl Server {
                 return Ok(file(&path, &self.site.root().join(source), request).await);
             }
         };
-        if let Ok(rendered) = engine.get(text.clone()).await {
+        if let Ok(rendered) = engine.get(rendered_text(text.clone())).await {
             self.good.keep(&path, &rendered, None);
         }
         Ok(match self.good.text(&path) {
@@ -93,7 +93,7 @@ impl Server {
                 (NO_STORE, content_type, text).into_response()
             }
             None => {
-                let problems = self.site.problems(text.clone()).await;
+                let problems = self.site.problems(rendered_text(text.clone())).await;
                 let problems = problems.iter().map(ToString::to_string);
                 failure(problems.collect::<Vec<_>>().join("\n"))
             }

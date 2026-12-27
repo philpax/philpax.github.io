@@ -34,8 +34,8 @@ use gardens::checked_garden_names;
 
 pub use context::{Fonts, Network, RealNetwork};
 pub use music::{most_listened, music};
-pub use outputs::{File, Output, Page, Rendered, TextOutput, outputs};
-pub use pages::pages;
+pub use outputs::{File, Output, Page, Rendered, TextOutput, outputs, rendered_text};
+pub use pages::{pages, rendered_page};
 pub use paths::OutputPath;
 pub use previews::needs_preview;
 pub use route::{Asset, Route, absolute};
@@ -123,7 +123,7 @@ pub async fn everything(cx: &Cx) -> () {
         Output::Text(text) => Some(text.clone()),
         Output::Made(_) | Output::File(_) => None,
     });
-    for text in cx.try_all(texts).await {
+    for text in cx.try_all(texts.map(rendered_text)).await {
         if let Err(panicked) = text {
             cx.report(Diagnostic::general(panicked));
         }

@@ -6,7 +6,7 @@ use paxsite_content::{DocumentFile, catalogue, listing};
 use paxsite_engine::{Cx, files::sources, query};
 use paxsite_images::{
     image_size,
-    previews::{self, Preview},
+    previews::{self, Preview, PreviewFile},
 };
 
 use super::{
@@ -44,9 +44,9 @@ pub async fn previews(cx: &Cx) -> Vec<File> {
     let sources = sources(cx, images.iter().map(|(_, image)| image.clone())).await;
     let mut previews = Vec::new();
     for ((page, _), image) in images.into_iter().zip(sources) {
-        for (name, preview) in Preview::both(&image) {
-            let (path, preview) = (page.beside(name), Output::made(preview));
-            previews.push(File::new(path, preview, Some(&image.path)));
+        for PreviewFile { name, preview } in Preview::both(&image) {
+            let preview = Output::made(preview);
+            previews.push(File::new(page.beside(name), preview, Some(&image.path)));
         }
     }
     previews

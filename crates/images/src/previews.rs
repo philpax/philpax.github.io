@@ -49,21 +49,27 @@ pub struct Preview {
 }
 
 impl Preview {
-    /// Both previews of an image, each with the name of its file.
-    pub fn both(source: &Source) -> [(PathBuf, Self); 2] {
+    /// Both previews of an image.
+    pub fn both(source: &Source) -> [PreviewFile; 2] {
         let name = Path::new(source.path.file_name().unwrap_or_default());
-        let preview = |suffix, width, height| {
-            let preview = Self {
+        let preview = |suffix, width, height| PreviewFile {
+            name: suffixed_path(name, suffix),
+            preview: Self {
                 source: source.clone(),
                 max: Size { width, height },
-            };
-            (suffixed_path(name, suffix), preview)
+            },
         };
         [
             preview("_preview", PREVIEW_MAX_DIMENSION, PREVIEW_MAX_DIMENSION),
             preview("_small", SMALL_PREVIEW_WIDTH, u32::MAX),
         ]
     }
+}
+
+/// A preview with the name of its file.
+pub struct PreviewFile {
+    pub name: PathBuf,
+    pub preview: Preview,
 }
 
 impl Make for Preview {
@@ -150,7 +156,7 @@ mod tests {
         let disk = LocalDisk {
             root: directory.path().into(),
         };
-        let previews = Preview::both(&source).map(|(name, preview)| {
+        let previews = Preview::both(&source).map(|PreviewFile { name, preview }| {
             let made = preview.make(&disk).unwrap();
             assert_eq!(image::guess_format(&made).unwrap(), ImageFormat::Png);
             let made = image::load_from_memory(&made).unwrap();

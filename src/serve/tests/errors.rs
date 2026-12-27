@@ -113,7 +113,7 @@ async fn panicking_page_leaves_others_reloading() {
     let server = TestServer::start().await;
     let mut other = server.open(ENGINE_URL).await;
     let panics = "content/notes/Panics.md";
-    *server.running.panics.lock() = format!("Document({panics:?})");
+    *server.running.panics.lock() = format!("RenderedPage(Document({panics:?}))");
     server.write(panics, "Text.\n\n<!-- more -->\n");
     other.shows(&["panicked: this is a test"], 0).await;
     let mut tab = server.open("/notes/panics/").await;

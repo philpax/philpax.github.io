@@ -62,20 +62,23 @@ fn rename_note(root: &Path, content: &Content, note: &Document) -> anyhow::Resul
     let mut to = select_note_folder(content, section, folder)?;
     to.push(title);
     match move_note(root, note, &to)? {
-        Some((from, to)) => println!("Moved {} -> {}", from.display(), to.display()),
+        Some(Move { from, to }) => println!("Moved {} -> {}", from.display(), to.display()),
         None => println!("No changes made."),
     }
     Ok(())
 }
 
-/// Moves a note to where it is shown as `to`, and gives the old path and the new one. The page
-/// of a folder takes the folder along, with everything in it. Folders that this leaves empty are
-/// removed. `None` if the note is there already.
-fn move_note(
-    root: &Path,
-    note: &Document,
-    to: &[String],
-) -> anyhow::Result<Option<(PathBuf, PathBuf)>> {
+/// The old path and the new one of a file or a directory, from the site root.
+#[derive(Debug, PartialEq, Eq)]
+struct Move {
+    from: PathBuf,
+    to: PathBuf,
+}
+
+/// Moves a note to where it is shown as `to`. The page of a folder takes the folder along, with
+/// everything in it. Folders that this leaves empty are removed. `None` if the note is there
+/// already.
+fn move_note(root: &Path, note: &Document, to: &[String]) -> anyhow::Result<Option<Move>> {
     let section = note.location.section.context("the note is in no section")?;
     let (old, new) = match note.is_folder_page() {
         true => {
@@ -103,7 +106,10 @@ fn move_note(
         }
         std::fs::remove_dir(directory)?;
     }
-    Ok(Some((old.to_path_buf(), new)))
+    Ok(Some(Move {
+        from: old.to_path_buf(),
+        to: new,
+    }))
 }
 
 #[cfg(test)]
@@ -121,11 +127,7 @@ mod tests {
         ])
     }
 
-    async fn move_to(
-        site: &TestSite,
-        path: &str,
-        to: &str,
-    ) -> anyhow::Result<Option<(PathBuf, PathBuf)>> {
+    async fn move_to(site: &TestSite, path: &str, to: &str) -> anyhow::Result<Option<Move>> {
         let content = Content::read(site.root()).await.unwrap();
         let mut notes = content.notes();
         let note = notes.find(|note| note.path == Path::new(path)).unwrap();
@@ -156,7 +158,10 @@ mod tests {
         let to = "content/notes/New_folder/A_note.md";
         assert_eq!(
             moved,
-            Some(("content/notes/Loose/Note.md".into(), to.into()))
+            Some(Move {
+                from: "content/notes/Loose/Note.md".into(),
+                to: to.into(),
+            })
         );
         assert_eq!(site.read(to), "Loose.");
         assert!(site.has("content/notes/New_folder/index.md"));

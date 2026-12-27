@@ -84,17 +84,6 @@ pub struct ListenedAlbum {
 pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> Element<'a> {
     let bump = context.bump;
     let listening = &page.listening;
-    // Elsewhere buttons: `(image in static/88x31, site)`.
-    let list_88x31 = [
-        ("philpax.png", "https://philpax.me"),
-        ("ackwell.png", "https://ackwell.au"),
-        ("arcanedisgea.png", "https://arcanedisgea.com"),
-        ("blooym.webp", "https://blooym.dev"),
-        ("lun4.gif", "https://l4.pm"),
-        ("notnite.png", "https://notnite.com"),
-        ("goatcorp.png", "https://goatcorp.github.io"),
-        ("88x31.png", "https://eightyeightthirty.one"),
-    ];
 
     frame::page(
         context,
@@ -122,10 +111,10 @@ pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> Element<'a> {
                     colours: Colours::Tone("elsewhere"),
                 }, html! { in bump;
                     <ul class="button-list">
-                        #{list_88x31.iter().map(|(img, url)| html! { in bump;
+                        #{BUTTONS.iter().map(|Button { image, site }| html! { in bump;
                             <li>
-                                <a href={url}>
-                                    <img src={format!("/88x31/{img}")} alt={host(url)} width="88" height="31" />
+                                <a href={site}>
+                                    <img src={format!("/88x31/{image}")} alt={host(site)} width="88" height="31" />
                                 </a>
                             </li>
                         })}
@@ -137,6 +126,48 @@ pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> Element<'a> {
 }
 
 // --- Private implementation details ---
+
+/// A button that leads to another site.
+struct Button {
+    /// In `static/88x31/`.
+    image: &'static str,
+    site: &'static str,
+}
+
+const BUTTONS: &[Button] = &[
+    Button {
+        image: "philpax.png",
+        site: "https://philpax.me",
+    },
+    Button {
+        image: "ackwell.png",
+        site: "https://ackwell.au",
+    },
+    Button {
+        image: "arcanedisgea.png",
+        site: "https://arcanedisgea.com",
+    },
+    Button {
+        image: "blooym.webp",
+        site: "https://blooym.dev",
+    },
+    Button {
+        image: "lun4.gif",
+        site: "https://l4.pm",
+    },
+    Button {
+        image: "notnite.png",
+        site: "https://notnite.com",
+    },
+    Button {
+        image: "goatcorp.png",
+        site: "https://goatcorp.github.io",
+    },
+    Button {
+        image: "88x31.png",
+        site: "https://eightyeightthirty.one",
+    },
+];
 
 struct BlockProps<'s> {
     title: &'s str,

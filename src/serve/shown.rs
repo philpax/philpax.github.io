@@ -13,7 +13,7 @@ use super::{
     Server,
     served::{ServedPage, served, version},
 };
-use crate::site::{Output, OutputPath, Rendered};
+use crate::site::{Output, OutputPath, Rendered, rendered_text};
 
 /// What a browser gets for a page.
 pub struct Shown {
@@ -46,12 +46,8 @@ impl Server {
             };
         }
         let status = StatusCode::INTERNAL_SERVER_ERROR;
-        if let Some((html, version)) = self.good.page(path) {
-            return Shown {
-                status,
-                html,
-                version,
-            };
+        if let Some(good) = self.good.page(path) {
+            return Shown { status, ..good };
         }
         // It has had errors ever since the server started.
         let html = error_page(self.site.problems(served(path)).await.iter());
@@ -73,7 +69,7 @@ impl Server {
     pub async fn keep_good_versions(&self, outputs: &BTreeMap<OutputPath, Output>) {
         for (path, output) in outputs {
             if let Output::Text(text) = output
-                && let Ok(rendered) = self.site.engine().get(text.clone()).await
+                && let Ok(rendered) = self.site.engine().get(rendered_text(text.clone())).await
             {
                 self.good.keep(path, &rendered, None);
             }
@@ -107,14 +103,17 @@ impl LastGood {
         self.0.lock().texts.get(path)?.rendered.text.clone()
     }
 
-    /// The HTML and the version of a page.
-    fn page(&self, path: &OutputPath) -> Option<(String, String)> {
+    fn page(&self, path: &OutputPath) -> Option<Shown> {
         let kept = self.0.lock();
         let page = kept.texts.get(path)?;
         let html = page.rendered.text.clone()?;
         let version = page.version.clone();
         let version = version.unwrap_or_else(|| self::version(&html, []));
-        Some((html, version))
+        Some(Shown {
+            status: StatusCode::OK,
+            html,
+            version,
+        })
     }
 
     /// `now`, or if the file has errors, its last version without.

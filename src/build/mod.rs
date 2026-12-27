@@ -13,7 +13,7 @@ use paxsite_content::{Git, Settings};
 use paxsite_engine::{Diagnostic, Engine, Limits, LocalDisk, files::file_hash};
 
 use crate::{
-    site::{Fonts, Output, RealNetwork, Site, everything, outputs},
+    site::{Fonts, Output, RealNetwork, Site, everything, outputs, rendered_text},
     util::{self, pluralize},
 };
 
@@ -153,7 +153,7 @@ fn report(found: &BTreeSet<Diagnostic>) -> anyhow::Result<()> {
 async fn contents(engine: &Engine, output: Output) -> anyhow::Result<Contents> {
     Ok(match output {
         Output::Text(text) => {
-            let text = engine.get(text).await?.text.clone();
+            let text = engine.get(rendered_text(text)).await?.text.clone();
             // The build has already stopped if any text has errors.
             Contents::Text(text.context("it has errors")?)
         }

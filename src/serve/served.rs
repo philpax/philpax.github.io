@@ -8,7 +8,10 @@ use std::{
 
 use paxsite_engine::{Cx, files::file_hash, query, sha256};
 
-use crate::site::{File, Output, OutputPath, Page, Rendered, TextOutput, outputs, pages};
+use crate::site::{
+    File, Output, OutputPath, Page, Rendered, TextOutput, outputs, pages, rendered_page,
+    rendered_text,
+};
 
 /// A page as the server has it.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -32,7 +35,7 @@ pub async fn served(cx: &Cx, path: OutputPath) -> ServedPage {
         Some(Page::Document(file)) => Some(file.path().to_path_buf()),
         _ => None,
     };
-    let rendered = cx.get(page.unwrap_or(Page::NotFound)).await;
+    let rendered = cx.get(rendered_page(page.unwrap_or(Page::NotFound))).await;
     ServedPage {
         is_there,
         source,
@@ -52,7 +55,7 @@ pub async fn file_version(cx: &Cx, path: OutputPath) -> Option<String> {
         }
         Some(Output::Made(artifact)) => artifact.hash().unwrap_or_default(),
         Some(Output::Text(text @ (TextOutput::Stylesheet | TextOutput::Script))) => {
-            let rendered = cx.get(text.clone()).await;
+            let rendered = cx.get(rendered_text(text.clone())).await;
             let text = rendered.text.as_ref()?;
             let files = versions(cx, &rendered.loads).await;
             let files = files.into_values().map(Option::unwrap_or_default);

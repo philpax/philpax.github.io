@@ -10,7 +10,7 @@ use anyhow::Context;
 use reqwest::blocking::Client;
 
 use super::{
-    api::{self, AspectRatio, Embed, Media, PostView},
+    api::{self, Embed, Media, PostView},
     archive::{
         BlueskyImage, BlueskyPostData, BlueskyVideo, Facet, FacetFeature, IMAGE_KINDS,
         archive_path, asset_name, ensure_regular_file, exists, parse_archive, store_avatar,
@@ -46,8 +46,19 @@ pub fn archive_post(root: &Path, directory: &Path, post: PostUrl) -> anyhow::Res
 const MAX_IMAGE_SIZE: u64 = 20 * 1024 * 1024;
 const MAX_AVATAR_SIZE: u64 = 5 * 1024 * 1024;
 
-/// An image's bytes, and the extension for its file.
-type Download = (Vec<u8>, &'static str);
+/// An image.
+struct Download {
+    bytes: Vec<u8>,
+    /// For its file.
+    extension: &'static str,
+}
+
+/// What is attached to a post.
+#[derive(Default)]
+struct Attached {
+    images: Vec<BlueskyImage>,
+    video: Option<BlueskyVideo>,
+}
 
 fn is_archived(root: &Path, directory: &Path, post: PostUrl) -> anyhow::Result<bool> {
     let path = root.join(archive_path(directory, post));
@@ -75,20 +86,20 @@ fn archive(
     download: impl Fn(&str, u64) -> anyhow::Result<Download>,
 ) -> anyhow::Result<Vec<PathBuf>> {
     let archive = create_archive_directory(&root.join(directory), post)?;
-    let (images, video) = store_media(view.embed.take(), |url, stem| {
+    let attached = store_media(view.embed.take(), |url, stem| {
         let file = store_image(&archive, stem, || download(url, MAX_IMAGE_SIZE))?;
         Ok(asset_name(post, &file))
     })?;
     let author = &view.author;
     let avatar = author.avatar.as_deref().map(|url| {
-        let (bytes, extension) = download(url, MAX_AVATAR_SIZE)?;
+        let Download { bytes, extension } = download(url, MAX_AVATAR_SIZE)?;
         store_avatar(root, &author.handle, &bytes, extension)
     });
     let avatar = avatar
         .transpose()
         .context("failed to cache the author's avatar")?;
 
-    let data = post_data(post, view, avatar, images, video);
+    let data = post_data(post, view, avatar, attached);
     let path = archive_path(directory, post);
     write_archive(&root.join(&path), &data)?;
     let mut files = data.media(directory);
@@ -119,7 +130,7 @@ fn create_archive_directory(directory: &Path, post: PostUrl) -> anyhow::Result<P
 fn store_media(
     embed: Option<Embed>,
     mut store: impl FnMut(&str, &str) -> anyhow::Result<String>,
-) -> anyhow::Result<(Vec<BlueskyImage>, Option<BlueskyVideo>)> {
+) -> anyhow::Result<Attached> {
     let media = match embed {
         Some(Embed::Images { images }) => Media::Images { images },
         Some(Embed::Video(video)) => Media::Video(video),
@@ -131,18 +142,22 @@ fn store_media(
             let images = images.into_iter().enumerate().map(|(index, image)| {
                 let filename = store(&image.fullsize, &format!("image-{index}"))
                     .with_context(|| format!("failed to cache attached image {}", index + 1))?;
-                let (width, height) = dimensions(image.aspect_ratio);
+                let shape = image.aspect_ratio;
                 Ok(BlueskyImage {
                     filename,
                     alt: image.alt,
-                    width,
-                    height,
+                    width: shape.map(|shape| shape.width),
+                    height: shape.map(|shape| shape.height),
                 })
             });
-            Ok((images.collect::<anyhow::Result<_>>()?, None))
+            Ok(Attached {
+                images: images.collect::<anyhow::Result<_>>()?,
+                video: None,
+            })
         }
         Media::Video(video) => {
-            let (width, height) = dimensions(video.aspect_ratio);
+            let width = video.aspect_ratio.map(|shape| shape.width);
+            let height = video.aspect_ratio.map(|shape| shape.height);
             let thumbnail = video.thumbnail.map(|url| {
                 let filename = store(&url, "poster").context("failed to cache video thumbnail")?;
                 Ok::<_, anyhow::Error>(BlueskyImage {
@@ -159,16 +174,13 @@ fn store_media(
                 width,
                 height,
             };
-            Ok((vec![], Some(video)))
+            Ok(Attached {
+                video: Some(video),
+                ..Default::default()
+            })
         }
-        Media::Unknown => Ok((vec![], None)),
+        Media::Unknown => Ok(Attached::default()),
     }
-}
-
-fn dimensions(aspect_ratio: Option<AspectRatio>) -> (Option<u32>, Option<u32>) {
-    aspect_ratio
-        .map(|ratio| (Some(ratio.width), Some(ratio.height)))
-        .unwrap_or_default()
 }
 
 /// Stores an image as `stem` and its extension, and gives that name. An earlier attempt to
@@ -186,18 +198,14 @@ fn store_image(
             return Ok(name);
         }
     }
-    let (bytes, extension) = download()?;
+    let Download { bytes, extension } = download()?;
     let name = format!("{stem}.{extension}");
     write_asset(&archive.join(&name), &bytes)?;
     Ok(name)
 }
 
 /// Fails if the image is larger than `limit` bytes, or not one of [`IMAGE_KINDS`].
-fn download_image(
-    client: &Client,
-    url: &str,
-    limit: u64,
-) -> anyhow::Result<(Vec<u8>, &'static str)> {
+fn download_image(client: &Client, url: &str, limit: u64) -> anyhow::Result<Download> {
     let response = client
         .get(url)
         .send()
@@ -226,11 +234,11 @@ fn download_image(
     );
     let bytes =
         read_image_body(response, limit).with_context(|| format!("failed to read image {url}"))?;
-    let ext = match declared_extension {
-        Some(ext) => ext,
+    let extension = match declared_extension {
+        Some(extension) => extension,
         None => image_signature_extension(&bytes)?,
     };
-    Ok((bytes, ext))
+    Ok(Download { bytes, extension })
 }
 
 fn image_extension(content_type: &str) -> anyhow::Result<&'static str> {
@@ -260,8 +268,7 @@ fn post_data(
     post: PostUrl,
     view: PostView,
     avatar: Option<String>,
-    images: Vec<BlueskyImage>,
-    video: Option<BlueskyVideo>,
+    attached: Attached,
 ) -> BlueskyPostData {
     let feature = |feature| match feature {
         api::FacetFeature::Link { uri } => Some(FacetFeature::Link { uri }),
@@ -289,8 +296,8 @@ fn post_data(
         repost_count: view.repost_count.unwrap_or(0),
         quote_count: view.quote_count.unwrap_or(0),
         fetched_at: chrono::Utc::now().to_rfc3339(),
-        images,
-        video,
+        images: attached.images,
+        video: attached.video,
     }
 }
 
@@ -418,7 +425,7 @@ mod tests {
     fn direct_and_wrapped_images_preserve_metadata_and_fetch_fullsize() {
         for embed in [image_embed(), wrapped_embed(image_embed())] {
             let mut fetched = Vec::new();
-            let (images, video) = store_media(post_view(embed).embed, |url, stem| {
+            let Attached { images, video } = store_media(post_view(embed).embed, |url, stem| {
                 fetched.push(url.to_owned());
                 Ok(asset_name(post(), &format!("{stem}.png")))
             })
@@ -451,7 +458,7 @@ mod tests {
     fn direct_and_wrapped_videos_fetch_only_thumbnail() {
         for embed in [video_embed(), wrapped_embed(video_embed())] {
             let mut fetched = Vec::new();
-            let (images, video) = store_media(post_view(embed).embed, |url, stem| {
+            let Attached { images, video } = store_media(post_view(embed).embed, |url, stem| {
                 assert_eq!(stem, "poster");
                 fetched.push(url.to_owned());
                 Ok(asset_name(post(), "poster.jpg"))
@@ -479,7 +486,7 @@ mod tests {
             "$type": "app.bsky.embed.video#view",
             "playlist": "https://video.test/playlist.m3u8"
         });
-        let (_, video) = store_media(post_view(embed).embed, |_, _| {
+        let Attached { video, .. } = store_media(post_view(embed).embed, |_, _| {
             panic!("playlist must not be downloaded")
         })
         .unwrap();
@@ -497,7 +504,7 @@ mod tests {
             json!({"$type": "app.bsky.embed.record#view", "record": image_embed()}),
             wrapped_embed(json!({"$type": "app.bsky.embed.future#view"})),
         ] {
-            let (images, video) = store_media(post_view(embed).embed, |_, _| {
+            let Attached { images, video } = store_media(post_view(embed).embed, |_, _| {
                 panic!("unknown and quoted embeds must not fetch assets")
             })
             .unwrap();
@@ -527,7 +534,10 @@ mod tests {
             std::fs::create_dir_all(root.join(directory)).unwrap();
             assert!(!is_archived(root, directory, post()).unwrap());
             let files = archive(root, directory, post(), post_view(embed), |url, _| {
-                Ok((url.as_bytes().to_vec(), "webp"))
+                Ok(Download {
+                    bytes: url.as_bytes().to_vec(),
+                    extension: "webp",
+                })
             });
             let files = files.unwrap();
             let is_there = |file: &PathBuf| root.join(file).is_file();
@@ -558,7 +568,10 @@ mod tests {
         let (root, directory) = (site.path(), Path::new("content"));
         std::fs::create_dir(root.join(directory)).unwrap();
         let files = archive(root, directory, post(), post_view(image_embed()), |_, _| {
-            Ok((b"image".to_vec(), "png"))
+            Ok(Download {
+                bytes: b"image".to_vec(),
+                extension: "png",
+            })
         });
         for file in files.unwrap() {
             let file = root.join(file);
@@ -590,7 +603,10 @@ mod tests {
                     |url, _| {
                         asked.borrow_mut().push(url.to_string());
                         anyhow::ensure!(url != failing, "it is unavailable");
-                        Ok((b"image".to_vec(), "png"))
+                        Ok(Download {
+                            bytes: b"image".to_vec(),
+                            extension: "png",
+                        })
                     },
                 )
             };

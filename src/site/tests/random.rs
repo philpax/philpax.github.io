@@ -11,7 +11,7 @@ use paxsite_engine::{MemoryDisk, files::file_hash};
 use paxsite_testing::TestDir;
 
 use super::*;
-use crate::site::{Fonts, Output, outputs};
+use crate::site::{Fonts, Output, outputs, rendered_text};
 
 /// Makes 60 random changes for each of several seeds, 960 in all, and compares every output with
 /// a new engine's after each. Run it after a change to a query or to the engine. To try more, set
@@ -100,7 +100,7 @@ async fn everything(site: &TestSite) -> BTreeMap<String, String> {
     let mut all = BTreeMap::from([("(problems)".to_string(), problems)]);
     for (path, output) in outputs {
         let contents = match output {
-            Output::Text(text) => format!("{:?}", site.get(text).await),
+            Output::Text(text) => format!("{:?}", site.get(rendered_text(text)).await),
             Output::File(path) => format!("{path:?} {:?}", site.get(file_hash(&path)).await),
             Output::Made(artifact) => artifact.hash().unwrap(),
         };

@@ -14,21 +14,20 @@ use oxc::{
 
 use paxsite_engine::Diagnostic;
 
-/// Joins `scripts`, given as names and sources, and minifies the result. Errors name the files in
-/// `directory`, which is given from the root of the site. A script can call the
+use crate::Sources;
+
+/// Joins the scripts by the order of their names, and minifies the result. A script can call the
 /// functions of any other, whatever their order, but can use their constants only once the page has
 /// loaded.
-pub fn bundle(directory: &Path, scripts: &[(String, String)]) -> Result<String, Diagnostic> {
+pub fn bundle(scripts: &Sources) -> Result<String, Diagnostic> {
+    let Sources { directory, files } = scripts;
     // Each is parsed on its own first, so that an error is placed in its file.
-    for (name, source) in scripts {
+    for (name, source) in files {
         parse(&Allocator::default(), &directory.join(name), source)?;
     }
 
-    let joined = scripts
-        .iter()
-        .map(|(_, source)| source.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let joined: Vec<_> = files.values().map(String::as_str).collect();
+    let joined = joined.join("\n");
     let allocator = Allocator::default();
     let mut program = parse(&allocator, &directory.join("the joined scripts"), &joined)?;
     let minified = Minifier::new(MinifierOptions {
@@ -93,19 +92,23 @@ fn parse<'a>(
 mod tests {
     use super::*;
 
+    /// `0.js`, `1.js` and so on.
+    fn sources(scripts: &[&str]) -> Sources {
+        let files = scripts.iter().enumerate();
+        let files = files.map(|(n, source)| (format!("{n}.js"), source.to_string()));
+        Sources {
+            directory: "assets/scripts".into(),
+            files: files.collect(),
+        }
+    }
+
     #[test]
     fn scripts_are_joined_and_minified() {
-        let scripts = [
-            (
-                "a.js".to_string(),
-                "// A comment.\nfunction shared(value) { return value + 1; }".to_string(),
-            ),
-            (
-                "b.js".to_string(),
-                "window.result = shared( 1 );".to_string(),
-            ),
-        ];
-        let script = bundle(Path::new("assets/scripts"), &scripts).unwrap();
+        let scripts = sources(&[
+            "// A comment.\nfunction shared(value) { return value + 1; }",
+            "window.result = shared( 1 );",
+        ]);
+        let script = bundle(&scripts).unwrap();
         assert!(
             !script.contains("comment") && !script.contains('\n'),
             "{script}"
@@ -116,14 +119,11 @@ mod tests {
 
     #[test]
     fn errors_name_the_file_and_line() {
-        let scripts = [
-            ("a.js".to_string(), "let a = 1;".to_string()),
-            ("b.js".to_string(), "let b = 2;\n  let c = ;".to_string()),
-        ];
-        let error = bundle(Path::new("assets/scripts"), &scripts).unwrap_err();
+        let scripts = sources(&["let a = 1;", "let b = 2;\n  let c = ;"]);
+        let error = bundle(&scripts).unwrap_err();
         assert_eq!(
             error.source.as_deref(),
-            Some(Path::new("assets/scripts/b.js"))
+            Some(Path::new("assets/scripts/1.js"))
         );
         assert!(error.message.starts_with("line 2, column 11: "), "{error}");
     }
@@ -131,14 +131,7 @@ mod tests {
     /// A browser refuses the whole script for any of these.
     #[test]
     fn scripts_that_would_not_run_are_errors() {
-        let error = |scripts: &[&str]| {
-            let scripts: Vec<_> = (scripts.iter().enumerate())
-                .map(|(n, source)| (format!("{n}.js"), source.to_string()))
-                .collect();
-            bundle(Path::new("assets/scripts"), &scripts)
-                .unwrap_err()
-                .to_string()
-        };
+        let error = |scripts: &[&str]| bundle(&sources(scripts)).unwrap_err().to_string();
         for source in ["let a; let a;", "break;", "let a = /(/;", "return;"] {
             assert!(error(&[source]).contains("0.js: "), "{source}");
         }

@@ -9,7 +9,7 @@ use paxsite_content::{
     redirect_target, redirects, redirects_path,
     tags::{Tag, tag_index, tags_file, tags_path},
 };
-use paxsite_engine::{Cx, Diagnostic, Query, query};
+use paxsite_engine::{Cx, Diagnostic, query};
 
 use super::{
     outputs::{File, Output, Page, Rendered, by_path},
@@ -42,73 +42,72 @@ pub async fn pages(cx: &Cx) -> BTreeMap<OutputPath, File> {
     by_path(cx, pages)
 }
 
-impl Query for Page {
-    type Output = Rendered;
-
-    /// Loads what the page shows, and then draws it in one go: the elements of a page live in an
-    /// arena, which can't be held while waiting for something.
-    async fn run(self, cx: &Cx) -> Self::Output {
-        let generation_date = generation_date(cx).await;
-        // Any will do for a page that leads to another, which has no relative URLs.
-        let path = self.route().unwrap_or(Route::Front).output();
-        let draw = |view: &dyn for<'a> Fn(ViewContext<'a>) -> Element<'a>| {
-            let bump = Bump::new();
-            let page = view(ViewContext {
-                bump: &bump,
-                generation_date,
-            });
-            let loads = loads_of(&page, &path);
-            let html = Document::new_with_doctype(&bump, page).write_to_string();
-            Rendered::new(html.expect("writing to memory succeeds"), loads)
-        };
-        let page = match self {
-            Self::Front => {
-                let page = FrontPage::load(cx).await;
-                draw(&|context| frontpage::index(context, &page))
+/// The HTML of a page.
+///
+/// Loads what the page shows, and then draws it in one go: the elements of a page live in an arena,
+/// which can't be held while waiting for something.
+#[query]
+pub async fn rendered_page(cx: &Cx, page: Page) -> Rendered {
+    let generation_date = generation_date(cx).await;
+    // Any will do for a page that leads to another, which has no relative URLs.
+    let path = page.route().unwrap_or(Route::Front).output();
+    let draw = |view: &dyn for<'a> Fn(ViewContext<'a>) -> Element<'a>| {
+        let bump = Bump::new();
+        let element = view(ViewContext {
+            bump: &bump,
+            generation_date,
+        });
+        let loads = loads_of(&element, &path);
+        let html = Document::new_with_doctype(&bump, element).write_to_string();
+        Rendered::new(html.expect("writing to memory succeeds"), loads)
+    };
+    let rendered = match page {
+        Page::Front => {
+            let page = FrontPage::load(cx).await;
+            draw(&|context| frontpage::index(context, &page))
+        }
+        Page::Index(section) => match section.kind {
+            Kind::Posts => {
+                let page = PostsPage::load(cx, section).await;
+                draw(&|context| posts::index(context, &page))
             }
-            Self::Index(section) => match section.kind {
+            Kind::Tags => {
+                let page = TagsPage::load(cx, section).await;
+                draw(&|context| tags::index(context, &page))
+            }
+            Kind::Notes | Kind::Page => unreachable!("a document is the page of the section"),
+        },
+        Page::Tag(tag) => {
+            let page = TagPage::load(cx, tag).await;
+            draw(&|context| tags::tag(context, &page))
+        }
+        Page::Document(document) => {
+            // What is wrong with it is reported where it is read.
+            if cx.get(declared(&document)).await.is_none() {
+                return Rendered::default();
+            }
+            let section = document.location().section;
+            let section = section.expect("the introduction has no page of its own");
+            match section.kind {
                 Kind::Posts => {
-                    let page = PostsPage::load(cx, section).await;
-                    draw(&|context| posts::index(context, &page))
+                    let page = DocumentPage::load(cx, &document).await;
+                    draw(&|context| posts::post(context, &page))
                 }
-                Kind::Tags => {
-                    let page = TagsPage::load(cx, section).await;
-                    draw(&|context| tags::index(context, &page))
+                Kind::Notes => {
+                    let page = NotePage::load(cx, section, &document).await;
+                    draw(&|context| notes::note(context, &page))
                 }
-                Kind::Notes | Kind::Page => unreachable!("a document is the page of the section"),
-            },
-            Self::Tag(tag) => {
-                let page = TagPage::load(cx, tag).await;
-                draw(&|context| tags::tag(context, &page))
+                Kind::Page => {
+                    let page = DocumentPage::load(cx, &document).await;
+                    draw(&|context| page::page(context, &page))
+                }
+                Kind::Tags => unreachable!("a section of tags has no documents"),
             }
-            Self::Document(document) => {
-                // What is wrong with it is reported where it is read.
-                if cx.get(declared(&document)).await.is_none() {
-                    return Rendered::default();
-                }
-                let section = document.location().section;
-                let section = section.expect("the introduction has no page of its own");
-                match section.kind {
-                    Kind::Posts => {
-                        let page = DocumentPage::load(cx, &document).await;
-                        draw(&|context| posts::post(context, &page))
-                    }
-                    Kind::Notes => {
-                        let page = NotePage::load(cx, section, &document).await;
-                        draw(&|context| notes::note(context, &page))
-                    }
-                    Kind::Page => {
-                        let page = DocumentPage::load(cx, &document).await;
-                        draw(&|context| page::page(context, &page))
-                    }
-                    Kind::Tags => unreachable!("a section of tags has no documents"),
-                }
-            }
-            Self::NotFound => draw(&not_found::index),
-            Self::Moved(route) => draw(&|context| frame::redirect(context, &route)),
-        };
-        page.unless_errors(cx)
-    }
+        }
+        Page::NotFound => draw(&not_found::index),
+        Page::Moved(route) => draw(&|context| frame::redirect(context, &route)),
+    };
+    rendered.unless_errors(cx)
 }
 
 // --- Private implementation details ---
@@ -263,8 +262,12 @@ mod tests {
             Page::Document(document("content/blog/new/index.md")),
             Page::Document(document("content/credits.md")),
         ] {
-            let rendered = site.get(page.clone()).await;
-            assert_eq!(problems(&site, page.clone()).await, [""; 0], "{page:?}");
+            let rendered = site.get(rendered_page(page.clone())).await;
+            assert_eq!(
+                problems(&site, rendered_page(page.clone())).await,
+                [""; 0],
+                "{page:?}"
+            );
             let html = rendered.text.unwrap();
             assert!(html.contains("Gone.md") && html.contains("<a-"), "{page:?}");
         }

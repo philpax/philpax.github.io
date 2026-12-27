@@ -10,7 +10,7 @@ use std::{
 use futures_util::{FutureExt as _, future::join_all};
 use paxsite_atproto::standard_site;
 use paxsite_content::{DocumentFile, SectionId, tags::Tag};
-use paxsite_engine::{Artifact, Cx, Diagnostic, Make, Query, Severity, query};
+use paxsite_engine::{Artifact, Cx, Diagnostic, Make, Severity, query};
 
 use super::{
     attachments::attachments,
@@ -21,7 +21,7 @@ use super::{
     fonts::{fonts, stylesheet},
     gardens::gardens,
     icons::icons,
-    pages::pages,
+    pages::{pages, rendered_page},
     paths::OutputPath,
     previews::previews,
     route::{Asset, Route},
@@ -204,18 +204,17 @@ pub fn by_path(cx: &Cx, files: impl IntoIterator<Item = File>) -> BTreeMap<Outpu
     all
 }
 
-/// Shared with the query that rendered it, since a page can be large.
-impl Query for TextOutput {
-    type Output = Arc<Rendered>;
-
-    async fn run(self, cx: &Cx) -> Self::Output {
-        match self {
-            Self::Page(page) => cx.get(page).await,
-            Self::Feed(section) => cx.get(feeds::feed(section)).await,
-            Self::Stylesheet => cx.get(stylesheet()).await,
-            Self::Script => cx.get(bundles::script()).await,
-            Self::Fixed(text) => Arc::new(Rendered::new(text, BTreeSet::new())),
-        }
+/// The contents of a file that a query writes as text.
+///
+/// Shared with the query that wrote it, since a page can be large.
+#[query]
+pub async fn rendered_text(cx: &Cx, text: TextOutput) -> Arc<Rendered> {
+    match text {
+        TextOutput::Page(page) => cx.get(rendered_page(page)).await,
+        TextOutput::Feed(section) => cx.get(feeds::feed(section)).await,
+        TextOutput::Stylesheet => cx.get(stylesheet()).await,
+        TextOutput::Script => cx.get(bundles::script()).await,
+        TextOutput::Fixed(text) => Arc::new(Rendered::new(text, BTreeSet::new())),
     }
 }
 

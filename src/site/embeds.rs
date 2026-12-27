@@ -75,7 +75,7 @@ mod tests {
 
     use super::*;
     use crate::site::{
-        outputs::{Page, outputs},
+        Page, outputs, rendered_page,
         tests::{TestSite, document, problems, report},
     };
 
@@ -98,10 +98,10 @@ mod tests {
     async fn missing_embed_is_a_placeholder() {
         let site = TestSite::fixture();
         let (_, page) = new_embed(&site);
-        let html = site.get(page.clone()).await.text.unwrap();
+        let html = site.get(rendered_page(page.clone())).await.text.unwrap();
         assert!(html.contains("has not been fetched yet"));
         assert_eq!(
-            problems(&site, page).await,
+            problems(&site, rendered_page(page)).await,
             [format!(
                 "warning: content/notes/Projects/New.md: the Bluesky post {POST} \
                  has not been fetched yet"
@@ -120,7 +120,7 @@ mod tests {
 
         site.files().publish_post(POST, &post);
         assert_eq!(site.fetch_posts().await, [""; 0]);
-        let rendered = site.get(page).await;
+        let rendered = site.get(rendered_page(page)).await;
         assert!(rendered.text.unwrap().contains("A new post"));
         // Both posts bring the picture of their author, which is the same file.
         assert_eq!(report(&site).await, [""; 0]);
@@ -175,8 +175,8 @@ mod tests {
             let text = site.files().text(path);
             let post = "https://bsky.app/profile/example.test/post/3abcxyz";
             site.save(path, format!("{text}\n\n<BlueskyPost post=\"{post}\" />\n"));
-            let html = site.get(page.clone()).await.text.unwrap();
-            assert_eq!(problems(&site, page).await, [""; 0]);
+            let html = site.get(rendered_page(page.clone())).await.text.unwrap();
+            assert_eq!(problems(&site, rendered_page(page)).await, [""; 0]);
             assert!(html.contains("\"_bluesky/3abcxyz/image-0.png"));
             let image = OutputPath::at(directory).beside("_bluesky/3abcxyz/image-0.png");
             let file = Output::File("content/_bluesky/3abcxyz/image-0.png".into());
@@ -207,7 +207,11 @@ mod tests {
             let tags = Output::File("content/tags.toml".into());
             assert!(outputs.values().all(|output| *output != tags));
             let page = Page::Document(document("content/notes/Projects/index.md"));
-            assert_eq!(site.get(page).await.text, None, "{elsewhere}");
+            assert_eq!(
+                site.get(rendered_page(page)).await.text,
+                None,
+                "{elsewhere}"
+            );
         }
     }
 }

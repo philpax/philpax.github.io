@@ -14,6 +14,15 @@ pub struct Code {
     pub source: String,
 }
 
+/// Inline code as it is written, such as `rs:Option<T>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InlineCode<'a> {
+    /// `None` if it names none that has a grammar.
+    pub language: Option<&'a str>,
+    /// Without the language.
+    pub source: &'a str,
+}
+
 /// HTML, or what went wrong.
 pub type Highlighted = Result<String, String>;
 
@@ -64,19 +73,23 @@ impl SyntaxHighlighter {
         self.store.get(grammar).is_some().then_some(grammar)
     }
 
-    /// Splits inline code such as `rs:Option<T>` into its language and the code itself. A colon
-    /// after anything that has no grammar is part of the code.
-    pub fn parse_inline_code<'a>(&self, code: &'a str) -> (Option<&'a str>, &'a str) {
-        if let Some(colon_pos) = code.find(':') {
-            let potential_lang = &code[..colon_pos];
-            if !potential_lang.is_empty()
-                && potential_lang.chars().all(|c| c.is_ascii_alphabetic())
-                && self.grammar(Some(potential_lang)).is_some()
-            {
-                return (Some(potential_lang), &code[colon_pos + 1..]);
-            }
+    /// A colon after anything that has no grammar is part of the code.
+    pub fn parse_inline_code<'a>(&self, code: &'a str) -> InlineCode<'a> {
+        let split = code.split_once(':').filter(|(language, _)| {
+            !language.is_empty()
+                && language.chars().all(|c| c.is_ascii_alphabetic())
+                && self.grammar(Some(language)).is_some()
+        });
+        match split {
+            Some((language, source)) => InlineCode {
+                language: Some(language),
+                source,
+            },
+            None => InlineCode {
+                language: None,
+                source: code,
+            },
         }
-        (None, code)
     }
 
     /// Returns HTML. `grammar` must be from [`Self::grammar`].
@@ -89,25 +102,22 @@ impl SyntaxHighlighter {
 
 #[cfg(test)]
 mod tests {
-    use super::highlighter;
+    use super::{InlineCode, highlighter};
 
     #[test]
     fn inline_code_language_prefix_requires_a_grammar() {
         let syntax = highlighter();
 
-        assert_eq!(syntax.parse_inline_code("c:JOIN"), (Some("c"), "JOIN"));
-        assert_eq!(
-            syntax.parse_inline_code("py:print(1)"),
-            (Some("py"), "print(1)")
-        );
-
-        for code in [
-            "std::sync::atomic",
-            "http://example.com",
-            "store: false",
-            "Major: Minor",
+        for (code, language, source) in [
+            ("c:JOIN", Some("c"), "JOIN"),
+            ("py:print(1)", Some("py"), "print(1)"),
+            ("std::sync::atomic", None, "std::sync::atomic"),
+            ("http://example.com", None, "http://example.com"),
+            ("store: false", None, "store: false"),
+            ("Major: Minor", None, "Major: Minor"),
         ] {
-            assert_eq!(syntax.parse_inline_code(code), (None, code));
+            let expected = InlineCode { language, source };
+            assert_eq!(syntax.parse_inline_code(code), expected);
         }
     }
 

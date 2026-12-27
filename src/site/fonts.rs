@@ -9,7 +9,7 @@ use super::{
     context::Fonts as FontSettings,
     layout::STYLES,
     outputs::{File, Output, Page, Rendered},
-    pages::pages,
+    pages::{pages, rendered_page},
     paths::OutputPath,
     route::Asset,
 };
@@ -102,7 +102,7 @@ async fn sheet_families(cx: &Cx) -> Option<Families> {
 /// The characters that a page sets in each family.
 #[query]
 async fn page_characters(cx: &Cx, page: Page) -> Characters {
-    let page = cx.get(page).await;
+    let page = cx.get(rendered_page(page)).await;
     // One that leads to another has no style.
     let has_sheet = page.loads.contains(&Asset::Stylesheet.output());
     let html = page.text.as_deref().filter(|_| has_sheet);
@@ -116,7 +116,7 @@ async fn page_characters(cx: &Cx, page: Page) -> Characters {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::site::tests::TestSite;
+    use crate::site::{pages::RenderedPage, tests::TestSite};
 
     const NOTE: &str = "content/notes/Projects/Engine.md";
 
@@ -157,6 +157,6 @@ mod tests {
         let site = TestSite::with(TestSite::fixture().files().clone(), true, fonts);
         let sheet = site.get(stylesheet()).await.text.unwrap();
         assert!(sheet.contains(".ttf) format('truetype')"));
-        assert!(site.ran().of::<Page>().is_empty());
+        assert!(site.ran().of::<RenderedPage>().is_empty());
     }
 }

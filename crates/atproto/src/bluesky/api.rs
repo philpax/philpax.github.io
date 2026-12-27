@@ -123,7 +123,7 @@ pub struct Video {
     pub aspect_ratio: Option<AspectRatio>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 pub struct AspectRatio {
     pub width: u32,
     pub height: u32,

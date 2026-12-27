@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use paxsite_bundle::{scripts, styles};
+use paxsite_bundle::{Sources, scripts, styles};
 use paxsite_content::{CONFIG, SectionId, listing};
 use paxsite_engine::{Cx, Diagnostic, EntryKind, files, query};
 
@@ -18,16 +18,13 @@ use super::{
 /// The stylesheet without its `@font-face` rules, or `None` if it has errors.
 #[query]
 pub async fn sheet(cx: &Cx) -> Option<String> {
-    let (sources, sections) = futures_util::join!(read(cx, STYLES, ".css"), section_styles(cx));
-    let sources = sources?.into_iter().chain(sections?);
-    let highlighting = SourceText {
-        name: "syntax.css".to_string(),
-        text: paxsite_syntax::theme::css(),
-    };
-    let files = sources.chain([highlighting]);
-    let sheet = styles::bundle(&styles::Sources {
+    let (files, sections) = futures_util::join!(read(cx, STYLES, ".css"), section_styles(cx));
+    let mut files = files?;
+    files.extend(sections?);
+    files.insert("syntax.css".to_string(), paxsite_syntax::theme::css());
+    let sheet = styles::bundle(&Sources {
         directory: STYLES.into(),
-        files: files.map(|source| (source.name, source.text)).collect(),
+        files,
     });
     sheet.map_err(|error| cx.report(error)).ok()
 }
@@ -42,11 +39,13 @@ pub fn section_style_path(section: SectionId) -> PathBuf {
 /// The script that every page loads.
 #[query]
 pub async fn script(cx: &Cx) -> Rendered {
-    let Some(sources) = read(cx, SCRIPTS, ".js").await else {
+    let Some(files) = read(cx, SCRIPTS, ".js").await else {
         return Rendered::default();
     };
-    let sources = sources.into_iter().map(|source| (source.name, source.text));
-    let script = scripts::bundle(Path::new(SCRIPTS), &sources.collect::<Vec<_>>());
+    let script = scripts::bundle(&Sources {
+        directory: SCRIPTS.into(),
+        files,
+    });
     Rendered {
         text: script.map_err(|error| cx.report(error)).ok(),
         ..Rendered::default()
@@ -65,18 +64,14 @@ pub fn files() -> [File; 2] {
 
 /// The stylesheets of the sections, each limited to where it applies, and one that imports them
 /// all. `None` if any is missing or is that of no section.
-async fn section_styles(cx: &Cx) -> Option<Vec<SourceText>> {
-    let found = read(cx, SECTION_STYLES, ".css").await?;
-    let mut others: BTreeMap<_, _> = found
-        .into_iter()
-        .map(|file| (file.name, file.text))
-        .collect();
+async fn section_styles(cx: &Cx) -> Option<Files> {
+    let mut others = read(cx, SECTION_STYLES, ".css").await?;
     let mut is_complete = true;
     let mut error = |path: PathBuf, error: &str| {
         cx.report(Diagnostic::error(path, error));
         is_complete = false;
     };
-    let mut files = Vec::new();
+    let mut files = Files::new();
     let mut imports = String::new();
     for (index, section) in CONFIG.sections().enumerate() {
         let name = format!("{}.css", section.name);
@@ -89,29 +84,21 @@ async fn section_styles(cx: &Cx) -> Option<Vec<SourceText>> {
         let name_only = section.name;
         let scope = format!("{root}[data-section='{name_only}'], [data-to='{name_only}']");
         imports += &format!("@import './{name}';\n");
-        files.push(SourceText {
-            name: format!("sections/{name}"),
-            text: text.replace(":scope", &scope),
-        });
+        files.insert(format!("sections/{name}"), text.replace(":scope", &scope));
     }
     for name in others.keys() {
         let path = Path::new(SECTION_STYLES).join(name);
         error(path, "there is no section of this name");
     }
-    files.push(SourceText {
-        name: "sections/all.css".to_string(),
-        text: imports,
-    });
+    files.insert("sections/all.css".to_string(), imports);
     is_complete.then_some(files)
 }
 
-struct SourceText {
-    name: String,
-    text: String,
-}
+/// Texts by the names of their files.
+type Files = BTreeMap<String, String>;
 
 /// The files in a directory whose names end in `extension`, or `None` if any can't be read.
-async fn read(cx: &Cx, directory: &str, extension: &str) -> Option<Vec<SourceText>> {
+async fn read(cx: &Cx, directory: &str, extension: &str) -> Option<Files> {
     let entries = cx.get(listing(directory)).await;
     let is_wanted = |(name, kind): &(&String, &EntryKind)| {
         **kind == EntryKind::File && name.ends_with(extension)
@@ -122,10 +109,7 @@ async fn read(cx: &Cx, directory: &str, extension: &str) -> Option<Vec<SourceTex
         .all(names.clone().map(|name| files::text(path(name))))
         .await;
     let sources = names.zip(texts).map(|(name, text)| match &*text {
-        Ok(text) => Some(SourceText {
-            name: name.clone(),
-            text: text.clone(),
-        }),
+        Ok(text) => Some((name.clone(), text.clone())),
         Err(error) => {
             cx.report(Diagnostic::error(path(name), error.to_string()));
             None

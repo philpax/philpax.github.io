@@ -3,7 +3,7 @@
 use paxsite_content::catalogue;
 
 use super::*;
-use crate::site::{outputs::Page, static_files::DIRECTORIES};
+use crate::site::{Page, rendered_page, static_files::DIRECTORIES};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_document_that_cannot_be_read_says_why() {
@@ -98,7 +98,7 @@ async fn a_post_without_a_date_is_reported_once() {
     let error = format!("error: {path}: no datetime in the frontmatter");
     assert_eq!(report(&site).await, [error]);
     for page in [Page::Front, Page::Document(document(path))] {
-        let html = site.get(page).await.text.unwrap();
+        let html = site.get(rendered_page(page)).await.text.unwrap();
         assert!(html.contains("<time datetime=\"2025-01-01T00:00:00+00:00\">"));
     }
 }

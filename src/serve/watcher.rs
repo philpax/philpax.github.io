@@ -68,7 +68,7 @@ impl Changes {
     /// site root. No event is lost if this is dropped early.
     pub async fn next(&mut self) -> anyhow::Result<BTreeSet<PathBuf>> {
         loop {
-            let due = self.waiting.due.first().map(|(due, _)| *due);
+            let due = self.waiting.due.first().map(|due| due.at);
             tokio::select! {
                 event = self.events.recv() => {
                     self.add(event.context("the file watcher stopped")?);
@@ -232,19 +232,26 @@ const COMMITTED: &[u64] = &[50, 1000];
 /// What has changed and can't be looked at yet.
 #[derive(Default)]
 struct Waiting {
-    /// Paths from the site root.
-    due: BTreeSet<(Instant, PathBuf)>,
+    /// The earliest first.
+    due: BTreeSet<Due>,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Due {
+    at: Instant,
+    /// From the site root.
+    path: PathBuf,
 }
 
 impl Waiting {
     /// Looks at a path after each of these times, in milliseconds. They replace those that were
     /// planned for it.
     fn look_after(&mut self, delays: &[u64], path: PathBuf) {
-        self.due.retain(|(_, waiting)| *waiting != path);
+        self.due.retain(|due| due.path != path);
         let now = Instant::now();
-        let due = delays.iter().map(|delay| {
-            let due = now + Duration::from_millis(*delay);
-            (due, path.clone())
+        let due = delays.iter().map(|delay| Due {
+            at: now + Duration::from_millis(*delay),
+            path: path.clone(),
         });
         self.due.extend(due);
     }
@@ -252,8 +259,8 @@ impl Waiting {
     /// What is due by `now`.
     fn take(&mut self, now: Instant) -> BTreeSet<PathBuf> {
         let mut paths = BTreeSet::new();
-        while self.due.first().is_some_and(|(due, _)| *due <= now) {
-            paths.extend(self.due.pop_first().map(|(_, path)| path));
+        while self.due.first().is_some_and(|due| due.at <= now) {
+            paths.extend(self.due.pop_first().map(|due| due.path));
         }
         paths
     }

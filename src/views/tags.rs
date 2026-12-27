@@ -16,16 +16,23 @@ use crate::{site::Route, util::pluralize};
 
 pub struct TagsPage {
     pub section: SectionId,
-    /// Every tag, with the number of documents that have it.
-    pub tags: Vec<(Tag, usize)>,
+    pub tags: Vec<TagCount>,
+}
+
+#[derive(Clone)]
+pub struct TagCount {
+    pub tag: Tag,
+    /// How many documents have it.
+    pub count: usize,
 }
 
 impl TagsPage {
     pub async fn load(cx: &Cx, section: SectionId) -> Self {
         let index = cx.get(tag_index()).await;
-        let tags = index
-            .iter()
-            .map(|(tag, documents)| (tag.clone(), documents.len()));
+        let tags = index.iter().map(|(tag, documents)| TagCount {
+            tag: tag.clone(),
+            count: documents.len(),
+        });
         Self {
             section,
             tags: tags.collect(),
@@ -57,8 +64,8 @@ impl TagPage {
 pub fn index<'a>(context: ViewContext<'a>, page: &TagsPage) -> Element<'a> {
     let bump = context.bump;
     let mut tags = page.tags.clone();
-    tags.sort_by(|(a, a_count), (b, b_count)| b_count.cmp(a_count).then_with(|| a.cmp(b)));
-    let max = tags.iter().map(|(_, count)| *count).max().unwrap_or(1);
+    tags.sort_by(|a, b| (b.count.cmp(&a.count)).then_with(|| a.tag.cmp(&b.tag)));
+    let max = tags.iter().map(|tag| tag.count).max().unwrap_or(1);
 
     let content = html! { in bump;
         <>
@@ -71,7 +78,7 @@ pub fn index<'a>(context: ViewContext<'a>, page: &TagsPage) -> Element<'a> {
                     Some(html! { in bump; {format!("{} {}", tags.len(), pluralize("tag", tags.len()))} }),
                     html! { in bump;
                         <ul class="tag-index">
-                            #{tags.iter().map(|(tag, count)| html! { in bump;
+                            #{tags.iter().map(|TagCount { tag, count }| html! { in bump;
                                 <li>
                                     {tag_link(bump, tag)}
                                     <span ariaHidden="true" class="tag-index-bar" style={format!("width: {:.1}%", *count as f64 / max as f64 * 100.0)}></span>
@@ -177,10 +184,13 @@ mod tests {
 
     #[test]
     fn tags_are_listed_by_use_and_then_by_name() {
-        let tags = [("b", 1), ("c", 2), ("a", 1)];
+        let tags = [("b", 1), ("c", 2), ("a", 1)].map(|(tag, count)| TagCount {
+            tag: tag.into(),
+            count,
+        });
         let tags = TagsPage {
             section: tags_section(),
-            tags: tags.map(|(tag, count)| (tag.into(), count)).into(),
+            tags: tags.into(),
         };
         let html = render_page(|context| index(context, &tags));
         let at = |tag: &str| html.find(&format!("href=\"/tags/{tag}/\"")).unwrap();

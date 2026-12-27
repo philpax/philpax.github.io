@@ -17,7 +17,7 @@ use paxsite_engine::{
 };
 use paxsite_testing::TestDir;
 
-use super::super::{Fonts, Network, RealNetwork, Site, everything, outputs::Page};
+use super::super::{Fonts, Network, Page, RealNetwork, Site, everything, rendered_page};
 use crate::build;
 
 pub use paxsite_content::testing::{document, post};
@@ -140,7 +140,9 @@ impl TestSite {
 
     /// The HTML of the page of a document, given by its path.
     pub async fn page(&self, path: &str) -> String {
-        let page = self.get(Page::Document(document(path))).await;
+        let page = self
+            .get(rendered_page(Page::Document(document(path))))
+            .await;
         page.text.unwrap()
     }
 

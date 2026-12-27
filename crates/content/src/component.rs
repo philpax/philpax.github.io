@@ -27,7 +27,10 @@ pub struct Attribute {
 impl Component {
     /// The attributes as the fields of a struct. One without a value is `true`.
     pub fn read<T: DeserializeOwned>(&self) -> Result<T, String> {
-        let attributes = Attributes(&self.attributes, None);
+        let attributes = Attributes {
+            left: &self.attributes,
+            current: None,
+        };
         let read = T::deserialize(attributes);
         read.map_err(|Mismatch(error)| format!("<{}> {error}", self.name))
     }
@@ -112,7 +115,7 @@ fn closed_name(html: &str) -> Option<&str> {
 /// post with a hundred of them as all of its Markdown does.
 struct Tag<'a> {
     name: &'a str,
-    attributes: Vec<(&'a str, Option<&'a str>)>,
+    attributes: Vec<Attribute>,
     /// Whether it ends in `/>`.
     closes_itself: bool,
 }
@@ -123,6 +126,10 @@ impl<'a> Tag<'a> {
         let (name, mut rest) = split_where(&html[1..], |c| !c.is_ascii_alphanumeric());
         let unfinished = || format!("the <{name}> tag has no end");
         let mut attributes = Vec::new();
+        let attribute = |name: &str, value: Option<&str>| Attribute {
+            name: name.to_string(),
+            value: value.map(str::to_string),
+        };
         let closes_itself = loop {
             rest = rest.trim_start();
             if let Some(after) = rest.strip_prefix("/>") {
@@ -142,7 +149,7 @@ impl<'a> Tag<'a> {
             }
             rest = after.trim_start();
             let Some(value) = rest.strip_prefix('=').map(str::trim_start) else {
-                attributes.push((key, None));
+                attributes.push(attribute(key, None));
                 continue;
             };
             let quote = value.chars().next().filter(|c| "\"'".contains(*c));
@@ -157,7 +164,7 @@ impl<'a> Tag<'a> {
                     value.split_at(end - usize::from(is_last))
                 }
             };
-            attributes.push((key, Some(value)));
+            attributes.push(attribute(key, Some(value)));
             rest = after;
         };
         if !rest.trim().is_empty() {
@@ -173,13 +180,9 @@ impl<'a> Tag<'a> {
     }
 
     fn component(&self, children: Option<Vec<Node>>) -> Component {
-        let attributes = self.attributes.iter().map(|(name, value)| Attribute {
-            name: name.to_string(),
-            value: value.map(str::to_string),
-        });
         Component {
             name: self.name.to_string(),
-            attributes: attributes.collect(),
+            attributes: self.attributes.clone(),
             children,
         }
     }
@@ -190,8 +193,12 @@ fn split_where(text: &str, ends: impl Fn(char) -> bool) -> (&str, &str) {
     text.split_at(text.find(ends).unwrap_or(text.len()))
 }
 
-/// Gives the attributes to serde: those that are left, and the one whose value comes next.
-struct Attributes<'a>(&'a [Attribute], Option<&'a Attribute>);
+/// Gives the attributes to serde.
+struct Attributes<'a> {
+    left: &'a [Attribute],
+    /// The one whose value comes next.
+    current: Option<&'a Attribute>,
+}
 
 /// Why the attributes don't fit, to come after the name of the component.
 #[derive(Debug)]
@@ -240,10 +247,13 @@ impl<'de> MapAccess<'de> for Attributes<'_> {
         &mut self,
         seed: K,
     ) -> Result<Option<K::Value>, Mismatch> {
-        let Some((next, rest)) = self.0.split_first() else {
+        let Some((next, rest)) = self.left.split_first() else {
             return Ok(None);
         };
-        *self = Self(rest, Some(next));
+        *self = Self {
+            left: rest,
+            current: Some(next),
+        };
         let name: StrDeserializer<Mismatch> = next.name.as_str().into_deserializer();
         seed.deserialize(name).map(Some)
     }
@@ -252,7 +262,7 @@ impl<'de> MapAccess<'de> for Attributes<'_> {
         &mut self,
         seed: V,
     ) -> Result<V::Value, Mismatch> {
-        seed.deserialize(Value(self.1.expect("a value comes after its key")))
+        seed.deserialize(Value(self.current.expect("a value comes after its key")))
     }
 }
 

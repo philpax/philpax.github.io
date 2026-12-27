@@ -9,7 +9,7 @@ use paxsite_atproto::standard_site::{PUBLICATION_RKEY, Record};
 use paxsite_content::CONFIG;
 
 use crate::{
-    atproto::{Publication, Publisher},
+    atproto::{Publication, PublicationRecord, Publisher},
     content::{Content, Document},
     prompts,
     util::edit_frontmatter,
@@ -135,19 +135,22 @@ pub(crate) async fn clean_up_publications(root: &Path) -> anyhow::Result<()> {
     }
 
     println!("Publication records:");
-    for (rkey, record) in &publications {
+    for PublicationRecord { rkey, publication } in &publications {
         let suffix = if rkey == PUBLICATION_RKEY {
             "  (current)"
         } else {
             ""
         };
-        println!("  {rkey}: {} — {}{suffix}", record.url, record.name);
+        println!(
+            "  {rkey}: {} — {}{suffix}",
+            publication.url, publication.name
+        );
     }
 
     let stale: Vec<&str> = publications
         .iter()
-        .filter(|(rkey, record)| rkey != PUBLICATION_RKEY && same_site(&record.url))
-        .map(|(rkey, _)| rkey.as_str())
+        .filter(|record| record.rkey != PUBLICATION_RKEY && same_site(&record.publication.url))
+        .map(|record| record.rkey.as_str())
         .collect();
     if stale.is_empty() {
         println!("\nNothing to clean up.");

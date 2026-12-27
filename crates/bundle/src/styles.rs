@@ -1,7 +1,7 @@
 //! Bundles stylesheets.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     path::{Path, PathBuf},
 };
 
@@ -14,13 +14,7 @@ use lightningcss::{
 
 use paxsite_engine::{Diagnostic, normalize};
 
-/// The stylesheets that the site is made of.
-pub struct Sources {
-    /// Where they are, from the root of the site. Errors name the files by this.
-    pub directory: PathBuf,
-    /// Their texts, by their paths in the directory. Some can be generated.
-    pub files: BTreeMap<String, String>,
-}
+use crate::Sources;
 
 /// Bundles `site.css` and what it imports into one minified sheet.
 pub fn bundle(files: &Sources) -> Result<String, Diagnostic> {
@@ -159,6 +153,8 @@ fn unreadable_media(rules: &CssRuleList) -> Option<Location> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use paxsite_testing::site_styles;
 
     use super::*;

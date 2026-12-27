@@ -18,18 +18,24 @@ use crate::{
 /// The path of a document, with the place on the site that follows from it. There need not be such
 /// a file.
 #[derive(Clone)]
-pub struct DocumentFile(Arc<(PathBuf, Location)>);
+pub struct DocumentFile(Arc<Place>);
+
+struct Place {
+    path: PathBuf,
+    location: Location,
+}
 
 impl DocumentFile {
     /// `None` if there can't be a document at `path`, which is given from the site root.
     pub fn at(path: &Path) -> Option<Self> {
         let location = Location::of(path)?;
-        Some(Self(Arc::new((path.to_path_buf(), location))))
+        let path = path.to_path_buf();
+        Some(Self(Arc::new(Place { path, location })))
     }
 
     /// From the site root.
     pub fn path(&self) -> &Path {
-        &self.0.0
+        &self.0.path
     }
 
     /// The directory it is in, where its relative URLs start.
@@ -38,7 +44,7 @@ impl DocumentFile {
     }
 
     pub fn location(&self) -> &Location {
-        &self.0.1
+        &self.0.location
     }
 }
 

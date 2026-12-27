@@ -38,7 +38,8 @@ impl Source {
         {
             return Ok(Self::Redirect(target.to_string()));
         }
-        let (toml, content) = frontmatter::split(text)?.unwrap_or(("", text));
+        let split = frontmatter::split(text)?;
+        let (toml, content) = split.map_or(("", text), |split| (split.toml, split.body));
         let metadata = DocumentMetadata::parse(toml, location).context("invalid frontmatter")?;
         let (description_raw, rest_of_content_raw) = match content.split_once(MORE_SEPARATOR) {
             Some((desc, rest)) => (desc.trim().to_string(), Some(rest.trim().to_string())),

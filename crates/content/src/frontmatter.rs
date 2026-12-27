@@ -6,8 +6,15 @@ use anyhow::Context;
 use chrono::{DateTime, Utc};
 use toml_edit::{Array, DocumentMut, Item, RawString, TableLike, Value};
 
+/// The text of a document that has frontmatter.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Split<'a> {
+    pub toml: &'a str,
+    pub body: &'a str,
+}
+
 /// Splits the text of a document into its frontmatter and its body. `None` if it has none.
-pub fn split(text: &str) -> anyhow::Result<Option<(&str, &str)>> {
+pub fn split(text: &str) -> anyhow::Result<Option<Split<'_>>> {
     let is_delimiter = |line: &str| line.trim_end_matches(['\r', '\n']) == DELIMITER;
     let mut lines = text.split_inclusive('\n');
     let Some(first) = lines.next().filter(|line| is_delimiter(line)) else {
@@ -17,7 +24,10 @@ pub fn split(text: &str) -> anyhow::Result<Option<(&str, &str)>> {
     let mut end = start;
     for line in lines {
         if is_delimiter(line) {
-            return Ok(Some((&text[start..end], &text[end + line.len()..])));
+            return Ok(Some(Split {
+                toml: &text[start..end],
+                body: &text[end + line.len()..],
+            }));
         }
         end += line.len();
     }
@@ -47,7 +57,7 @@ impl FrontMatter {
 
     /// Fails if `text` has no frontmatter.
     pub fn parse(text: &str) -> anyhow::Result<Self> {
-        let (toml, _) = split(text)?.context("missing frontmatter")?;
+        let Split { toml, .. } = split(text)?.context("missing frontmatter")?;
         let opening = text.find('\n').map_or(text.len(), |end| end + 1);
         let newline = match text[..opening].ends_with("\r\n") {
             true => "\r\n",
@@ -231,15 +241,17 @@ Text with +++ in it.
 
     #[test]
     fn frontmatter_ends_at_a_line_and_not_within_one() {
-        let (toml, body) = split("+++\ntitle = \"a +++ b\"\n+++\n\n+++\n")
-            .unwrap()
-            .unwrap();
-        assert_eq!((toml, body), ("title = \"a +++ b\"\n", "\n+++\n"));
-        assert_eq!(
-            split("+++\r\na = 1\r\n+++").unwrap(),
-            Some(("a = 1\r\n", ""))
-        );
-        assert_eq!(split("+++\n+++").unwrap(), Some(("", "")));
+        for (text, toml, body) in [
+            (
+                "+++\ntitle = \"a +++ b\"\n+++\n\n+++\n",
+                "title = \"a +++ b\"\n",
+                "\n+++\n",
+            ),
+            ("+++\r\na = 1\r\n+++", "a = 1\r\n", ""),
+            ("+++\n+++", "", ""),
+        ] {
+            assert_eq!(split(text).unwrap(), Some(Split { toml, body }), "{text}");
+        }
         for text in ["", "Text.\n", "\n+++\n+++\n", " +++\n+++\n", "++++\nText"] {
             assert_eq!(split(text).unwrap(), None, "{text}");
         }

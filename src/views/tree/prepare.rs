@@ -179,8 +179,8 @@ impl<'a> Preparing<'a> {
                 }
             }
             Node::InlineCode(code) => {
-                let (language, code) = highlighter().parse_inline_code(&code.value);
-                Piece::InlineCode(self.code("inline code", language, code).await)
+                let code = highlighter().parse_inline_code(&code.value);
+                Piece::InlineCode(self.code("inline code", code.language, code.source).await)
             }
             Node::Image(image) => self.image(image).await,
             Node::Link(link) => {

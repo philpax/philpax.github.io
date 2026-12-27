@@ -40,8 +40,10 @@ pub struct Record<'a> {
     pub location: &'a Location,
     pub description: Option<&'a str>,
     pub tags: &'a [Tag],
-    /// The Markdown before the separator and after it, which give the record its text.
-    pub markdown: (&'a str, Option<&'a str>),
+    /// The Markdown before the separator. The record's text is made from this and the rest.
+    pub markdown: &'a str,
+    /// The Markdown after the separator, if there is one.
+    pub rest: Option<&'a str>,
 }
 
 impl<'a> Record<'a> {
@@ -56,16 +58,13 @@ impl<'a> Record<'a> {
             location,
             description: metadata.short.as_deref(),
             tags: metadata.tags.as_deref().unwrap_or_default(),
-            markdown: (
-                &document.description_raw,
-                document.rest_of_content_raw.as_deref(),
-            ),
+            markdown: &document.description_raw,
+            rest: document.rest_of_content_raw.as_deref(),
         }
     }
 
     pub fn text(&self) -> String {
-        let (description, rest) = self.markdown;
-        let parts = [description].into_iter().chain(rest);
+        let parts = [self.markdown].into_iter().chain(self.rest);
         markdown_to_plaintext(&parts.collect::<Vec<_>>().join("\n\n"))
     }
 
@@ -80,7 +79,8 @@ impl<'a> Record<'a> {
             location,
             description,
             tags,
-            markdown: (markdown, rest),
+            markdown,
+            rest,
         } = self;
 
         let mut parts = vec![

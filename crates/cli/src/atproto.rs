@@ -59,6 +59,11 @@ pub(crate) struct Publication {
     pub description: Option<String>,
 }
 
+pub(crate) struct PublicationRecord {
+    pub rkey: String,
+    pub publication: Publication,
+}
+
 /// A logged-in account.
 pub(crate) struct Publisher {
     agent: Agent<Session>,
@@ -98,8 +103,8 @@ impl Publisher {
         read_publication(self.agent.send(request).await?)
     }
 
-    /// Every publication of the account, with the rkey of its record.
-    pub async fn list_publications(&self) -> Result<Vec<(String, Publication)>> {
+    /// Every publication of the account.
+    pub async fn list_publications(&self) -> Result<Vec<PublicationRecord>> {
         let mut publications = Vec::new();
         let mut cursor: Option<Str> = None;
         loop {
@@ -111,7 +116,8 @@ impl Publisher {
             let page = self.agent.send(request).await?.into_output()?;
             for record in page.records {
                 let rkey = rkey_of(record.uri.as_str())?.to_string();
-                publications.push((rkey, Publication::read(&record.value)?));
+                let publication = Publication::read(&record.value)?;
+                publications.push(PublicationRecord { rkey, publication });
             }
             // A cursor that doesn't advance would loop forever.
             match page.cursor {

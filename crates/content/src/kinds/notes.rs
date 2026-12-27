@@ -386,20 +386,22 @@ fn child_notes<'a>(tree: &'a Folder, id: &DocumentId) -> Vec<&'a DocumentFile> {
     let Some(folder) = folder_of(tree, id) else {
         return vec![];
     };
-    let mut entries: Vec<(bool, &DocumentFile)> = folder
-        .children
-        .values()
-        .filter_map(|child| match child {
-            Child::Folder(folder) => Some((!folder.is_leaf(), folder.page()?)),
-            Child::Leaf(Leaf::Note(note)) => Some((false, note)),
-            Child::Leaf(Leaf::Redirect(_)) => None,
-        })
-        .collect();
-    entries.sort_by_cached_key(|(folder, note)| {
-        let title = note.location().title().to_lowercase();
-        (!*folder, title, note.location().id.clone())
-    });
-    entries.into_iter().map(|(_, note)| note).collect()
+    let (mut folders, mut notes) = (vec![], vec![]);
+    for child in folder.children.values() {
+        match child {
+            Child::Folder(folder) if folder.is_leaf() => notes.extend(folder.page()),
+            Child::Folder(folder) => folders.extend(folder.page()),
+            Child::Leaf(Leaf::Note(note)) => notes.push(note),
+            Child::Leaf(Leaf::Redirect(_)) => {}
+        }
+    }
+    for notes in [&mut folders, &mut notes] {
+        notes.sort_by_cached_key(|note| {
+            let title = note.location().title().to_lowercase();
+            (title, note.location().id.clone())
+        });
+    }
+    [folders, notes].concat()
 }
 
 /// The folder whose own page is the note `id`.

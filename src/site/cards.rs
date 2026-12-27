@@ -1,6 +1,7 @@
 //! The images that stand for pages where they are shared: which page has which.
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -58,9 +59,7 @@ pub async fn cards(cx: &Cx) -> Vec<File> {
         let url = route.preview_url();
         // Outside the sections, a page has the colours of the first.
         let section = route.section().or(CONFIG.sections().next());
-        let (_, colours) = (look.sections.iter())
-            .find(|(other, _)| Some(*other) == section)
-            .expect("each section has colours");
+        let colours = &look.sections[&section.expect("the site has sections")];
         let og = Og::new(&url, card, Arc::clone(colours), Arc::clone(&style));
         images.push(File::new(OutputPath::at(&url), Output::made(og), source));
     }
@@ -72,7 +71,7 @@ pub async fn cards(cx: &Cx) -> Vec<File> {
 #[derive(PartialEq)]
 struct Looks {
     theme: Theme,
-    sections: Vec<(SectionId, Arc<Colours>)>,
+    sections: HashMap<SectionId, Arc<Colours>>,
 }
 
 /// The colours and the measures of the stylesheet, or `None` if any can't be read.
@@ -82,14 +81,14 @@ async fn look(cx: &Cx) -> Option<Looks> {
     let theme = Theme::parse(&tokens);
     let theme = reported(cx, Path::new(STYLES).join("tokens.css"), theme);
     let shared = styles(cx, "sections.css".into()).await?;
-    let mut sections = Vec::new();
+    let mut sections = HashMap::new();
     for section in CONFIG.sections() {
         let path = section_style_path(section);
         let own = cx.get(files::text(&path)).await;
         // One that isn't there is an error of the stylesheet.
         let own = own.as_ref().as_ref().ok()?;
         let colours = Colours::parse(&[own, &shared].map(String::as_str).join("\n"));
-        sections.push((section, Arc::new(reported(cx, path, colours)?)));
+        sections.insert(section, Arc::new(reported(cx, path, colours)?));
     }
     Some(Looks {
         theme: theme?,

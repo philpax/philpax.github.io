@@ -160,7 +160,12 @@ pub fn inner_text(node: &Node, ignore_node: Option<fn(&Node) -> bool>) -> String
 /// The anchor of each heading in a document: its text as a slug, and a number if an earlier one
 /// has the same.
 #[derive(Default)]
-pub struct Anchors<'d>(Vec<(&'d Node, String)>);
+pub struct Anchors<'d>(Vec<Anchor<'d>>);
+
+struct Anchor<'d> {
+    heading: &'d Node,
+    name: String,
+}
 
 impl<'d> Anchors<'d> {
     pub fn of(root: &'d Node) -> Self {
@@ -169,13 +174,13 @@ impl<'d> Anchors<'d> {
         let mut taken = HashSet::new();
         let anchors = headings.map(|heading| {
             let slug = slugify(&plain_text(heading));
-            let mut anchor = slug.clone();
+            let mut name = slug.clone();
             let mut number = 2;
-            while !taken.insert(anchor.clone()) {
-                anchor = format!("{slug}-{number}");
+            while !taken.insert(name.clone()) {
+                name = format!("{slug}-{number}");
                 number += 1;
             }
-            (heading, anchor)
+            Anchor { heading, name }
         });
         Self(anchors.collect())
     }
@@ -184,12 +189,12 @@ impl<'d> Anchors<'d> {
     /// address.
     pub fn get(&self, heading: &Node) -> &str {
         let mut anchors = self.0.iter();
-        let anchor = anchors.find(|(node, _)| std::ptr::eq(*node, heading));
-        anchor.map_or("", |(_, anchor)| anchor)
+        let anchor = anchors.find(|anchor| std::ptr::eq(anchor.heading, heading));
+        anchor.map_or("", |anchor| &anchor.name)
     }
 
     pub fn into_all(self) -> impl Iterator<Item = String> {
-        self.0.into_iter().map(|(_, anchor)| anchor)
+        self.0.into_iter().map(|anchor| anchor.name)
     }
 }
 

@@ -78,8 +78,8 @@ pub fn page<'a>(context: ViewContext<'a>, info: PageInfo, content: Element<'a>) 
                 {info.is_draft.then(|| html! { in bump;
                     <meta name="robots" content="noindex, nofollow" />
                 })}
-                #{social_meta(&info).into_iter().map(|(name, value)| html! { in bump;
-                    <meta property={name} content={value} />
+                #{social_meta(&info).into_iter().map(|Property { name, content }| html! { in bump;
+                    <meta property={name} content={content} />
                 })}
                 {feed.map(|section| html! { in bump;
                     <link rel="alternate" href={Asset::Feed(section).url()} r#type="application/rss+xml" title={CONFIG.name} />
@@ -155,8 +155,13 @@ pub fn redirect<'a>(context: ViewContext<'a>, to: &Route) -> Element<'a> {
 
 // --- Private implementation details ---
 
-/// The OpenGraph and Twitter properties, as names and values.
-fn social_meta(info: &PageInfo) -> Vec<(&'static str, String)> {
+struct Property {
+    name: &'static str,
+    content: String,
+}
+
+/// The OpenGraph and Twitter properties that the page has.
+fn social_meta(info: &PageInfo) -> Vec<Property> {
     let kind = match info.published {
         Some(_) => "article",
         None => "website",
@@ -180,7 +185,12 @@ fn social_meta(info: &PageInfo) -> Vec<(&'static str, String)> {
         ("article:tag", info.tags.clone()),
     ]
     .into_iter()
-    .filter_map(|(name, value)| Some((name, value?)))
+    .filter_map(|(name, content)| {
+        Some(Property {
+            name,
+            content: content?,
+        })
+    })
     .collect()
 }
 

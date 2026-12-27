@@ -6,11 +6,7 @@ use paxsite_engine::files::Text;
 use paxsite_syntax::Highlight;
 
 use super::*;
-use crate::site::{
-    Output,
-    feeds::Feed,
-    outputs::{Page, outputs},
-};
+use crate::site::{Output, Page, feeds::Feed, outputs, pages::RenderedPage, rendered_text};
 
 const ENGINE: &str = "content/notes/Projects/Engine.md";
 const FIRST_POST: &str = "content/blog/first-post/index.md";
@@ -27,7 +23,7 @@ impl TestSite {
     async fn render(&self) -> Ran {
         for output in self.get(outputs()).await.into_values() {
             if let Output::Text(text) = output {
-                self.get(text).await;
+                self.get(rendered_text(text)).await;
             }
         }
         self.ran()
@@ -37,14 +33,17 @@ impl TestSite {
     /// go by their path in `content/`, and tags as `#tag`.
     async fn rendered(&self) -> Vec<String> {
         let ran = self.render().await;
-        let pages = ran.of::<Page>().into_iter().map(|page| match page {
-            Page::Document(file) => {
-                let path = file.path().strip_prefix("content").unwrap();
-                path.display().to_string()
-            }
-            Page::Tag(tag) => format!("#{tag}"),
-            page => format!("{page:?}"),
-        });
+        let pages = ran
+            .of::<RenderedPage>()
+            .into_iter()
+            .map(|RenderedPage(page)| match page {
+                Page::Document(file) => {
+                    let path = file.path().strip_prefix("content").unwrap();
+                    path.display().to_string()
+                }
+                Page::Tag(tag) => format!("#{tag}"),
+                page => format!("{page:?}"),
+            });
         let feeds = ran.of::<Feed>().into_iter();
         let mut names: Vec<_> = pages.chain(feeds.map(|feed| format!("{feed:?}"))).collect();
         names.sort();
@@ -170,7 +169,7 @@ async fn date_change_does_not_reparse() {
     site.rendered().await;
     site.commit(3);
     let ran = site.render().await;
-    assert!(ran.of::<Page>().len() > 10);
+    assert!(ran.of::<RenderedPage>().len() > 10);
     assert!(ran.of::<Text>().is_empty() && ran.of::<Raw>().is_empty());
     assert!(ran.of::<DocumentBody>().is_empty() && ran.of::<Highlight>().is_empty());
 }
