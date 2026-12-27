@@ -108,9 +108,6 @@ paxsite-testing = { path = "paxsite-testing" }
 tokio-tungstenite = "0.29"
 reqwest = { workspace = true }
 
-[features]
-dump_tree = ["paxhtml/dump_tree"]
-
 [profile.dev.package]
 image.opt-level = 3
 crc32fast.opt-level = 3

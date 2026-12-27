@@ -88,12 +88,6 @@ impl Query for TextOutput {
     async fn run(self, cx: Cx<Self>) -> Self::Output {
         match self {
             Self::Page(page) => cx.get(page).await,
-            // The page itself reports what is wrong with it.
-            #[cfg(feature = "dump_tree")]
-            Self::Tree(page) => {
-                let tree = cx.get(page).await.tree.clone();
-                Arc::new(Rendered::new(tree.unwrap_or_default(), vec![]))
-            }
             Self::Feed(stream) => cx.get(Feed(stream)).await,
             Self::Stylesheet => cx.get(Stylesheet).await,
             Self::Script => cx.get(Script).await,

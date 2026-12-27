@@ -53,9 +53,6 @@ impl Output {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TextOutput {
     Page(Page),
-    /// A page's elements as JSON, beside the page.
-    #[cfg(feature = "dump_tree")]
-    Tree(Page),
     Feed(Stream),
     Stylesheet,
     Script,
@@ -98,9 +95,6 @@ impl Page {
 pub struct Rendered {
     /// `None` if there are errors.
     pub text: Option<String>,
-    /// A page's elements as JSON.
-    #[cfg(feature = "dump_tree")]
-    pub tree: Option<String>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -110,8 +104,6 @@ impl Rendered {
         let has_errors = diagnostics.iter().any(Diagnostic::is_error);
         Self {
             text: (!has_errors).then_some(text),
-            #[cfg(feature = "dump_tree")]
-            tree: None,
             diagnostics,
         }
     }

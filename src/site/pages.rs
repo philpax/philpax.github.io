@@ -64,17 +64,6 @@ impl Query for AllPages {
         let mut pages = site_pages();
         pages.merge(&documents);
         pages.merge(&tags);
-        #[cfg(feature = "dump_tree")]
-        {
-            let mut trees = Part::default();
-            for (path, output) in pages.outputs() {
-                if let Output::Text(TextOutput::Page(page)) = output {
-                    let tree = Output::Text(TextOutput::Tree(page.clone()));
-                    trees.add(path.with_extension("json"), Rank::Own, tree, None);
-                }
-            }
-            pages.merge(&trees);
-        }
         pages
     }
 }
@@ -311,15 +300,10 @@ async fn render<Q: Query, G: Gathered>(
         },
         generation_date: generation_date(cx),
     };
-    let document = view(context, &gathered);
-    let html = document
+    let html = view(context, &gathered)
         .write_to_string()
         .expect("writing to memory succeeds");
-    Rendered {
-        #[cfg(feature = "dump_tree")]
-        tree: serde_json::to_string_pretty(&document).ok(),
-        ..Rendered::new(html, [errors, found.take()].concat())
-    }
+    Rendered::new(html, [errors, found.take()].concat())
 }
 
 #[cfg(test)]
