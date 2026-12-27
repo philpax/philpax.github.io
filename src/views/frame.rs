@@ -139,7 +139,7 @@ pub fn redirect<'a>(context: ViewContext<'a>, to: &Route) -> Element<'a> {
                 // Search engines already take the refresh for a permanent redirect. This only
                 // confirms it.
                 <link rel="canonical" href={absolute(&url)} />
-                <meta property="og:image" content={absolute(&to.preview_url())} />
+                <meta property="og:image" content={absolute(&to.share_image_url())} />
             </head>
             <body>
                 <p>"Redirecting..."</p>
@@ -166,7 +166,7 @@ fn social_meta(info: &PageInfo) -> Vec<Property> {
         Some(_) => "article",
         None => "website",
     };
-    let image = absolute(&info.route.preview_url());
+    let image = absolute(&info.route.share_image_url());
     let time = |time: Option<DateTime<Utc>>| time.map(|time| time.to_rfc3339());
     [
         ("og:title", info.title.clone()),

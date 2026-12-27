@@ -44,7 +44,7 @@ fn a_card_is_drawn_in_its_sections_colours() {
             text: "A title".into(),
             ..Default::default()
         });
-        let og = Og::new("/a.png", card, Arc::clone(&colours), Arc::clone(&style));
+        let og = ShareImage::new("/a.png", card, Arc::clone(&colours), Arc::clone(&style));
         let image = image::load_from_memory(&og.make(&disk).unwrap()).unwrap();
         (image.to_rgba8(), colours)
     });

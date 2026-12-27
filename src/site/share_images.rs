@@ -1,4 +1,6 @@
-//! The images that stand for pages where they are shared: which page has which.
+//! The share image of each page: the image that other sites show for a link to it (`og:image`).
+//!
+//! This decides what each image says, and in which colours. [`paxsite_images::share`] draws it.
 
 use std::{
     collections::HashMap,
@@ -19,7 +21,7 @@ use paxsite_engine::{
 };
 use paxsite_images::{
     icon,
-    share::{self, Card, Colours, Og, Style, Theme, Title},
+    share::{self, Card, Colours, ShareImage, Style, Theme, Title},
 };
 
 use super::{
@@ -31,9 +33,9 @@ use super::{
 };
 use crate::views::not_found;
 
-/// The image of every page. There are none if the tokens can't be read.
+/// The share image of every page. There are none if the colours can't be read from the stylesheet.
 #[query]
-pub async fn cards(cx: &Cx) -> Vec<File> {
+pub async fn share_images(cx: &Cx) -> Vec<File> {
     let Some(look) = &*cx.get(look()).await else {
         return vec![];
     };
@@ -46,7 +48,7 @@ pub async fn cards(cx: &Cx) -> Vec<File> {
 
     let pages = cx.get(pages()).await;
     let pages: Vec<_> = pages.values().filter_map(File::as_page).collect();
-    let cards = cx.all(pages.iter().map(|page| page_card((*page).clone())));
+    let cards = cx.all(pages.iter().map(|page| share_card((*page).clone())));
     let mut images = Vec::new();
     for (page, card) in pages.iter().zip(cards.await) {
         let (Some(route), Some(card)) = (page.route(), Option::clone(&card)) else {
@@ -56,11 +58,11 @@ pub async fn cards(cx: &Cx) -> Vec<File> {
             Page::Document(document) => Some(document.path()),
             _ => None,
         };
-        let url = route.preview_url();
+        let url = route.share_image_url();
         // Outside the sections, a page has the colours of the first.
         let section = route.section().or(CONFIG.sections().next());
         let colours = &look.sections[&section.expect("the site has sections")];
-        let og = Og::new(&url, card, Arc::clone(colours), Arc::clone(&style));
+        let og = ShareImage::new(&url, card, Arc::clone(colours), Arc::clone(&style));
         images.push(File::new(OutputPath::at(&url), Output::made(og), source));
     }
     images
@@ -109,10 +111,10 @@ fn reported<T>(cx: &Cx, path: PathBuf, result: anyhow::Result<T>) -> Option<T> {
         .ok()
 }
 
-/// What is on the image of a page. `None` only for a redirect, which names
-/// the image of the page it leads to.
+/// What the share image of a page says. `None` only for a redirect, which names the image of the page
+/// that it leads to.
 #[query]
-async fn page_card(cx: &Cx, page: Page) -> Option<Card> {
+async fn share_card(cx: &Cx, page: Page) -> Option<Card> {
     let titled = |text: &str, subtitle: Option<&str>| {
         Card::Title(Title {
             text: text.to_string(),
@@ -185,9 +187,9 @@ mod tests {
         const POST: &str = "content/blog/first-post/index.md";
         let site = TestSite::fixture();
         let changed = async |path: &str, contents: &str| -> Vec<String> {
-            let before = site.get(cards()).await;
+            let before = site.get(share_images()).await;
             site.save(path, contents);
-            let after = site.get(cards()).await;
+            let after = site.get(share_images()).await;
             assert_eq!(before.len(), after.len());
             let changed = before.iter().zip(&after);
             changed
@@ -203,7 +205,7 @@ mod tests {
         let retitled = text.replacen("The first post", "The very first post", 1);
         let changed_images = changed(POST, &retitled).await;
         assert_eq!(changed_images, ["/og-images/blog/first-post.png"]);
-        let all = site.get(cards()).await.len();
+        let all = site.get(share_images()).await.len();
         assert_eq!(changed(icon::SOURCE, "another").await.len(), all);
     }
 
@@ -212,13 +214,13 @@ mod tests {
         const TOKENS: &str = "assets/styles/tokens.css";
         let site = TestSite::fixture();
         let tokens = site.files().text(TOKENS);
-        let before = site.get(cards()).await;
+        let before = site.get(share_images()).await;
         site.save(TOKENS, tokens.clone() + "\n:root { --unused: 1px; }\n");
-        assert_eq!(site.get(cards()).await, before);
+        assert_eq!(site.get(share_images()).await, before);
         site.save(TOKENS, tokens.replace("--canvas-dark:", "--renamed:"));
-        assert_eq!(site.get(cards()).await, []);
+        assert_eq!(site.get(share_images()).await, []);
         assert_eq!(
-            problems(&site, cards()).await,
+            problems(&site, share_images()).await,
             ["error: assets/styles/tokens.css: there is no --canvas-dark"]
         );
     }

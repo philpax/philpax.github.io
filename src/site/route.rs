@@ -66,8 +66,8 @@ impl Route {
         (*self != Self::NotFound).then(|| absolute(&self.url()))
     }
 
-    /// The image shown for the page where it is shared.
-    pub fn preview_url(&self) -> String {
+    /// The image that other sites show for a link to the page.
+    pub fn share_image_url(&self) -> String {
         let (directory, name) = match self {
             Self::Front => ("pages", "index".to_string()),
             Self::NotFound => ("pages", "404".to_string()),
@@ -129,7 +129,7 @@ mod tests {
     fn a_document_is_on_the_page_that_shows_it() {
         let of = |path: &str| Route::from(&Location::of(Path::new(path)).unwrap());
         let section = |name| Route::Section(SectionId::named(name));
-        let urls = |route: Route| (route.url(), route.preview_url());
+        let urls = |route: Route| (route.url(), route.share_image_url());
         let expected = |url: &str, preview: &str| (url.to_string(), preview.to_string());
         assert_eq!(of("content/about.md"), Route::Front);
         assert_eq!(of("content/credits.md"), section("credits"));

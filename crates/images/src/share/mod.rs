@@ -1,4 +1,4 @@
-//! Preview images: the header's contour field in the section's colour, the
+//! Share images: the header's contour field in the section's colour, the
 //! wordmark and section box, and the page's title and subtitle, in the site's
 //! faces and dark theme colours.
 
@@ -29,7 +29,7 @@ use text::Fonts;
 
 /// The image shown for a page where it is shared (`og:image`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Og {
+pub struct ShareImage {
     pub card: Card,
     pub colours: Arc<Colours>,
     /// Selects the part of the field shown.
@@ -59,7 +59,7 @@ pub struct Title {
     pub hero: Option<Source>,
 }
 
-/// What every preview is drawn with.
+/// What every share image is drawn with.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Style {
     pub author: String,
@@ -69,7 +69,7 @@ pub struct Style {
     pub fonts: Vec<Source>,
 }
 
-impl Og {
+impl ShareImage {
     /// `url` is where the image is served, which selects its part of the field.
     pub fn new(url: &str, card: Card, colours: Arc<Colours>, style: Arc<Style>) -> Self {
         Self {
@@ -81,7 +81,7 @@ impl Og {
     }
 }
 
-impl Make for Og {
+impl Make for ShareImage {
     const KIND: &'static str = "og";
     const EXTENSION: &'static str = "png";
 
@@ -103,7 +103,7 @@ impl Make for Og {
                 Card::Wordmark => &self.style.author,
                 Card::Title(title) => &title.text,
             };
-            format!("failed to draw the preview image of {title:?}")
+            format!("failed to draw the share image of {title:?}")
         })
     }
 }
@@ -118,7 +118,7 @@ const ICON_SIZE: Size = Size {
     height: 128,
 };
 
-impl Og {
+impl ShareImage {
     fn draw(&self, disk: &dyn Disk) -> Result<Vec<u8>> {
         let style = &self.style;
         let palette = &style.theme.palette;

@@ -15,7 +15,6 @@ use paxsite_engine::{Artifact, Cx, Diagnostic, Make, Severity, query};
 use super::{
     attachments::attachments,
     bundles,
-    cards::cards,
     embeds::embed_media,
     feeds,
     fonts::{fonts, stylesheet},
@@ -25,6 +24,7 @@ use super::{
     paths::OutputPath,
     previews::previews,
     route::{Asset, Route},
+    share_images::share_images,
     static_files::static_files,
 };
 
@@ -164,7 +164,7 @@ impl File {
 pub async fn outputs(cx: &Cx) -> BTreeMap<OutputPath, Output> {
     let others = [
         cx.get(fonts()).boxed(),
-        cx.get(cards()).boxed(),
+        cx.get(share_images()).boxed(),
         cx.get(static_files()).boxed(),
         cx.get(attachments()).boxed(),
         cx.get(previews()).boxed(),

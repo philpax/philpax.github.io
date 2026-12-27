@@ -5,7 +5,6 @@
 
 mod attachments;
 mod bundles;
-mod cards;
 mod context;
 mod embeds;
 mod feeds;
@@ -19,6 +18,7 @@ mod pages;
 mod paths;
 mod previews;
 mod route;
+mod share_images;
 mod static_files;
 #[cfg(test)]
 pub mod tests;
