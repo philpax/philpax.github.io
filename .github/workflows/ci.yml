@@ -37,9 +37,11 @@ jobs:
       - name: Run script tests
         run: node assets/scripts/bluesky.test.cjs
 
-  # Beside the tests, since the two share next to nothing that is compiled.
+  # Beside the tests, since the two share next to nothing that is compiled. On `main`, the deploy
+  # does the same.
   site:
     name: Build the site
+    if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -48,8 +50,7 @@ jobs:
         with:
           submodules: true
 
-      - name: Set up Rust
-        uses: ./.github/actions/setup
-
       - name: Build the site
-        run: cargo run --release -- build --out "$RUNNER_TEMP/site"
+        uses: ./.github/actions/build-site
+        with:
+          out: ${{ runner.temp }}/site

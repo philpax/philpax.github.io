@@ -26,7 +26,7 @@ A server of the user may be running from the same checkout. An agent starts its 
 
 ## Checks
 
-CI runs these commands, and builds the site without drafts:
+CI runs these commands. On a branch, it also builds the site without drafts:
 
 ```sh
 cargo clippy --all-targets --all-features --all -- -D warnings
@@ -123,4 +123,4 @@ git config --local core.hooksPath .githooks
 
 ## Deployment
 
-A push to `main` builds and deploys the site. A build with errors stops the deployment.
+A push to `main` builds and deploys the site. A build with errors stops the deployment. If the Rust code is the same as in an earlier run of the last 90 days, the build uses the program and the fonts, images and gardens of that run (`.github/actions/build-site/`).

@@ -5,6 +5,9 @@ inputs:
   components:
     description: Components of the toolchain, beside the minimal profile's.
     default: ""
+  cache:
+    description: The name of the cache, for jobs that compile the same. By default, each job has its own.
+    default: ""
 
 runs:
   using: composite
@@ -16,6 +19,8 @@ runs:
 
     - name: Cache dependencies
       uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: ${{ inputs.cache }}
 
     - name: Install system dependencies
       shell: bash

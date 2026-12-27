@@ -1,0 +1,86 @@
+name: Build the site
+description: Builds the site. Reuses the program of an earlier run if the Rust code is the same, and everything that this program has made before.
+
+# Both are kept as artifacts. A cache would be deleted after a week without use, and one from a
+# branch can't be read on `main`.
+
+inputs:
+  out:
+    description: The directory to build into.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Look for the program
+      id: program
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        # All that is compiled, and the system that the result is for.
+        code=$(git ls-tree -r HEAD -- .cargo crates src Cargo.lock Cargo.toml | sha256sum)
+        name="program-$ImageOS-${code:0:16}"
+        echo "name=$name" >> "$GITHUB_OUTPUT"
+        if "$GITHUB_ACTION_PATH/download.sh" "$name" "$RUNNER_TEMP/program"; then
+          echo "is-there=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Set up Rust
+      if: steps.program.outputs.is-there != 'true'
+      uses: ./.github/actions/setup
+      with:
+        cache: build
+
+    - name: Compile the program
+      if: steps.program.outputs.is-there != 'true'
+      shell: bash
+      run: |
+        cargo build --release
+        mkdir -p "$RUNNER_TEMP/program"
+        cp target/release/paxsite "$RUNNER_TEMP/program/"
+
+    - name: Keep the program
+      if: steps.program.outputs.is-there != 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.program.outputs.name }}
+        path: ${{ runner.temp }}/program/paxsite
+        retention-days: 90
+        overwrite: true
+
+    - name: Build the site
+      id: site
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        OUT: ${{ inputs.out }}
+      run: |
+        program="$RUNNER_TEMP/program/paxsite"
+        chmod +x "$program"
+        hash=$(sha256sum "$program")
+        name="made-${hash:0:16}"
+        echo "name=$name" >> "$GITHUB_OUTPUT"
+
+        mkdir -p .cache
+        if "$GITHUB_ACTION_PATH/download.sh" "$name" "$RUNNER_TEMP/made"; then
+          tar -xf "$RUNNER_TEMP/made/made.tar" -C .cache
+        fi
+        list() { find .cache/artifacts -type f 2> /dev/null | sort; }
+        before=$(list)
+        "$program" build --verbose --out "$OUT"
+        if [ "$before" != "$(list)" ]; then
+          tar -cf "$RUNNER_TEMP/made.tar" -C .cache artifacts
+          echo "has-changed=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Keep what it made
+      if: steps.site.outputs.has-changed == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.site.outputs.name }}
+        path: ${{ runner.temp }}/made.tar
+        retention-days: 90
+        overwrite: true
+        # Images and fonts are compressed already.
+        compression-level: 0

@@ -75,7 +75,7 @@ A symbolic link in a directory of sources is an error.
 
 A make is work that takes a tenth of a second or more and produces a file, such as a font or a share image. It is a value of a type that implements `Make`. The value contains everything that the work depends on, including the hash of each file that the work reads. A query requests the file with `cx.make(...)`. The engine stores the file in `.cache/` and does not repeat the work for an equal value.
 
-The cache has one directory for each build of `paxsite`, named by a hash of the running executable. A change to any Rust code therefore repeats all makes, which takes about five seconds. The engine keeps the directories of the three most recently used executables. The deploy workflow starts with an empty cache. If a make fails, the query that requested it runs again after the next change.
+The cache has one directory for each build of `paxsite`, named by a hash of the running executable. A change to any Rust code therefore repeats all makes, which takes about five seconds. The engine keeps the directories of the three most recently used executables. The workflows keep the compiled program and its directory of the cache for later runs. A push that changes only the content is therefore built without compiling, and makes only what is new. If a make fails, the query that requested it runs again after the next change.
 
 A published file with a hash in its name, such as a font, takes the hash from its own contents.
 

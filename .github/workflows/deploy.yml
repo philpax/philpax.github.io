@@ -7,6 +7,8 @@ on:
   workflow_dispatch:
 
 permissions:
+  # For the program of an earlier run.
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -25,11 +27,10 @@ jobs:
           fetch-depth: 0
           submodules: true
 
-      - name: Set up Rust
-        uses: ./.github/actions/setup
-
-      - name: Build site
-        run: cargo run --release -- build
+      - name: Build the site
+        uses: ./.github/actions/build-site
+        with:
+          out: public
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
