@@ -4,13 +4,13 @@ use reqwest::header;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 
 use super::*;
-use crate::site::Output;
+use crate::site::{Output, outputs};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn every_output_is_served() {
     let server = TestServer::start().await;
     let engine = server.running.server.site.engine();
-    let outputs = engine.get(crate::site::Outputs).await.unwrap();
+    let outputs = engine.get(outputs()).await.unwrap();
     let requests = outputs.keys().map(async |path| {
         let response = server.get(&format!("/{}", path.display())).await;
         assert_eq!(response.status(), StatusCode::OK, "{path:?}");
@@ -136,12 +136,11 @@ async fn only_names_of_this_machine_are_answered() {
     let directory = TestServer::directory();
     let root = directory.path();
     for is_public in [false, true] {
-        let io = Arc::new(Disk { root: root.into() });
         let options = Options {
             public: is_public,
             ..OPTIONS
         };
-        let running = Running::start(io, options).await;
+        let running = Running::over(root, options).await;
         let port = running.address.port();
         let status = async |host: &str| {
             let request = reqwest::Client::new().get(format!("http://127.0.0.1:{port}/"));

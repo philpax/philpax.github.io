@@ -17,7 +17,7 @@ use tower_http::services::ServeFile;
 use super::{Server, live};
 use crate::{
     paths::{INDEX, output_path},
-    site::{Output, TextOutput},
+    site::{Output, TextOutput, outputs},
 };
 
 pub fn router(server: Arc<Server>) -> Router {
@@ -67,13 +67,14 @@ impl Server {
         let Some(path) = output_path(request.uri().path(), Path::new("")) else {
             return Ok(StatusCode::BAD_REQUEST.into_response());
         };
-        let available = self.available().await;
-        let rendered = match available.get(&path) {
-            None if available.get(&path.join(INDEX)).is_some() => {
+        let engine = self.site.engine();
+        let outputs = engine.get(outputs()).await.unwrap_or_default();
+        let text = match outputs.get(&path) {
+            None if outputs.contains_key(&path.join(INDEX)) => {
                 return Ok(to_directory(request.uri()));
             }
             Some(Output::Text(TextOutput::Page(_))) | None => return Ok(self.page(&path).await),
-            Some(Output::Text(text)) => text.rendered(self.site.engine()).await,
+            Some(Output::Text(text)) => text,
             Some(Output::Made(artifact)) => {
                 let made = self.make(&path, artifact).await?;
                 return Ok(artifact_file(&path, &made, request).await);
@@ -82,22 +83,25 @@ impl Server {
                 return Ok(file(&path, &self.site.root().join(source), request).await);
             }
         };
-        let rendered = self.good.keep_or_last(&path, rendered);
-        Ok(match &rendered.text {
+        if let Ok(rendered) = engine.get(text.clone()).await {
+            self.good.keep(&path, &rendered, None);
+        }
+        Ok(match self.good.text(&path) {
             Some(text) => {
                 let content_type = [(header::CONTENT_TYPE, content_type(&path))];
-                (NO_STORE, content_type, text.clone()).into_response()
+                (NO_STORE, content_type, text).into_response()
             }
             None => {
-                let errors = rendered.diagnostics.iter().map(ToString::to_string);
-                failure(errors.collect::<Vec<_>>().join("\n"))
+                let problems = self.site.problems(text.clone()).await;
+                let problems = problems.iter().map(ToString::to_string);
+                failure(problems.collect::<Vec<_>>().join("\n"))
             }
         })
     }
 
     async fn page(&self, path: &Path) -> Response {
         let shown = self.shown(path).await;
-        let html = shown.html().into_owned() + &self.script_tag(&shown.version);
+        let html = shown.html + &self.script_tag(&shown.version);
         (shown.status, NO_STORE, Html(html)).into_response()
     }
 }

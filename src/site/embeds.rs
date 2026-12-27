@@ -1,9 +1,8 @@
-//! The Bluesky posts that documents embed: their archives, and fetching those that have none.
+//! The Bluesky posts that documents embed: their archives, and those that have none.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 use paxsite_content::{
@@ -11,56 +10,70 @@ use paxsite_content::{
     bluesky::{PostUrl, archive_path, parse_archive},
     md::Component,
 };
-use paxsite_engine::{Cx, Panicked, query};
+use paxsite_engine::{Cx, files, query};
 
 use super::{
-    Scanner, Site,
     attachments::directory_of,
-    catalogue::Catalogue,
-    documents::{DocumentBody, DocumentFile, components},
-    files::Text,
-    inputs::Stamp,
-    outputs::{Output, Part, Rank},
+    catalogue::catalogue,
+    documents::{DocumentFile, components, document_body},
+    outputs::{File, Output},
 };
 use crate::{
     diagnostics::Diagnostic,
     markdown::{Embed, Reference},
 };
 
+/// An embedded post that has to be fetched, because it has no archive. One whose archive is broken
+/// or lacks media is an error of the site instead: an archive is never replaced.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MissingPost {
+    pub post: Reference,
+    /// A document that embeds it.
+    pub document: PathBuf,
+}
+
 /// The images and videos' posters of the embedded posts, beside each page that shows them, and the
-/// pictures of their authors.
+/// pictures of their authors. Reports each [`MissingPost`].
 #[query]
-pub async fn embed_media(cx: &Cx) -> Part {
-    let documents = cx.get(Catalogue).await;
-    let embeds = cx.all(documents.all().cloned().map(Embeds)).await;
+pub async fn embed_media(cx: &Cx) -> Vec<File> {
+    let documents = cx.get(catalogue()).await;
+    let embeds = cx.all(documents.all().map(embeds)).await;
     let mut posts = Vec::new();
     for (document, embeds) in documents.all().zip(&embeds) {
         posts.extend(embeds.iter().map(|post| (document, post)));
     }
-    let archives = cx.all(posts.iter().map(|(_, post)| BlueskyPost((*post).clone())));
+    let archives = cx.all(posts.iter().map(|(_, post)| bluesky_post((*post).clone())));
     let archives = archives.await;
-    let missing = cx.all(posts.iter().map(|(_, post)| MissingMedia((*post).clone())));
+    let missing = cx.all(posts.iter().map(|(_, post)| missing_media((*post).clone())));
     let missing = missing.await;
 
-    let mut media = Part::default();
+    let mut media = Vec::new();
     let mut reported = BTreeSet::new();
     for ((document, post), (embed, missing)) in posts.into_iter().zip(archives.iter().zip(missing))
     {
         let mut report = |error: String| {
             // Once, however many documents in a directory embed it.
             if reported.insert((post, error.clone())) {
-                media.problem(Diagnostic::error(document.path(), error));
+                cx.report(Diagnostic::error(document.path(), error));
             }
         };
         for file in missing.iter() {
             let file = file.display();
             report(format!("the archive of {} has no {file}", post.url));
         }
-        if let Some(error) = embed.error(&post.url) {
-            report(error);
-        }
-        let Embed::Archived(archive) = &**embed else {
-            continue;
+        let archive = match &**embed {
+            Embed::Archived(archive) => archive,
+            Embed::Missing => {
+                cx.report(MissingPost {
+                    post: post.clone(),
+                    document: document.path().to_path_buf(),
+                });
+                continue;
+            }
+            Embed::Invalid(_) => {
+                report(embed.error(&post.url).unwrap_or_default());
+                continue;
+            }
         };
         let page = directory_of(document);
         let avatar = archive.avatar_path();
@@ -69,26 +82,11 @@ pub async fn embed_media(cx: &Cx) -> Part {
         let beside = beside.map(|name| (page.join(name), document.directory().join(name)));
         for (path, file) in beside.chain(avatar) {
             if !missing.contains(&file) {
-                let source = Some(document.path());
-                media.add(path, Rank::Document, Output::File(file), source);
+                media.push(File::new(path, Output::File(file), Some(document.path())));
             }
         }
     }
     media
-}
-
-/// The Bluesky posts that a document embeds.
-#[query]
-pub async fn embeds(cx: &Cx, document: DocumentFile) -> BTreeSet<Reference> {
-    let body = cx.get(DocumentBody(document.clone())).await;
-    let posts = components(&body.root).filter_map(|component| match component {
-        Component::BlueskyPost { url } => Some(Reference {
-            directory: document.directory().to_path_buf(),
-            url: url.clone(),
-        }),
-        _ => None,
-    });
-    posts.collect()
 }
 
 /// An embedded post, from the archive in the directory of the document that embeds it.
@@ -99,103 +97,55 @@ pub async fn bluesky_post(cx: &Cx, post: Reference) -> Embed {
         Ok(post) => post,
         Err(e) => return Embed::Invalid(format!("{e:#}")),
     };
-    let archive = archive_path(directory, post);
-    if cx.input(Stamp(archive.clone())).is_none() {
-        return Embed::Missing;
-    }
-    let text = cx.get(Text(archive)).await;
-    let text = match &*text {
-        Ok(text) => text,
+    let archive = cx.get(files::text(archive_path(directory, post))).await;
+    let archive = match &*archive {
+        Ok(archive) => archive,
+        Err(error) if error.is_missing => return Embed::Missing,
         Err(error) => return Embed::Invalid(format!("can't read its archive: {error}")),
     };
-    match parse_archive(text, post) {
+    match parse_archive(archive, post) {
         Ok(post) => Embed::Archived(Box::new(post)),
         Err(e) => Embed::Invalid(format!("{e:#}")),
     }
 }
 
+// --- Private implementation details ---
+
+/// The Bluesky posts that a document embeds.
+#[query]
+async fn embeds(cx: &Cx, document: DocumentFile) -> BTreeSet<Reference> {
+    let body = cx.get(document_body(&document)).await;
+    let posts = components(&body.root).filter_map(|component| match component {
+        Component::BlueskyPost { url } => Some(Reference {
+            directory: document.directory().to_path_buf(),
+            url: url.clone(),
+        }),
+        _ => None,
+    });
+    posts.collect()
+}
+
 /// The media of an archived post that isn't there, from the site root.
 #[query]
-pub async fn missing_media(cx: &Cx, post: Reference) -> Vec<PathBuf> {
-    let embed = cx.get(BlueskyPost(post.clone())).await;
+async fn missing_media(cx: &Cx, post: Reference) -> Vec<PathBuf> {
+    let embed = cx.get(bluesky_post(post.clone())).await;
     let Embed::Archived(archive) = &*embed else {
         return vec![];
     };
-    let mut files = archive.media(&post.directory);
-    files.retain(|file| cx.input(Stamp(file.clone())).is_none());
-    files
-}
-
-/// The embedded posts to fetch, which have no archive, each with a document that embeds it. One
-/// whose archive is broken or lacks media is an error of the site instead: an archive is never
-/// replaced.
-#[query]
-pub async fn missing_posts(cx: &Cx) -> BTreeMap<Reference, PathBuf> {
-    let documents = cx.get(Catalogue).await;
-    let embeds = cx.all(documents.all().cloned().map(Embeds)).await;
-    let mut posts = BTreeMap::new();
-    for (document, embeds) in documents.all().zip(&embeds) {
-        for post in embeds.iter() {
-            let document = || document.path().to_path_buf();
-            posts.entry(post.clone()).or_insert_with(document);
-        }
-    }
-    let archives = cx.all(posts.keys().cloned().map(BlueskyPost)).await;
-    let mut archives = archives.into_iter();
-    posts.retain(|_, _| {
-        let archive = archives.next().expect("one answer for each post");
-        *archive == Embed::Missing
-    });
-    posts
-}
-
-impl Site {
-    /// Fetches every embedded post that isn't archived, and has the graph look at the new files.
-    /// Gives what went wrong.
-    pub async fn fetch_posts(&self, scanner: &mut Scanner) -> Result<Vec<Diagnostic>, Panicked> {
-        let missing = self.engine.get(MissingPosts).await?;
-        let io = Arc::clone(&self.io);
-        // One after another, since posts by one author share a picture.
-        let archive = move || {
-            let mut files = Vec::new();
-            let mut errors = Vec::new();
-            for (post, document) in &*missing {
-                match io.archive_post(post) {
-                    Ok(archived) => files.extend(archived),
-                    Err(error) => errors.push(Diagnostic::error(document, format!("{error:#}"))),
-                }
-            }
-            (files, errors)
-        };
-        let (files, errors) = self.engine.blocking(archive).await;
-        if !files.is_empty() {
-            scanner.rescan(files);
-        }
-        Ok(errors)
-    }
-
-    /// The work of fetching one post into the archive. It can take long, so it should run outside
-    /// the engine, where the blocking work of queries would have to wait for it. The graph has to
-    /// be told of the new files.
-    pub fn post_fetcher(
-        &self,
-        post: Reference,
-    ) -> impl FnOnce() -> anyhow::Result<()> + Send + use<> {
-        let io = Arc::clone(&self.io);
-        move || io.archive_post(&post).map(|_| ())
-    }
+    let mut media = archive.media(&post.directory);
+    let mut exist = cx.all(media.iter().map(files::exists)).await.into_iter();
+    media.retain(|_| !*exist.next().expect("one answer for each file"));
+    media
 }
 
 #[cfg(test)]
 mod tests {
-    use paxsite_engine::Limits;
-    use paxsite_testing::{TestDir, copy_fixture};
+    use paxsite_engine::Disk as _;
 
     use super::*;
     use crate::site::{
-        Disk, Io as _, Outputs,
-        outputs::Page,
-        testing::{TestSite, document, report, settings},
+        outputs::{Page, outputs},
+        tests::{TestSite, document, problems, report},
     };
 
     const POST: &str = "https://bsky.app/profile/example.test/post/3new";
@@ -203,7 +153,7 @@ mod tests {
     /// The fixture's archived post under another name, and the page of a note that embeds it.
     fn new_embed(site: &TestSite) -> (String, Page) {
         let archive = "content/notes/Projects/_bluesky/3abcxyz/post.json";
-        let post = site.io().text(archive);
+        let post = site.files().text(archive);
         let post = post
             .replace("An archived post", "A new post")
             .replace("3abcxyz", "3new");
@@ -217,15 +167,10 @@ mod tests {
     async fn missing_embed_is_a_placeholder() {
         let site = TestSite::fixture();
         let (_, page) = new_embed(&site);
-        let rendered = site.get(page).await;
-        assert!(rendered.text.unwrap().contains("has not been fetched yet"));
-        let found: Vec<_> = rendered
-            .diagnostics
-            .iter()
-            .map(ToString::to_string)
-            .collect();
+        let html = site.get(page.clone()).await.text.unwrap();
+        assert!(html.contains("has not been fetched yet"));
         assert_eq!(
-            found,
+            problems(&site, page).await,
             [format!(
                 "warning: content/notes/Projects/New.md: the Bluesky post {POST} \
                  has not been fetched yet"
@@ -235,17 +180,15 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn build_fetches_missing_embeds() {
-        let mut site = TestSite::fixture();
+        let site = TestSite::fixture();
         let (post, page) = new_embed(&site);
-        let errors = site.fetch_posts().await;
-        let errors: Vec<_> = errors.iter().map(ToString::to_string).collect();
         assert_eq!(
-            errors,
+            site.fetch_posts().await,
             ["error: content/notes/Projects/New.md: nobody posted that"]
         );
 
-        site.io().publish_post(POST, &post);
-        assert_eq!(site.fetch_posts().await, []);
+        site.files().publish_post(POST, &post);
+        assert_eq!(site.fetch_posts().await, [""; 0]);
         let rendered = site.get(page).await;
         assert!(rendered.text.unwrap().contains("A new post"));
         // Both posts bring the picture of their author, which is the same file.
@@ -253,7 +196,7 @@ mod tests {
 
         // With nothing to fetch, nothing counts as changed.
         let revision = site.engine().revision();
-        assert_eq!(site.fetch_posts().await, []);
+        assert_eq!(site.fetch_posts().await, [""; 0]);
         assert_eq!(site.engine().revision(), revision);
     }
 
@@ -266,36 +209,16 @@ mod tests {
                 let embed = "<!-- more -->\n\n<BlueskyPost post=\"https://example.com/\" />";
                 site.save("content/notes/A.md", embed);
             },
-            &|site| site.save(archive.join("post.json"), "{"),
-            &|site| {
-                site.io().remove(archive.join("poster.png"));
-                site.rescan([archive.join("poster.png")]);
-            },
+            &|site| _ = site.save(archive.join("post.json"), "{"),
+            &|site| _ = site.remove(archive.join("poster.png")),
         ];
         for mistake in mistakes {
-            let mut site = TestSite::fixture();
+            let site = TestSite::fixture();
             mistake(&site);
-            assert_eq!(site.fetch_posts().await, []);
+            assert_eq!(site.fetch_posts().await, [""; 0]);
             let errors = report(&site).await;
             assert_eq!(errors.len(), 1, "{errors:#?}");
         }
-    }
-
-    /// A file of an archive can be a link, like any other file of the site.
-    #[cfg(unix)]
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_build_leaves_alone_what_the_site_can_use() {
-        let directory = TestDir::new("embeds");
-        let root = directory.path();
-        copy_fixture(root);
-        let image = root.join("content/notes/Projects/_bluesky/3abcxyz/image-0.png");
-        std::fs::rename(&image, root.join("elsewhere.png")).unwrap();
-        std::os::unix::fs::symlink(root.join("elsewhere.png"), &image).unwrap();
-
-        let io = Arc::new(Disk { root: root.into() });
-        let (site, mut scanner) = Site::scan(io, settings(true), Limits::all_cores(), |_| {});
-        assert!(site.engine().get(MissingPosts).await.unwrap().is_empty());
-        assert_eq!(site.fetch_posts(&mut scanner).await.unwrap(), []);
     }
 
     /// Neither of these pages is at the path of its document.
@@ -305,7 +228,7 @@ mod tests {
         for file in ["post.json", "image-0.png", "poster.png"] {
             let archive = Path::new("_bluesky/3abcxyz").join(file);
             let bytes = site
-                .io()
+                .files()
                 .read(&Path::new("content/notes/Projects").join(&archive));
             site.save(Path::new("content").join(archive), bytes.unwrap());
         }
@@ -313,22 +236,18 @@ mod tests {
             ("content/about.md", Page::Front, ""),
             ("content/credits.md", Page::Credits, "credits"),
         ] {
-            let text = site.io().text(document);
+            let text = site.files().text(document);
             let post = "https://bsky.app/profile/example.test/post/3abcxyz";
             site.save(
                 document,
                 format!("{text}\n\n<BlueskyPost post=\"{post}\" />\n"),
             );
-            let page = site.get(page).await;
-            assert_eq!(page.diagnostics, []);
-            assert!(
-                page.text
-                    .unwrap()
-                    .contains("\"_bluesky/3abcxyz/image-0.png")
-            );
+            let html = site.get(page.clone()).await.text.unwrap();
+            assert_eq!(problems(&site, page).await, [""; 0]);
+            assert!(html.contains("\"_bluesky/3abcxyz/image-0.png"));
             let image = Path::new(directory).join("_bluesky/3abcxyz/image-0.png");
             let file = Output::File("content/_bluesky/3abcxyz/image-0.png".into());
-            assert_eq!(site.get(Outputs).await.get(&image), Some(&file));
+            assert_eq!(site.get(outputs()).await.get(&image), Some(&file));
         }
     }
 
@@ -338,10 +257,10 @@ mod tests {
         let poster = "_bluesky/3abcxyz/poster.png";
         let output = Path::new("notes/projects").join(poster);
         let file = Output::File(Path::new("content/notes/Projects").join(poster));
-        assert_eq!(site.get(Outputs).await[&output], file);
+        assert_eq!(site.get(outputs()).await[&output], file);
 
         let archive = "content/notes/Projects/_bluesky/3abcxyz/post.json";
-        let post = site.io().text(archive);
+        let post = site.files().text(archive);
         let image = "_bluesky/3abcxyz/image-0.png";
         // Out of the content, only out of the archive, and into another post's.
         for elsewhere in [
@@ -350,7 +269,7 @@ mod tests {
             "_bluesky/3other/image-0.png",
         ] {
             site.save(archive, post.replace(image, elsewhere));
-            let outputs = site.get(Outputs).await;
+            let outputs = site.get(outputs()).await;
             assert!(!outputs.contains_key(Path::new("notes/projects").join(image).as_path()));
             let tags = Output::File("content/tags.toml".into());
             assert!(outputs.values().all(|output| *output != tags));

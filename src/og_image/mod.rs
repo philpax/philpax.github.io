@@ -2,16 +2,16 @@
 //! wordmark and section box, and the page's title and subtitle, in the site's
 //! faces and dark theme colours.
 
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::ImageFormat;
-use paxsite_engine::{Make, Source};
+use paxsite_engine::{Disk, Make, Source};
 use resvg::usvg::{self, fontdb};
 use serde::Serialize;
 
-use crate::{artifacts, resize};
+use crate::resize::{self, Size};
 
 mod field;
 mod hero;
@@ -85,32 +85,6 @@ impl Make for Og {
     const KIND: &'static str = "og";
     const EXTENSION: &'static str = "png";
 
-    /// `tokens.rs` is left out, because what it reads is in the value itself.
-    fn version() -> String {
-        let sources = [
-            include_str!("mod.rs"),
-            include_str!("field.rs"),
-            include_str!("hero.rs"),
-            include_str!("layout.rs"),
-            include_str!("text.rs"),
-            include_str!("../fonts/axes.rs"),
-            &resize::version(),
-        ];
-        let crates = [
-            "resvg",
-            "usvg",
-            "tiny-skia",
-            "rustybuzz",
-            "fontdb",
-            "ttf-parser",
-            "image",
-            "png",
-            "zune-jpeg",
-            "mkwebfont_hb-subset",
-        ];
-        artifacts::version(&sources, &crates)
-    }
-
     fn sources(&self) -> Vec<&Source> {
         let hero = match &self.card {
             Card::Title(title) => title.hero.as_ref(),
@@ -123,8 +97,8 @@ impl Make for Og {
             .collect()
     }
 
-    fn make(&self, root: &Path) -> Result<Vec<u8>> {
-        self.draw(root).with_context(|| {
+    fn make(&self, disk: &dyn Disk) -> Result<Vec<u8>> {
+        self.draw(disk).with_context(|| {
             let title = match &self.card {
                 Card::Wordmark => &self.style.author,
                 Card::Title(title) => &title.text,
@@ -138,11 +112,14 @@ impl Make for Og {
 
 const IMAGE_WIDTH: u32 = 1200;
 const IMAGE_HEIGHT: u32 = 630;
-/// The width of the icon in the wordmark, before it is scaled to the wordmark's height.
-const ICON_SIZE: u32 = 128;
+/// The size of the icon in the wordmark, before it is scaled to the wordmark's height.
+const ICON_SIZE: Size = Size {
+    width: 128,
+    height: 128,
+};
 
 impl Og {
-    fn draw(&self, root: &Path) -> Result<Vec<u8>> {
+    fn draw(&self, disk: &dyn Disk) -> Result<Vec<u8>> {
         let style = &self.style;
         let palette = &style.theme.palette;
         let hero = match &self.card {
@@ -150,7 +127,7 @@ impl Og {
             Card::Wordmark => None,
         };
         let background = match hero {
-            Some(hero) => hero::background(&hero.read(root)?, palette)
+            Some(hero) => hero::background(&hero.read(disk)?, palette)
                 .with_context(|| format!("failed to soften the hero image {:?}", hero.path))?,
             None => field::render(
                 IMAGE_WIDTH,
@@ -165,11 +142,11 @@ impl Og {
         let mut pixmap = resvg::tiny_skia::Pixmap::from_vec(background, size)
             .context("failed to make the image's canvas")?;
 
-        let icon = &style.icon.read(root)?;
-        let icon = resize::resized(icon, (ICON_SIZE, ICON_SIZE), ImageFormat::Png)
+        let icon = &style.icon.read(disk)?;
+        let icon = resize::resized(icon, ICON_SIZE, ImageFormat::Png)
             .context("failed to read the icon")?;
         let mut fontdb = fontdb::Database::new();
-        let fonts = Fonts::load(&mut fontdb, root, &style.fonts)?;
+        let fonts = Fonts::load(&mut fontdb, disk, &style.fonts)?;
         let layout = Layout {
             author: &style.author,
             theme: &style.theme,

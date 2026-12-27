@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 anyhow = { workspace = true }
+chrono = { workspace = true, features = ["serde"] }
 dashmap = "6.2"
 futures-util = "0.3"
 parking_lot = "0.12"

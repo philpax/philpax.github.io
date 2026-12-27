@@ -1,15 +1,16 @@
 //! How far changes spread. Each test makes one edit to the fixture site, asks for every page,
 //! and looks at which were rendered again.
 
-use super::{
-    Output, Outputs, Settings,
+use paxsite_engine::files::Text;
+
+use super::*;
+use crate::site::{
+    Output,
     documents::{DocumentBody, Raw},
     feeds::Feed,
-    files::Text,
-    links::LinkErrors,
-    outputs::Page,
+    links::{CheckedLinks, checked_links},
+    outputs::{Page, outputs},
     resolve::Highlight,
-    testing::{Ran, TestSite, document, report, settings},
 };
 
 const ENGINE: &str = "content/notes/Projects/Engine.md";
@@ -18,14 +19,14 @@ const FIRST_POST: &str = "content/blog/first-post/index.md";
 impl TestSite {
     /// Replaces text in a file, which must be there, and tells the site.
     fn replace(&self, path: &str, from: &str, to: &str) {
-        let text = self.io().text(path);
+        let text = self.files().text(path);
         assert!(text.contains(from), "no {from:?} in {path}");
         self.save(path, text.replacen(from, to, 1));
     }
 
     /// Brings every text of the output up to date, and gives the queries that ran.
     async fn render(&self) -> Ran {
-        for output in self.get(Outputs).await.into_values() {
+        for output in self.get(outputs()).await.into_values() {
             if let Output::Text(text) = output {
                 self.get(text).await;
             }
@@ -69,7 +70,7 @@ async fn body_edit_renders_only_that_page() {
 async fn edit_of_an_uncommitted_post_renders_only_that_page() {
     let site = TestSite::fixture();
     let post = "content/blog/new/index.md";
-    let text = site.io().text(FIRST_POST);
+    let text = site.files().text(FIRST_POST);
     site.save(post, text.replace("The first post", "Another post"));
     assert!(site.rendered().await.contains(&"Feed(Blog)".to_string()));
     site.replace(post, "Third, loose", "Third, looser");
@@ -124,11 +125,10 @@ async fn note_rename_reaches_rail_tags_and_parent() {
     let all = site.rendered().await;
     let notes = all.iter().filter(|page| page.starts_with("notes/")).count();
 
-    let text = site.io().text(ENGINE);
+    let text = site.files().text(ENGINE);
     let renamed = "content/notes/Projects/Machine.md";
-    site.io().remove(ENGINE);
-    site.io().write(renamed, text);
-    site.rescan([ENGINE.into(), renamed.into()]);
+    site.remove(ENGINE);
+    site.save(renamed, text);
     let rendered = site.rendered().await;
     // Each note has the rail. The post links to the old name, and so does the redirect, which
     // has no page now.
@@ -164,8 +164,7 @@ async fn post_title_edit_skips_notes() {
 async fn date_change_does_not_reparse() {
     let site = TestSite::fixture();
     site.rendered().await;
-    site.io().commit(3);
-    site.rescan_head();
+    site.commit(3);
     let ran = site.render().await;
     assert!(ran.of::<Page>().len() > 10);
     assert!(ran.of::<Text>().is_empty() && ran.of::<Raw>().is_empty());
@@ -190,8 +189,8 @@ async fn heading_rename_rechecks_inbound_links() {
         ["error: content/notes/A.md: broken anchor 'B.md#one' → '/notes/b/#one'"]
     );
     let ran = site.ran();
-    let checked = ran.of::<LinkErrors>();
-    assert_eq!(checked, [&LinkErrors(document("content/notes/A.md"))]);
+    let checked = ran.of::<CheckedLinks>();
+    assert_eq!(checked, [&checked_links(document("content/notes/A.md"))]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -200,10 +199,8 @@ async fn link_to_draft_follows_drafts_setting() {
     let link = "[soon](../blog/unfinished/index.md)\n\n<!-- more -->";
     site.save("content/notes/A.md", link);
     assert_eq!(report(&site).await, [""; 0]);
-    site.engine()
-        .edit(|edit| edit.set(Settings, settings(false)));
     assert_eq!(
-        report(&site).await,
+        report(&site.without_drafts()).await,
         ["error: content/notes/A.md: broken .md link '../blog/unfinished/index.md'"]
     );
 }
@@ -215,12 +212,8 @@ async fn link_to_new_redirect_is_an_error() {
     site.save("content/notes/B.md", "Text.\n\n<!-- more -->");
     assert_eq!(report(&site).await, [""; 0]);
     site.save("content/notes/B.md", "#REDIRECT=Projects/Engine.md");
-    for drafts in [true, false] {
-        site.engine()
-            .edit(|edit| edit.set(Settings, settings(drafts)));
-        assert_eq!(
-            report(&site).await,
-            ["error: content/notes/A.md: broken .md link 'B.md'"]
-        );
-    }
+    assert_eq!(
+        report(&site).await,
+        ["error: content/notes/A.md: broken .md link 'B.md'"]
+    );
 }

@@ -1,45 +1,37 @@
 //! Runs a program as a graph of async queries over versioned inputs, and re-runs only what
 //! an edit affects.
 //!
-//! An [`Input`] is a value the program is given.
-//! A [`Query`] computes a value from inputs and other queries, through its [`Cx`].
-//! [`Engine::edit`] changes inputs
-//! and [`Engine::get`] asks for a query's value.
+//! A [`Query`] computes a result from files and from other queries, through its [`Cx`].
+//! [`Engine::get`] asks for a query's result, and [`Engine::changed`] says which files are not what
+//! they were.
 //! Slow work whose result is worth keeping on disk is a [`Make`].
 //!
-//! ```
-//! use paxsite_engine::{Cx, Engine, Input, Limits, query};
+//! ```no_run
+//! use std::{path::PathBuf, sync::Arc};
 //!
-//! /// The text of a file.
-//! #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-//! struct Text(&'static str);
-//! impl Input for Text {
-//!     type Value = String;
-//! }
+//! use paxsite_engine::{Cx, Engine, Limits, LocalDisk, files, query};
 //!
 //! /// The number of words in a file.
 //! #[query]
-//! async fn words(cx: &Cx, file: &'static str) -> usize {
-//!     cx.input(Text(file)).map_or(0, |text| text.split_whitespace().count())
+//! async fn words(cx: &Cx, file: PathBuf) -> usize {
+//!     let text = cx.get(files::text(file)).await;
+//!     text.as_ref().as_ref().map_or(0, |text| text.split_whitespace().count())
 //! }
 //!
-//! /// The number of words in all files.
+//! /// The number of words in both files.
 //! #[query]
 //! async fn total(cx: &Cx) -> usize {
 //!     // Both are counted at once.
-//!     cx.all([words("a"), words("b")]).await.iter().map(|n| **n).sum()
+//!     cx.all([words("a.txt"), words("b.txt")]).await.iter().map(|n| **n).sum()
 //! }
 //!
 //! # tokio::runtime::Runtime::new().unwrap().block_on(async {
-//! let engine = Engine::new((), ".".into(), ".cache".into(), Limits::all_cores());
-//! engine.edit(|edit| {
-//!     edit.set(Text("a"), "one two".to_string());
-//!     edit.set(Text("b"), "three".to_string());
-//! });
-//! assert_eq!(*engine.get(total()).await.unwrap(), 3);
-//! // `words("b")` runs again. Its count is the same, so `total` does not.
-//! engine.edit(|edit| edit.set(Text("b"), "four".to_string()));
-//! assert_eq!(*engine.get(total()).await.unwrap(), 3);
+//! let disk = Arc::new(LocalDisk { root: ".".into() });
+//! let engine = Engine::new(disk, ".cache".into(), (), Limits::all_cores());
+//! println!("{}", engine.get(total()).await.unwrap());
+//! // `words("b.txt")` runs again. If its count is the same, `total` does not.
+//! engine.changed(["b.txt".into()]);
+//! println!("{}", engine.get(total()).await.unwrap());
 //! # });
 //! ```
 
@@ -47,9 +39,14 @@
 extern crate self as paxsite_engine;
 
 mod cx;
-mod inputs;
+mod disk;
+pub mod files;
+mod hash;
+mod hashes;
 mod make;
 mod node;
+mod snapshot;
+mod subscription;
 #[cfg(test)]
 mod tests;
 mod waits;
@@ -58,18 +55,22 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::{any::Any, fmt::Debug, hash::Hash, time::Duration};
 
-use parking_lot::RwLock;
-use tokio::sync::Semaphore;
+use parking_lot::{Mutex, RwLock};
+use tokio::sync::{Semaphore, watch};
 
 pub use cx::Cx;
-pub use inputs::{Edit, Input, Revision};
+pub use disk::{Disk, Entries, EntryKind, FileState, LocalDisk, Readable, is_temporary};
+pub use hash::{hex, sha256};
 pub use make::{Artifact, Made, Make, Source, artifact_hash};
 pub use node::{NodeInfo, Panicked};
 pub use paxsite_engine_macros::query;
+pub use snapshot::Revision;
+pub use subscription::Subscription;
 
-use inputs::Snapshot;
+use hashes::KnownHashes;
 use make::Makes;
 use node::{Nodes, Outcome};
+use snapshot::{ReadPaths, Snapshot};
 use waits::Waits;
 
 /// Something the engine can compute. The value of the type is the question, such as "the
@@ -177,7 +178,7 @@ fn cores() -> usize {
     std::thread::available_parallelism().map_or(1, usize::from)
 }
 
-/// The graph and its inputs. Clones share both.
+/// The graph. Clones share it.
 #[derive(Clone)]
 pub struct Engine {
     shared: Arc<Shared>,
@@ -188,32 +189,42 @@ type Hook = Box<dyn Fn(Event) + Send + Sync>;
 struct Shared {
     /// The newest revision. Replaced by each edit and never changed in place.
     current: RwLock<Arc<Snapshot>>,
+    /// Has each new revision.
+    revisions: watch::Sender<Revision>,
     nodes: Nodes,
     waits: Waits,
-    io: Box<dyn Any + Send + Sync>,
+    disk: Arc<dyn Disk>,
+    read_paths: Mutex<ReadPaths>,
+    known_hashes: KnownHashes,
+    context: Box<dyn Any + Send + Sync>,
     hook: Option<Hook>,
     blocking: Arc<Semaphore>,
     makes: Makes,
 }
 
 impl Engine {
-    /// `io` is what queries reach the outside world through, with [`Cx::io`].
-    /// [`Make`]s find their sources under `root`, and their results are kept under `cache`.
+    /// What can be done without next time is kept in `cache`: the results of [`Make`]s and the
+    /// hashes of files. `context` is for the queries, which get it with [`Cx::context`].
     pub fn new(
-        io: impl Send + Sync + 'static,
-        root: PathBuf,
+        disk: Arc<dyn Disk>,
         cache: PathBuf,
+        context: impl Send + Sync + 'static,
         limits: Limits,
     ) -> Self {
+        let makes = Makes::new(Arc::clone(&disk), cache.clone(), limits.makes.max(1));
         Self {
             shared: Arc::new(Shared {
                 current: RwLock::default(),
+                revisions: watch::Sender::default(),
                 nodes: Nodes::default(),
                 waits: Waits::default(),
-                io: Box::new(io),
+                disk,
+                read_paths: Mutex::default(),
+                known_hashes: KnownHashes::load(cache.join("hashes.json")),
+                context: Box::new(context),
                 hook: None,
                 blocking: Arc::new(Semaphore::new(limits.blocking.max(1))),
-                makes: Makes::new(root, cache, limits.makes.max(1)),
+                makes,
             }),
         }
     }
@@ -230,35 +241,43 @@ impl Engine {
         self
     }
 
-    /// Changes inputs. Returns the newest revision: a new one, or the current one if every
-    /// value set was already the input's.
+    /// Says that what is at these paths, given from the root of the disk, may no longer be what it
+    /// was: files, and directories with everything in them. The queries that read any of it run
+    /// again. Returns the newest revision, which is a new one unless nobody has read any of it.
     ///
     /// This never waits for running work. Work for the previous revision stops at its next
     /// `await`.
-    pub fn edit(&self, f: impl FnOnce(&mut Edit)) -> Revision {
-        let mut edit = Edit::default();
-        f(&mut edit);
+    pub fn changed(&self, paths: impl IntoIterator<Item = PathBuf>) -> Revision {
+        self.change(paths, || {})
+    }
+
+    /// Like [`Self::changed`]. `change` makes the change, while no result can be stored.
+    fn change(&self, paths: impl IntoIterator<Item = PathBuf>, change: impl FnOnce()) -> Revision {
         let (previous, revision) = {
             let mut current = self.shared.current.write();
-            let Some(next) = current.edited(edit) else {
+            change();
+            // A query that reads one of the others from now on finds what is there now.
+            let concerns = |path: &PathBuf| self.shared.read_paths.lock().are_concerned_by(path);
+            let paths: Vec<_> = paths.into_iter().filter(concerns).collect();
+            if paths.is_empty() {
                 return current.revision;
-            };
+            }
+            for path in &paths {
+                self.shared.known_hashes.forget(path);
+            }
+            let next = current.after(paths);
             let revision = next.revision;
             (std::mem::replace(&mut *current, Arc::new(next)), revision)
         };
         // After the new revision is in place, so that work which stops here and starts
         // again finds it.
         previous.superseded.cancel();
+        self.shared.revisions.send_replace(revision);
         revision
     }
 
     pub fn revision(&self) -> Revision {
         self.shared.current.read().revision
-    }
-
-    pub fn input<I: Input>(&self, input: &I) -> Option<Arc<I::Value>> {
-        let snapshot = Arc::clone(&self.shared.current.read());
-        snapshot.value(input)
     }
 
     /// A query's value in the newest revision. If an edit lands meanwhile, this starts
@@ -299,6 +318,34 @@ impl Engine {
         }
     }
 
+    /// What the query and everything that it depends on have reported of one type, with
+    /// [`Cx::report`]. In no particular order, and as often as it was reported.
+    pub async fn reports<T: Send + Sync + 'static>(
+        &self,
+        query: impl Query,
+    ) -> Result<Vec<Arc<T>>, Panicked> {
+        loop {
+            let (revision, result) = self.get_with_revision(query.clone()).await;
+            result?;
+            let node = self.shared.nodes.get(&query);
+            let reports = node::reports(node);
+            // Otherwise some of the nodes can have moved on.
+            if self.revision() == revision {
+                return Ok(reports);
+            }
+        }
+    }
+
+    /// Follows the result of a query.
+    pub fn subscribe<Q: Query>(&self, query: Q) -> Subscription<Q> {
+        Subscription {
+            engine: self.clone(),
+            query,
+            revisions: self.shared.revisions.subscribe(),
+            last: None,
+        }
+    }
+
     /// Runs short blocking work, such as starting a process, off the async threads. At most
     /// [`Limits::blocking`] run at once.
     pub async fn blocking<T: Send + 'static>(&self, f: impl FnOnce() -> T + Send + 'static) -> T {
@@ -312,8 +359,14 @@ impl Engine {
         self.shared.makes.make(artifact).await
     }
 
-    /// Deletes made files that nothing has asked for in `max_age`, in this process or another.
-    pub fn prune(&self, max_age: std::time::Duration) -> anyhow::Result<()> {
+    /// Saves what the next run can use.
+    pub fn save(&self) -> anyhow::Result<()> {
+        self.shared.known_hashes.save()
+    }
+
+    /// Deletes made files that nothing has asked for in `max_age`, and those of all programs but
+    /// the few that ran last.
+    pub fn prune(&self, max_age: Duration) -> anyhow::Result<()> {
         self.shared.makes.prune(max_age)
     }
 

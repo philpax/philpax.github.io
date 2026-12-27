@@ -4,16 +4,19 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use paxsite_content::{CONFIG, HERO_IMAGE, SitePage, Stream, md::plain_text};
-use paxsite_engine::{Cx, query};
+use paxsite_engine::{
+    Cx,
+    files::{self, sources},
+    query,
+};
 
 use super::{
     documents::DocumentFile,
-    files::{Dates, Text, sources},
-    inputs::Dir,
-    outputs::{Output, Page, Part, Rank},
-    pages::Pages,
-    summaries::DocumentSummary,
-    tags::TagDescription,
+    files::dates,
+    outputs::{File, Output, Page},
+    pages::pages,
+    summaries::document_summary,
+    tags::tag_description,
 };
 use crate::{
     diagnostics::Diagnostic,
@@ -26,29 +29,30 @@ use crate::{
 
 /// The image of every page. There are none if the tokens can't be read.
 #[query]
-pub async fn cards(cx: &Cx) -> Part {
-    let mut images = Part::default();
-    let tokens = cx.get(Text(styles::tokens_path())).await;
+pub async fn cards(cx: &Cx) -> Vec<File> {
+    let tokens = cx.get(files::text(styles::tokens_path())).await;
     let look = (tokens.as_ref().as_ref())
-        .map_err(Clone::clone)
+        .map_err(ToString::to_string)
         .and_then(|tokens| Look::parse(tokens).map_err(|error| format!("{error:#}")));
     let look = match look {
         Ok(look) => look,
         Err(error) => {
-            images.problem(Diagnostic::error(styles::tokens_path(), error));
-            return images;
+            cx.report(Diagnostic::error(styles::tokens_path(), error));
+            return vec![];
         }
     };
     let style = Arc::new(Style {
         author: CONFIG.author.to_string(),
         theme: look.theme,
-        icon: sources(cx, vec![icon::SOURCE.into()]).await.remove(0),
+        icon: sources(cx, [icon::SOURCE.into()]).await.remove(0),
         fonts: sources(cx, og_image::font_paths()).await,
     });
 
-    let pages = cx.get(Pages).await;
-    let cards = cx.all(pages.values().cloned().map(PageCard)).await;
-    for (page, card) in pages.values().zip(cards) {
+    let pages = cx.get(pages()).await;
+    let pages: Vec<_> = pages.values().filter_map(File::as_page).collect();
+    let cards = cx.all(pages.iter().map(|page| page_card((*page).clone())));
+    let mut images = Vec::new();
+    for (page, card) in pages.iter().zip(cards.await) {
         let (Some(route), Some(card)) = (page.route(), Option::clone(&card)) else {
             continue;
         };
@@ -62,9 +66,12 @@ pub async fn cards(cx: &Cx) -> Part {
         let (_, colours) = (look.sections.iter())
             .find(|(other, _)| *other == section)
             .expect("each section has colours");
-        let path = url.trim_start_matches('/').into();
         let og = Og::new(&url, card, Arc::clone(colours), Arc::clone(&style));
-        images.add(path, Rank::Own, Output::made(og), source);
+        images.push(File::new(
+            url.trim_start_matches('/'),
+            Output::made(og),
+            source,
+        ));
     }
     images
 }
@@ -106,7 +113,7 @@ async fn page_card(cx: &Cx, page: Page) -> Option<Card> {
         Page::Stream(stream) => index(Section::Stream(stream)),
         Page::Tags => index(Section::Tags),
         Page::Tag(tag) => {
-            let description = cx.get(TagDescription(tag.clone())).await;
+            let description = cx.get(tag_description(tag.clone())).await;
             Card::Title(Title {
                 text: tag,
                 label: Some(Section::Tags.name()),
@@ -118,7 +125,7 @@ async fn page_card(cx: &Cx, page: Page) -> Option<Card> {
         Page::Document(document) => document_card(cx, document).await,
         Page::Credits => {
             let credits = DocumentFile::of_page(SitePage::Credits);
-            let credits = cx.get(DocumentSummary(credits)).await;
+            let credits = cx.get(document_summary(credits)).await;
             titled(&credits.title, Section::Credits.lede())
         }
         Page::NotFound => titled(not_found::TITLE, Some(not_found::LEDE)),
@@ -127,31 +134,27 @@ async fn page_card(cx: &Cx, page: Page) -> Option<Card> {
 }
 
 async fn document_card(cx: &Cx, document: DocumentFile) -> Card {
-    let summary = cx.get(DocumentSummary(document.clone())).await;
-    let directory = document.directory();
-    let beside = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
-    let hero = match beside.contains_key(HERO_IMAGE) {
-        true => sources(cx, vec![directory.join(HERO_IMAGE)]).await.pop(),
+    let summary = cx.get(document_summary(&document)).await;
+    let hero = document.directory().join(HERO_IMAGE);
+    let hero = match *cx.get(files::exists(&hero)).await {
+        true => sources(cx, [hero]).await.pop(),
         false => None,
     };
     let last_modified = match summary.last_modified {
         Some(last_modified) => last_modified,
-        None => {
-            let dates = cx.get(Dates(document.path().to_path_buf()));
-            dates.await.last_commit
-        }
+        None => cx.get(dates(document.path())).await.last_commit,
     };
     Card::Title(Title {
         text: summary.title.clone(),
         label: document.route().section().map(Section::name),
-        subtitle: Some(dates(&summary, last_modified)),
+        subtitle: Some(dates_of(&summary, last_modified)),
         hero,
         ..Default::default()
     })
 }
 
 /// When a document was published, and when it was last changed if that was on a later day.
-fn dates(summary: &Summary, last_modified: DateTime<Utc>) -> String {
+fn dates_of(summary: &Summary, last_modified: DateTime<Utc>) -> String {
     let published = summary.datetime;
     let day = |date: DateTime<Utc>| date.format("%Y-%m-%d").to_string();
     match last_modified.date_naive() == published.date_naive() {
@@ -163,53 +166,48 @@ fn dates(summary: &Summary, last_modified: DateTime<Utc>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::site::testing::TestSite;
+    use crate::site::tests::{TestSite, problems};
 
     #[tokio::test(flavor = "multi_thread")]
     async fn only_images_that_show_something_new_are_drawn_again() {
         const POST: &str = "content/blog/first-post/index.md";
         let site = TestSite::fixture();
-        let changed = async |change: &dyn Fn()| -> Vec<String> {
-            let before = site.get(Cards).await;
-            change();
-            let after = site.get(Cards).await;
-            let paths = |cards: &Part| cards.outputs().map(|(path, _)| path.clone()).collect();
-            let paths: [Vec<_>; 2] = [&before, &after].map(paths);
-            assert_eq!(paths[0], paths[1]);
-            let changed = before.outputs().zip(after.outputs());
+        let changed = async |path: &str, contents: &str| -> Vec<String> {
+            let before = site.get(cards()).await;
+            site.save(path, contents);
+            let after = site.get(cards()).await;
+            assert_eq!(before.len(), after.len());
+            let changed = before.iter().zip(&after);
             changed
                 .filter(|(before, after)| before != after)
-                .map(|(_, (path, _))| path.display().to_string())
+                .map(|(_, after)| after.path.display().to_string())
                 .collect()
         };
-        let text = site.io().text(POST);
-        let edited = text.clone() + "\n\nMore.\n";
-        assert_eq!(changed(&|| site.save(POST, &edited)).await, [""; 0]);
+        let text = site.files().text(POST);
+        assert_eq!(
+            changed(POST, &(text.clone() + "\n\nMore.\n")).await,
+            [""; 0]
+        );
         let retitled = text.replacen("The first post", "The very first post", 1);
-        assert_eq!(
-            changed(&|| site.save(POST, &retitled)).await,
-            ["og-images/blog/first-post.png"]
-        );
-        let all = site.get(Cards).await.outputs().count();
-        assert_eq!(
-            changed(&|| site.save(icon::SOURCE, "another")).await.len(),
-            all
-        );
+        let changed_images = changed(POST, &retitled).await;
+        assert_eq!(changed_images, ["og-images/blog/first-post.png"]);
+        let all = site.get(cards()).await.len();
+        assert_eq!(changed(icon::SOURCE, "another").await.len(), all);
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn only_tokens_that_previews_use_draw_them_again() {
+        const TOKENS: &str = "assets/styles/tokens.css";
         let site = TestSite::fixture();
-        let tokens = site.io().text(TOKENS);
-        let before = site.get(Cards).await;
+        let tokens = site.files().text(TOKENS);
+        let before = site.get(cards()).await;
         site.save(TOKENS, tokens.clone() + "\n:root { --unused: 1px; }\n");
-        assert_eq!(site.get(Cards).await, before);
+        assert_eq!(site.get(cards()).await, before);
         site.save(TOKENS, tokens.replace("--canvas-dark:", "--renamed:"));
-        let cards = site.get(Cards).await;
-        let error = Diagnostic::error(TOKENS, "the tokens have no --canvas-dark");
-        assert_eq!(cards.problems(), [error]);
-        assert!(cards.outputs().next().is_none() && !cards.is_complete());
+        assert_eq!(site.get(cards()).await, []);
+        assert_eq!(
+            problems(&site, cards()).await,
+            ["error: assets/styles/tokens.css: the tokens have no --canvas-dark"]
+        );
     }
-
-    const TOKENS: &str = "assets/styles/tokens.css";
 }

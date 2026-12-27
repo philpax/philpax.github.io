@@ -3,14 +3,13 @@
 use std::collections::BTreeMap;
 
 use paxsite_content::{Tag, TagConfig, md::Node, parse_markdown, tags_path};
-use paxsite_engine::{Cx, query};
+use paxsite_engine::{Cx, files, query};
 
 use super::{
-    catalogue::Catalogue,
-    documents::{Declared, DocumentFile, metadata},
-    files::Text,
-    inputs::Settings,
-    outputs::{Output, Page, Part, Rank},
+    catalogue::catalogue,
+    context::settings,
+    documents::{DocumentFile, declared, metadata},
+    outputs::{File, Output, Page},
 };
 use crate::{
     diagnostics::{Diagnostic, Severity},
@@ -19,41 +18,39 @@ use crate::{
 
 /// The page of each tag, and where its old names lead.
 #[query]
-pub async fn tag_pages(cx: &Cx) -> Part {
-    let (index, tags) = futures_util::join!(cx.get(TagIndex), cx.get(TagsFile));
+pub async fn tag_pages(cx: &Cx) -> Vec<File> {
+    let (index, tags) = futures_util::join!(cx.get(tag_index()), cx.get(tags_file()));
     let file = tags_path();
-    let mut pages = Part::default();
-    for tag in index.keys() {
-        pages.add_page(Page::Tag(tag.clone()), Some(&file));
-    }
-    for (alias, tag) in &tags.config.aliases {
+    let pages = index
+        .keys()
+        .map(|tag| File::page(Page::Tag(tag.clone()), Some(&file)));
+    let mut pages: Vec<_> = pages.collect();
+    // Without the file, every tag would seem to lack a description.
+    let Some(tags) = &*tags else {
+        return pages;
+    };
+    for (alias, tag) in &tags.aliases {
         if index.contains_key(tag) {
             let path = Route::Tag(alias.clone()).output();
             let page = Output::page(Page::Moved(Route::Tag(tag.clone())));
-            pages.add(path, Rank::Own, page, Some(&file));
+            pages.push(File::new(path, page, Some(&file)));
         }
     }
 
-    if let Some(error) = &tags.error {
-        // Without the file, every tag would seem to lack a description.
-        pages.problem(Diagnostic::error(file, error));
-        return pages;
-    }
-    let described = &tags.config.descriptions;
+    let described = &tags.descriptions;
     let undescribed: Vec<_> = (index.keys())
         .filter(|tag| !described.contains_key(*tag))
         .collect();
     if !undescribed.is_empty() {
         let error = format!("no description for {}", quoted(&undescribed));
-        pages.problem(Diagnostic::error(&file, error));
+        cx.report(Diagnostic::error(&file, error));
     }
     let unused: Vec<_> = (described.keys())
         .filter(|tag| !index.contains_key(*tag))
         .collect();
     // Without drafts, a tag that only drafts have looks unused.
-    let drafts = cx.input(Settings).is_some_and(|settings| settings.drafts);
-    if drafts && !unused.is_empty() {
-        pages.problem(Diagnostic {
+    if settings(cx).drafts && !unused.is_empty() {
+        cx.report(Diagnostic {
             severity: Severity::Warning,
             source: Some(file),
             message: format!("described but unused: {}", quoted(&unused)),
@@ -62,47 +59,24 @@ pub async fn tag_pages(cx: &Cx) -> Part {
     pages
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct KnownTags {
-    pub config: TagConfig,
-    pub error: Option<String>,
-}
-
-/// The tags' descriptions and old names. There are none if the file can't be read.
-#[query]
-pub async fn tags_file(cx: &Cx) -> KnownTags {
-    let text = cx.get(Text(tags_path())).await;
-    let config = (text.as_ref().as_ref())
-        .map_err(Clone::clone)
-        .and_then(|text| TagConfig::parse(text).map_err(|e| format!("{e:#}")));
-    match config {
-        Ok(config) => KnownTags {
-            config,
-            error: None,
-        },
-        Err(error) => KnownTags {
-            config: TagConfig::default(),
-            error: Some(error),
-        },
-    }
-}
-
 /// The tags of a document, with old names replaced by current ones. `None` if it doesn't mention
 /// tags at all.
 #[query]
 pub async fn document_tags(cx: &Cx, document: DocumentFile) -> Option<Vec<Tag>> {
-    let declared = cx.get(Declared(document)).await;
+    let declared = cx.get(declared(document)).await;
     let mut tags = metadata(&declared)?.taxonomies.as_ref()?.tags.clone();
-    cx.get(TagsFile).await.config.canonicalize(&mut tags);
+    if let Some(config) = &*cx.get(tags_file()).await {
+        config.canonicalize(&mut tags);
+    }
     Some(tags)
 }
 
 /// The documents that have each tag.
 #[query]
 pub async fn tag_index(cx: &Cx) -> BTreeMap<Tag, Vec<DocumentFile>> {
-    let documents = cx.get(Catalogue).await;
+    let documents = cx.get(catalogue()).await;
     let documents = &documents.in_sections;
-    let tags = cx.all(documents.iter().cloned().map(DocumentTags)).await;
+    let tags = cx.all(documents.iter().map(document_tags)).await;
     let mut index = BTreeMap::<Tag, Vec<DocumentFile>>::new();
     for (document, tags) in documents.iter().zip(tags) {
         for tag in tags.iter().flatten() {
@@ -121,19 +95,31 @@ pub async fn tag_index(cx: &Cx) -> BTreeMap<Tag, Vec<DocumentFile>> {
 /// The documents that have a tag.
 #[query]
 pub async fn tag_members(cx: &Cx, tag: Tag) -> Vec<DocumentFile> {
-    let index = cx.get(TagIndex).await;
+    let index = cx.get(tag_index()).await;
     index.get(&tag).cloned().unwrap_or_default()
 }
 
 /// What a tag stands for.
 #[query]
 pub async fn tag_description(cx: &Cx, tag: Tag) -> Option<Node> {
-    let tags = cx.get(TagsFile).await;
-    let description = tags.config.descriptions.get(&tag)?;
+    let tags = cx.get(tags_file()).await;
+    let description = tags.as_ref().as_ref()?.descriptions.get(&tag)?;
     Some(parse_markdown(description))
 }
 
 // --- Private implementation details ---
+
+/// The tags' descriptions and old names, or `None` if the file can't be read.
+#[query]
+async fn tags_file(cx: &Cx) -> Option<TagConfig> {
+    let text = cx.get(files::text(tags_path())).await;
+    let config = (text.as_ref().as_ref())
+        .map_err(ToString::to_string)
+        .and_then(|text| TagConfig::parse(text).map_err(|error| format!("{error:#}")));
+    config
+        .map_err(|error| cx.report(Diagnostic::error(tags_path(), error)))
+        .ok()
+}
 
 fn quoted(tags: &[&Tag]) -> String {
     let quoted: Vec<_> = tags.iter().map(|tag| format!("\"{tag}\"")).collect();
@@ -142,7 +128,7 @@ fn quoted(tags: &[&Tag]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::site::testing::errors_after;
+    use crate::site::tests::errors_after;
 
     #[tokio::test(flavor = "multi_thread")]
     async fn tags_without_a_description_and_the_reverse() {
@@ -153,7 +139,7 @@ mod tests {
             ["error: content/tags.toml: no description for \"unheard-of\""]
         );
         let errors = errors_after(|site| {
-            let tags = site.io().text("content/tags.toml");
+            let tags = site.files().text("content/tags.toml");
             site.save("content/tags.toml", format!("spare = \"Spare\"\n{tags}"));
         })
         .await;

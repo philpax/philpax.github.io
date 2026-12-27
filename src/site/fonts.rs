@@ -1,65 +1,91 @@
 //! The fonts, and the stylesheet with the rules for them.
 
-use paxsite_engine::{Cx, query};
+use futures_util::future::join_all;
+use paxsite_engine::{Cx, files::sources, query};
 
 use super::{
-    bundles::{Script, Sheet},
-    files::sources,
-    inputs::{Settings, Stamp},
-    outputs::{Output, Page, Part, Rank, Rendered},
-    pages::Pages,
+    bundles::{script, sheet},
+    context::settings,
+    outputs::{File, Output, Page, Rendered},
+    pages::pages,
 };
 use crate::{
     diagnostics::Diagnostic,
-    fonts::{self, Characters, FontFile},
+    fonts::{self, Characters, Font, FontFile},
 };
 
 /// The files of the fonts that the stylesheet names.
 #[query]
-pub async fn fonts(cx: &Cx) -> Part {
-    let mut part = Part::default();
-    for font in cx.get(FontFiles).await.iter() {
-        if cx.input(Stamp(font.source.clone())).is_none() {
-            part.problem(Diagnostic::error(&font.source, "there is no such file"));
-        }
-        let made = Output::Made(font.font.clone());
-        part.add(font.path.clone(), Rank::Own, made, Some(&font.source));
-    }
-    part
+pub async fn fonts(cx: &Cx) -> Vec<File> {
+    let fonts = cx.get(font_files()).await;
+    let file = |font: &FontFile| {
+        let made = Output::Made(font.font.make.clone());
+        File::new(&font.path, made, Some(&font.font.source()))
+    };
+    fonts.iter().map(file).collect()
 }
 
-/// The stylesheet that every page loads: the rules for its fonts, and then the [`Sheet`].
+/// The stylesheet that every page loads: the rules for its fonts, and then the [`sheet`].
 #[query]
 pub async fn stylesheet(cx: &Cx) -> Rendered {
-    let fonts = cx.get(FontFiles).await;
-    let sheet = Result::clone(&*cx.get(Sheet).await);
-    let sheet = sheet.map(|sheet| [fonts::rules(&fonts), sheet].join("\n"));
-    sheet.into()
+    let fonts = cx.get(font_files()).await;
+    let sheet = cx.get(sheet()).await;
+    let with_fonts = |sheet: &String| {
+        [&fonts::rules(&fonts), sheet]
+            .map(String::as_str)
+            .join("\n")
+    };
+    Rendered {
+        text: sheet.as_ref().as_ref().map(with_fonts),
+    }
 }
 
 // --- Private implementation details ---
 
-/// The fonts of the stylesheet. A build cuts them to the characters that the pages set in them. The
-/// server uses whole ones, or no page could be shown after an edit before all were rendered.
+/// The fonts of the stylesheet with their names, which take making them to know.
 #[query]
 async fn font_files(cx: &Cx) -> Vec<FontFile> {
-    let sources = sources(cx, fonts::source_paths().collect()).await;
-    if cx
-        .input(Settings)
-        .is_some_and(|settings| settings.whole_fonts)
-    {
+    let fonts = cx.get(needed_fonts()).await;
+    let files = fonts.iter().map(async |font| {
+        let made = cx.make(font.make.clone()).await?;
+        let contents = cx.blocking(move || std::fs::read(made.path)).await?;
+        anyhow::Ok(font.clone().file(&contents))
+    });
+    let mut named = Vec::new();
+    for (font, file) in fonts.iter().zip(join_all(files).await) {
+        match file {
+            Ok(file) => named.push(file),
+            Err(error) => cx.report(Diagnostic::error(font.source(), format!("{error:#}"))),
+        }
+    }
+    named
+}
+
+/// A build cuts the fonts to the characters that the pages set in them. The server uses whole ones,
+/// or no page could be shown after an edit before all were rendered.
+#[query]
+async fn needed_fonts(cx: &Cx) -> Vec<Font> {
+    let sources = sources(cx, fonts::source_paths()).await;
+    if settings(cx).whole_fonts {
         return fonts::whole(sources);
     }
-    let pages = cx.get(Pages).await;
-    let pages = pages.values().cloned().map(PageCharacters);
+    let pages = cx.get(pages()).await;
+    let pages = pages.values().filter_map(File::as_page).cloned();
     let mut characters = Characters::default();
-    // `SiteReport` has the error of a page that panics.
-    for page in cx.try_all(pages).await.into_iter().flatten() {
+    // `site` has the error of a page that panics.
+    for page in cx
+        .try_all(pages.map(page_characters))
+        .await
+        .into_iter()
+        .flatten()
+    {
         characters.merge(&page);
     }
-    let (sheet, script) = (cx.get(Sheet).await, cx.get(Script).await);
-    let sheet = sheet.as_ref().as_ref().map_or("", String::as_str);
-    characters.add_generated(sheet, script.text.as_deref().unwrap_or_default());
+    let (sheet, script) = (cx.get(sheet()).await, cx.get(script()).await);
+    characters.add_generated(
+        sheet.as_deref().unwrap_or_default(),
+        script.text.as_deref().unwrap_or_default(),
+    );
     fonts::cut(&characters, sources)
 }
 
@@ -76,22 +102,26 @@ mod tests {
 
     use super::*;
     use crate::site::{
-        SiteSettings,
-        testing::{TestSite, settings},
+        context::Settings,
+        tests::{TestSite, settings},
     };
 
     const NOTE: &str = "content/notes/Projects/Engine.md";
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_new_character_changes_the_fonts_that_set_it() {
-        let site = TestSite::fixture();
-        let before = site.get(FontFiles).await;
-        let text = site.io().text(NOTE);
+        let settings = Settings {
+            whole_fonts: false,
+            ..settings()
+        };
+        let site = TestSite::with(Arc::clone(TestSite::fixture().files()), settings);
+        let before = site.get(font_files()).await;
+        let text = site.files().text(NOTE);
         site.save(NOTE, format!("{text}\n\nThe same letters.\n"));
-        assert_eq!(site.get(FontFiles).await, before);
+        assert_eq!(site.get(font_files()).await, before);
 
         site.save(NOTE, format!("{text}\n\nẞomething new.\n"));
-        let after = site.get(FontFiles).await;
+        let after = site.get(font_files()).await;
         let name = |font: &FontFile| {
             let name = font.path.file_name().unwrap().to_string_lossy();
             name.split('.').next().unwrap().to_string()
@@ -104,22 +134,19 @@ mod tests {
             changed,
             ["source-serif-4", "source-serif-4-italic", "figtree"]
         );
-        let sheet = site.get(Stylesheet).await.text.unwrap();
+        let with_fonts = site.get(stylesheet()).await.text.unwrap();
         for font in &after {
-            assert!(sheet.contains(&format!("url(/{})", font.path.display())));
+            assert!(with_fonts.contains(&format!("url(/{})", font.path.display())));
         }
-        assert!(sheet.ends_with(&site.get(Sheet).await.unwrap()));
+        assert!(with_fonts.ends_with(&site.get(sheet()).await.unwrap()));
     }
 
     /// Otherwise every edit would wait for all pages to be rendered.
     #[tokio::test(flavor = "multi_thread")]
     async fn whole_fonts_do_not_depend_on_the_pages() {
-        let settings = SiteSettings {
-            whole_fonts: true,
-            ..settings(true)
-        };
-        let site = TestSite::with(Arc::clone(TestSite::fixture().io()), settings);
-        let sheet = site.get(Stylesheet).await.text.unwrap();
+        let site = TestSite::fixture();
+        assert!(settings().whole_fonts);
+        let sheet = site.get(stylesheet()).await.text.unwrap();
         assert!(sheet.contains(".ttf) format('truetype')"));
         assert!(site.ran().of::<Page>().is_empty());
     }

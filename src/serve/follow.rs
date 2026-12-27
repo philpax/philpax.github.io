@@ -1,42 +1,25 @@
-//! Follows the files, and tells browsers what has changed.
+//! Follows the files, and brings the site up to date after each change.
 
-use std::{
-    collections::HashSet,
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
-    time::{Duration, Instant},
-};
+use std::{collections::BTreeSet, path::PathBuf, time::Duration};
 
 use futures_util::future::join_all;
 use paxsite_content::Location;
-use paxsite_engine::{Make as _, Revision};
+use paxsite_engine::Make as _;
 use tokio::{
     task::{JoinHandle, spawn_blocking},
     time::sleep,
 };
 
-use super::{
-    OnSettled, Server,
-    watcher::{Change, Changes},
-};
+use super::{OnSettled, Server, watcher::Changes};
 use crate::{
-    counts::pluralize,
-    diagnostics::Diagnostic,
     gardens::Garden,
     icon::Icon,
-    markdown::Reference,
-    session::Memory,
-    site::{Output, Scanner, SiteState, WholeSite},
+    site::{MissingPost, Output, everything, outputs},
 };
 
-/// What belongs to the one task that follows the files. Nothing else edits the graph.
+/// What belongs to the one task that follows the files. Nothing else tells the graph of changes.
 pub struct Follower {
     pub changes: Changes,
-    pub scanner: Scanner,
-    pub memory: Memory,
     pub on_settled: OnSettled,
 }
 
@@ -45,150 +28,93 @@ impl Server {
     pub async fn follow(&self, follower: Follower) -> anyhow::Result<()> {
         let Follower {
             mut changes,
-            mut scanner,
-            mut memory,
             on_settled,
         } = follower;
-        let mut timing = None;
         let mut fetch: Option<Fetch> = None;
         // The posts not to fetch again, whether or not that worked, until a document beside them is
         // saved.
-        let mut asked = HashSet::new();
+        let mut asked = BTreeSet::new();
         loop {
             let may_fetch = fetch.is_none();
             // The next change drops the work that is still to be done for the last one.
             tokio::select! {
-                change = changes.next() => {
-                    let change = change?;
+                paths = changes.next() => {
+                    let paths = paths?;
                     // Only documents count, since fetching writes other files beside them.
-                    let documents = change.paths.iter().filter(|path| Location::of(path).is_some());
-                    asked.retain(|post: &Reference| {
-                        let mut directories = documents.clone().map(|path| path.parent());
-                        !directories.any(|directory| directory == Some(&*post.directory))
-                    });
-                    timing = self.apply(change, &mut scanner);
+                    let documents = paths.iter().filter(|path| Location::of(path).is_some());
+                    let saved: BTreeSet<_> = documents.filter_map(|path| path.parent()).collect();
+                    asked.retain(|missing: &MissingPost| !saved.contains(&*missing.post.directory));
+                    self.change(paths);
                 }
-                error = finish(&mut fetch) => if let Some(Fetch { post, document, .. }) = fetch.take() {
-                    let error = error.map(|error| Diagnostic::error(document, error));
-                    self.errors.post_fetched(post, error);
+                fetched = finish(&mut fetch) => if let Some(fetch) = fetch.take() {
+                    let error = fetched.as_ref().err().map(|error| format!("{error:#}"));
+                    self.errors.post_fetched(fetch.post, error);
+                    self.change(fetched.unwrap_or_default());
                 },
-                (post, document) = self.catch_up(
-                    timing.take(), may_fetch, &asked, &on_settled, &mut memory
-                ) => {
-                    asked.insert(post.clone());
-                    // A task of its own, so that no change stops it. The watcher reports the files
-                    // that it writes.
-                    let task = spawn_blocking(self.site.post_fetcher(post.clone()));
-                    fetch = Some(Fetch { post, document, task });
+                missing = self.catch_up(may_fetch, &asked, &on_settled) => {
+                    asked.insert(missing.clone());
+                    let (outside, post) = (self.site.outside().clone(), missing.post.clone());
+                    fetch = Some(Fetch {
+                        post: missing,
+                        // A task of its own, so that no change stops it.
+                        task: spawn_blocking(move || outside.archive_post(&post)),
+                    });
                 }
             }
         }
     }
 
-    /// Tells the graph of a change. `None` if that makes no difference to it.
-    fn apply(&self, change: Change, scanner: &mut Scanner) -> Option<Timing> {
-        let start = Instant::now();
-        let before = self.site.engine().revision();
-        self.queries.store(0, Ordering::Relaxed);
-        if change.head {
-            scanner.rescan_head();
-        }
-        let after = scanner.rescan(change.paths.iter().cloned());
-        (after != before).then(|| Timing {
-            paths: change.paths.into_iter().collect(),
-            start,
-            scan: start.elapsed(),
-        })
+    /// Tells the graph of a change.
+    fn change(&self, paths: impl IntoIterator<Item = PathBuf>) {
+        self.log.change(self.site.engine(), paths);
     }
 
     /// Does everything that a change calls for, the most urgent first, and then waits for ever.
-    /// Returns only if there is a post to fetch, with a document that embeds it. `asked` are those
-    /// not to fetch again.
+    /// Returns only if there is a post to fetch. `asked` are those not to fetch again.
     async fn catch_up(
         &self,
-        timing: Option<Timing>,
         may_fetch: bool,
-        asked: &HashSet<Reference>,
+        asked: &BTreeSet<MissingPost>,
         on_settled: &OnSettled,
-        memory: &mut Memory,
-    ) -> (Reference, PathBuf) {
-        self.update_browsers(timing).await;
-        if let Some((revision, site)) = self.check_site().await {
-            let mut missing = site.missing_posts.iter();
-            if may_fetch
-                && let Some((post, document)) = missing.find(|(post, _)| !asked.contains(post))
-            {
-                return (post.clone(), document.clone());
-            }
-            on_settled(revision);
-            // Only once nothing has changed for a while.
-            sleep(Duration::from_secs(1)).await;
-            memory.tidy(&self.site, Arc::clone(&site.hashes)).await;
+    ) -> MissingPost {
+        // The pages that are open come first. Each reloads as soon as it is ready.
+        join_all(self.open.paths().iter().map(|path| self.page_at(path))).await;
+        let missing = self.check_site().await;
+        if let Some(change) = self.log.end() {
+            change.print(self.is_verbose);
         }
+        if may_fetch && let Some(missing) = missing.into_iter().find(|post| !asked.contains(post)) {
+            return missing;
+        }
+        on_settled(self.site.engine().revision());
+        // Only once nothing has changed for a while.
+        sleep(Duration::from_secs(1)).await;
+        self.site.tidy().await;
         std::future::pending().await
     }
 
-    /// Reloads every open page that is out of date.
-    async fn update_browsers(&self, timing: Option<Timing>) {
-        let reloaded = AtomicUsize::new(0);
-        join_all(self.browsers.paths().into_iter().map(async |path| {
-            // Each reloads as soon as its own page is ready.
-            let shown = self.shown(&path).await;
-            let count = self.browsers.reload_others(&path, &shown.version);
-            reloaded.fetch_add(count, Ordering::Relaxed);
-        }))
-        .await;
-        if let Some(timing) = timing.filter(|_| self.verbose) {
-            let queries = self.queries.load(Ordering::Relaxed);
-            timing.print(queries, reloaded.into_inner());
-        }
-    }
-
-    /// Brings the rest of the site up to date, and reports its errors. `None` if a query panicked.
-    async fn check_site(&self) -> Option<(Revision, Arc<SiteState>)> {
+    /// Brings the rest of the site up to date, and tells its errors. Gives the posts to fetch.
+    async fn check_site(&self) -> BTreeSet<MissingPost> {
         let engine = self.site.engine();
-        let (revision, site) = engine.get_with_revision(WholeSite).await;
-        let site = match site {
-            Ok(site) => site,
-            Err(panicked) => {
-                self.errors.not_checked(Diagnostic::general(panicked));
-                self.tell_everyone().await;
-                return None;
-            }
-        };
-        // Everything that is still of use has now been asked for: by this, or for the pages
-        // that are open.
-        engine.collect(revision);
-        self.errors.checked(&site);
-        self.tell_everyone().await;
-        self.remember_site(&site).await;
+        let problems = self.site.problems(everything()).await;
+        let missing = self.site.missing_posts().await;
+        let outputs = engine.get(outputs()).await.unwrap_or_default();
+        // Everything that is still of use has now been asked for: by this, or for the pages that
+        // are open.
+        engine.collect(engine.revision());
+        self.errors.checked(problems, &outputs, &missing);
+        self.keep_good_versions(&outputs).await;
 
-        // Every page shows these, and a garden takes a while to grow. `make` reports what fails.
+        // Every page shows these, and a garden takes a while to grow. `make` tells what fails.
         let on_every_page = [Icon::KIND, Garden::KIND];
-        let artifacts = site
-            .outputs
-            .iter()
-            .filter_map(|(path, output)| match output {
-                Output::Made(artifact) if on_every_page.contains(&artifact.kind()) => {
-                    Some(self.make(path, artifact))
-                }
-                _ => None,
-            });
-        join_all(artifacts).await;
-        Some((revision, site))
-    }
-
-    /// Keeps whatever has no errors, to be served in place of a later version that has some.
-    pub async fn remember_site(&self, site: &SiteState) {
-        for (path, output) in site.outputs.iter() {
-            if let Output::Text(text) = output {
-                let rendered = text.rendered(self.site.engine()).await;
-                self.good.keep(path, &rendered);
+        let makes = outputs.iter().filter_map(|(path, output)| match output {
+            Output::Made(artifact) if on_every_page.contains(&artifact.kind()) => {
+                Some(self.make(path, artifact))
             }
-        }
-        if site.is_complete {
-            self.good.keep_outputs(&site.outputs);
-        }
+            _ => None,
+        });
+        join_all(makes).await;
+        missing
     }
 }
 
@@ -197,39 +123,16 @@ impl Server {
 /// A Bluesky post that is being fetched. Only one is at a time, since posts by one author share the
 /// file of their picture.
 struct Fetch {
-    post: Reference,
-    document: PathBuf,
-    task: JoinHandle<anyhow::Result<()>>,
+    post: MissingPost,
+    /// Gives the files that it wrote.
+    task: JoinHandle<anyhow::Result<Vec<PathBuf>>>,
 }
 
-/// Waits until the post has been fetched, for ever if there is none. Returns what went wrong.
-async fn finish(fetch: &mut Option<Fetch>) -> Option<String> {
+/// Waits until the post has been fetched, for ever if there is none.
+async fn finish(fetch: &mut Option<Fetch>) -> anyhow::Result<Vec<PathBuf>> {
     let Some(fetch) = fetch else {
         return std::future::pending().await;
     };
     let fetched = (&mut fetch.task).await;
-    let fetched = fetched.unwrap_or_else(|panicked| Err(panicked.into()));
-    fetched.err().map(|error| format!("{error:#}"))
-}
-
-struct Timing {
-    paths: Vec<PathBuf>,
-    start: Instant,
-    scan: Duration,
-}
-
-impl Timing {
-    fn print(&self, queries: usize, pages: usize) {
-        let what = match &self.paths[..] {
-            [] => "the commit".to_string(),
-            [path] => path.display().to_string(),
-            [path, others @ ..] => format!("{} and {} more", path.display(), others.len()),
-        };
-        let total = self.start.elapsed();
-        println!(
-            "{what}: {queries} queries ran, {pages} {} reloaded, {total:.1?} (scan {:.1?})",
-            pluralize("page", pages),
-            self.scan
-        );
-    }
+    fetched.unwrap_or_else(|panicked| Err(panicked.into()))
 }

@@ -2,45 +2,49 @@
 
 mod tree;
 
-use std::{
-    collections::{BTreeMap, HashSet},
-    path::{Path, PathBuf},
-};
+use std::collections::HashSet;
 
-use paxsite_content::{
-    ARCHIVE_DIRECTORY, DocumentId, INDEX_FILENAME, Location, MD_EXTENSION, notes_dir,
-};
+use paxsite_content::{ARCHIVE_DIRECTORY, DocumentId, MD_EXTENSION, notes_dir};
 use paxsite_engine::{Cx, query};
 
 use super::{
-    documents::{Declaration, Declared, DocumentFile},
-    inputs::{Dir, EntryKind},
+    documents::{Declaration, DocumentFile, declared},
+    files::{files_below, required_entries},
 };
 use crate::views::data::ParentFolder;
-use tree::{Child, Leaf, child_notes, parent_folders};
+use tree::{Leaf, child_notes, parent_folders};
 
 pub use tree::{Folder, branches};
 
 /// The notes, by the folders that hold them.
 #[query]
 pub async fn note_tree(cx: &Cx) -> Folder {
-    let mut files = Vec::new();
-    note_files(cx, &notes_dir(), &mut files);
-    let declared = cx.all(files.iter().cloned().map(Declared)).await;
-    let redirects: HashSet<&Path> = files
-        .iter()
+    required_entries(cx, notes_dir()).await;
+    let files = cx.get(files_below(notes_dir())).await;
+    let is_note = |path: &&std::path::PathBuf| {
+        path.extension()
+            .is_some_and(|extension| extension == MD_EXTENSION)
+            && !path.iter().any(|name| name == ARCHIVE_DIRECTORY)
+    };
+    let notes = files.iter().filter(is_note);
+    let notes = notes.map(|path| DocumentFile::at(path).expect("a Markdown file is a note"));
+    let notes: Vec<_> = notes.collect();
+    let declared = cx.all(notes.iter().map(declared)).await;
+    let leaves = notes
+        .into_iter()
         .zip(declared)
-        .filter(|(_, declared)| matches!(**declared, Ok(Declaration::Redirect(_))))
-        .map(|(file, _)| file.path())
-        .collect();
-    note_folder(cx, &notes_dir(), &redirects)
+        .map(|(note, declared)| match *declared {
+            Some(Declaration::Redirect(_)) => Leaf::Redirect(note),
+            _ => Leaf::Note(note),
+        });
+    Folder::holding(&notes_dir(), &leaves.collect::<Vec<_>>())
 }
 
 /// The folders that a note is in. Empty for any other document.
 #[query]
 pub async fn note_folders(cx: &Cx, document: DocumentFile) -> Vec<ParentFolder> {
     match document.is_note() {
-        true => parent_folders(document.location(), &*cx.get(NoteIds).await),
+        true => parent_folders(document.location(), &*cx.get(note_ids()).await),
         false => vec![],
     }
 }
@@ -51,7 +55,7 @@ pub async fn note_children(cx: &Cx, document: DocumentFile) -> Vec<DocumentFile>
     if !document.is_note() {
         return vec![];
     }
-    let tree = cx.get(NoteTree).await;
+    let tree = cx.get(note_tree()).await;
     let children = child_notes(&tree, &document.location().id);
     children.into_iter().cloned().collect()
 }
@@ -61,85 +65,17 @@ pub async fn note_children(cx: &Cx, document: DocumentFile) -> Vec<DocumentFile>
 /// The id of every note that has a page.
 #[query]
 async fn note_ids(cx: &Cx) -> HashSet<DocumentId> {
-    let tree = cx.get(NoteTree).await;
+    let tree = cx.get(note_tree()).await;
     let notes = tree.notes().into_iter();
     notes.map(|note| note.location().id.clone()).collect()
-}
-
-/// The notes and the folders in a folder, without the archives of Bluesky posts.
-fn folder_entries(cx: &Cx, folder: &Path) -> Vec<(PathBuf, EntryKind)> {
-    let entries = cx.input(Dir(folder.to_path_buf())).unwrap_or_default();
-    entries
-        .iter()
-        .filter(|(name, _)| *name != ARCHIVE_DIRECTORY)
-        .map(|(name, kind)| (folder.join(name), *kind))
-        .filter(|(path, kind)| {
-            *kind == EntryKind::Directory || path.extension().is_some_and(|e| e == MD_EXTENSION)
-        })
-        .collect()
-}
-
-/// Every note under `folder`, redirects included.
-fn note_files(cx: &Cx, folder: &Path, files: &mut Vec<DocumentFile>) {
-    for (path, kind) in folder_entries(cx, folder) {
-        match kind {
-            EntryKind::Directory => note_files(cx, &path, files),
-            EntryKind::File => files.push(note(&path)),
-        }
-    }
-}
-
-fn note(path: &Path) -> DocumentFile {
-    DocumentFile::at(path).expect("a Markdown file is a note")
-}
-
-fn note_folder(cx: &Cx, folder: &Path, redirects: &HashSet<&Path>) -> Folder {
-    let name_of = |location: &Location| location.display_path.last().cloned().unwrap_or_default();
-    let leaf = |file: DocumentFile| match redirects.contains(file.path()) {
-        true => Leaf::Redirect(file),
-        false => Leaf::Note(file),
-    };
-
-    // The folder's name comes from this path, whether or not there is such a file.
-    let index_file = note(&folder.join(INDEX_FILENAME));
-    let mut index = None;
-    let mut children = BTreeMap::new();
-    for (path, kind) in folder_entries(cx, folder) {
-        let (name, node) = match kind {
-            EntryKind::File if path == index_file.path() => {
-                index = Some(leaf(index_file.clone()));
-                continue;
-            }
-            EntryKind::File => {
-                let file = note(&path);
-                (name_of(file.location()), Child::Leaf(leaf(file)))
-            }
-            EntryKind::Directory => {
-                let folder = note_folder(cx, &path, redirects);
-                (folder.name.clone(), Child::Folder(folder))
-            }
-        };
-        // A folder and a note can share a name, and then a URL. Both are kept, so that this
-        // can be reported.
-        let name = match children.contains_key(&name) {
-            true => path.to_string_lossy().into_owned(),
-            false => name,
-        };
-        children.insert(name, node);
-    }
-    Folder {
-        name: name_of(index_file.location()),
-        index,
-        children,
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::site::{
-        listings::RailTree,
-        testing::{TestSite, document, post},
+        listings::rail_tree,
+        tests::{TestSite, document, post},
     };
 
     /// Neither as the page of a folder nor as all that a folder holds.
@@ -153,11 +89,11 @@ mod tests {
             ("content/notes/Moved/Kept.md", ""),
             ("content/notes/Gone/Old.md", redirect),
         ]);
-        let children = NoteChildren(document("content/notes/index.md"));
+        let children = note_children(document("content/notes/index.md"));
         let children = site.get(children).await;
         assert_eq!(children, [document("content/notes/New.md")]);
 
-        let rail = site.get(RailTree).await;
+        let rail = site.get(rail_tree()).await;
         let rows = rail
             .iter()
             .map(|row| (&*row.label, row.route.as_deref(), row.children.len()));
@@ -171,6 +107,6 @@ mod tests {
         let site = TestSite::fixture();
         let post_file = "content/blog/projects/index.md";
         site.save(post_file, post("Projects", 1, ""));
-        assert_eq!(site.get(NoteChildren(document(post_file))).await, []);
+        assert_eq!(site.get(note_children(document(post_file))).await, []);
     }
 }

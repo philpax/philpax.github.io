@@ -1,7 +1,7 @@
-//! The browsers with a page open, which are told when it is out of date.
+//! The browsers with a page open, which are told when it is out of date and what is wrong.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -19,13 +19,11 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use futures_util::future::join_all;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
 
-use super::{Server, http::NO_STORE};
-use crate::paths::output_path;
+use super::{Server, errors::news, http::NO_STORE};
+use crate::{paths::output_path, site::served};
 
 pub fn router() -> Router<Arc<Server>> {
     let content_type = [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")];
@@ -42,16 +40,6 @@ impl Server {
         format!(
             "<script src=\"{SCRIPT}\" data-socket=\"{SOCKET}\" data-version=\"{version}\"></script>"
         )
-    }
-
-    /// Prints the errors and shows them on every open page, wherever they have changed.
-    pub async fn tell_everyone(&self) {
-        self.errors.print();
-        join_all(self.browsers.paths().into_iter().map(async |path| {
-            let page = self.page_at(&path).await;
-            self.errors.tell(&self.browsers, &path, &page);
-        }))
-        .await;
     }
 }
 
@@ -71,55 +59,30 @@ pub enum News {
     },
 }
 
-/// Every page that is open in a browser.
+/// The pages that are open in a browser, by their paths in the output.
 #[derive(Default)]
-pub struct Browsers {
-    open: Mutex<HashMap<u64, OpenPage>>,
+pub struct OpenPages {
+    paths: Mutex<HashMap<u64, PathBuf>>,
     next: AtomicU64,
 }
 
-struct OpenPage {
-    /// In the output.
-    path: PathBuf,
-    /// What the browser has.
-    version: String,
-    /// The last that it was sent.
-    errors: News,
-    news: mpsc::UnboundedSender<News>,
-}
-
-impl Browsers {
-    /// Of the pages that are open, each once.
-    pub fn paths(&self) -> Vec<PathBuf> {
-        let mut paths: Vec<_> = (self.open.lock().values())
-            .map(|page| page.path.clone())
-            .collect();
-        paths.sort();
-        paths.dedup();
-        paths
+impl OpenPages {
+    /// Each once.
+    pub fn paths(&self) -> BTreeSet<PathBuf> {
+        self.paths.lock().values().cloned().collect()
     }
 
-    /// Reloads each browser that has another version of the page at `path` than this, and returns
-    /// how many there were. They count as closed from then on, since each connects again.
-    pub fn reload_others(&self, path: &Path, version: &str) -> usize {
-        let is_outdated = |page: &OpenPage| page.path == path && page.version != version;
-        let mut open = self.open.lock();
-        let outdated: Vec<_> = open.extract_if(|_, page| is_outdated(page)).collect();
-        for (_, page) in &outdated {
-            // This fails if it has just gone.
-            let _ = page.news.send(News::Reload);
-        }
-        outdated.len()
-    }
-
-    /// Sends the errors to each browser with the page at `path`, unless it has them already.
-    pub fn tell(&self, path: &Path, errors: &News) {
-        for page in self.open.lock().values_mut() {
-            if page.path == path && page.errors != *errors {
-                page.errors = errors.clone();
-                let _ = page.news.send(errors.clone());
+    /// Adds a page until the result is dropped.
+    fn add(&self, path: PathBuf) -> impl Drop {
+        struct Open<'a>(&'a OpenPages, u64);
+        impl Drop for Open<'_> {
+            fn drop(&mut self) {
+                self.0.paths.lock().remove(&self.1);
             }
         }
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.paths.lock().insert(id, path);
+        Open(self, id)
     }
 }
 
@@ -174,53 +137,53 @@ impl Server {
             return Ok(());
         };
 
-        let (sender, mut news) = mpsc::unbounded_channel();
-        let _ = sender.send(News::Open);
         // A page from an earlier server is out of date even if it looks the same: this one can
         // render it in another way, and has none of the last good versions.
         let version = hello.version.strip_prefix(&self.start);
         let version = version.and_then(|version| version.strip_prefix('-'));
-        let _open = self.open(OpenPage {
-            path: path.clone(),
-            version: version.unwrap_or_default().to_string(),
-            errors: News::Errors {
-                here: vec![],
-                elsewhere: 0,
-            },
-            news: sender,
-        });
-        // The page can have changed on its way to the browser. It is compared after it was added to
-        // the open ones, so that no change in between is missed.
-        let shown = self.shown(&path).await;
-        self.browsers.reload_others(&path, &shown.version);
-        self.errors.tell(&self.browsers, &path, &shown.page);
+        let version = version.unwrap_or_default();
+
+        let _open = self.open.add(path.clone());
+        tell(&mut socket, &News::Open).await?;
+        // The page can have changed on its way to the browser. The first result is compared too.
+        let mut pages = self.site.engine().subscribe(served(&path));
+        let mut errors = self.errors.subscribe();
+        let mut page = None;
+        let mut told = News::Errors {
+            here: vec![],
+            elsewhere: 0,
+        };
         loop {
             tokio::select! {
-                news = news.recv() => match news {
-                    Some(news) => {
-                        let news = serde_json::to_string(&news).expect("news can be serialised");
-                        socket.send(Message::Text(news.into())).await?;
+                // If it panicked, there is nothing newer to show.
+                now = pages.next() => {
+                    if self.shown(&path).await.version != version {
+                        self.log.reloaded();
+                        return tell(&mut socket, &News::Reload).await;
                     }
-                    // It has been told to reload.
-                    None => return Ok(()),
+                    page = Some(now.unwrap_or_default());
+                }
+                changed = errors.changed() => if changed.is_err() {
+                    return Ok(());
                 },
                 said = socket.recv() => if said.transpose()?.is_none() {
                     return Ok(());
                 },
             }
-        }
-    }
-
-    /// Adds a page to those that are open, until the result is dropped.
-    fn open(&self, page: OpenPage) -> impl Drop {
-        struct Open<'a>(&'a Browsers, u64);
-        impl Drop for Open<'_> {
-            fn drop(&mut self) {
-                self.0.open.lock().remove(&self.1);
+            // Until the page is known, so is not which errors are its own.
+            if let Some(page) = &page {
+                let all = Arc::clone(&errors.borrow_and_update());
+                let news = news(&all, page.source.as_deref());
+                if news != told {
+                    tell(&mut socket, &news).await?;
+                    told = news;
+                }
             }
         }
-        let id = self.browsers.next.fetch_add(1, Ordering::Relaxed);
-        self.browsers.open.lock().insert(id, page);
-        Open(&self.browsers, id)
     }
+}
+
+async fn tell(socket: &mut WebSocket, news: &News) -> Result<(), axum::Error> {
+    let news = serde_json::to_string(news).expect("news can be serialised");
+    socket.send(Message::Text(news.into())).await
 }

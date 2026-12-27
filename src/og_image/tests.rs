@@ -1,6 +1,7 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use paxsite_content::Stream;
+use paxsite_engine::{LocalDisk, sha256};
 
 use super::*;
 use crate::{icon, section::Section, styles};
@@ -8,8 +9,9 @@ use crate::{icon, section::Section, styles};
 #[test]
 fn a_card_is_drawn_in_its_sections_colours() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let disk = LocalDisk { root: root.into() };
     let source = |path: PathBuf| Source {
-        hash: artifacts::sha256(&std::fs::read(root.join(&path)).unwrap()),
+        hash: sha256(&std::fs::read(root.join(&path)).unwrap()),
         path,
     };
     let tokens = std::fs::read_to_string(root.join(styles::tokens_path())).unwrap();
@@ -34,7 +36,7 @@ fn a_card_is_drawn_in_its_sections_colours() {
             ..Default::default()
         });
         let og = Og::new("/a.png", card, Arc::clone(&colours), Arc::clone(&style));
-        let image = image::load_from_memory(&og.make(root).unwrap()).unwrap();
+        let image = image::load_from_memory(&og.make(&disk).unwrap()).unwrap();
         (image.to_rgba8(), colours)
     });
     assert_eq!(post.0.dimensions(), (IMAGE_WIDTH, IMAGE_HEIGHT));

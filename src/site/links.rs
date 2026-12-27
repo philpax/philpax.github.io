@@ -6,12 +6,12 @@ use std::{
 };
 
 use paxsite_content::md::Node;
-use paxsite_engine::{Cx, query};
+use paxsite_engine::{Cx, files, query};
 
 use super::{
-    catalogue::Catalogue,
-    documents::{Declaration, Declared, DocumentBody, DocumentFile, Raw},
-    inputs::{Settings, Stamp},
+    catalogue::catalogue,
+    context::settings,
+    documents::{Declaration, DocumentFile, declared, document_body},
 };
 use crate::{
     diagnostics::Diagnostic,
@@ -23,54 +23,56 @@ use crate::{
 /// draft on a site without them, or it only redirects. Links to any of those are broken.
 #[query]
 pub async fn link_target(cx: &Cx, document: DocumentFile) -> Option<Route> {
-    cx.input(Stamp(document.path().to_path_buf()))?;
-    match &*cx.get(Declared(document.clone())).await {
-        Ok(Declaration::Document(metadata)) if metadata.draft => {
-            cx.input(Settings).filter(|settings| settings.drafts)?;
-        }
-        Ok(Declaration::Redirect(_)) => return None,
-        // One that can't be read has a page, which says why.
-        Ok(Declaration::Document(_)) | Err(_) => {}
-    }
-    Some(document.route())
+    let is_there = *cx.get(files::exists(document.path())).await;
+    let has_page = match &*cx.get(declared(&document)).await {
+        Some(Declaration::Document(metadata)) => !metadata.draft || settings(cx).drafts,
+        Some(Declaration::Redirect(_)) => false,
+        // One that can't be read has a page all the same.
+        None => is_there,
+    };
+    has_page.then(|| document.route())
 }
 
-/// The page that a note redirects to.
+/// The page that a note redirects to, or `None` if there is no such page.
 #[query]
-pub async fn redirect_target(cx: &Cx, document: DocumentFile) -> Result<Route, String> {
-    let Ok(Declaration::Redirect(target)) = &*cx.get(Declared(document.clone())).await else {
-        return Err("it does not redirect".to_string());
+pub async fn redirect_target(cx: &Cx, document: DocumentFile) -> Option<Route> {
+    let declared = cx.get(declared(&document)).await;
+    let Some(Declaration::Redirect(target)) = &*declared else {
+        return None;
     };
-    if target.contains('#') {
-        return Err(format!(
-            "it redirects to {target:?}, but can only lead to a whole page"
-        ));
+    let mut page = None;
+    let error = match linked_document(&document, target) {
+        _ if target.contains('#') => "but can only lead to a whole page",
+        linked => {
+            if let Some(linked) = linked {
+                page = Option::clone(&*cx.get(link_target(linked)).await);
+            }
+            "where there is no page"
+        }
+    };
+    if page.is_none() {
+        let error = format!("it redirects to {target:?}, {error}");
+        cx.report(Diagnostic::error(document.path(), error));
     }
-    let page = match linked_document(&document, target) {
-        Some(document) => Option::clone(&*cx.get(LinkTarget(document)).await),
-        None => None,
-    };
-    page.ok_or_else(|| format!("it redirects to {target:?}, where there is no page"))
+    page
 }
 
 /// The fragments that links to a document can have, or `None` if it can't be read.
 #[query]
 pub async fn anchors(cx: &Cx, document: DocumentFile) -> Option<BTreeSet<String>> {
-    cx.get(Raw(document.clone())).await.as_ref().as_ref().ok()?;
-    let body = cx.get(DocumentBody(document)).await;
+    cx.get(declared(&document)).await.as_ref().as_ref()?;
+    let body = cx.get(document_body(document)).await;
     Some(markdown::Anchors::of(&body.root).into_all().collect())
 }
 
-/// The links in a document that lead to no page, or to no heading of one.
+/// Reports the links in a document that lead to no page, or to no heading of one.
 #[query]
-pub async fn link_errors(cx: &Cx, document: DocumentFile) -> Vec<Diagnostic> {
-    let mut errors = Vec::new();
-    for url in cx.get(Links(document.clone())).await.iter() {
+pub async fn checked_links(cx: &Cx, document: DocumentFile) -> () {
+    for url in cx.get(links(&document)).await.iter() {
         if let Some(error) = link_error(cx, &document, url).await {
-            errors.push(Diagnostic::error(document.path(), error));
+            cx.report(Diagnostic::error(document.path(), error));
         }
     }
-    errors
 }
 
 /// The file that a relative URL leads to, from the site root.
@@ -85,7 +87,7 @@ pub fn linked_file(reference: &Reference) -> PathBuf {
 /// The URL of every link in a document, as it is written.
 #[query]
 async fn links(cx: &Cx, document: DocumentFile) -> Vec<String> {
-    let body = cx.get(DocumentBody(document)).await;
+    let body = cx.get(document_body(document)).await;
     let links = body.root.descendants().filter_map(|node| match node {
         Node::Link(link) => Some(link.url.clone()),
         _ => None,
@@ -96,7 +98,7 @@ async fn links(cx: &Cx, document: DocumentFile) -> Vec<String> {
 /// The document at each URL.
 #[query]
 async fn document_urls(cx: &Cx) -> HashMap<String, DocumentFile> {
-    let documents = cx.get(Catalogue).await;
+    let documents = cx.get(catalogue()).await;
     let documents = documents.all();
     documents
         .map(|document| (document.location().url_path(), document.clone()))
@@ -116,7 +118,7 @@ async fn link_error(cx: &Cx, from: &DocumentFile, url: &str) -> Option<String> {
         Url::Document { fragment, .. } => {
             let target = linked_document(from, url);
             let page = match &target {
-                Some(target) => Option::clone(&*cx.get(LinkTarget(target.clone())).await),
+                Some(target) => Option::clone(&*cx.get(link_target(target)).await),
                 None => None,
             };
             if page.is_none() {
@@ -128,14 +130,14 @@ async fn link_error(cx: &Cx, from: &DocumentFile, url: &str) -> Option<String> {
         Url::Site { path, fragment } => {
             let fragment = fragment?;
             // The headings of other pages, such as a tag's, aren't known.
-            (cx.get(DocumentUrls).await.get(path)?.clone(), fragment)
+            (cx.get(document_urls()).await.get(path)?.clone(), fragment)
         }
         Url::External | Url::File { .. } => return None,
     };
     if fragment.is_empty() {
         return None;
     }
-    let anchors = cx.get(Anchors(target.clone())).await;
+    let anchors = cx.get(anchors(&target)).await;
     if Option::as_ref(&anchors)?.contains(fragment) {
         return None;
     }
@@ -148,7 +150,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::site::testing::{TestSite, report};
+    use crate::site::tests::{TestSite, report};
 
     #[test]
     fn a_link_can_escape_the_characters_of_a_path() {

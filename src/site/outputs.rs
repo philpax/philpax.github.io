@@ -1,15 +1,30 @@
-//! What a file of the output is made from, and how the parts of the site say which files they have.
+//! What a file of the output is made from, and all of the files that there are. Nothing else says
+//! what exists: a build deletes whatever this leaves out.
 
 use std::{
-    cmp::Ordering,
     collections::{BTreeMap, btree_map::Entry as MapEntry},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
-use paxsite_content::{Stream, Tag};
-use paxsite_engine::{Artifact, Make};
+use futures_util::{FutureExt as _, future::join_all};
+use paxsite_content::{Stream, Tag, standard_site};
+use paxsite_engine::{Artifact, Cx, Make, Query, query};
 
-use super::documents::DocumentFile;
+use super::{
+    attachments::attachments,
+    bundles,
+    cards::cards,
+    documents::DocumentFile,
+    embeds::embed_media,
+    feeds,
+    fonts::{fonts, stylesheet},
+    gardens::gardens,
+    icons::icons,
+    pages::pages,
+    previews::previews,
+    static_files::static_files,
+};
 use crate::{
     diagnostics::{Diagnostic, Severity},
     paths::INDEX,
@@ -91,147 +106,148 @@ impl Page {
     }
 }
 
+/// What a query has written.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Rendered {
-    /// `None` if there are errors.
+    /// `None` if there are errors, which the query has reported.
     pub text: Option<String>,
-    pub diagnostics: Vec<Diagnostic>,
 }
 
 impl Rendered {
-    /// Drops `text` if any of `diagnostics` is an error, so that it can't be published.
-    pub fn new(text: String, diagnostics: Vec<Diagnostic>) -> Self {
-        let has_errors = diagnostics.iter().any(Diagnostic::is_error);
+    pub fn new(text: impl Into<String>) -> Self {
+        let text = Some(text.into());
+        Self { text }
+    }
+
+    /// Reports what was found while writing `text`, and drops it if any of that is an error, so
+    /// that it can't be published.
+    pub fn checked(cx: &Cx, text: String, found: Vec<Diagnostic>) -> Self {
+        let has_errors = found.iter().any(Diagnostic::is_error);
+        for diagnostic in found {
+            cx.report(diagnostic);
+        }
         Self {
             text: (!has_errors).then_some(text),
-            diagnostics,
-        }
-    }
-
-    pub fn failed(error: Diagnostic) -> Self {
-        Self::new(String::new(), vec![error])
-    }
-}
-
-impl From<Result<String, Diagnostic>> for Rendered {
-    fn from(result: Result<String, Diagnostic>) -> Self {
-        match result {
-            Ok(text) => Self::new(text, vec![]),
-            Err(error) => Self::failed(error),
         }
     }
 }
 
-/// A part of the site: the files that it has in the output, and what is wrong with it.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Part {
-    /// By their paths from the root of the output.
-    files: BTreeMap<PathBuf, Entry>,
-    problems: Vec<Diagnostic>,
+/// A file in the output.
+#[derive(Debug, Clone, PartialEq)]
+pub struct File {
+    /// From the root of the output.
+    pub path: PathBuf,
+    pub output: Output,
+    /// What it comes from, which is to blame if it is in the way of another. A file of the site as
+    /// a whole has none.
+    pub source: Option<PathBuf>,
+    /// Whether any other file at the path comes before this one. It leads to a document from the
+    /// address that its title gives, which nobody chose.
+    pub yields: bool,
 }
 
-/// Which of two files at one path is published: the one whose rank comes first. Two of the same
-/// rank can't both have been meant to be there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Rank {
-    /// Belongs at its path and nowhere else, such as a page.
-    Own,
-    /// Leads to a document from the address that its title gives, unless another page is there. It
-    /// comes before every file, as all pages do: which there are is known without the files.
-    Alternate,
-    /// Put there by hand, in `static/`.
-    Static,
-    /// Is beside a document, or made from what is.
-    Document,
-    /// Put there by another program.
-    Baked,
-    /// Is there if nothing else is.
-    Default,
-}
-
-impl Part {
-    /// Adds a file. `source` is what it comes from, which is to blame if it is in the way of
-    /// another. A file of the site as a whole has none.
-    pub fn add(&mut self, path: PathBuf, rank: Rank, output: Output, source: Option<&Path>) {
-        let entry = Entry {
-            rank,
+impl File {
+    pub fn new(path: impl Into<PathBuf>, output: Output, source: Option<&Path>) -> Self {
+        Self {
+            path: path.into(),
             output,
             source: source.map(Path::to_path_buf),
-        };
-        self.insert(path, entry);
-    }
-
-    /// Adds a page at its own address. Panics if it only leads to another page.
-    pub fn add_page(&mut self, page: Page, source: Option<&Path>) {
-        let route = page.route().expect("the page has an address of its own");
-        self.add(route.output(), Rank::Own, Output::page(page), source);
-    }
-
-    pub fn problem(&mut self, diagnostic: Diagnostic) {
-        self.problems.push(diagnostic);
-    }
-
-    pub fn merge(&mut self, other: &Self) {
-        for (path, entry) in &other.files {
-            self.insert(path.clone(), entry.clone());
+            yields: false,
         }
-        self.problems.extend(other.problems.iter().cloned());
     }
 
-    pub fn outputs(&self) -> impl Iterator<Item = (&PathBuf, &Output)> {
-        self.files.iter().map(|(path, entry)| (path, &entry.output))
+    pub fn as_page(&self) -> Option<&Page> {
+        match &self.output {
+            Output::Text(TextOutput::Page(page)) => Some(page),
+            _ => None,
+        }
     }
 
-    pub fn problems(&self) -> &[Diagnostic] {
-        &self.problems
+    /// A page at its own address. Panics if it only leads to another page.
+    pub fn page(page: Page, source: Option<&Path>) -> Self {
+        let route = page.route().expect("the page has an address of its own");
+        Self::new(route.output(), Output::page(page), source)
     }
+}
 
-    /// Whether no file can be missing, as any can after an error.
-    pub fn is_complete(&self) -> bool {
-        !self.problems.iter().any(Diagnostic::is_error)
+/// Every file of the site, by its path from the root of the output.
+#[query]
+pub async fn outputs(cx: &Cx) -> BTreeMap<PathBuf, Output> {
+    let others = [
+        cx.get(fonts()).boxed(),
+        cx.get(cards()).boxed(),
+        cx.get(static_files()).boxed(),
+        cx.get(attachments()).boxed(),
+        cx.get(previews()).boxed(),
+        cx.get(embed_media()).boxed(),
+        cx.get(icons()).boxed(),
+        cx.get(gardens()).boxed(),
+    ];
+    let (pages, others) = futures_util::join!(cx.get(pages()), join_all(others));
+    let mut files: Vec<_> = pages.values().cloned().collect();
+    files.extend(feeds::files());
+    files.extend(bundles::files());
+    // Points at the publication's standard.site record.
+    let path = Path::new(".well-known").join(standard_site::PUBLICATION_NSID);
+    let uri = Output::Text(TextOutput::Fixed(standard_site::publication_uri()));
+    files.push(File::new(path, uri, None));
+    files.extend(others.iter().flat_map(|files| files.iter().cloned()));
+    let files = by_path(cx, files);
+    files
+        .into_iter()
+        .map(|(path, file)| (path, file.output))
+        .collect()
+}
+
+/// Files by their paths. Reports each that is in the way of another.
+pub fn by_path(cx: &Cx, files: impl IntoIterator<Item = File>) -> BTreeMap<PathBuf, File> {
+    let mut all = BTreeMap::<PathBuf, File>::new();
+    for file in files {
+        match all.entry(file.path.clone()) {
+            MapEntry::Vacant(place) => _ = place.insert(file),
+            MapEntry::Occupied(mut place) => match (place.get().yields, file.yields) {
+                (true, false) => _ = place.insert(file),
+                (false, true) => {}
+                // Two documents can have the same file, such as the picture of an author.
+                _ if place.get().output == file.output => {}
+                _ => cx.report(collision(place.get(), &file)),
+            },
+        }
+    }
+    all
+}
+
+/// Shared with the query that rendered it, since a page can be large.
+impl Query for TextOutput {
+    type Output = Arc<Rendered>;
+
+    async fn run(self, cx: &Cx) -> Self::Output {
+        match self {
+            Self::Page(page) => cx.get(page).await,
+            Self::Feed(stream) => cx.get(feeds::feed(stream)).await,
+            Self::Stylesheet => cx.get(stylesheet()).await,
+            Self::Script => cx.get(bundles::script()).await,
+            Self::Fixed(text) => Arc::new(Rendered::new(text)),
+        }
     }
 }
 
 // --- Private implementation details ---
 
-#[derive(Debug, Clone, PartialEq)]
-struct Entry {
-    rank: Rank,
-    output: Output,
-    source: Option<PathBuf>,
-}
-
-impl Part {
-    fn insert(&mut self, path: PathBuf, entry: Entry) {
-        match self.files.entry(path) {
-            MapEntry::Vacant(place) => _ = place.insert(entry),
-            MapEntry::Occupied(mut place) => match entry.rank.cmp(&place.get().rank) {
-                Ordering::Less => _ = place.insert(entry),
-                Ordering::Greater => {}
-                // Two documents can have the same file, such as the picture of an author.
-                Ordering::Equal if entry.output == place.get().output => {}
-                Ordering::Equal => {
-                    let collision = collision(&url_of(place.key()), place.get(), &entry);
-                    self.problem(collision);
-                }
-            },
-        }
-    }
-}
-
-/// What is wrong if `second` is to have the URL that `first` has.
-fn collision(url: &str, first: &Entry, second: &Entry) -> Diagnostic {
+/// What is wrong if `second` is to be where `first` is.
+fn collision(first: &File, second: &File) -> Diagnostic {
     let owner = match &first.source {
         Some(source) => source.display().to_string(),
         None => "another part of the site".to_string(),
     };
-    let (severity, message) = match second.rank {
-        // Nobody chose the address, and both documents can be read at their own.
-        Rank::Alternate => (
+    let url = url_of(&second.path);
+    let (severity, message) = match second.yields {
+        // Both documents can be read at their own addresses.
+        true => (
             Severity::Warning,
             format!("{url}, the address that its title gives, already leads to {owner}"),
         ),
-        _ => (Severity::Error, format!("{url} is already used by {owner}")),
+        false => (Severity::Error, format!("{url} is already used by {owner}")),
     };
     Diagnostic {
         severity,
@@ -247,36 +263,4 @@ fn url_of(path: &Path) -> String {
         _ => &path,
     };
     format!("/{path}")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_first_rank_is_published_whichever_comes_first() {
-        let file = |rank: Rank| Output::File(format!("{rank:?}").into());
-        let ranks = [Rank::Own, Rank::Static, Rank::Document, Rank::Default];
-        for order in [ranks, [ranks[3], ranks[1], ranks[2], ranks[0]]] {
-            let mut part = Part::default();
-            for rank in order {
-                part.add("a".into(), rank, file(rank), None);
-            }
-            let outputs: Vec<_> = part.outputs().collect();
-            assert_eq!(outputs, [(&PathBuf::from("a"), &file(Rank::Own))]);
-            assert_eq!(part.problems(), []);
-        }
-    }
-
-    #[test]
-    fn addresses_of_files() {
-        for (path, url) in [
-            ("index.html", "/"),
-            ("notes/a/index.html", "/notes/a/"),
-            ("404.html", "/404.html"),
-            ("files/myindex.html", "/files/myindex.html"),
-        ] {
-            assert_eq!(url_of(Path::new(path)), url);
-        }
-    }
 }

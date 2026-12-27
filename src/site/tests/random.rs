@@ -1,13 +1,17 @@
 //! Checks that after any changes to a site, its outputs are those of a site that is read anew.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
-
-use super::{
-    FileHashes, HashIndex, Output, Outputs, Settings, SiteReport,
-    files::{FileHash, KnownFiles},
-    testing::{TestSite, settings},
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::Arc,
 };
+
+use paxsite_engine::files::file_hash;
+use paxsite_testing::TestDir;
+
+use super::*;
+use crate::site::{Output, Settings, outputs};
 
 /// Makes 60 random changes for each of several seeds, 960 in all, and compares every output with
 /// a new engine's after each. Run it after a change to a query or to the engine. To try more, set
@@ -38,10 +42,16 @@ fn incremental_matches_clean() {
 
 async fn change_at_random(seed: u64, changes: usize) {
     let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
-    let site = TestSite::fixture();
-    let original = site.io().files();
-    let mut drafts = true;
-    let mut remembered = KnownFiles::default();
+    // A site like that of the server, and one like that of a build.
+    let settings = Settings {
+        drafts: seed.is_multiple_of(2),
+        whole_fonts: seed.is_multiple_of(2),
+        ..settings()
+    };
+    let cache = TestDir::new("random");
+    let files = Arc::new(Memory::fixture().apart(&cache));
+    let site = TestSite::with(files, settings.clone());
+    let original = site.files().all();
     let mut log = Vec::new();
     for change in 0..changes {
         // Several at once now and then, and sometimes with work from the last one under way.
@@ -51,17 +61,10 @@ async fn change_at_random(seed: u64, changes: usize) {
             log.push(change.0);
             paths.extend(change.1);
         }
-        site.rescan(paths);
+        site.engine().changed(paths);
         if random.below(8) == 0 {
             log.push("commit".to_string());
-            site.io().commit(change as i64);
-            site.rescan_head();
-        }
-        if random.below(16) == 0 {
-            drafts = !drafts;
-            log.push(format!("drafts: {drafts}"));
-            site.engine()
-                .edit(|edit| edit.set(Settings, settings(drafts)));
+            site.commit(change as i64);
         }
         if random.below(4) == 0 {
             log.push("(not looked at)".to_string());
@@ -70,36 +73,36 @@ async fn change_at_random(seed: u64, changes: usize) {
             continue;
         }
 
-        let clean = TestSite::with(Arc::clone(site.io()), settings(drafts));
-        // What an earlier run remembered of the files, which have changed since.
-        (clean.engine()).edit(|edit| edit.set(HashIndex, remembered.clone()));
+        // It also has what an earlier run knew of the files, which have changed since.
+        let clean = TestSite::with(Arc::clone(site.files()), settings.clone());
         if random.below(4) == 0 {
-            remembered = site.get(FileHashes).await;
+            site.engine().save().unwrap();
         }
         let (now, clean) = (everything(&site).await, everything(&clean).await);
-        let differ = |path: &&String| now.get(*path) != clean.get(*path);
-        let mut paths: Vec<_> = now.keys().chain(clean.keys()).filter(differ).collect();
-        paths.sort();
-        paths.dedup();
-        assert!(
-            paths.is_empty(),
-            "seed {seed} differs in {paths:?} after:\n{}",
-            log.join("\n")
-        );
+        let paths = now.keys().chain(clean.keys()).collect::<BTreeSet<_>>();
+        for path in paths {
+            let [now, clean] = [&now, &clean].map(|all| all.get(path).map_or("", String::as_str));
+            // Only the first line that differs, since a page is long.
+            let mut lines = now.lines().zip(clean.lines());
+            let line = lines.find(|(now, clean)| now != clean);
+            assert!(
+                now == clean,
+                "seed {seed} differs in {path:?}, at {line:?}, after:\n{}",
+                log.join("\n")
+            );
+        }
     }
 }
 
 /// Every output, by its path, with what is wrong with the site.
 async fn everything(site: &TestSite) -> BTreeMap<String, String> {
-    let outputs = site.get(Outputs).await;
-    let mut all = BTreeMap::from([(
-        "(report)".to_string(),
-        format!("{:?}", site.get(SiteReport).await),
-    )]);
+    let outputs = site.get(outputs()).await;
+    let problems = report(site).await.join("\n");
+    let mut all = BTreeMap::from([("(problems)".to_string(), problems)]);
     for (path, output) in outputs {
         let contents = match output {
             Output::Text(text) => format!("{:?}", site.get(text).await),
-            Output::File(path) => format!("{path:?} {:?}", site.get(FileHash(path.clone())).await),
+            Output::File(path) => format!("{path:?} {:?}", site.get(file_hash(&path)).await),
             Output::Made(artifact) => artifact.hash().unwrap(),
         };
         all.insert(path.display().to_string(), contents);
@@ -111,12 +114,12 @@ type Files = BTreeMap<PathBuf, Arc<[u8]>>;
 
 /// Changes the files. Gives what it did, and the paths to report.
 fn random_change(site: &TestSite, original: &Files, random: &mut Random) -> (String, Vec<PathBuf>) {
-    let io = site.io();
+    let disk = site.files();
     // These are large, and only copied or hashed. They have a kind of change to themselves.
     let is_dull = |path: &PathBuf| {
         path.starts_with("assets/source/fonts") || path.starts_with("assets/source/eglantine")
     };
-    let mut files = io.files();
+    let mut files = disk.all();
     let dull: Vec<_> = files.keys().filter(|path| is_dull(path)).cloned().collect();
     files.retain(|path, _| !is_dull(path));
     let missing: Vec<_> = (original.iter())
@@ -133,67 +136,59 @@ fn random_change(site: &TestSite, original: &Files, random: &mut Random) -> (Str
         // Back to how it was, so that the site doesn't only fall apart.
         0..=2 if !missing.is_empty() => {
             let (path, contents) = missing[random.below(missing.len())];
-            io.write(path, contents);
-            (format!("restore {path:?}"), vec![path.clone()])
+            let new = disk.write_new(path, contents);
+            (format!("restore {path:?}"), new)
         }
         3 => {
-            io.remove(&path);
-            (format!("remove {path:?}"), vec![path])
+            let gone = disk.remove(&path);
+            (format!("remove {path:?}"), gone)
         }
         4 => {
             let directory = path.parent().unwrap().to_path_buf();
-            let inside = files.keys().filter(|path| path.starts_with(&directory));
-            let mut reported: Vec<_> = inside.cloned().collect();
             if directory.iter().count() < 3 {
                 return ("nothing".to_string(), vec![]);
             }
-            io.remove_all(&directory);
-            reported.push(directory.clone());
-            (format!("remove everything in {directory:?}"), reported)
+            let gone = disk.remove(&directory);
+            (format!("remove everything in {directory:?}"), gone)
         }
         5 => {
             let name = ["Engine.md", "New.md", "index.md", "hero.jpg"][random.below(4)];
             let new = paths[random.below(paths.len())].with_file_name(name);
-            io.write(&new, contents);
+            disk.write(&new, contents);
             if random.below(2) == 0 {
                 return (format!("copy {path:?} to {new:?}"), vec![new]);
             }
-            io.remove(&path);
-            (format!("move {path:?} to {new:?}"), vec![path, new])
+            let mut changed = disk.remove(&path);
+            let change = format!("move {path:?} to {new:?}");
+            changed.push(new);
+            (change, changed)
         }
         6 => {
             let other = &paths[random.below(paths.len())];
-            io.write(&path, &files[other]);
+            disk.write(&path, &files[other]);
             (format!("write {other:?} over {path:?}"), vec![path])
         }
         7 => {
             let half = &contents[..contents.len() / 2];
-            io.write(&path, half);
+            disk.write(&path, half);
             (format!("cut {path:?} in half"), vec![path])
         }
         8 => {
-            let locked = io.locked();
+            let locked = disk.locked();
             let (directory, lock) = match locked.first() {
                 Some(directory) if random.below(3) > 0 => (directory.clone(), false),
                 _ => (path.parent().unwrap().to_path_buf(), true),
             };
-            io.lock(&directory, lock);
-            // Sometimes only a file in it is reported.
-            let mut inside = paths.iter().filter(|path| path.starts_with(&directory));
-            let reported = match random.below(2) {
-                0 => inside.next().unwrap_or(&directory).clone(),
-                _ => directory.clone(),
-            };
-            let change = format!("lock {directory:?}: {lock}, seen at {reported:?}");
-            (change, vec![reported])
+            disk.lock(&directory, lock);
+            (format!("lock {directory:?}: {lock}"), vec![directory])
         }
         9 => (format!("report {path:?} for nothing"), vec![path]),
         10 => {
             let path = dull[random.below(dull.len())].clone();
             let original = &original[&path];
-            match io.files()[&path] == *original {
-                true => io.write(&path, [original, &b"\n"[..]].concat()),
-                false => io.write(&path, original),
+            match disk.all()[&path] == *original {
+                true => disk.write(&path, [original, &b"\n"[..]].concat()),
+                false => disk.write(&path, original),
             }
             (format!("change or restore {path:?}"), vec![path])
         }
@@ -207,7 +202,7 @@ fn random_change(site: &TestSite, original: &Files, random: &mut Random) -> (Str
                 "" => text + to,
                 from => text.replacen(from, to, 1),
             };
-            io.write(&path, edited);
+            disk.write(&path, edited);
             (format!("in {path:?}, {from:?} to {to:?}"), vec![path])
         }
         _ => ("nothing".to_string(), vec![]),

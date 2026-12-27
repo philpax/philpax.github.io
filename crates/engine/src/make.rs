@@ -5,7 +5,7 @@ use std::{
     io::Write as _,
     path::{Path, PathBuf},
     sync::{
-        Arc, OnceLock,
+        Arc, LazyLock, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, SystemTime},
@@ -17,8 +17,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::{Semaphore, watch};
 
-/// Slow, pure work that produces a file. The result depends only on the value and
-/// [`Make::version`], so each file that it reads must be in the value too, as a [`Source`].
+use crate::{Disk, hex, sha256};
+
+/// Slow, pure work that produces a file. The result depends only on the value and on the program, so
+/// each file that it reads must be in the value too, as a [`Source`].
 ///
 /// The value is identified by its JSON, so it must not hold a map without an order.
 pub trait Make: Serialize + PartialEq + Debug + Send + Sync + 'static {
@@ -27,23 +29,18 @@ pub trait Make: Serialize + PartialEq + Debug + Send + Sync + 'static {
     /// The extension of the files, without the dot.
     const EXTENSION: &'static str;
 
-    /// Changes whenever the same value would give a different result, such as with the code
-    /// that makes it.
-    fn version() -> String;
-
     /// Every file that [`Make::make`] reads.
     fn sources(&self) -> Vec<&Source>;
 
-    /// Gives the file's contents. `root` is where relative paths in the value start. It is
-    /// not part of what identifies the result.
-    fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>>;
+    /// Gives the file's contents. `disk` is for reading the [`Self::sources`].
+    fn make(&self, disk: &dyn Disk) -> anyhow::Result<Vec<u8>>;
 }
 
 /// A file that slow work reads. A result is made again when the file changes, since this is part
 /// of what identifies it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
-    /// From the engine's root.
+    /// From the root of the disk.
     pub path: PathBuf,
     /// Its SHA-256 when the work was asked for, or empty if it wasn't there.
     pub hash: String,
@@ -56,11 +53,12 @@ impl Source {
 
     /// Reads the file. Fails if it has changed since the work was asked for, or the result
     /// would be kept as if it were made from the earlier contents.
-    pub fn read(&self, root: &Path) -> anyhow::Result<Vec<u8>> {
-        let contents = std::fs::read(root.join(&self.path))
+    pub fn read(&self, disk: &dyn Disk) -> anyhow::Result<Vec<u8>> {
+        let contents = disk
+            .read(&self.path)
             .with_context(|| format!("failed to read {:?}", self.path))?;
         anyhow::ensure!(
-            hex(&Sha256::digest(&contents)) == self.hash,
+            sha256(&contents) == self.hash,
             "{:?} changed while it was in use",
             self.path
         );
@@ -84,6 +82,11 @@ impl Artifact {
         }
     }
 
+    /// The extension of its file, without the dot.
+    pub fn extension(&self) -> &'static str {
+        self.make.extension()
+    }
+
     pub fn kind(&self) -> &'static str {
         self.make.kind()
     }
@@ -102,6 +105,12 @@ impl Artifact {
     }
 }
 
+impl<M: Make> From<M> for Artifact {
+    fn from(make: M) -> Self {
+        Self::new(make)
+    }
+}
+
 impl PartialEq for Artifact {
     fn eq(&self, other: &Self) -> bool {
         self.make.is_equal(&*other.make)
@@ -116,12 +125,12 @@ pub struct Made {
     pub hash: String,
 }
 
-/// Identifies what `make` produces, without making it.
+/// Identifies what `make` produces in this program, without making it.
 pub fn artifact_hash<M: Make>(make: &M) -> anyhow::Result<String> {
     let value = serde_json::to_vec(make)
         .with_context(|| format!("failed to serialise the {} to make", M::KIND))?;
     let mut hasher = Sha256::new();
-    for part in [M::KIND.as_bytes(), M::version().as_bytes(), &value] {
+    for part in [M::KIND.as_bytes(), &value] {
         hasher.update((part.len() as u64).to_le_bytes());
         hasher.update(part);
     }
@@ -129,16 +138,18 @@ pub fn artifact_hash<M: Make>(make: &M) -> anyhow::Result<String> {
 }
 
 pub(crate) struct Makes {
-    root: PathBuf,
+    disk: Arc<dyn Disk>,
+    /// Has a directory for each program, named by [`program`]. Other code can make something else
+    /// of the same value.
     artifacts: PathBuf,
     limit: Arc<Semaphore>,
     running: Arc<Mutex<Running>>,
 }
 
 impl Makes {
-    pub fn new(root: PathBuf, cache: PathBuf, limit: usize) -> Self {
+    pub fn new(disk: Arc<dyn Disk>, cache: PathBuf, limit: usize) -> Self {
         Self {
-            root,
+            disk,
             artifacts: cache.join("artifacts"),
             limit: Arc::new(Semaphore::new(limit)),
             running: Arc::default(),
@@ -148,7 +159,7 @@ impl Makes {
     pub async fn make(&self, artifact: Artifact) -> anyhow::Result<Made> {
         let hash = artifact.hash()?;
         let file = format!("{hash}.{}", artifact.make.extension());
-        let path = self.artifacts.join(artifact.kind()).join(file);
+        let path = self.own().join(artifact.kind()).join(file);
         let mut result = self.begin(artifact, &path);
         let result = match result.wait_for(Option::is_some).await {
             Ok(result) => result.clone().expect("it was waited for"),
@@ -164,7 +175,8 @@ impl Makes {
         let Some(oldest) = SystemTime::now().checked_sub(max_age) else {
             return Ok(());
         };
-        for kind in entries(&self.artifacts)? {
+        self.prune_programs()?;
+        for kind in entries(&self.own())? {
             if !kind.file_type()?.is_dir() {
                 continue;
             }
@@ -175,6 +187,37 @@ impl Makes {
                 if !running.contains_key(&file.path()) {
                     remove_if_older(&file, oldest)?;
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// The directory of this program.
+    fn own(&self) -> PathBuf {
+        self.artifacts.join(program())
+    }
+
+    /// Deletes what other programs have made, but for the few that ran last: such as the server and
+    /// the builder, which are compiled differently. One that is running makes its files again.
+    fn prune_programs(&self) -> anyhow::Result<()> {
+        mark_as_running(&self.own())?;
+        let mut programs = Vec::new();
+        for program in entries(&self.artifacts)? {
+            let marker = std::fs::metadata(program.path().join(LAST_RUN));
+            // Anything without one isn't the engine's.
+            if let Ok(last_run) = marker.and_then(|marker| marker.modified())
+                && program.file_type()?.is_dir()
+            {
+                programs.push((last_run, program.path()));
+            }
+        }
+        programs.sort_unstable_by(|a, b| b.cmp(a));
+        for (_, old) in programs.into_iter().skip(PROGRAMS) {
+            match std::fs::remove_dir_all(&old) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(error).with_context(|| format!("failed to delete {old:?}"));
+                }
+                _ => {}
             }
         }
         Ok(())
@@ -197,15 +240,36 @@ impl Makes {
             };
             (task, receiver)
         };
-        tokio::spawn(task.run(artifact, self.root.clone(), Arc::clone(&self.limit)));
+        tokio::spawn(task.run(artifact, Arc::clone(&self.disk), Arc::clone(&self.limit)));
         receiver
     }
 }
 
 // --- Private implementation details ---
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+/// How many programs keep what they have made.
+const PROGRAMS: usize = 3;
+/// A file in the directory of a program, last written when the program last ran.
+const LAST_RUN: &str = "last-run";
+
+fn mark_as_running(own: &Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(own)
+        .and_then(|()| std::fs::write(own.join(LAST_RUN), ""))
+        .with_context(|| format!("failed to write to {own:?}"))
+}
+
+/// Identifies the running program: any change to its code gives another. So nothing has to say
+/// which code a result depends on.
+fn program() -> &'static str {
+    static PROGRAM: LazyLock<String> = LazyLock::new(|| {
+        let contents = std::env::current_exe().and_then(std::fs::read);
+        match contents {
+            Ok(contents) => sha256(&contents)[..16].to_string(),
+            // Then it shares nothing with any other run.
+            Err(_) => format!("unknown-{}", std::process::id()),
+        }
+    });
+    &PROGRAM
 }
 
 trait AnyMake: Any + Debug + Send + Sync {
@@ -213,7 +277,7 @@ trait AnyMake: Any + Debug + Send + Sync {
     fn extension(&self) -> &'static str;
     fn sources(&self) -> Vec<&Source>;
     fn hash(&self) -> anyhow::Result<String>;
-    fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>>;
+    fn make(&self, disk: &dyn Disk) -> anyhow::Result<Vec<u8>>;
     fn is_equal(&self, other: &dyn AnyMake) -> bool;
 }
 
@@ -234,8 +298,8 @@ impl<M: Make> AnyMake for M {
         artifact_hash(self)
     }
 
-    fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>> {
-        Make::make(self, root)
+    fn make(&self, disk: &dyn Disk) -> anyhow::Result<Vec<u8>> {
+        Make::make(self, disk)
     }
 
     fn is_equal(&self, other: &dyn AnyMake) -> bool {
@@ -259,8 +323,8 @@ struct Task {
 }
 
 impl Task {
-    async fn run(mut self, artifact: Artifact, root: PathBuf, limit: Arc<Semaphore>) {
-        self.result = make_file(artifact, self.path.clone(), root, limit)
+    async fn run(mut self, artifact: Artifact, disk: Arc<dyn Disk>, limit: Arc<Semaphore>) {
+        self.result = make_file(artifact, self.path.clone(), disk, limit)
             .await
             .map_err(|error| format!("{error:#}").into());
     }
@@ -277,7 +341,7 @@ impl Drop for Task {
 async fn make_file(
     artifact: Artifact,
     path: PathBuf,
-    root: PathBuf,
+    disk: Arc<dyn Disk>,
     limit: Arc<Semaphore>,
 ) -> anyhow::Result<()> {
     let existing = path.clone();
@@ -287,7 +351,13 @@ async fn make_file(
     let permit = limit.acquire_owned().await?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        write_whole(&path, &artifact.make.make(&root)?)
+        // `path` is in a directory for its kind, in that of the program.
+        if let Some(own) = path.ancestors().nth(2)
+            && !own.join(LAST_RUN).exists()
+        {
+            mark_as_running(own)?;
+        }
+        write_whole(&path, &artifact.make.make(&*disk)?)
     })
     .await?
 }
@@ -319,7 +389,7 @@ fn remove_if_older(file: &std::fs::DirEntry, oldest: SystemTime) -> anyhow::Resu
 
 /// Writes a file so that nobody sees part of it, even after a power failure: whatever is
 /// under the final name is trusted from then on.
-fn write_whole(path: &Path, contents: &[u8]) -> anyhow::Result<()> {
+pub(crate) fn write_whole(path: &Path, contents: &[u8]) -> anyhow::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let directory = path.parent().context("the file has no directory")?;
     std::fs::create_dir_all(directory)

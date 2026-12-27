@@ -1,8 +1,13 @@
 mod making;
 mod random;
+mod reading;
+mod telling;
 
 use std::{
+    any::Any,
+    collections::HashMap,
     fmt::Debug,
+    path::Path,
     sync::{
         Arc,
         atomic::AtomicBool,
@@ -14,13 +19,60 @@ use std::{
 
 use parking_lot::Mutex;
 
-use crate::{Engine, Event, Input, Limits, Query};
+use crate::{Cx, Engine, Event, Limits, LocalDisk, Query, Revision};
 
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
-struct Number(&'static str);
+/// The context of each engine here. The numbers stand for files, by their names.
+struct World {
+    numbers: Mutex<HashMap<String, u64>>,
+    /// What else a test needs.
+    more: Box<dyn Any + Send + Sync>,
+}
 
-impl Input for Number {
-    type Value = u64;
+fn number(cx: &Cx, name: &str) -> Option<u64> {
+    cx.depends_on(Path::new(name));
+    cx.context::<World>().numbers.lock().get(name).copied()
+}
+
+fn more<T: 'static>(cx: &Cx) -> &T {
+    cx.context::<World>().more.downcast_ref().unwrap()
+}
+
+/// An engine without files, and with numbers that [`set`] sets.
+fn engine(more: impl Send + Sync + 'static, limits: Limits) -> Engine {
+    let world = World {
+        numbers: Mutex::default(),
+        more: Box::new(more),
+    };
+    let nowhere = LocalDisk {
+        root: "nowhere".into(),
+    };
+    Engine::new(Arc::new(nowhere), "nowhere".into(), world, limits)
+}
+
+impl Engine {
+    /// Begins a new revision, in which nothing that anyone needs has changed.
+    fn next_revision(&self) -> Revision {
+        let path = Path::new("(only to begin a revision)");
+        self.shared.read_paths.lock().insert(path);
+        self.changed([path.into()])
+    }
+
+    /// Sets numbers, or removes them, all in one revision.
+    fn set(&self, numbers: impl IntoIterator<Item = (impl ToString, Option<u64>)>) -> Revision {
+        let numbers = numbers.into_iter();
+        let numbers: Vec<_> = numbers.map(|(name, n)| (name.to_string(), n)).collect();
+        let names: Vec<_> = numbers.iter().map(|(name, _)| name.into()).collect();
+        self.change(names, || {
+            let world: &World = self.shared.context.downcast_ref().unwrap();
+            let mut all = world.numbers.lock();
+            for (name, number) in numbers {
+                match number {
+                    Some(number) => all.insert(name, number),
+                    None => all.remove(&name),
+                };
+            }
+        })
+    }
 }
 
 /// Declares a query with a tuple of fields, giving `run` the query and its `Cx`.
@@ -53,11 +105,11 @@ impl std::ops::Deref for Logged {
 }
 
 impl Logged {
-    fn new(io: impl Send + Sync + 'static) -> Self {
-        Self::with_limits(io, Limits::all_cores())
+    fn new(more: impl Send + Sync + 'static) -> Self {
+        Self::with_limits(more, Limits::all_cores())
     }
 
-    fn with_limits(io: impl Send + Sync + 'static, limits: Limits) -> Self {
+    fn with_limits(more: impl Send + Sync + 'static, limits: Limits) -> Self {
         let log = Arc::new(Mutex::new(Vec::new()));
         let hook = {
             let log = Arc::clone(&log);
@@ -67,8 +119,7 @@ impl Logged {
                 }
             }
         };
-        // Nothing here is made, so these are never used.
-        let engine = Engine::new(io, "root".into(), "cache".into(), limits).with_hook(hook);
+        let engine = engine(more, limits).with_hook(hook);
         Self { engine, log }
     }
 
@@ -158,43 +209,43 @@ impl Holder {
     }
 }
 
-#[test]
-fn setting_an_equal_value_is_not_a_new_revision() {
+/// What nobody has read can change without a new revision.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_what_was_read_makes_a_new_revision() {
     let engine = Logged::new(());
-    let first = engine.edit(|edit| edit.set(Number("a"), 1));
-    assert_eq!(engine.edit(|edit| edit.set(Number("a"), 1)), first);
-    assert_eq!(engine.edit(|edit| edit.remove(Number("b"))), first);
-    assert!(engine.edit(|edit| edit.set(Number("a"), 2)) > first);
-    assert_eq!(engine.input(&Number("a")).as_deref(), Some(&2));
-    engine.edit(|edit| edit.remove(Number("a")));
-    assert_eq!(engine.input(&Number("a")), None);
+    let first = engine.set([("a", Some(1))]);
+    assert_eq!(engine.value(Read("a")).await, 1);
+    assert_eq!(engine.set([("b", Some(1))]), first);
+    assert!(engine.set([("a", Some(2))]) > first);
+    assert_eq!(engine.value(Read("a")).await, 2);
+    // Reading something that isn't there counts.
+    assert_eq!(engine.value(Read("c")).await, 0);
+    engine.set([("c", Some(3))]);
+    assert_eq!(engine.value(Read("c")).await, 3);
 }
 
-#[test]
-fn simultaneous_edits_are_both_kept() {
-    let engine = Arc::new(Logged::new(()));
-    let names = ["a", "b", "c", "d"];
+#[tokio::test(flavor = "multi_thread")]
+async fn simultaneous_changes_are_all_noticed() {
+    query!(Sum() -> u64, |Sum(), cx| {
+        cx.all(["a", "b", "c", "d"].map(Read)).await.iter().map(|n| **n).sum()
+    });
+    let engine = Logged::new(());
+    engine.value(Sum()).await;
     std::thread::scope(|scope| {
-        for name in names {
+        for name in ["a", "b", "c", "d"] {
             let engine = &engine;
             scope.spawn(move || {
-                for _ in 0..500 {
-                    engine.edit(|edit| {
-                        edit.update(Number(name), |n| Some(n.copied().unwrap_or(0) + 1));
-                        edit.update(Number("all"), |n| Some(n.copied().unwrap_or(0) + 1));
-                    });
+                for n in 1..=200 {
+                    engine.set([(name, Some(n))]);
                 }
             });
         }
     });
-    for name in names {
-        assert_eq!(engine.input(&Number(name)).as_deref(), Some(&500));
-    }
-    assert_eq!(engine.input(&Number("all")).as_deref(), Some(&2000));
+    assert_eq!(engine.value(Sum()).await, 800);
 }
 
 query!(Read(&'static str) -> u64, |Read(name), cx| {
-    cx.input(Number(name)).map_or(0, |n| *n)
+    number(cx, name).unwrap_or(0)
 });
 
 /// Every worker holds one of these until all of them have one. Running them one at a time
@@ -202,7 +253,7 @@ query!(Read(&'static str) -> u64, |Read(name), cx| {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn queries_requested_together_run_together() {
     query!(Meet(usize) -> bool, |_, cx| {
-        let arrived = cx.io::<AtomicUsize>();
+        let arrived = more::<AtomicUsize>(cx);
         arrived.fetch_add(1, Ordering::SeqCst);
         let start = std::time::Instant::now();
         while arrived.load(Ordering::SeqCst) < 4 && start.elapsed() < PATIENCE {
@@ -243,7 +294,7 @@ query!(Describe(&'static str) -> String, |Describe(name), cx| {
 #[tokio::test(flavor = "multi_thread")]
 async fn equal_result_stops_the_spread() {
     let engine = Logged::new(());
-    engine.edit(|edit| edit.set(Number("a"), 1));
+    engine.set([("a", Some(1))]);
     assert_eq!(engine.value(Describe("a")).await, "odd");
     assert_eq!(
         engine.ran(),
@@ -251,52 +302,40 @@ async fn equal_result_stops_the_spread() {
     );
 
     // Nothing it read changed.
-    engine.edit(|edit| edit.set(Number("b"), 1));
+    engine.next_revision();
     assert_eq!(engine.value(Describe("a")).await, "odd");
     assert_eq!(engine.ran(), [""; 0]);
 
     // The number changed, but not its parity.
-    engine.edit(|edit| edit.set(Number("a"), 3));
+    engine.set([("a", Some(3))]);
     assert_eq!(engine.value(Describe("a")).await, "odd");
     assert_eq!(engine.ran(), ["Parity(\"a\")", "Read(\"a\")"]);
 
-    engine.edit(|edit| edit.set(Number("a"), 4));
+    engine.set([("a", Some(4))]);
     assert_eq!(engine.value(Describe("a")).await, "even");
     assert_eq!(engine.ran().len(), 3);
 }
 
-/// Many queries read one that reads many inputs, and is out of date. Only the first may look
-/// at all of those inputs. This counts how often one is looked up.
+/// Many queries read one that reads much, and is out of date. Only the first may look at all that
+/// it read. This counts how often anything is looked up.
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn stale_query_is_looked_into_once() {
-    static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
-    #[derive(Clone, PartialEq, Eq, Debug)]
-    struct Counted(u64);
-    impl std::hash::Hash for Counted {
-        fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-            LOOKUPS.fetch_add(1, Ordering::Relaxed);
-            self.0.hash(state);
-        }
-    }
-    impl Input for Counted {
-        type Value = u64;
-    }
     query!(Common() -> u64, |_, cx| {
-        (0..200).filter_map(|n| cx.input(Counted(n))).map(|n| *n % 2).sum()
+        (0..200).filter_map(|n| number(cx, &n.to_string())).map(|n| n % 2).sum()
     });
     query!(Reader(u64) -> u64, |Reader(n), cx| *cx.get(Common()).await + n);
     query!(Readers() -> u64, |_, cx| {
         cx.all((0..200).map(Reader)).await.iter().map(|n| **n).sum()
     });
     let engine = Logged::new(());
-    engine.edit(|edit| edit.set(Counted(199), 0));
+    engine.set([("199", Some(0))]);
     engine.value(Readers()).await;
-    engine.edit(|edit| edit.set(Counted(199), 1));
-    LOOKUPS.store(0, Ordering::Relaxed);
+    engine.set([("199", Some(1))]);
     engine.value(Readers()).await;
-    // Once to find it out of date, once before running it, and once to run it.
-    let lookups = LOOKUPS.load(Ordering::Relaxed);
-    assert!(lookups <= 3 * 200, "{lookups}");
+    let lookups = &engine.shared.current.read().lookups;
+    let lookups = lookups.load(Ordering::Relaxed);
+    // Once to find it out of date, and once before running it.
+    assert!((200..=2 * 200).contains(&lookups), "{lookups}");
 }
 
 query!(Either() -> u64, |Either(), cx| {
@@ -309,20 +348,17 @@ query!(Either() -> u64, |Either(), cx| {
 #[tokio::test(flavor = "multi_thread")]
 async fn changed_reads_are_followed() {
     let engine = Logged::new(());
-    engine.edit(|edit| {
-        edit.set(Number("a"), 10);
-        edit.set(Number("b"), 20);
-    });
+    engine.set([("a", Some(10)), ("b", Some(20))]);
     assert_eq!(engine.value(Either()).await, 10);
-    engine.edit(|edit| edit.set(Number("which"), 1));
+    engine.set([("which", Some(1))]);
     assert_eq!(engine.value(Either()).await, 20);
     engine.ran();
 
     // It reads `b` now, and no longer reads `a`.
-    engine.edit(|edit| edit.set(Number("a"), 11));
+    engine.set([("a", Some(11))]);
     assert_eq!(engine.value(Either()).await, 20);
     assert_eq!(engine.ran(), [""; 0]);
-    engine.edit(|edit| edit.set(Number("b"), 21));
+    engine.set([("b", Some(21))]);
     assert_eq!(engine.value(Either()).await, 21);
 }
 
@@ -331,13 +367,10 @@ async fn changed_reads_are_followed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn dropped_reads_are_not_requested() {
     let engine = Logged::new(());
-    engine.edit(|edit| edit.set(Number("a"), 10));
+    engine.set([("a", Some(10))]);
     assert_eq!(engine.value(Either()).await, 10);
     engine.ran();
-    engine.edit(|edit| {
-        edit.set(Number("which"), 1);
-        edit.set(Number("a"), 11);
-    });
+    engine.set([("which", Some(1)), ("a", Some(11))]);
     assert_eq!(engine.value(Either()).await, 0);
     assert_eq!(engine.ran(), ["Either", "Read(\"b\")", "Read(\"which\")"]);
 }
@@ -347,23 +380,23 @@ async fn dropped_reads_are_not_requested() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn late_result_does_not_replace_a_newer_one() {
     query!(HeldOnce() -> u64, |HeldOnce(), cx| {
-        let n = *cx.input(Number("a")).unwrap();
-        cx.io::<HoldOnce>().wait();
+        let n = number(cx, "a").unwrap();
+        more::<HoldOnce>(cx).wait();
         n
     });
     query!(ReadsHeld() -> u64, |ReadsHeld(), cx| *cx.get(HeldOnce()).await + 100);
     let (hold, holder) = hold();
     let engine = Logged::new(HoldOnce::new(hold));
-    engine.edit(|edit| edit.set(Number("a"), 1));
+    engine.set([("a", Some(1))]);
     let asked = engine.ask(HeldOnce());
     holder.reached().await;
-    engine.edit(|edit| edit.set(Number("a"), 2));
+    engine.set([("a", Some(2))]);
     assert_eq!(engine.value(ReadsHeld()).await, 102);
     // Otherwise it would ask again, which would repair the damage.
     asked.abort();
     holder.release();
     tokio::time::sleep(Duration::from_millis(50)).await;
-    engine.edit(|edit| edit.set(Number("a"), 1));
+    engine.set([("a", Some(1))]);
     assert_eq!(engine.value(ReadsHeld()).await, 101);
 }
 
@@ -371,21 +404,21 @@ async fn late_result_does_not_replace_a_newer_one() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn neither_an_edit_nor_get_waits_for_a_superseded_query() {
     query!(HeldAtOne() -> u64, |HeldAtOne(), cx| {
-        let n = *cx.input(Number("a")).unwrap();
+        let n = number(cx, "a").unwrap();
         if n == 1 {
-            cx.io::<Hold>().wait();
+            more::<Hold>(cx).wait();
         }
         n
     });
     let (hold, holder) = hold();
     let engine = Logged::new(hold);
-    engine.edit(|edit| edit.set(Number("a"), 0));
+    engine.set([("a", Some(0))]);
     assert_eq!(engine.value(HeldAtOne()).await, 0);
 
-    engine.edit(|edit| edit.set(Number("a"), 1));
+    engine.set([("a", Some(1))]);
     let asked = engine.ask(HeldAtOne());
     holder.reached().await;
-    engine.edit(|edit| edit.set(Number("a"), 0));
+    engine.set([("a", Some(0))]);
     // The superseded task still holds its thread.
     let answer = tokio::time::timeout(PATIENCE / 2, asked).await;
     assert_eq!(answer.expect("it waited").unwrap(), 0);
@@ -397,7 +430,7 @@ async fn neither_an_edit_nor_get_waits_for_a_superseded_query() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn queued_superseded_queries_never_run() {
     query!(Queued(u64) -> u64, |Queued(n), cx| {
-        cx.io::<HoldOnce>().wait();
+        more::<HoldOnce>(cx).wait();
         n
     });
     query!(Queue() -> u64, |Queue(), cx| {
@@ -407,7 +440,7 @@ async fn queued_superseded_queries_never_run() {
     let engine = Logged::new(HoldOnce::new(hold));
     let asked = engine.ask(Queue());
     holder.reached().await;
-    engine.edit(|edit| edit.set(Number("a"), 1));
+    engine.next_revision();
     holder.release();
     assert_eq!(asked.await.unwrap(), 199 * 200 / 2);
     // Two of `Queue`, all 200 for the new revision, and only the held one for the old.
@@ -417,9 +450,9 @@ async fn queued_superseded_queries_never_run() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn blocking_limit_counts_cancelled_work() {
     query!(Blocks() -> u64, |Blocks(), cx| {
-        let n = *cx.input(Number("a")).unwrap();
+        let n = number(cx, "a").unwrap();
         if n == 1 {
-            let hold = Arc::clone(cx.io::<Arc<Hold>>());
+            let hold = Arc::clone(more::<Arc<Hold>>(cx));
             cx.blocking(move || hold.wait()).await;
         }
         n
@@ -428,10 +461,10 @@ async fn blocking_limit_counts_cancelled_work() {
     let mut limits = Limits::all_cores();
     limits.blocking = 1;
     let engine = Logged::with_limits(Arc::new(hold), limits);
-    engine.edit(|edit| edit.set(Number("a"), 1));
+    engine.set([("a", Some(1))]);
     let asked = engine.ask(Blocks());
     holder.reached().await;
-    engine.edit(|edit| edit.set(Number("a"), 2));
+    engine.set([("a", Some(2))]);
     // The query has stopped waiting for its work, which is still running.
     assert_eq!(asked.await.unwrap(), 2);
 
@@ -452,7 +485,7 @@ async fn blocking_limit_counts_cancelled_work() {
 }
 
 query!(Checked(&'static str) -> u64, |Checked(name), cx| {
-    let n = cx.input(Number(name)).map_or(0, |n| *n);
+    let n = number(cx, name).unwrap_or(0);
     assert!(n != 13, "unlucky");
     n
 });
@@ -464,7 +497,7 @@ query!(
 #[tokio::test(flavor = "multi_thread")]
 async fn panic_reaches_the_caller() {
     let engine = Logged::new(());
-    engine.edit(|edit| edit.set(Number("a"), 13));
+    engine.set([("a", Some(13))]);
     // The query that panicked is named, not the one that was asked for.
     let panicked = engine.get(ReadsChecked("a")).await.unwrap_err();
     assert_eq!(panicked.query, "Checked(\"a\")");
@@ -477,7 +510,7 @@ async fn panic_reaches_the_caller() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_panic_that_went_away_by_itself_is_forgotten() {
     query!(FailsOnce() -> u64, |FailsOnce(), cx| {
-        assert!(cx.io::<AtomicBool>().swap(true, Ordering::SeqCst), "the first time");
+        assert!(more::<AtomicBool>(cx).swap(true, Ordering::SeqCst), "the first time");
         1
     });
     query!(SeesFailure() -> bool, |SeesFailure(), cx| {
@@ -486,7 +519,7 @@ async fn a_panic_that_went_away_by_itself_is_forgotten() {
     let engine = Logged::new(AtomicBool::new(false));
     assert!(engine.value(SeesFailure()).await);
     assert_eq!(engine.value(FailsOnce()).await, 1);
-    engine.edit(|edit| edit.set(Number("unrelated"), 1));
+    engine.next_revision();
     assert!(!engine.value(SeesFailure()).await);
 }
 
@@ -496,7 +529,7 @@ async fn a_panic_that_went_away_by_itself_is_forgotten() {
 async fn a_cycle_is_an_error() {
     query!(Chicken() -> u64, |Chicken(), cx| *cx.get(Egg()).await);
     query!(Egg() -> u64, |Egg(), cx| {
-        match cx.input(Number("a")).is_some() {
+        match number(cx, "a").is_some() {
             true => 1,
             false => *cx.get(Chicken()).await,
         }
@@ -514,9 +547,9 @@ async fn a_cycle_is_an_error() {
     assert_eq!(error.message, "it waits for itself: Itself -> Itself");
 
     // An edit can open the cycle, and close it again.
-    engine.edit(|edit| edit.set(Number("a"), 1));
+    engine.set([("a", Some(1))]);
     assert_eq!(engine.value(Chicken()).await, 1);
-    engine.edit(|edit| edit.remove(Number("a")));
+    engine.set([("a", None)]);
     ask(["Chicken -> Egg -> Chicken", "Egg -> Chicken -> Egg"]).await;
 }
 
@@ -531,12 +564,12 @@ async fn panic_outside_the_query_reaches_the_caller() {
         }
     }
     query!(Compared() -> Incomparable, |_, cx| {
-        cx.input(Number("a"));
+        number(cx, "a");
         Incomparable
     });
     let engine = Logged::new(());
     engine.value(Compared()).await;
-    engine.edit(|edit| edit.set(Number("a"), 1));
+    engine.set([("a", Some(1))]);
     let asked = tokio::time::timeout(PATIENCE, engine.get(Compared())).await;
     assert_eq!(asked.unwrap().unwrap_err().message, "not comparable");
 }
@@ -566,7 +599,7 @@ async fn collect_forgets_what_was_not_asked_for() {
     let engine = Logged::new(());
     assert_eq!(engine.value(Describe("a")).await, "even");
     assert_eq!(engine.value(Describe("b")).await, "even");
-    engine.edit(|edit| edit.set(Number("c"), 1));
+    engine.next_revision();
     let (revision, _) = engine.get_with_revision(Describe("a")).await;
     engine.collect(revision);
     engine.ran();
@@ -582,7 +615,7 @@ async fn collect_forgets_what_was_not_asked_for() {
 async fn collect_after_an_edit_keeps_the_graph() {
     let engine = Logged::new(());
     let (revision, _) = engine.get_with_revision(Describe("a")).await;
-    engine.edit(|edit| edit.set(Number("b"), 1));
+    engine.next_revision();
     engine.collect(revision);
     engine.ran();
     assert_eq!(engine.value(Describe("a")).await, "even");
@@ -592,7 +625,7 @@ async fn collect_after_an_edit_keeps_the_graph() {
 /// The parity of a number.
 #[crate::query]
 async fn number_parity(cx: &crate::Cx, name: &'static str) -> bool {
-    cx.input(Number(name)).is_some_and(|n| *n % 2 == 1)
+    number(cx, name).is_some_and(|n| n % 2 == 1)
 }
 
 /// How many of the numbers are odd, counted
@@ -621,8 +654,8 @@ async fn nodes_and_events_can_be_shown() {
             }
         }
     };
-    let engine = Engine::new((), "".into(), "".into(), Limits::all_cores()).with_hook(hook);
-    engine.edit(|edit| edit.set(Number("a"), 1));
+    let engine = engine((), Limits::all_cores()).with_hook(hook);
+    engine.set([("a", Some(1))]);
     assert_eq!(*engine.get(odd_numbers()).await.unwrap(), 1);
 
     let mut nodes = engine.nodes();
@@ -651,10 +684,10 @@ async fn nodes_and_events_can_be_shown() {
     );
 
     log.lock().clear();
-    engine.edit(|edit| edit.set(Number("a"), 3));
+    engine.set([("a", Some(3))]);
     engine.get(odd_numbers()).await.unwrap();
     assert_eq!(*log.lock(), [(a.id, "number parity", false)]);
-    engine.edit(|edit| edit.set(Number("b"), 3));
+    engine.set([("b", Some(3))]);
     engine.get(odd_numbers()).await.unwrap();
     let ran = log.lock().split_off(1);
     assert_eq!(

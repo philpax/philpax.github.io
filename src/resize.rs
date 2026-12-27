@@ -3,25 +3,19 @@
 use std::io::Cursor;
 
 use image::{ImageFormat, imageops::FilterType};
+use serde::Serialize;
 
-use crate::artifacts;
-
-/// A version for whatever is made with [`resized`].
-pub fn version() -> String {
-    let crates = ["image", "png", "zune-jpeg"];
-    artifacts::version(&[include_str!("resize.rs")], &crates)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Size {
+    pub width: u32,
+    pub height: u32,
 }
 
-/// The image in `source` at the largest size that fits `width` and `height`, in its own
-/// proportions.
-pub fn resized(
-    source: &[u8],
-    (width, height): (u32, u32),
-    format: ImageFormat,
-) -> anyhow::Result<Vec<u8>> {
+/// The image in `source` at the largest size that fits in `within`, in its own proportions.
+pub fn resized(source: &[u8], within: Size, format: ImageFormat) -> anyhow::Result<Vec<u8>> {
     let mut resized = Cursor::new(Vec::new());
     image::load_from_memory(source)?
-        .resize(width, height, FilterType::Lanczos3)
+        .resize(within.width, within.height, FilterType::Lanczos3)
         .write_to(&mut resized, format)?;
     Ok(resized.into_inner())
 }

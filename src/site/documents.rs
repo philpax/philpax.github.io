@@ -13,10 +13,9 @@ use paxsite_content::{
     md::{Component, Node, Root},
     parse_markdown,
 };
-use paxsite_engine::{Cx, query};
+use paxsite_engine::{Cx, files, query};
 
-use super::files::Text;
-use crate::{git::FileDates, route::Route, views::data::Body};
+use crate::{diagnostics::Diagnostic, git::FileDates, route::Route, views::data::Body};
 
 /// The path of a document, with the place on the site that follows from it. There need not be such
 /// a file.
@@ -57,6 +56,12 @@ impl DocumentFile {
     }
 }
 
+impl From<&DocumentFile> for DocumentFile {
+    fn from(file: &DocumentFile) -> Self {
+        file.clone()
+    }
+}
+
 /// By path alone, since the location follows from it.
 impl PartialEq for DocumentFile {
     fn eq(&self, other: &Self) -> bool {
@@ -90,12 +95,32 @@ impl fmt::Debug for DocumentFile {
     }
 }
 
-/// What a document's file says, or why it can't be read.
+/// What a document's file says, or `None` if it can't be read. That is an error of the site, unless
+/// there is no such file.
 #[query]
-pub async fn raw(cx: &Cx, document: DocumentFile) -> Result<Source, String> {
-    let text = cx.get(Text(document.path().to_path_buf())).await;
-    let text = text.as_ref().as_ref()?;
-    Source::parse(text, document.location()).map_err(|e| format!("{e:#}"))
+pub async fn raw(cx: &Cx, document: DocumentFile) -> Option<Source> {
+    let source = match &*cx.get(files::text(document.path())).await {
+        Ok(text) => Source::parse(text, document.location()).map_err(|error| format!("{error:#}")),
+        Err(error) if error.is_missing => return None,
+        Err(error) => Err(error.to_string()),
+    };
+    match source {
+        Ok(source) => Some(source),
+        Err(error) => {
+            cx.report(Diagnostic::error(document.path(), error));
+            None
+        }
+    }
+}
+
+/// A document's frontmatter, or `None` if it can't be read. Few edits change it, so whatever doesn't
+/// show the text should ask for this and not for [`raw`].
+#[query]
+pub async fn declared(cx: &Cx, document: DocumentFile) -> Option<Declaration> {
+    Some(match cx.get(raw(document)).await.as_ref().as_ref()? {
+        Source::Document(document) => Declaration::Document(Box::new(document.metadata.clone())),
+        Source::Redirect(target) => Declaration::Redirect(target.clone()),
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,29 +130,18 @@ pub enum Declaration {
     Redirect(String),
 }
 
-/// A document's frontmatter, or why it can't be read. Few edits change it, so whatever doesn't show
-/// the text should ask for this and not for [`Raw`].
-#[query]
-pub async fn declared(cx: &Cx, document: DocumentFile) -> Result<Declaration, String> {
-    match cx.get(Raw(document)).await.as_ref().as_ref()? {
-        Source::Document(document) => {
-            Ok(Declaration::Document(Box::new(document.metadata.clone())))
-        }
-        Source::Redirect(target) => Ok(Declaration::Redirect(target.clone())),
-    }
-}
-
-pub fn metadata(declared: &Result<Declaration, String>) -> Option<&DocumentMetadata> {
+/// `None` if the document can't be read, or only redirects.
+pub fn metadata(declared: &Option<Declaration>) -> Option<&DocumentMetadata> {
     match declared {
-        Ok(Declaration::Document(metadata)) => Some(metadata),
-        Ok(Declaration::Redirect(_)) | Err(_) => None,
+        Some(Declaration::Document(metadata)) => Some(metadata),
+        Some(Declaration::Redirect(_)) | None => None,
     }
 }
 
 /// When a document was published, or when its file was first committed if it doesn't say. A note
 /// never does. A post has to, but one that doesn't is still listed: it is an error of the site, and
 /// not of every page that lists it.
-pub fn published(declared: &Result<Declaration, String>, dates: &FileDates) -> DateTime<Utc> {
+pub fn published(declared: &Option<Declaration>, dates: &FileDates) -> DateTime<Utc> {
     let datetime = metadata(declared).and_then(|metadata| metadata.datetime);
     datetime.unwrap_or(dates.first_commit)
 }
@@ -135,8 +149,8 @@ pub fn published(declared: &Result<Declaration, String>, dates: &FileDates) -> D
 /// A document's Markdown. Empty if it can't be read, or only redirects.
 #[query]
 pub async fn document_body(cx: &Cx, document: DocumentFile) -> Body {
-    match &*cx.get(Raw(document)).await {
-        Ok(Source::Document(document)) => body(
+    match &*cx.get(raw(document)).await {
+        Some(Source::Document(document)) => body(
             &document.description_raw,
             document.rest_of_content_raw.as_deref(),
         ),
@@ -180,7 +194,7 @@ pub fn body(description: &str, rest: Option<&str>) -> Body {
 /// A document's Markdown before the separator, which is all that a feed shows of it.
 #[query]
 pub async fn description(cx: &Cx, document: DocumentFile) -> Node {
-    cx.get(DocumentBody(document)).await.description.clone()
+    cx.get(document_body(document)).await.description.clone()
 }
 
 pub fn components(root: &Node) -> impl Iterator<Item = &Component> {

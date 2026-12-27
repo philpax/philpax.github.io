@@ -6,29 +6,30 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     io::{Cursor, ErrorKind, Result},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
 use paxsite_content::bluesky::{PostUrl, archive_path, parse_archive};
-use paxsite_engine::{AnyQuery, Event, Limits, Query, Revision};
-
-use super::{
-    FileState, Io, Scanner, Site, SiteReport, SiteSettings, documents::DocumentFile,
-    inputs::is_source, io::Readable,
+use paxsite_engine::{
+    AnyQuery, Disk, Entries, EntryKind, Event, FileState, Limits, LocalDisk, Query, Readable,
+    Revision, is_temporary,
 };
+use paxsite_testing::TestDir;
+
+use super::super::{Outside, RealOutside, Settings, Site, documents::DocumentFile, everything};
 use crate::{
+    build,
     diagnostics::Diagnostic,
-    git::{FileDates, HeadCommit},
+    git::{self, FileDates, HeadCommit},
     markdown::Reference,
 };
 
 /// A site whose files are in memory. Everything else about it is real.
 pub struct TestSite {
     site: Site,
-    scanner: Mutex<Scanner>,
-    io: Arc<Memory>,
+    files: Arc<Memory>,
     ran: Arc<Mutex<Vec<Box<dyn AnyQuery>>>>,
 }
 
@@ -60,29 +61,24 @@ impl std::ops::Deref for TestSite {
 impl TestSite {
     /// A site with the given files, by path from its root.
     pub fn of(files: &[(&str, &str)]) -> Self {
-        let io = Memory::default();
+        let memory = Memory::default();
         for (path, contents) in files {
-            io.write(path, contents);
+            memory.write(path, contents);
         }
-        Self::with(Arc::new(io), settings(true))
+        Self::with(Arc::new(memory), settings())
     }
 
     /// The site in `tests/fixture/`, committed at the start of 2025.
     pub fn fixture() -> Self {
-        Self::with(Arc::new(Memory::fixture()), settings(true))
+        Self::with(Arc::new(Memory::fixture()), settings())
     }
 
-    /// Writes one file and tells the site.
-    pub fn save(&self, path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
-        self.io.write(&path, contents);
-        self.rescan([path.as_ref().to_path_buf()]);
-    }
-
-    pub fn with(io: Arc<Memory>, settings: SiteSettings) -> Self {
+    pub fn with(files: Arc<Memory>, settings: Settings) -> Self {
         let ran = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&ran);
-        let (site, scanner) = Site::scan(
-            Arc::clone(&io) as Arc<dyn Io>,
+        let site = Site::new(
+            Arc::clone(&files) as Arc<dyn Disk>,
+            Arc::clone(&files) as Arc<dyn Outside>,
             settings,
             Limits::all_cores(),
             move |event| {
@@ -91,25 +87,43 @@ impl TestSite {
                 }
             },
         );
-        Self {
-            site,
-            scanner: Mutex::new(scanner),
-            io,
-            ran,
-        }
+        Self { site, files, ran }
     }
 
-    pub fn rescan(&self, paths: impl IntoIterator<Item = PathBuf>) -> Revision {
-        self.scanner.lock().unwrap().rescan(paths)
+    /// The same files, as a site without drafts has them.
+    pub fn without_drafts(&self) -> Self {
+        let settings = Settings {
+            drafts: false,
+            ..settings()
+        };
+        Self::with(Arc::clone(&self.files), settings)
     }
 
-    pub fn rescan_head(&self) -> Revision {
-        self.scanner.lock().unwrap().rescan_head()
+    /// Writes one file and tells the site, also of the directories that are new with it.
+    pub fn save(&self, path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> Revision {
+        let paths = self.files.write_new(path, contents);
+        self.engine().changed(paths)
     }
 
-    pub async fn fetch_posts(&mut self) -> Vec<Diagnostic> {
-        let scanner = self.scanner.get_mut().unwrap();
-        self.site.fetch_posts(scanner).await.unwrap()
+    /// Removes a file, or a directory with everything in it, and tells the site.
+    pub fn remove(&self, path: impl AsRef<Path>) -> Revision {
+        self.engine().changed(self.files.remove(path))
+    }
+
+    /// Commits every file (see [`Memory::commit`]), and tells the site.
+    pub fn commit(&self, days: i64) -> Revision {
+        self.files.commit(days);
+        self.changed(git::HEAD)
+    }
+
+    pub fn changed(&self, path: impl AsRef<Path>) -> Revision {
+        self.engine().changed([path.as_ref().to_path_buf()])
+    }
+
+    /// Fetches the posts that have no archive, and gives what went wrong.
+    pub async fn fetch_posts(&self) -> Vec<String> {
+        let errors = build::fetch_posts(self).await;
+        errors.iter().map(ToString::to_string).collect()
     }
 
     pub async fn get<Q: Query<Output: Clone>>(&self, query: Q) -> Q::Output {
@@ -124,13 +138,13 @@ impl TestSite {
         Ran(std::mem::take(&mut *self.ran.lock().unwrap()))
     }
 
-    pub fn io(&self) -> &Arc<Memory> {
-        &self.io
+    pub fn files(&self) -> &Arc<Memory> {
+        &self.files
     }
 }
 
 /// Makes one change to the fixture, and gives what is wrong with it then.
-pub async fn errors_after(change: impl FnOnce(&TestSite)) -> Vec<String> {
+pub async fn errors_after<T>(change: impl FnOnce(&TestSite) -> T) -> Vec<String> {
     let site = TestSite::fixture();
     assert_eq!(report(&site).await, [""; 0]);
     change(&site);
@@ -139,7 +153,12 @@ pub async fn errors_after(change: impl FnOnce(&TestSite)) -> Vec<String> {
 
 /// What is wrong with a site, without the warning that the fixture has on purpose.
 pub async fn report(site: &TestSite) -> Vec<String> {
-    let found = site.get(SiteReport).await;
+    problems(site, everything()).await
+}
+
+/// Like [`report`], but only what concerns one query.
+pub async fn problems(site: &TestSite, query: impl Query) -> Vec<String> {
+    let found = site.problems(query).await;
     let mut found: Vec<_> = found.iter().map(Diagnostic::to_string).collect();
     found.retain(|found| !found.contains("unsupported language 'pug'"));
     found
@@ -154,17 +173,43 @@ pub fn post(title: &str, day: u32, more: &str) -> String {
     format!("+++\ntitle = \"{title}\"\ndatetime = 2025-01-{day:02}T00:00:00Z\n{more}\n+++\nText.")
 }
 
-pub fn settings(drafts: bool) -> SiteSettings {
-    SiteSettings {
-        drafts,
+/// The fonts are whole, which is quicker: they are the same for every test.
+pub fn settings() -> Settings {
+    Settings {
+        drafts: true,
         started: DateTime::UNIX_EPOCH,
-        whole_fonts: false,
+        whole_fonts: true,
     }
 }
 
-/// Files, and what a repository would say about them.
-#[derive(Default)]
-pub struct Memory(Mutex<State>);
+/// A real site, as a build has it.
+pub fn on_disk(disk: Arc<LocalDisk>) -> Site {
+    let outside = Arc::new(RealOutside(disk.root.clone()));
+    let settings = Settings {
+        drafts: false,
+        whole_fonts: false,
+        ..settings()
+    };
+    Site::new(disk, outside, settings, Limits::all_cores(), |_| {})
+}
+
+/// Files, and what a repository and the network would say about them.
+pub struct Memory {
+    /// Only has what is kept for the next run.
+    root: PathBuf,
+    state: Mutex<State>,
+}
+
+impl Default for Memory {
+    fn default() -> Self {
+        /// Shared, so that each font is only made once.
+        static ROOT: LazyLock<TestDir> = LazyLock::new(|| TestDir::new("memory"));
+        Self {
+            root: ROOT.path().into(),
+            state: Mutex::default(),
+        }
+    }
+}
 
 #[derive(Default, Clone)]
 struct State {
@@ -214,13 +259,21 @@ impl Memory {
                 let entry = entry.unwrap();
                 self.load(&entry.path(), &to.join(entry.file_name()));
             }
-        } else if is_source(to) {
+        } else {
             self.write(to, std::fs::read(from).unwrap());
         }
     }
 
-    pub fn files(&self) -> BTreeMap<PathBuf, Arc<[u8]>> {
-        let state = self.0.lock().unwrap();
+    /// The same files, with a place of their own for what is kept for the next run.
+    pub fn apart(self, directory: &TestDir) -> Self {
+        Self {
+            root: directory.path().into(),
+            ..self
+        }
+    }
+
+    pub fn all(&self) -> BTreeMap<PathBuf, Arc<[u8]>> {
+        let state = self.state.lock().unwrap();
         let files = state.files.iter();
         files
             .map(|(path, (contents, _))| (path.clone(), Arc::clone(contents)))
@@ -234,9 +287,19 @@ impl Memory {
 
     pub fn write(&self, path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
         // From June 2025, which is after every commit.
-        let clock = 1_748_736_000 + self.0.lock().unwrap().clock;
+        let clock = 1_748_736_000 + self.state.lock().unwrap().clock;
         let time = DateTime::from_timestamp_secs(clock as i64).unwrap();
         self.write_at(path, contents, time);
+    }
+
+    /// Like [`Self::write`]. Gives everything that is new: the file, and directories above it.
+    pub fn write_new(&self, path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> Vec<PathBuf> {
+        let mut above = path.as_ref().ancestors();
+        let file = above.next().map(Path::to_path_buf);
+        let new = above.take_while(|directory| self.list(directory).is_err());
+        let new = file.into_iter().chain(new.map(Path::to_path_buf)).collect();
+        self.write(path, contents);
+        new
     }
 
     pub fn write_at(
@@ -245,13 +308,13 @@ impl Memory {
         contents: impl AsRef<[u8]>,
         time: DateTime<Utc>,
     ) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         state.clock += 1;
         let contents: Arc<[u8]> = Arc::from(contents.as_ref());
         let file = FileState {
             size: contents.len() as u64,
             modified: time,
-            changed: (state.clock as i64, 0),
+            changed: DateTime::from_timestamp_secs(state.clock as i64).unwrap(),
             number: 0,
         };
         state
@@ -259,19 +322,21 @@ impl Memory {
             .insert(path.as_ref().to_path_buf(), (contents, file));
     }
 
-    pub fn remove(&self, path: impl AsRef<Path>) {
-        self.0.lock().unwrap().files.remove(path.as_ref());
-    }
-
-    pub fn remove_all(&self, directory: impl AsRef<Path>) {
-        let mut state = self.0.lock().unwrap();
-        (state.files).retain(|path, _| !path.starts_with(directory.as_ref()));
+    /// Removes a file, or a directory with everything in it. Gives everything that is gone: also
+    /// the directories above it that had nothing else, since these are only there for their files.
+    pub fn remove(&self, path: impl AsRef<Path>) -> Vec<PathBuf> {
+        let path = path.as_ref();
+        let files = &mut self.state.lock().unwrap().files;
+        files.retain(|file, _| !file.starts_with(path));
+        let is_gone = |above: &&Path| !files.keys().any(|file| file.starts_with(above));
+        let gone = path.ancestors().take_while(is_gone);
+        gone.map(Path::to_path_buf).collect()
     }
 
     /// Makes a directory impossible to read, or possible again.
     pub fn lock(&self, directory: impl AsRef<Path>, locked: bool) {
         let directory = directory.as_ref().to_path_buf();
-        let all = &mut self.0.lock().unwrap().locked;
+        let all = &mut self.state.lock().unwrap().locked;
         match locked {
             true => all.insert(directory),
             false => all.remove(&directory),
@@ -279,25 +344,25 @@ impl Memory {
     }
 
     pub fn locked(&self) -> BTreeSet<PathBuf> {
-        self.0.lock().unwrap().locked.clone()
+        self.state.lock().unwrap().locked.clone()
     }
 
     /// Lets the post at `url` be fetched, as the archive `post`.
     pub fn publish_post(&self, url: &str, post: &str) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         state.posts.insert(url.to_string(), post.to_string());
     }
 
-    /// Makes [`Io::commit_dates`] fail, or work again.
+    /// Makes [`Outside::commit_dates`] fail, or work again.
     pub fn break_git(&self, broken: bool) {
-        self.0.lock().unwrap().is_git_broken = broken;
+        self.state.lock().unwrap().is_git_broken = broken;
     }
 
     /// Commits every file, `days` after the start of 2025.
     pub fn commit(&self, days: i64) {
         let time =
             DateTime::from_timestamp(1_735_689_600, 0).unwrap() + chrono::Days::new(days as u64);
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         let state = &mut *state;
         for path in state.files.keys() {
             let dates = state.dates.entry(path.clone()).or_insert(FileDates {
@@ -312,42 +377,52 @@ impl Memory {
     }
 }
 
-impl Io for Memory {
+impl Disk for Memory {
     fn root(&self) -> &Path {
-        Path::new("/nonexistent")
+        &self.root
     }
 
-    fn list(&self, directory: &Path) -> Result<Vec<String>> {
-        let state = self.0.lock().unwrap();
-        let inside = state.files.keys();
-        let inside = inside.filter_map(|path| path.strip_prefix(directory).ok()?.iter().next());
-        let names: BTreeSet<_> = inside
-            .map(|name| name.to_str().unwrap().to_string())
-            .collect();
-        match names.is_empty() {
-            true => Err(ErrorKind::NotFound.into()),
-            false if state.is_locked(directory) => Err(ErrorKind::PermissionDenied.into()),
-            false => Ok(names.into_iter().collect()),
+    fn list(&self, directory: &Path) -> Result<Entries> {
+        let state = self.state.lock().unwrap();
+        let mut entries = Entries::new();
+        for path in state.files.keys() {
+            let mut inside = path.strip_prefix(directory).into_iter().flatten();
+            let (Some(name), rest) = (inside.next(), inside.next()) else {
+                continue;
+            };
+            let kind = match rest {
+                Some(_) => EntryKind::Directory,
+                None => EntryKind::File,
+            };
+            entries.insert(name.to_str().unwrap().to_string(), kind);
+        }
+        entries.retain(|name, _| !is_temporary(name));
+        match state.is_locked(directory) {
+            _ if entries.is_empty() => Err(ErrorKind::NotFound.into()),
+            true => Err(ErrorKind::PermissionDenied.into()),
+            false => Ok(entries),
         }
     }
 
-    fn stamp(&self, file: &Path) -> Result<FileState> {
-        let state = self.0.lock().unwrap();
+    fn state(&self, file: &Path) -> Result<FileState> {
+        let state = self.state.lock().unwrap();
         Ok(state.file(file)?.1)
     }
 
     fn open(&self, file: &Path) -> Result<Box<dyn Readable>> {
-        let state = self.0.lock().unwrap();
+        let state = self.state.lock().unwrap();
         let (contents, _) = state.file(file)?;
         Ok(Box::new(Cursor::new(Arc::clone(contents))))
     }
+}
 
+impl Outside for Memory {
     fn head(&self) -> Option<HeadCommit> {
-        self.0.lock().unwrap().head.clone()
+        self.state.lock().unwrap().head.clone()
     }
 
     fn commit_dates(&self, file: &Path, commit: &str) -> anyhow::Result<Option<FileDates>> {
-        let state = self.0.lock().unwrap();
+        let state = self.state.lock().unwrap();
         anyhow::ensure!(!state.is_git_broken, "Git is broken");
         let commit = state.commits.get(commit);
         Ok(commit.and_then(|dates| dates.get(file)).copied())
@@ -363,11 +438,11 @@ impl Io for Memory {
         if let Ok(archive) = self.read(&path) {
             // As on disk, one that is broken or has lost its media can't be used.
             for file in media(&String::from_utf8(archive)?)? {
-                self.stamp(&file)?;
+                self.state(&file)?;
             }
             return Ok(vec![]);
         }
-        let posts = self.0.lock().unwrap().posts.clone();
+        let posts = self.state.lock().unwrap().posts.clone();
         let archive = posts.get(&reference.url).context("nobody posted that")?;
         let mut files = media(archive)?;
         for file in &files {

@@ -5,10 +5,10 @@ use paxsite_engine::{Cx, query};
 
 use super::{
     documents::DocumentFile,
-    embeds::BlueskyPost,
-    links::{LinkTarget, linked_file},
-    music::Music,
-    previews::NeedsPreview,
+    embeds::bluesky_post,
+    links::{link_target, linked_file},
+    music::music,
+    previews::needs_preview,
 };
 use crate::{
     markdown::{Code, Highlighted, Needs, Resolved},
@@ -33,7 +33,7 @@ pub async fn resolve(cx: &Cx, gathered: &impl Gathered) -> Resolved {
         match DocumentFile::at(&linked_file(&link)) {
             Some(document) => {
                 links.push(link);
-                documents.push(LinkTarget(document));
+                documents.push(link_target(document));
             }
             None => resolved.links.insert(link, None),
         }
@@ -49,26 +49,26 @@ pub async fn resolve(cx: &Cx, gathered: &impl Gathered) -> Resolved {
     }
 
     let images: Vec<_> = needs.images.into_iter().collect();
-    let previews = images.iter().map(|image| NeedsPreview(linked_file(image)));
+    let previews = images.iter().map(|image| needs_preview(linked_file(image)));
     let previews = cx.all(previews).await;
     for (image, has_preview) in images.into_iter().zip(previews) {
         resolved.previews.insert(image, *has_preview);
     }
 
     let embeds: Vec<_> = needs.embeds.into_iter().collect();
-    let posts = cx.all(embeds.iter().cloned().map(BlueskyPost));
+    let posts = cx.all(embeds.iter().cloned().map(bluesky_post));
     for (embed, post) in embeds.iter().zip(posts.await) {
         resolved.embeds.insert(embed.clone(), post);
     }
 
     let code: Vec<_> = needs.code.into_iter().collect();
-    let highlighted = cx.all(code.iter().cloned().map(Highlight));
+    let highlighted = cx.all(code.iter().cloned().map(highlight));
     for (code, html) in code.iter().zip(highlighted.await) {
         resolved.insert_code(code.clone(), html);
     }
 
     if needs.music_library {
-        resolved.music_library = Some(cx.get(Music).await.as_ref().clone().ok());
+        resolved.music_library = Some(cx.get(music()).await.as_ref().clone());
     }
     resolved
 }

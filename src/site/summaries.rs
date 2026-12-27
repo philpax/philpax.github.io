@@ -8,10 +8,10 @@ use paxsite_content::{
 use paxsite_engine::{Cx, query};
 
 use super::{
-    documents::{Declared, Description, DocumentFile, metadata, published},
-    files::Dates,
-    music::ShownLibraryDate,
-    tags::DocumentTags,
+    documents::{DocumentFile, declared, description, metadata, published},
+    files::dates,
+    music::shown_library_date,
+    tags::document_tags,
 };
 use crate::views::data::Summary;
 
@@ -22,17 +22,17 @@ use crate::views::data::Summary;
 #[query]
 pub async fn document_summary(cx: &Cx, document: DocumentFile) -> Summary {
     let file = document;
-    let dates = cx.get(Dates(file.path().to_path_buf())).await;
-    let declared = cx.get(Declared(file.clone())).await;
+    let dates = cx.get(dates(file.path())).await;
+    let declared = cx.get(declared(&file)).await;
     let metadata = metadata(&declared).cloned();
     let metadata = metadata.unwrap_or_else(|| DocumentMetadata::titled(file.location().title()));
     // Other pages only show these two of notes. For anything else they are left out, because
     // the date of a file that isn't committed yet changes with every edit.
     let (excerpt, last_modified) = match file.is_note() {
         true => {
-            let description = cx.get(Description(file.clone())).await;
+            let description = cx.get(description(&file)).await;
             // A new export of the library counts as a change to the note that shows it.
-            let library = *cx.get(ShownLibraryDate(file.clone())).await;
+            let library = *cx.get(shown_library_date(&file)).await;
             let last_modified = library.max(Some(dates.last_commit));
             (note_excerpt(&description), last_modified)
         }
@@ -48,7 +48,7 @@ pub async fn document_summary(cx: &Cx, document: DocumentFile) -> Summary {
         excerpt,
         datetime: published(&declared, &dates),
         last_modified,
-        tags: Option::clone(&*cx.get(DocumentTags(file)).await),
+        tags: Option::clone(&*cx.get(document_tags(file)).await),
         status: metadata.status,
         authored_by: metadata.authored_by,
         draft: metadata.draft,
@@ -59,17 +59,17 @@ pub async fn document_summary(cx: &Cx, document: DocumentFile) -> Summary {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::site::testing::{TestSite, document};
+    use crate::site::tests::{TestSite, document};
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_note_with_the_library_is_as_new_as_the_library() {
         let site = TestSite::fixture();
-        let music = DocumentSummary(document("content/notes/Media/Music.md"));
-        let other = DocumentSummary(document("content/notes/Projects/Engine.md"));
+        let music = document_summary(document("content/notes/Media/Music.md"));
+        let other = document_summary(document("content/notes/Projects/Engine.md"));
         let (before, unchanged) = (site.get(music.clone()).await, site.get(other.clone()).await);
         // What counts is the export, and not when its file was last written.
         let path = paxsite_music::LIBRARY_PATH;
-        let library = site.io().text(path);
+        let library = site.files().text(path);
         site.save(path, library.clone() + "\n");
         assert_eq!(site.get(music.clone()).await, before);
         site.save(path, library.replace("2025-01-10T", "2025-03-10T"));
@@ -83,9 +83,8 @@ mod tests {
     async fn a_document_that_cannot_be_read_goes_by_its_file() {
         let path = "content/blog/broken/index.md";
         let site = TestSite::of(&[(path, "+++\nnonsense\n+++\n")]);
-        site.io().commit(1);
-        site.rescan_head();
-        let summary = site.get(DocumentSummary(document(path))).await;
+        site.commit(1);
+        let summary = site.get(document_summary(document(path))).await;
         assert_eq!(summary.title, "broken");
         assert_eq!(summary.datetime.to_rfc3339(), "2025-01-02T00:00:00+00:00");
     }

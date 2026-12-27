@@ -1,34 +1,25 @@
 //! The files that are published as they are.
 
-use std::path::Path;
-
 use paxsite_engine::{Cx, query};
 
 use super::{
-    files::files_in,
-    inputs::Dir,
-    outputs::{Output, Part, Rank},
+    files::{files_below, required_entries},
+    outputs::{File, Output},
 };
-use crate::{diagnostics::Diagnostic, layout};
+use crate::layout;
 
-/// From the site root.
-pub const DIRECTORIES: [(&str, Rank); 2] = [
-    (layout::STATIC, Rank::Static),
-    (paxsite_music::STATIC_PATH, Rank::Baked),
-];
+/// The directories whose files are published where they are in them, from the site root.
+pub const DIRECTORIES: [&str; 2] = [layout::STATIC, paxsite_music::STATIC_PATH];
 
 /// The files that are published as they are.
 #[query]
-pub async fn static_files(cx: &Cx) -> Part {
-    let mut files = Part::default();
-    for (directory, rank) in DIRECTORIES {
-        let directory = Path::new(directory);
-        if cx.input(Dir(directory.to_path_buf())).is_none() {
-            files.problem(Diagnostic::error(directory, "there is no such directory"));
-        }
-        for file in files_in(cx, directory) {
-            let path = file.strip_prefix(directory).unwrap_or(&file).to_path_buf();
-            files.add(path, rank, Output::File(file.clone()), Some(&file));
+pub async fn static_files(cx: &Cx) -> Vec<File> {
+    let mut files = Vec::new();
+    for directory in DIRECTORIES {
+        required_entries(cx, directory.into()).await;
+        for file in cx.get(files_below(directory)).await.iter() {
+            let path = file.strip_prefix(directory).unwrap_or(file);
+            files.push(File::new(path, Output::File(file.clone()), Some(file)));
         }
     }
     files

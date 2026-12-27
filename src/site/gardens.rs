@@ -2,85 +2,80 @@
 
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
-use paxsite_engine::{Cx, query};
+use paxsite_engine::{
+    Cx,
+    files::{self, sources},
+    query,
+};
 
 use super::{
-    bundles::Sheet,
-    files::{Text, files_in, sources},
-    outputs::{Output, Part, Rank},
+    bundles::sheet,
+    files::files_below,
+    outputs::{File, Output},
 };
 use crate::{
     diagnostics::Diagnostic,
     gardens::{self, Garden, Library, Names, Settings},
 };
 
-/// Every garden that can be grown, and what is wrong with the others.
+/// Every garden that can be grown. Reports what is wrong with the others.
 #[query]
-pub async fn gardens(cx: &Cx) -> Part {
-    let (table, library, names) = (
-        cx.get(Table).await,
-        cx.get(Eglantine).await,
-        cx.get(GardenNames).await,
-    );
-    let mut part = Part::default();
-    if let Err(error) = &*table {
-        part.problem(error.clone());
-    }
-    if let (Err(error), _) | (_, Err(error)) = (&*library, &*names) {
-        part.problem(error.clone());
-    }
-    let (Ok(table), Ok(library), Ok(names)) = (&*table, &*library, &*names) else {
-        return part;
+pub async fn gardens(cx: &Cx) -> Vec<File> {
+    let (table, library, names) =
+        futures_util::join!(cx.get(table()), cx.get(eglantine()), cx.get(garden_names()));
+    let (Some(table), Some(library), Some(names)) = (&*table, &*library, &*names) else {
+        return vec![];
     };
+    let error = |error: String| cx.report(Diagnostic::error(gardens::TABLE, error));
+    let mut files = Vec::new();
     for (name, settings) in table {
-        if let Some(error) = settings.error(name) {
-            let error = format!("{name:?}: {error}");
-            part.problem(Diagnostic::error(gardens::TABLE, error));
+        if let Some(mistake) = settings.error(name) {
+            error(format!("{name:?}: {mistake}"));
             continue;
         }
         let unknown = |what: &str, value: &str| {
-            let error = format!("{name:?}: Églantine has no {what} {value:?}");
-            Diagnostic::error(gardens::TABLE, error)
+            error(format!("{name:?}: Églantine has no {what} {value:?}"));
         };
         if !names.plants.contains(&settings.plant) {
-            part.problem(unknown("plant", &settings.plant));
+            unknown("plant", &settings.plant);
             continue;
         }
         let figure = match &settings.guest {
             Some(guest) if !names.figures.contains(guest) => {
-                part.problem(unknown("figure", guest));
+                unknown("figure", guest);
                 continue;
             }
-            Some(guest) => sources(cx, vec![gardens::figure_path(guest)]).await.pop(),
+            Some(guest) => sources(cx, [gardens::figure_path(guest)]).await.pop(),
             None => None,
         };
         if let Some(figure) = figure.as_ref().filter(|figure| figure.is_missing()) {
-            part.problem(Diagnostic::error(&figure.path, MISSING));
+            cx.report(Diagnostic::error(&figure.path, MISSING));
             continue;
         }
-        let library = Arc::clone(library);
-        let garden = Garden::new(name.clone(), settings.clone(), figure, library);
+        let garden = Garden::new(name.clone(), settings.clone(), figure, Arc::clone(library));
         let table = Some(Path::new(gardens::TABLE));
-        let garden = Output::made(garden);
-        part.add(gardens::output(name), Rank::Default, garden, table);
+        files.push(File::new(
+            gardens::output(name),
+            Output::made(garden),
+            table,
+        ));
     }
-    part
+    files
 }
 
-/// The gardens that the stylesheet names and the table doesn't have. Empty if either can't be read.
+/// Reports the gardens that the stylesheet names and the table doesn't have.
 #[query]
-pub async fn unknown_gardens(cx: &Cx) -> Vec<Diagnostic> {
-    let (table, sheet) = (cx.get(Table).await, cx.get(Sheet).await);
-    let (Ok(table), Ok(sheet)) = (&*table, &*sheet) else {
-        return vec![];
+pub async fn checked_garden_names(cx: &Cx) -> () {
+    let (table, sheet) = futures_util::join!(cx.get(table()), cx.get(sheet()));
+    let (Some(table), Some(sheet)) = (&*table, &*sheet) else {
+        return;
     };
-    let named = gardens::named_in(sheet).into_iter();
-    let unknown = named.filter(|name| !table.contains_key(*name));
-    let error = |name| {
-        let error = format!("the stylesheet names the garden {name:?}, which isn't here");
-        Diagnostic::error(gardens::TABLE, error)
-    };
-    unknown.map(error).collect()
+    for name in gardens::named_in(sheet) {
+        if !table.contains_key(name) {
+            let error = format!("the stylesheet names the garden {name:?}, which isn't here");
+            cx.report(Diagnostic::error(gardens::TABLE, error));
+        }
+    }
 }
 
 // --- Private implementation details ---
@@ -88,47 +83,58 @@ pub async fn unknown_gardens(cx: &Cx) -> Vec<Diagnostic> {
 const MISSING: &str = "it is part of a submodule, and isn't there. \
     Run `git submodule update --init` to get it";
 
-/// The settings of each garden.
+/// The settings of each garden, or `None` if they can't be read.
 #[query]
-async fn table(cx: &Cx) -> Result<BTreeMap<String, Settings>, Diagnostic> {
-    let text = cx.get(Text(gardens::TABLE.into())).await;
-    (text.as_ref().as_ref())
-        .map_err(Clone::clone)
-        .and_then(|text| toml::from_str(text).map_err(|e| e.to_string()))
-        .map_err(|error| Diagnostic::error(gardens::TABLE, error))
+async fn table(cx: &Cx) -> Option<BTreeMap<String, Settings>> {
+    let text = cx.get(files::text(gardens::TABLE)).await;
+    let table = (text.as_ref().as_ref())
+        .map_err(ToString::to_string)
+        .and_then(|text| toml::from_str(text).map_err(|error| error.to_string()));
+    table
+        .map_err(|error| cx.report(Diagnostic::error(gardens::TABLE, error)))
+        .ok()
 }
 
-/// The library that grows the gardens.
+/// The library that grows the gardens, or `None` if it can't be read.
 #[query]
-async fn eglantine(cx: &Cx) -> Result<Arc<Library>, Diagnostic> {
+async fn eglantine(cx: &Cx) -> Option<Arc<Library>> {
     let root = Path::new(gardens::LIBRARY);
-    let mut paths = files_in(cx, &root.join(gardens::CODE));
-    paths.retain(|path| {
+    let files = cx.get(files_below(root.join(gardens::CODE))).await;
+    let is_code = |path: &&std::path::PathBuf| {
         let name = path.to_string_lossy();
         name.ends_with(".ts") && !name.ends_with(".d.ts")
-    });
+    };
+    let paths: Vec<_> = files.iter().filter(is_code).collect();
     if paths.is_empty() {
-        return Err(Diagnostic::error(root, MISSING));
+        cx.report(Diagnostic::error(root, MISSING));
+        return None;
     }
-    let texts = cx.all(paths.iter().cloned().map(Text)).await;
+    let texts = cx.all(paths.iter().map(files::text)).await;
     let mut library = BTreeMap::new();
-    for (path, text) in paths.iter().zip(texts) {
-        let text = text.as_ref().clone();
-        let text = text.map_err(|error| Diagnostic::error(path, error))?;
-        let path = path.strip_prefix(root).unwrap_or(path);
-        library.insert(path.to_string_lossy().into_owned(), text);
+    for (path, text) in paths.into_iter().zip(texts) {
+        match &*text {
+            Ok(text) => {
+                let path = path.strip_prefix(root).unwrap_or(path);
+                library.insert(path.to_string_lossy().into_owned(), text.clone());
+            }
+            Err(error) => {
+                cx.report(Diagnostic::error(path, error.to_string()));
+                return None;
+            }
+        }
     }
-    cx.blocking(move || Library::new(&library).map(Arc::new))
-        .await
+    let library = cx.blocking(move || Library::new(&library)).await;
+    library.map(Arc::new).map_err(|error| cx.report(error)).ok()
 }
 
 /// What the library can grow. A query of its own, because it takes running the library to know.
 #[query]
-async fn garden_names(cx: &Cx) -> Result<Names, Diagnostic> {
-    let library = cx.get(Eglantine).await;
-    let library = Arc::clone(library.as_ref().as_ref().map_err(Clone::clone)?);
+async fn garden_names(cx: &Cx) -> Option<Names> {
+    let library = Option::clone(&*cx.get(eglantine()).await)?;
     let names = cx.blocking(move || library.names()).await;
-    names.map_err(|error| Diagnostic::error(gardens::LIBRARY, format!("{error:#}")))
+    names
+        .map_err(|error| cx.report(Diagnostic::error(gardens::LIBRARY, format!("{error:#}"))))
+        .ok()
 }
 
 #[cfg(test)]
@@ -136,22 +142,16 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::site::testing::{TestSite, errors_after};
+    use crate::site::tests::{TestSite, errors_after, problems};
 
+    /// What each garden is made from, by its path in the output.
     async fn keys(site: &TestSite) -> BTreeMap<PathBuf, String> {
-        let gardens = site.get(Gardens).await;
-        assert_eq!(errors(&gardens), [""; 0]);
-        let hash = |output: &Output| match output {
-            Output::Made(garden) => garden.hash().unwrap(),
+        assert_eq!(problems(site, gardens()).await, [""; 0]);
+        let key = |file: &File| match &file.output {
+            Output::Made(garden) => (file.path.clone(), garden.hash().unwrap()),
             _ => panic!("a garden is made"),
         };
-        let keys = gardens.outputs();
-        keys.map(|(path, garden)| (path.clone(), hash(garden)))
-            .collect()
-    }
-
-    fn errors(gardens: &Part) -> Vec<String> {
-        gardens.problems().iter().map(ToString::to_string).collect()
+        site.get(gardens()).await.iter().map(key).collect()
     }
 
     const TWO: &str = "
@@ -162,28 +162,15 @@ mod tests {
     async fn one_change_keeps_the_other_keys() {
         let site = TestSite::fixture();
         site.save(gardens::TABLE, TWO);
+        let [one, two] = ["margins/one.svg", "margins/two.svg"].map(Path::new);
         let before = keys(&site).await;
         site.save(gardens::TABLE, TWO.replacen("0.5", "0.6", 1));
         let after = keys(&site).await;
-        assert_ne!(
-            before[Path::new("margins/one.svg")],
-            after[Path::new("margins/one.svg")]
-        );
-        assert_eq!(
-            before[Path::new("margins/two.svg")],
-            after[Path::new("margins/two.svg")]
-        );
+        assert!(before[one] != after[one] && before[two] == after[two]);
 
         site.save(gardens::figure_path("abeille"), "another bee");
         let drawn = keys(&site).await;
-        assert_eq!(
-            after[Path::new("margins/one.svg")],
-            drawn[Path::new("margins/one.svg")]
-        );
-        assert_ne!(
-            after[Path::new("margins/two.svg")],
-            drawn[Path::new("margins/two.svg")]
-        );
+        assert!(after[one] == drawn[one] && after[two] != drawn[two]);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -192,7 +179,7 @@ mod tests {
         site.save(gardens::TABLE, TWO);
         let before = keys(&site).await;
         let path = Path::new(gardens::LIBRARY).join("src/random.ts");
-        let text = site.io().text(&path);
+        let text = site.files().text(&path);
         // A comment would make no difference: it is stripped with the types.
         site.save(&path, format!("{text}\nexport const added: number = 1;"));
         let after = keys(&site).await;
@@ -224,12 +211,12 @@ mod tests {
             ),
         ] {
             site.save(gardens::TABLE, TWO.replace(name, instead));
-            let gardens = site.get(Gardens).await;
-            let errors = errors(&gardens);
+            let errors = problems(&site, gardens()).await;
             assert_eq!(errors.len(), 1, "{errors:?}");
             let error = format!("error: {error}");
             assert!(errors[0].starts_with(&error), "{errors:?}");
-            let grown: Vec<_> = gardens.outputs().map(|(path, _)| path).collect();
+            let grown = site.get(gardens()).await;
+            let grown: Vec<_> = grown.iter().map(|garden| &*garden.path).collect();
             assert_eq!(grown, [Path::new(other)]);
         }
     }
@@ -237,21 +224,20 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn missing_submodule_says_how_to_fetch_it() {
         let site = TestSite::fixture();
-        site.io().remove_all(gardens::LIBRARY);
-        site.rescan([gardens::LIBRARY.into()]);
-        let found = errors(&site.get(Gardens).await);
+        site.remove(gardens::LIBRARY);
+        let found = problems(&site, gardens()).await;
         assert_eq!(found.len(), 1);
         assert!(found[0].contains("git submodule update --init"));
 
         // One mistake doesn't hide the other.
         site.save(gardens::TABLE, "[");
-        assert_eq!(errors(&site.get(Gardens).await).len(), 2);
+        assert_eq!(problems(&site, gardens()).await.len(), 2);
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn sheet_names_only_known_gardens() {
         let errors = errors_after(|site| {
-            let table = site.io().text(gardens::TABLE);
+            let table = site.files().text(gardens::TABLE);
             site.save(gardens::TABLE, table.replace("[lilas]", "[lilac]"));
         })
         .await;

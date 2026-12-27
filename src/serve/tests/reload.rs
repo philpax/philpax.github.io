@@ -69,12 +69,6 @@ async fn added_and_deleted_documents() {
 async fn new_commit_updates_dates() {
     let server = TestServer::start().await;
     let mut tab = server.open(ENGINE_URL).await;
-    let head = server
-        .running
-        .server
-        .site
-        .engine()
-        .input(&crate::site::Head);
     server.replace(ENGINE, "There are some.", "There are three.");
     tab.reloads().await;
     // Dates have whole seconds.
@@ -84,15 +78,6 @@ async fn new_commit_updates_dates() {
         &["commit", "-q", "-a", "-m", "Another"],
     );
     tab.reloads().await;
-    assert_ne!(
-        server
-            .running
-            .server
-            .site
-            .engine()
-            .input(&crate::site::Head),
-        head
-    );
 }
 
 /// The server has to know of a page before it compares versions, or it misses an edit in between.
@@ -105,7 +90,7 @@ async fn a_page_is_open_before_it_is_compared() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     // The server can't tell yet whether this is the newest version, since it can't read the note.
     let mut tab = server.greet(ENGINE_URL, html).await;
-    let paths = || server.running.server.browsers.paths();
+    let paths = || server.running.server.open.paths();
     let waiting = Instant::now();
     while paths().is_empty() {
         assert!(
@@ -125,9 +110,7 @@ async fn a_page_is_open_before_it_is_compared() {
 async fn a_page_from_before_a_restart_reloads() {
     let mut server = TestServer::start().await;
     let html = server.text(ENGINE_URL).await;
-    let root = server.directory.path();
-    let io = Arc::new(Disk { root: root.into() });
-    server.running = Running::start(io, OPTIONS).await;
+    server.running = Running::over(server.directory.path(), OPTIONS).await;
     server.settles().await;
     let now = server.text(ENGINE_URL).await;
     assert_eq!(without_version(&now), without_version(&html));

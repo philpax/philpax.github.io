@@ -1,16 +1,9 @@
-//! Which documents there are, and what keeps any from being found or dated.
+//! Which documents there are.
 
-use paxsite_content::{DocumentType, INDEX_FILENAME, SitePage, Stream, notes_dir};
-use paxsite_engine::{Cx, query};
+use paxsite_content::{SitePage, Stream};
+use paxsite_engine::{Cx, files, query};
 
-use super::{
-    documents::{Declared, DocumentFile, metadata},
-    files::GitDates,
-    inputs::{Dir, Stamp},
-    notes::NoteTree,
-    outputs::Part,
-    posts::{Posts, post_folders},
-};
+use super::{documents::DocumentFile, notes::note_tree, posts::posts};
 use crate::diagnostics::Diagnostic;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -35,73 +28,22 @@ impl Documents {
 #[query]
 pub async fn catalogue(cx: &Cx) -> Documents {
     let mut in_sections = Vec::new();
-    for posts in cx.all(Stream::ALL.map(Posts)).await {
+    for posts in cx.all(Stream::ALL.map(posts)).await {
         in_sections.extend(posts.iter().cloned());
     }
-    let notes = cx.get(NoteTree).await;
+    let notes = cx.get(note_tree()).await;
     in_sections.extend(notes.notes().into_iter().cloned());
 
-    let mut of_pages = SitePage::ALL.map(DocumentFile::of_page).to_vec();
-    of_pages.retain(|page| cx.input(Stamp(page.path().to_path_buf())).is_some());
+    let mut of_pages = Vec::new();
+    for page in SitePage::ALL.map(DocumentFile::of_page) {
+        match *cx.get(files::exists(page.path())).await {
+            true => of_pages.push(page),
+            false => cx.report(Diagnostic::error(page.path(), "there is no such file")),
+        }
+    }
     Documents {
         in_sections,
         of_pages,
         redirects: notes.redirects().into_iter().cloned().collect(),
     }
-}
-
-/// What is wrong with the documents. This part has no files.
-#[query]
-pub async fn catalogue_errors(cx: &Cx) -> Part {
-    let mut found = Part::default();
-    // An empty part of the site is not an error, but losing one by accident is: the next
-    // build would delete all of its pages.
-    let directories = Stream::ALL.map(Stream::content_dir).into_iter();
-    for directory in directories.chain([notes_dir()]) {
-        if cx.input(Dir(directory.clone())).is_none() {
-            found.problem(Diagnostic::error(directory, "there is no such directory"));
-        }
-    }
-    for folder in Stream::ALL
-        .into_iter()
-        .flat_map(|stream| post_folders(cx, stream))
-    {
-        if cx.input(Stamp(folder.join(INDEX_FILENAME))).is_none() {
-            let error = format!("there is no {INDEX_FILENAME} in it");
-            found.problem(Diagnostic::error(folder, error));
-        }
-    }
-    for page in SitePage::ALL.map(SitePage::path) {
-        if cx.input(Stamp(page.clone())).is_none() {
-            found.problem(Diagnostic::error(page, "there is no such file"));
-        }
-    }
-
-    let documents = cx.get(Catalogue).await;
-    let declared = cx.all(documents.all().cloned().map(Declared)).await;
-    for (document, declared) in documents.all().zip(declared) {
-        if let Err(error) = &*declared {
-            // Its page has the same error. Here it also says that outputs can be missing,
-            // because the tags and the title of the document aren't known.
-            found.problem(Diagnostic::error(document.path(), error));
-        }
-        let is_post = matches!(document.location().document_type, DocumentType::Post(_));
-        let is_dated = |declared| metadata(declared).is_none_or(|it| it.datetime.is_some());
-        if is_post && !is_dated(&declared) {
-            // Meanwhile it is shown with the date of its file.
-            let error = "no datetime in the frontmatter";
-            found.problem(Diagnostic::error(document.path(), error));
-        }
-    }
-    let paths = documents.all().map(|file| file.path().to_path_buf());
-    let dates = cx.all(paths.map(GitDates)).await;
-    for (document, dates) in documents.all().zip(dates) {
-        if let Err(error) = &*dates {
-            // Its page and its preview show the time of the file instead, which after a fresh
-            // checkout is that of the checkout.
-            let error = format!("its dates can't be found out: {error}");
-            found.problem(Diagnostic::error(document.path(), error));
-        }
-    }
-    found
 }

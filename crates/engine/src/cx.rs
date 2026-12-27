@@ -1,15 +1,16 @@
-use std::{panic::resume_unwind, sync::Arc};
+use std::{io, panic::resume_unwind, path::Path, sync::Arc};
 
 use parking_lot::Mutex;
 
 use crate::{
-    Input, Query, Shared,
-    inputs::Snapshot,
+    Artifact, Entries, FileState, Made, Query, Readable, Shared,
+    hashes::KnownHashes,
     node::{Begun, Outcome, Panicked, Read, Reads, stop},
+    snapshot::Snapshot,
     waits::Waiter,
 };
 
-/// The world as a query sees it: the inputs and the other queries, all in one revision.
+/// The world as a query sees it: the files and the other queries, all in one revision.
 ///
 /// Once a newer revision exists, every read stops the query. It is as if the read never
 /// returned, so a query needs no code for it.
@@ -53,31 +54,69 @@ impl Cx {
         values
     }
 
-    /// An input's value, or `None` if it was never set or has been removed.
-    pub fn input<I: Input>(&self, input: I) -> Option<Arc<I::Value>> {
-        self.stop_if_superseded();
-        let value = self.snapshot.value(&input);
-        self.reads.lock().list.push(Read::input(input));
-        value
+    /// What is in a directory. The path is given from the root of the disk, as in the other
+    /// functions here that read. This query runs again when it changes. [`crate::files`] has
+    /// queries for what is mostly wanted of a file.
+    pub fn list(&self, directory: &Path) -> io::Result<Entries> {
+        self.depends_on(directory);
+        self.shared.disk.list(directory)
     }
 
-    /// What the engine was made with. Whatever is read through it must be covered by an
-    /// input that changes when it does.
+    pub fn state(&self, file: &Path) -> io::Result<FileState> {
+        self.depends_on(file);
+        self.shared.disk.state(file)
+    }
+
+    pub fn open(&self, file: &Path) -> io::Result<Box<dyn Readable>> {
+        self.depends_on(file);
+        self.shared.disk.open(file)
+    }
+
+    /// Runs this query again once [`crate::Engine::changed`] is told of `path`. For whatever is
+    /// read by other means than those above, which has to come after this.
+    pub fn depends_on(&self, path: &Path) {
+        self.stop_if_superseded();
+        self.shared.read_paths.lock().insert(path);
+        self.reads.lock().list.push(Read::Path(path.to_path_buf()));
+    }
+
+    /// What the engine was made with. It must not change, or the queries that use it go stale.
     ///
     /// # Panics
     ///
     /// If the engine was made with another type.
-    pub fn io<T: Send + Sync + 'static>(&self) -> &T {
+    pub fn context<T: Send + Sync + 'static>(&self) -> &T {
         self.shared
-            .io
+            .context
             .downcast_ref()
             .expect("the engine was made with this type")
+    }
+
+    /// Keeps `report` with the result of this query, for [`crate::Engine::reports`]: what is wrong
+    /// with a file, or anything else that whoever asked for the site should know. The queries that
+    /// read this one don't see it.
+    pub fn report<T: Send + Sync + 'static>(&self, report: T) {
+        self.reads.lock().reports.push(Arc::new(report));
+    }
+
+    /// The file that a [`Make`](crate::Make) gives (see [`crate::Engine::make`]). An edit stops
+    /// this query and not the work. If that fails, this query runs again in the next revision,
+    /// whatever changes.
+    pub async fn make(&self, make: impl Into<Artifact>) -> anyhow::Result<Made> {
+        self.stop_if_superseded();
+        let made = self.shared.makes.make(make.into()).await;
+        self.reads.lock().is_tentative |= made.is_err();
+        made
     }
 
     /// Runs short blocking work off the async threads (see [`crate::Engine::blocking`]).
     pub async fn blocking<T: Send + 'static>(&self, f: impl FnOnce() -> T + Send + 'static) -> T {
         self.stop_if_superseded();
         crate::blocking(&self.shared.blocking, f).await
+    }
+
+    pub(crate) fn known_hashes(&self) -> &KnownHashes {
+        &self.shared.known_hashes
     }
 
     pub(crate) fn new(
@@ -108,13 +147,13 @@ impl Cx {
             .collect()
     }
 
-    /// Waits for a query. A panic is recorded in [`Reads::saw_panic`], even if this query goes on
+    /// Waits for a query. A panic is recorded in [`Reads::is_tentative`], even if this query goes on
     /// without the value.
     async fn finish<O>(&self, begun: Begun<O>) -> Result<Arc<O>, Panicked> {
         match begun.outcome_for(&self.waiter, &self.shared.waits).await {
             Outcome::Ready { value, .. } => Ok(value),
             Outcome::Panicked(panicked) => {
-                self.reads.lock().saw_panic = true;
+                self.reads.lock().is_tentative = true;
                 Err(panicked)
             }
             Outcome::Superseded => stop(),

@@ -10,9 +10,8 @@ use std::{
 
 use anyhow::Context as _;
 use futures_util::future::join_all;
+use paxsite_engine::{hex, sha256};
 use sha2::{Digest as _, Sha256};
-
-use crate::artifacts;
 
 /// Everything that a directory should hold.
 pub struct Files {
@@ -142,7 +141,7 @@ fn write_file(path: &Path, contents: &Contents, root: &Path) -> anyhow::Result<b
     // temporary name has a hash in it because the file's own name can already be as long as the
     // system allows.
     let name = path.file_name().context("a file has a name")?;
-    let name = &artifacts::sha256(name.as_encoded_bytes())[..16];
+    let name = &sha256(name.as_encoded_bytes())[..16];
     let temporary = path.with_file_name(format!("{TEMPORARY}{name}"));
     if temporary.symlink_metadata().is_ok() {
         remove(&temporary)?;
@@ -222,7 +221,7 @@ struct Source<'a> {
 impl Source<'_> {
     /// Checks the hash of what was read, which has to be the whole file by now.
     fn finish(self) -> anyhow::Result<()> {
-        let is_right = |hash| artifacts::hex(&self.hasher.finalize()) == hash;
+        let is_right = |hash| hex(&self.hasher.finalize()) == hash;
         anyhow::ensure!(
             self.hash.is_none_or(is_right),
             "{:?} changed while the site was being built",
@@ -337,7 +336,7 @@ mod tests {
         fn copy(&self, name: &str) -> Contents {
             Contents::Copy {
                 path: name.into(),
-                hash: artifacts::sha256(&std::fs::read(self.site(name)).unwrap()),
+                hash: sha256(&std::fs::read(self.site(name)).unwrap()),
             }
         }
     }
@@ -466,7 +465,7 @@ mod tests {
     async fn dangling_symlink_is_replaced() {
         let output = Output::new();
         let gone = output.site("content/gone");
-        let temporary = format!("{TEMPORARY}{}", &artifacts::sha256(b"file")[..16]);
+        let temporary = format!("{TEMPORARY}{}", &sha256(b"file")[..16]);
         for name in ["file", "directory", &temporary] {
             std::os::unix::fs::symlink(&gone, output.path().join(name)).unwrap();
         }

@@ -6,9 +6,8 @@
 mod errors;
 mod follow;
 mod http;
-mod last_good;
 mod live;
-mod make;
+mod log;
 mod shown;
 #[cfg(test)]
 mod tests;
@@ -18,34 +17,29 @@ use std::{
     fmt::Debug,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::Arc,
     time::SystemTime,
 };
 
 use anyhow::Context as _;
-use paxsite_engine::{Event, Revision};
+use paxsite_engine::{Disk, Event, Limits, LocalDisk, Revision};
 use tokio::{net::TcpListener, task::JoinSet};
 
 use errors::Errors;
 use follow::Follower;
-use last_good::LastGood;
-use live::Browsers;
+use live::OpenPages;
+use log::Log;
+use shown::LastGood;
 use watcher::Changes;
 
-use crate::{
-    session::{Purpose, Session},
-    site::{Disk, Io, Site},
-};
+use crate::site::{Outside, RealOutside, Settings, Site};
 
 pub struct Options {
     pub port: u16,
     /// Whether to accept connections from other machines.
     pub public: bool,
     pub drafts: bool,
-    /// Whether to print what each change took.
+    /// Whether to print each query that a change runs.
     pub verbose: bool,
 }
 
@@ -54,7 +48,9 @@ pub fn serve(options: Options) -> anyhow::Result<()> {
     tokio::runtime::Runtime::new()?.block_on(async {
         let listener = listen(&options).await?;
         let root = Path::new(".").canonicalize()?;
-        let (server, follower) = open(Arc::new(Disk { root }), &options, Hooks::default())?;
+        let disk = Arc::new(LocalDisk { root: root.clone() });
+        let outside = Arc::new(RealOutside(root));
+        let (server, follower) = open(disk, outside, &options, Hooks::default())?;
         println!("Serving at http://{}", listener.local_addr()?);
         println!("Hit CTRL-C to stop");
         match run(server, listener, follower).join_next().await {
@@ -68,13 +64,12 @@ pub fn serve(options: Options) -> anyhow::Result<()> {
 
 struct Server {
     site: Site,
-    browsers: Browsers,
+    open: OpenPages,
     /// When this server started. Pages from an earlier one have another start, and reload.
     start: String,
-    verbose: bool,
+    is_verbose: bool,
     is_public: bool,
-    /// How many queries have run since the last change.
-    queries: Arc<AtomicUsize>,
+    log: Arc<Log>,
     errors: Errors,
     good: LastGood,
 }
@@ -110,42 +105,42 @@ async fn listen(options: &Options) -> anyhow::Result<TcpListener> {
         .with_context(|| format!("failed to listen at {address}"))
 }
 
-/// Opens the site that `io` leads to. Its root must have no symlinks in it.
+/// The root of `disk` must have no symlinks in it.
 fn open(
-    io: Arc<dyn Io>,
+    disk: Arc<dyn Disk>,
+    outside: Arc<dyn Outside>,
     options: &Options,
     hooks: Hooks,
 ) -> anyhow::Result<(Arc<Server>, Follower)> {
-    // Before the files are scanned, so that no change in between is missed.
-    let changes = Changes::watch(io.root())?;
-    let queries = Arc::new(AtomicUsize::new(0));
-    let count = Arc::clone(&queries);
+    // Before any file is read, so that no change is missed.
+    let changes = Changes::watch(disk.root())?;
+    let log = Arc::new(Log::default());
+    let events = Arc::clone(&log);
     let on_event = move |event: Event| {
+        events.event(&event);
         if let Event::Starts { query } = event {
-            count.fetch_add(1, Ordering::Relaxed);
             (hooks.on_query)(query);
         }
     };
-    let Session {
-        site,
-        scanner,
-        memory,
-    } = Session::open(io, options.drafts, Purpose::Serve, on_event);
+    let settings = Settings {
+        drafts: options.drafts,
+        started: chrono::Utc::now(),
+        whole_fonts: true,
+    };
+    let site = Site::new(disk, outside, settings, Limits::half_for_makes(), on_event);
     let started = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
     let server = Server {
         site,
-        browsers: Browsers::default(),
+        open: OpenPages::default(),
         start: format!("{:x}", started.unwrap_or_default().as_nanos()),
-        verbose: options.verbose,
+        is_verbose: options.verbose,
         is_public: options.public,
-        queries,
+        log,
         errors: Errors::default(),
         good: LastGood::default(),
     };
     let follower = Follower {
         changes,
-        scanner,
-        memory,
         on_settled: hooks.on_settled,
     };
     Ok((Arc::new(server), follower))

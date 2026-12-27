@@ -1,12 +1,13 @@
-//! The site as a graph: its files are the inputs, and everything made from them is a query.
+//! The site as a graph: everything made from its files is a query.
 //!
-//! Queries read files, Git and the network only through [`SiteIo`], and each such read is
-//! covered by an input that changes when the answer would.
+//! What a query finds wrong with a file, it reports as a [`Diagnostic`]. [`everything`] depends on
+//! all that the site has, so whatever is reported below it is all that is wrong with the site.
 
 mod attachments;
 mod bundles;
 mod cards;
 mod catalogue;
+mod context;
 mod documents;
 mod embeds;
 mod feeds;
@@ -14,8 +15,6 @@ mod files;
 mod fonts;
 mod gardens;
 mod icons;
-mod inputs;
-mod io;
 mod links;
 mod listings;
 mod music;
@@ -24,72 +23,59 @@ mod outputs;
 mod pages;
 mod posts;
 mod previews;
-mod published;
-#[cfg(test)]
-mod random;
-mod report;
 mod resolve;
 mod served;
 mod static_files;
 mod summaries;
 mod tags;
 #[cfg(test)]
-mod testing;
-#[cfg(test)]
-mod tests;
+pub mod tests;
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
+use std::{collections::BTreeSet, path::Path, sync::Arc, time::Duration};
+
+use paxsite_engine::{Cx, Disk, Engine, Event, Limits, files::file_hash, query};
+
+use crate::{
+    diagnostics::{self, Diagnostic},
+    layout,
 };
+use catalogue::catalogue;
+use gardens::checked_garden_names;
+use links::checked_links;
+use music::music;
 
-use paxsite_engine::{Engine, Event, Limits, Revision};
+pub use context::{Context, Outside, RealOutside, Settings};
+pub use embeds::MissingPost;
+pub use outputs::{Output, Rendered, TextOutput, outputs};
+pub use served::{ServedPage, served, version};
 
-use crate::layout;
-
-pub use files::{FileHash, HashIndex, KnownFiles};
-pub use inputs::{Head, Settings, SiteSettings, concerns_sources};
-pub use io::{Disk, Io, SiteIo};
-#[cfg(test)]
-pub use io::{FileState, Readable};
-pub use outputs::{Output, Rendered, TextOutput};
-pub use published::{FileHashes, IsComplete, Outputs};
-pub use report::SiteReport;
-pub use served::{Sent, SentText, Served, ServedPage, SiteState, WholeSite};
-
-/// The graph of a site, with the site's files as they were when it was last told to look.
+/// The graph of a site.
 pub struct Site {
     engine: Engine,
-    io: Arc<dyn Io>,
+    disk: Arc<dyn Disk>,
+    outside: Arc<dyn Outside>,
 }
 
 impl Site {
-    /// Reads which files there are, without opening any. `on_event` is called with
-    /// all that the engine does.
-    pub fn scan(
-        io: Arc<dyn Io>,
-        settings: SiteSettings,
+    /// Reads nothing yet. `on_event` is called with all that the engine does.
+    pub fn new(
+        disk: Arc<dyn Disk>,
+        outside: Arc<dyn Outside>,
+        settings: Settings,
         limits: Limits,
         on_event: impl Fn(Event) + Send + Sync + 'static,
-    ) -> (Self, Scanner) {
-        let engine = Engine::new(
-            SiteIo(Arc::clone(&io)),
-            io.root().to_path_buf(),
-            io.root().join(layout::CACHE),
-            limits,
-        )
-        .with_hook(on_event);
-        engine.edit(|edit| {
-            edit.set(Settings, settings);
-            let roots = layout::ROOTS.iter().map(PathBuf::from);
-            inputs::rescan(&engine, &*io, roots, false, edit);
-        });
-        let mut scanner = Scanner {
-            engine: engine.clone(),
-            io: Arc::clone(&io),
+    ) -> Self {
+        let cache = disk.root().join(layout::CACHE);
+        let context = Context {
+            settings,
+            outside: Arc::clone(&outside),
         };
-        scanner.rescan_head();
-        (Self { engine, io }, scanner)
+        let engine = Engine::new(Arc::clone(&disk), cache, context, limits);
+        Self {
+            engine: engine.with_hook(on_event),
+            disk,
+            outside,
+        }
     }
 
     pub fn engine(&self) -> &Engine {
@@ -97,28 +83,74 @@ impl Site {
     }
 
     pub fn root(&self) -> &Path {
-        self.io.root()
+        self.disk.root()
+    }
+
+    /// What the site needs from outside, and what isn't here yet can be fetched with.
+    pub fn outside(&self) -> &Arc<dyn Outside> {
+        &self.outside
+    }
+
+    /// Everything that is wrong with what a query gives: errors first, and each once.
+    pub async fn problems(&self, query: impl paxsite_engine::Query) -> BTreeSet<Diagnostic> {
+        match self.engine.reports::<Diagnostic>(query).await {
+            Ok(found) => found.iter().map(|found| Diagnostic::clone(found)).collect(),
+            Err(panicked) => BTreeSet::from([Diagnostic::general(panicked)]),
+        }
+    }
+
+    /// The embedded posts that have no archive.
+    pub async fn missing_posts(&self) -> BTreeSet<MissingPost> {
+        let missing = self.engine.reports::<MissingPost>(everything()).await;
+        let missing = missing.unwrap_or_default();
+        missing
+            .iter()
+            .map(|post| MissingPost::clone(post))
+            .collect()
+    }
+
+    /// Saves what the next run can use, and deletes slow results that nothing has used for long.
+    /// The site is fine without this, so what goes wrong is a warning.
+    pub async fn tidy(&self) {
+        let engine = self.engine.clone();
+        let tidied = self
+            .engine
+            .blocking(move || [engine.save(), engine.prune(UNUSED)]);
+        for error in tidied.await.into_iter().filter_map(Result::err) {
+            diagnostics::warn(format!("{error:#}"));
+        }
     }
 }
 
-/// Tells a site's graph what has changed on disk. A site has only one, and using it takes `&mut`,
-/// since two looks at once could each miss what the other found.
-pub struct Scanner {
-    engine: Engine,
-    io: Arc<dyn Io>,
+/// Everything that the site has, brought up to date.
+///
+/// Most of what can be wrong is found by going through every output. Only what no output shows is
+/// asked for by name.
+#[query]
+pub async fn everything(cx: &Cx) -> () {
+    let (outputs, documents) = futures_util::join!(cx.get(outputs()), cx.get(catalogue()));
+    let texts = outputs.values().filter_map(|output| match output {
+        Output::Text(text) => Some(text.clone()),
+        Output::Made(_) | Output::File(_) => None,
+    });
+    for text in cx.try_all(texts).await {
+        if let Err(panicked) = text {
+            cx.report(Diagnostic::general(panicked));
+        }
+    }
+    // Anything else that is wrong with these shows only once they are made.
+    let sources: BTreeSet<_> = outputs.values().flat_map(Output::sources).collect();
+    let hashes = cx.all(sources.iter().map(|path| file_hash(*path))).await;
+    for (path, hash) in sources.into_iter().zip(hashes) {
+        if let Err(error) = &*hash {
+            cx.report(Diagnostic::error(path, error.to_string()));
+        }
+    }
+    let links = cx.all(documents.all().map(checked_links));
+    futures_util::join!(links, cx.get(checked_garden_names()), cx.get(music()));
 }
 
-impl Scanner {
-    /// Looks again at paths that may have changed, given from the site root, and at whatever
-    /// is in those that are directories. Each file counts as changed, even if its size and
-    /// its time are the same: two quick saves can share both.
-    pub fn rescan(&mut self, paths: impl IntoIterator<Item = PathBuf>) -> Revision {
-        self.engine
-            .edit(|edit| inputs::rescan(&self.engine, &*self.io, paths, true, edit))
-    }
+// --- Private implementation details ---
 
-    pub fn rescan_head(&mut self) -> Revision {
-        let head = self.io.head();
-        self.engine.edit(|edit| edit.update(Head, |_| head))
-    }
-}
+/// How long slow results are kept that no run has used.
+const UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);

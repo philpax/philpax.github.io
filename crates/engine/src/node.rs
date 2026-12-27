@@ -6,7 +6,9 @@
 
 use std::{
     any::{Any, TypeId},
+    collections::HashSet,
     panic::{AssertUnwindSafe, resume_unwind},
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -20,8 +22,8 @@ use parking_lot::Mutex;
 use tokio::{sync::watch, time::timeout};
 
 use crate::{
-    About, Cx, Event, Input, Query, Revision, Shared,
-    inputs::Snapshot,
+    About, Cx, Event, Query, Revision, Shared,
+    snapshot::Snapshot,
     waits::{LONG, Waiter, Waits},
 };
 
@@ -228,22 +230,42 @@ async fn received<O>(outcome: &mut Receiver<O>) -> Outcome<O> {
 #[derive(Default)]
 pub(crate) struct Reads {
     pub list: Vec<Read>,
-    /// Whether an error took the place of a value. The panic may go away with no edit to
-    /// anything here, so such a result is only good for its own revision.
-    pub saw_panic: bool,
+    /// Whether an error took the place of something that was asked for. It may go away with no
+    /// edit to anything here, so such a result is only good for its own revision.
+    pub is_tentative: bool,
+    /// What the query has said with [`Cx::report`].
+    pub reports: Vec<Arc<dyn Any + Send + Sync>>,
+}
+
+/// Everything of one type that a node and those below it have reported.
+pub(crate) fn reports<T: Send + Sync + 'static>(node: Arc<dyn AnyNode>) -> Vec<Arc<T>> {
+    let mut seen = HashSet::from([node.id()]);
+    let mut nodes = vec![node];
+    let mut found = Vec::new();
+    while let Some(node) = nodes.pop() {
+        let Some(reads) = node.reads() else {
+            continue;
+        };
+        for report in &reads.reports {
+            found.extend(Arc::clone(report).downcast::<T>().ok());
+        }
+        for read in &reads.list {
+            if let Read::Queries(below) = read {
+                let new = below.iter().filter(|node| seen.insert(node.id()));
+                nodes.extend(new.map(Arc::clone));
+            }
+        }
+    }
+    found
 }
 
 pub(crate) enum Read {
-    Input(Box<dyn AnyInput>),
+    Path(PathBuf),
     /// Queries that were asked for together, and so can be checked together.
     Queries(Vec<Arc<dyn AnyNode>>),
 }
 
 impl Read {
-    pub fn input(input: impl Input) -> Self {
-        Read::Input(Box::new(InputRead(input)))
-    }
-
     pub fn queries<Q: Query>(nodes: &[Arc<Node<Q>>]) -> Self {
         Read::Queries(
             nodes
@@ -254,22 +276,12 @@ impl Read {
     }
 }
 
-pub(crate) trait AnyInput: Send + Sync {
-    fn changed_at(&self, snapshot: &Snapshot) -> Revision;
-}
-
-struct InputRead<I>(I);
-
-impl<I: Input> AnyInput for InputRead<I> {
-    fn changed_at(&self, snapshot: &Snapshot) -> Revision {
-        snapshot.changed_at(&self.0)
-    }
-}
-
 pub(crate) trait AnyNode: Send + Sync {
     /// The query, as `Debug` shows it.
     fn name(&self) -> String;
     fn id(&self) -> u64;
+    /// What it read when it last ran. `None` if it has no result.
+    fn reads(&self) -> Option<Arc<Reads>>;
     /// `None` if it has no result.
     fn info(&self) -> Option<NodeInfo>;
 
@@ -294,11 +306,15 @@ impl<Q: Query> AnyNode for Node<Q> {
         self.id
     }
 
+    fn reads(&self) -> Option<Arc<Reads>> {
+        Some(Arc::clone(&self.state.lock().memo.as_ref()?.reads))
+    }
+
     fn info(&self) -> Option<NodeInfo> {
-        let read = Arc::clone(&self.state.lock().memo.as_ref()?.reads);
+        let read = self.reads()?;
         let nodes = read.list.iter().flat_map(|read| match read {
             Read::Queries(nodes) => &nodes[..],
-            Read::Input(_) => &[],
+            Read::Path(_) => &[],
         });
         let mut reads: Vec<_> = nodes.map(|node| node.id()).collect();
         reads.sort_unstable();
@@ -441,13 +457,13 @@ impl<Q: Query> Node<Q> {
             }
             (Arc::clone(&memo.reads), memo.verified_at)
         };
-        if reads.saw_panic {
+        if reads.is_tentative {
             return Check::Stale;
         }
         for read in &reads.list {
             match read {
-                Read::Input(input) => {
-                    if input.changed_at(snapshot) > since {
+                Read::Path(path) => {
+                    if snapshot.changed_at(path) > since {
                         return Check::Stale;
                     }
                 }
@@ -495,13 +511,13 @@ impl<Q: Query> Node<Q> {
             };
             (Arc::clone(&memo.reads), memo.verified_at)
         };
-        if reads.saw_panic {
+        if reads.is_tentative {
             return Check::Stale;
         }
         for read in &reads.list {
             match read {
-                Read::Input(input) => {
-                    if input.changed_at(snapshot) > since {
+                Read::Path(path) => {
+                    if snapshot.changed_at(path) > since {
                         return Check::Stale;
                     }
                 }

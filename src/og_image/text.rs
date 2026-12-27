@@ -6,7 +6,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
-use paxsite_engine::Source;
+use paxsite_engine::{Disk, Source};
 use resvg::usvg::fontdb;
 
 use crate::fonts::{self, Axis};
@@ -34,12 +34,12 @@ pub struct Font {
 
 impl Fonts {
     /// `sources` are the files at [`paths`], in the same order.
-    pub fn load(db: &mut fontdb::Database, root: &Path, sources: &[Source]) -> Result<Self> {
+    pub fn load(db: &mut fontdb::Database, disk: &dyn Disk, sources: &[Source]) -> Result<Self> {
         let [display, ui, wordmark] = sources else {
             anyhow::bail!("previews need three fonts, not {}", sources.len());
         };
         let mut load = |source: &Source, instance: Instance| -> Result<Font> {
-            let data = fonts::instance(&source.read(root)?, instance.axes)
+            let data = fonts::instance(&source.read(disk)?, instance.axes)
                 .with_context(|| format!("failed to instance {:?}", source.path))?;
             let before = db.len();
             db.load_font_data(data.clone());

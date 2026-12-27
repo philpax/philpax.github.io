@@ -1,4 +1,4 @@
-//! What the development server needs to know of a page and of the site.
+//! What the development server needs to know of a page.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -6,121 +6,84 @@ use std::{
     sync::Arc,
 };
 
-use paxsite_engine::{Cx, query};
+use paxsite_engine::{Cx, files::file_hash, query, sha256};
 
 use super::{
-    embeds::MissingPosts,
-    files::KnownFiles,
-    outputs::{Output, Page, Rendered, TextOutput},
-    pages::Pages,
-    published::{FileHashes, IsComplete, Outputs},
-    report::SiteReport,
+    outputs::{File, Output, Page, Rendered, TextOutput, outputs},
+    pages::pages,
 };
-use crate::{artifacts::sha256, diagnostics::Diagnostic, markdown::Reference, paths::output_path};
+use crate::paths::output_path;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ServedPage {
     /// `false` if this is the page that says there is none.
     pub is_there: bool,
-    pub rendered: Arc<Rendered>,
-    /// `None` if the page has errors. It comes with the page because an edit could fall between
-    /// two queries, and then a browser would never hear that its page is out of date.
-    pub sent: Option<Sent>,
     /// The document that the page shows, if any.
     pub source: Option<PathBuf>,
-}
-
-impl ServedPage {
-    pub fn failed(error: Diagnostic) -> Self {
-        Self {
-            is_there: true,
-            rendered: Arc::new(Rendered::failed(error)),
-            sent: None,
-            source: None,
-        }
-    }
+    pub rendered: Arc<Rendered>,
+    /// The files that a browser loads for it, by their paths in the output, each with its
+    /// [`file_version`].
+    pub files: BTreeMap<PathBuf, Option<String>>,
 }
 
 /// The page at a path in the output, or the one that says there is none.
 #[query]
 pub async fn served(cx: &Cx, path: PathBuf) -> ServedPage {
-    let page = cx.get(Pages).await.get(&path).cloned();
+    let pages = cx.get(pages()).await;
+    let page = pages.get(&path).and_then(File::as_page).cloned();
     let is_there = page.is_some();
     let source = match &page {
         Some(Page::Document(file)) => Some(file.path().to_path_buf()),
         _ => None,
     };
     let rendered = cx.get(page.unwrap_or(Page::NotFound)).await;
-    let sent = rendered.text.as_ref().map(|html| Sent::of(html, &path));
+    let html = rendered.text.as_deref().unwrap_or_default();
     ServedPage {
         is_there,
-        rendered,
-        sent,
         source,
+        files: files_of(cx, html, &path).await,
+        rendered: Arc::clone(&rendered),
     }
 }
 
-/// Tells one text that a browser is sent from another, and has what the browser loads because of
-/// it.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Sent {
-    pub hash: String,
-    /// The files of the site that it names, by their paths in the output. Links to pages are left
-    /// out.
-    pub names: BTreeSet<PathBuf>,
-}
-
-impl Sent {
-    /// `path` is that of the text in the output, where its relative URLs start.
-    pub fn of(text: &str, path: &Path) -> Self {
-        Self {
-            hash: sha256(text.as_bytes()),
-            names: local_files(text, path.parent().unwrap_or(Path::new(""))),
+/// Tells one version of a file in the output from another. For the stylesheet, that includes the
+/// files that it loads. `None` if the file has errors, and empty if there is no such file.
+#[query]
+pub async fn file_version(cx: &Cx, path: PathBuf) -> Option<String> {
+    let outputs = cx.get(outputs()).await;
+    Some(match outputs.get(&path) {
+        Some(Output::File(source)) => {
+            Result::clone(&*cx.get(file_hash(source)).await).unwrap_or_default()
         }
-    }
+        Some(Output::Made(artifact)) => artifact.hash().unwrap_or_default(),
+        Some(Output::Text(text @ (TextOutput::Stylesheet | TextOutput::Script))) => {
+            let rendered = cx.get(text.clone()).await;
+            let text = rendered.text.as_ref()?;
+            let files = files_of(cx, text, &path).await;
+            let files = files.into_values().map(Option::unwrap_or_default);
+            version(text, files)
+        }
+        // Pages and feeds are only linked to.
+        Some(Output::Text(_)) | None => String::new(),
+    })
 }
 
-/// The [`Sent`] of a text at a path in the output. `None` if the text has errors.
-#[query]
-pub async fn sent_text(cx: &Cx, output: TextOutput, path: PathBuf) -> Option<Sent> {
-    let rendered = cx.get(output).await;
-    let text = rendered.text.as_ref()?;
-    Some(Sent::of(text, &path))
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct SiteState {
-    pub diagnostics: Arc<Vec<Diagnostic>>,
-    /// See [`IsComplete`].
-    pub is_complete: bool,
-    pub outputs: Arc<BTreeMap<PathBuf, Output>>,
-    pub hashes: Arc<KnownFiles>,
-    /// The embedded posts without an archive, each with a document that embeds it.
-    pub missing_posts: Arc<BTreeMap<Reference, PathBuf>>,
-}
-
-/// Everything about the site. Asking for this runs every query but those that only an open page
-/// needs.
-#[query]
-pub async fn whole_site(cx: &Cx) -> SiteState {
-    // All at once, beginning with what the others wait for.
-    let (outputs, diagnostics, is_complete, hashes, missing_posts) = futures_util::join!(
-        cx.get(Outputs),
-        cx.get(SiteReport),
-        cx.get(IsComplete),
-        cx.get(FileHashes),
-        cx.get(MissingPosts)
-    );
-    SiteState {
-        diagnostics,
-        is_complete: *is_complete,
-        outputs,
-        hashes,
-        missing_posts,
-    }
+/// The version of a text, given those of the files that it loads.
+pub fn version(text: &str, files: impl IntoIterator<Item = String>) -> String {
+    let mut parts = vec![sha256(text.as_bytes())];
+    parts.extend(files);
+    sha256(parts.join(" ").as_bytes())[..16].to_string()
 }
 
 // --- Private implementation details ---
+
+/// `path` is that of the text in the output, where its relative URLs start.
+async fn files_of(cx: &Cx, text: &str, path: &Path) -> BTreeMap<PathBuf, Option<String>> {
+    let names = local_files(text, path.parent().unwrap_or(Path::new("")));
+    let versions = cx.all(names.iter().map(file_version)).await;
+    let versions = versions.iter().map(|version| Option::clone(version));
+    names.into_iter().zip(versions).collect()
+}
 
 /// What comes before a URL, and what ends it: in HTML, and in CSS.
 const URLS: [(&str, char); 4] = [
@@ -130,7 +93,8 @@ const URLS: [(&str, char); 4] = [
     ("url(", ')'),
 ];
 
-/// Finds [`Sent::names`] in a text that is in `directory` in the output.
+/// Finds the files of the site that a text in `directory` in the output names. Links to pages are left
+/// out.
 fn local_files(text: &str, directory: &Path) -> BTreeSet<PathBuf> {
     let mut files = BTreeSet::new();
     for (start, end) in URLS {
@@ -152,7 +116,7 @@ fn local_files(text: &str, directory: &Path) -> BTreeSet<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::site::testing::TestSite;
+    use crate::site::tests::TestSite;
 
     #[test]
     fn local_files_are_found_wherever_they_are_named() {
@@ -179,11 +143,11 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_missing_page_changes_once_it_is_there() {
         let site = TestSite::fixture();
-        let served = async || site.get(Served("notes/new/index.html".into())).await;
-        let before = served().await;
+        let new = async || site.get(served("notes/new/index.html")).await;
+        let before = new().await;
         assert!(!before.is_there && before.rendered.text.is_some());
         site.save("content/notes/New.md", "Text.\n\n<!-- more -->\n");
-        let after = served().await;
-        assert!(after.is_there && after.sent != before.sent);
+        let after = new().await;
+        assert!(after.is_there && after.rendered != before.rendered);
     }
 }

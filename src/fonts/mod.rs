@@ -4,10 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
-use paxsite_engine::{Artifact, Make, Source, artifact_hash};
+use paxsite_engine::{Artifact, Disk, Make, Source, sha256};
 use serde::Serialize;
-
-use crate::artifacts;
 
 mod axes;
 mod subset;
@@ -21,15 +19,37 @@ pub use text::css_content_strings;
 /// Original fonts and their licences, from the site root.
 pub const SOURCE_DIR: &str = "assets/source/fonts";
 
+/// A font that the stylesheet needs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Font {
+    face: &'static Face,
+    pub make: Artifact,
+}
+
+impl Font {
+    /// The original, from the site root.
+    pub fn source(&self) -> PathBuf {
+        self.face.path()
+    }
+
+    /// Where it is served, given what [`Self::make`] has made. The name has a hash of that in it,
+    /// so a browser can keep the file.
+    pub fn file(self, contents: &[u8]) -> FontFile {
+        let (name, extension) = (self.face.name, self.make.extension());
+        let hash = &sha256(contents)[..16];
+        FontFile {
+            path: format!("fonts/{name}.{hash}.{extension}").into(),
+            font: self,
+        }
+    }
+}
+
 /// A font that the stylesheet names.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FontFile {
-    face: &'static Face,
     /// From the root of the output.
     pub path: PathBuf,
-    /// The original, from the site root.
-    pub source: PathBuf,
-    pub font: Artifact,
+    pub font: Font,
 }
 
 /// The original of each face, from the site root.
@@ -39,41 +59,38 @@ pub fn source_paths() -> impl Iterator<Item = PathBuf> {
 
 /// Every face, cut to its share of `characters`. `sources` are the files at [`source_paths`], in
 /// the same order.
-pub fn cut(characters: &Characters, sources: Vec<Source>) -> Vec<FontFile> {
+pub fn cut(characters: &Characters, sources: Vec<Source>) -> Vec<Font> {
     let faces = FACES.iter().zip(sources);
-    let files = faces.map(|(face, source)| {
-        let characters = characters.of_role(face.role).collect();
-        let axes = face.axes;
-        let path = source.path.clone();
-        file(
-            face,
-            path,
-            CutFont {
-                source,
-                axes,
-                characters,
-            },
-        )
+    let fonts = faces.map(|(face, source)| Font {
+        face,
+        make: Artifact::new(CutFont {
+            source,
+            axes: face.axes,
+            characters: characters.of_role(face.role).collect(),
+        }),
     });
-    files.collect()
+    fonts.collect()
 }
 
 /// Every face with all of its characters, and otherwise the same as if it were cut. Making these
 /// takes less time than cutting, and they don't depend on the pages. They are many times larger.
-pub fn whole(sources: Vec<Source>) -> Vec<FontFile> {
+pub fn whole(sources: Vec<Source>) -> Vec<Font> {
     let faces = FACES.iter().zip(sources);
-    let files = faces.map(|(face, source)| {
-        let axes = face.axes;
-        file(face, source.path.clone(), WholeFont { source, axes })
+    let fonts = faces.map(|(face, source)| Font {
+        face,
+        make: Artifact::new(WholeFont {
+            source,
+            axes: face.axes,
+        }),
     });
-    files.collect()
+    fonts.collect()
 }
 
 /// The `@font-face` rules for `fonts`.
 pub fn rules(fonts: &[FontFile]) -> String {
     let rules: Vec<_> = fonts
         .iter()
-        .map(|font| rule(font.face, &font.path))
+        .map(|file| rule(file.font.face, &file.path))
         .collect();
     rules.join("\n")
 }
@@ -93,18 +110,12 @@ impl Make for CutFont {
     const KIND: &'static str = "font";
     const EXTENSION: &'static str = "woff2";
 
-    fn version() -> String {
-        let sources = [include_str!("axes.rs"), include_str!("subset.rs")];
-        let crates = ["mkwebfont_hb-subset", "ttf2woff2", "brotli"];
-        artifacts::version(&sources, &crates)
-    }
-
     fn sources(&self) -> Vec<&Source> {
         vec![&self.source]
     }
 
-    fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>> {
-        let cut = subset::cut(&self.source.read(root)?, self.axes, &self.characters);
+    fn make(&self, disk: &dyn Disk) -> anyhow::Result<Vec<u8>> {
+        let cut = subset::cut(&self.source.read(disk)?, self.axes, &self.characters);
         cut.with_context(|| failure(&self.source))
     }
 }
@@ -119,16 +130,12 @@ impl Make for WholeFont {
     const KIND: &'static str = "font";
     const EXTENSION: &'static str = "ttf";
 
-    fn version() -> String {
-        CutFont::version()
-    }
-
     fn sources(&self) -> Vec<&Source> {
         vec![&self.source]
     }
 
-    fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>> {
-        let whole = axes::instance(&self.source.read(root)?, self.axes);
+    fn make(&self, disk: &dyn Disk) -> anyhow::Result<Vec<u8>> {
+        let whole = axes::instance(&self.source.read(disk)?, self.axes);
         whole.with_context(|| failure(&self.source))
     }
 }
@@ -136,17 +143,6 @@ impl Make for WholeFont {
 fn failure(source: &Source) -> String {
     let file = source.path.strip_prefix(SOURCE_DIR);
     format!("failed to cut {}", file.unwrap_or(&source.path).display())
-}
-
-/// The name has a hash of what the font is made from, so a browser can keep the file.
-fn file<M: Make>(face: &'static Face, source: PathBuf, font: M) -> FontFile {
-    let hash = artifact_hash(&font).expect("strings can be serialised");
-    FontFile {
-        face,
-        path: format!("fonts/{}.{hash}.{}", face.name, M::EXTENSION).into(),
-        source,
-        font: Artifact::new(font),
-    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -268,6 +264,8 @@ fn rule(face: &Face, output: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    use paxsite_engine::LocalDisk;
+
     use super::*;
 
     fn tokens() -> String {
@@ -351,22 +349,23 @@ mod tests {
     fn a_cut_has_the_characters_asked_for_and_a_whole_font_has_all() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let face = FACES.iter().find(|face| face.name == "figtree").unwrap();
-        let read = std::fs::read(root.join(face.path())).unwrap();
+        let disk = LocalDisk { root: root.into() };
+        let read = disk.read(&face.path()).unwrap();
         let source = Source {
             path: face.path(),
-            hash: artifacts::sha256(&read),
+            hash: sha256(&read),
         };
         let cut = CutFont {
             source: source.clone(),
             axes: face.axes,
             characters: "ab".into(),
         };
-        let packed = cut.make(root).unwrap();
-        assert_eq!(packed, cut.make(root).unwrap());
+        let packed = cut.make(&disk).unwrap();
+        assert_eq!(packed, cut.make(&disk).unwrap());
         assert!(packed.starts_with(b"wOF2"));
 
         let axes = face.axes;
-        let whole = WholeFont { source, axes }.make(root).unwrap();
+        let whole = WholeFont { source, axes }.make(&disk).unwrap();
         let cut = subset::instance_and_subset(&read, face.axes, "ab").unwrap();
         let [cut, whole] = [&cut, &whole].map(|font| ttf_parser::Face::parse(font, 0).unwrap());
         assert!(cut.glyph_index('b').is_some() && cut.glyph_index('c').is_none());

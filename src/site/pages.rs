@@ -5,22 +5,21 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use paxhtml::bumpalo::Bump;
 use paxsite_content::{HERO_IMAGE, HERO_TEXT, Location, SitePage, Stream};
-use paxsite_engine::{Cx, Query, query};
+use paxsite_engine::{Cx, Query, files, query};
 
 use super::{
-    catalogue::Catalogue,
-    documents::{Declared, DocumentBody, DocumentFile},
-    files::Text,
-    inputs::{Dir, Stamp, generation_date},
-    links::RedirectTarget,
-    listings::{RailTree, RecentNotes, listed},
-    music::MostListened,
-    notes::{NoteChildren, NoteFolders},
-    outputs::{Output, Page, Part, Rank, Rendered, TextOutput},
-    posts::Posts,
+    catalogue::catalogue,
+    context::generation_date,
+    documents::{DocumentFile, declared, document_body},
+    links::redirect_target,
+    listings::{listed, rail_tree, recent_notes},
+    music::most_listened,
+    notes::{note_children, note_folders},
+    outputs::{File, Output, Page, Rendered, by_path},
+    posts::posts,
     resolve::resolve,
-    summaries::DocumentSummary,
-    tags::{TagDescription, TagIndex, TagMembers, TagPages},
+    summaries::document_summary,
+    tags::{tag_description, tag_index, tag_members, tag_pages},
 };
 use crate::{
     diagnostics::{Diagnostic, Diagnostics},
@@ -32,26 +31,13 @@ use crate::{
     },
 };
 
-/// Every page, by the path of its file from the root of the output. Unlike [`super::Outputs`], this
-/// doesn't wait for the other files.
+/// Every page, by the path of its file from the root of the output. Unlike
+/// [`super::outputs::outputs`], this doesn't wait for the other files.
 #[query]
-pub async fn pages(cx: &Cx) -> BTreeMap<PathBuf, Page> {
-    let pages = cx.get(AllPages).await;
-    let pages = pages.outputs().filter_map(|(path, output)| match output {
-        Output::Text(TextOutput::Page(page)) => Some((path.clone(), page.clone())),
-        _ => None,
-    });
-    pages.collect()
-}
-
-/// The pages as a part of the site, with what is wrong with them.
-#[query]
-pub async fn all_pages(cx: &Cx) -> Part {
-    let (documents, tags) = futures_util::join!(cx.get(DocumentPages), cx.get(TagPages));
-    let mut pages = site_pages();
-    pages.merge(&documents);
-    pages.merge(&tags);
-    pages
+pub async fn pages(cx: &Cx) -> BTreeMap<PathBuf, File> {
+    let (documents, tags) = futures_util::join!(cx.get(document_pages()), cx.get(tag_pages()));
+    let others = documents.iter().chain(&*tags).cloned();
+    by_path(cx, site_pages().into_iter().chain(others))
 }
 
 impl Query for Page {
@@ -62,30 +48,29 @@ impl Query for Page {
             Page::Front => front(cx).await,
             Page::Stream(stream) => index(cx, stream).await,
             Page::Tags => {
-                let index = cx.get(TagIndex).await;
+                let index = cx.get(tag_index()).await;
                 let tags: Vec<_> = (index.iter())
                     .map(|(tag, documents)| (tag.clone(), documents.len()))
                     .collect();
-                render(cx, vec![], TagsPage(tags), views::tags::index).await
+                render(cx, TagsPage(tags), views::tags::index).await
             }
             Page::Tag(tag) => {
-                let documents = cx.get(TagMembers(tag.clone())).await;
+                let documents = cx.get(tag_members(tag.clone())).await;
                 let page = TagPage {
-                    description: Option::clone(&*cx.get(TagDescription(tag.clone())).await),
+                    description: Option::clone(&*cx.get(tag_description(tag.clone())).await),
                     documents: listed(cx, &documents).await,
                     tag,
                 };
-                render(cx, vec![], page, views::tags::tag).await
+                render(cx, page, views::tags::tag).await
             }
             Page::Document(file) => document(cx, file).await,
             Page::Credits => {
                 let credits = DocumentFile::of_page(SitePage::Credits);
-                let errors = unreadable(cx, &credits).await;
                 let page = document_page(cx, credits, None).await;
-                render(cx, errors, page, views::credits::index).await
+                render(cx, page, views::credits::index).await
             }
-            Page::NotFound => render(cx, vec![], (), views::not_found::index).await,
-            Page::Moved(route) => render(cx, vec![], route, views::page::redirect).await,
+            Page::NotFound => render(cx, (), views::not_found::index).await,
+            Page::Moved(route) => render(cx, route, views::page::redirect).await,
         }
     }
 }
@@ -93,49 +78,49 @@ impl Query for Page {
 // --- Private implementation details ---
 
 /// The pages that are there whatever documents there are.
-fn site_pages() -> Part {
-    let mut pages = Part::default();
+fn site_pages() -> Vec<File> {
     let others = [Page::Front, Page::Tags, Page::Credits, Page::NotFound];
-    for page in Stream::ALL.map(Page::Stream).into_iter().chain(others) {
-        pages.add_page(page, None);
-    }
+    let pages = Stream::ALL.map(Page::Stream).into_iter().chain(others);
     let about = Output::page(Page::Moved(Route::Front));
-    pages.add(OLD_ABOUT.into(), Rank::Own, about, None);
     pages
+        .map(|page| File::page(page, None))
+        .chain([File::new(OLD_ABOUT, about, None)])
+        .collect()
 }
 
 /// The page of each document in a section, and what leads to it from elsewhere: notes that only
 /// redirect, and the address that its title gives if that is another.
 #[query]
-async fn document_pages(cx: &Cx) -> Part {
-    let mut pages = Part::default();
-    let documents = cx.get(Catalogue).await;
-    for document in &documents.in_sections {
-        pages.add_page(Page::Document(document.clone()), Some(document.path()));
-    }
-    let targets = documents.redirects.iter().cloned().map(RedirectTarget);
-    let targets = cx.all(targets).await;
+async fn document_pages(cx: &Cx) -> Vec<File> {
+    let documents = cx.get(catalogue()).await;
+    let own = documents.in_sections.iter();
+    let own =
+        own.map(|document| File::page(Page::Document(document.clone()), Some(document.path())));
+    let mut pages: Vec<_> = own.collect();
+    let targets = cx
+        .all(documents.redirects.iter().map(redirect_target))
+        .await;
     for (redirect, target) in documents.redirects.iter().zip(targets) {
-        match &*target {
-            Ok(target) => {
-                let page = Output::page(Page::Moved(target.clone()));
-                let path = redirect.route().output();
-                pages.add(path, Rank::Own, page, Some(redirect.path()));
-            }
-            Err(error) => pages.problem(Diagnostic::error(redirect.path(), error)),
+        if let Some(target) = &*target {
+            let page = Output::page(Page::Moved(target.clone()));
+            let path = redirect.route().output();
+            pages.push(File::new(path, page, Some(redirect.path())));
         }
     }
-    let summaries = documents.in_sections.iter().cloned().map(DocumentSummary);
-    let summaries = cx.all(summaries).await;
+    let summaries = cx
+        .all(documents.in_sections.iter().map(document_summary))
+        .await;
     for (document, summary) in documents.in_sections.iter().zip(summaries) {
         if let Some(id) = document.location().alternate_id(&summary.title) {
             let alternate = Location {
                 id,
                 ..document.location().clone()
             };
-            let path = Route::of(&alternate).output();
             let page = Output::page(Page::Moved(document.route()));
-            pages.add(path, Rank::Alternate, page, Some(document.path()));
+            pages.push(File {
+                yields: true,
+                ..File::new(Route::of(&alternate).output(), page, Some(document.path()))
+            });
         }
     }
     pages
@@ -145,24 +130,24 @@ async fn document_pages(cx: &Cx) -> Part {
 const OLD_ABOUT: &str = "about/index.html";
 
 async fn index(cx: &Cx, stream: Stream) -> Rendered {
-    let posts = listed(cx, &cx.get(Posts(stream)).await).await;
+    let posts = listed(cx, &cx.get(posts(stream)).await).await;
     let page = StreamPage { stream, posts };
-    render(cx, vec![], page, views::stream::index).await
+    render(cx, page, views::stream::index).await
 }
 
 async fn front(cx: &Cx) -> Rendered {
     let about = DocumentFile::of_page(SitePage::About);
     let newest = async |stream, count: usize| {
-        let all = cx.get(Posts(stream)).await;
+        let all = cx.get(posts(stream)).await;
         listed(cx, &all[..all.len().min(count)]).await
     };
     // At once: reading the music library takes longer than most pages do.
     let (listening, introduction, posts, updates, notes) = futures_util::join!(
-        cx.get(MostListened),
-        cx.get(DocumentBody(about.clone())),
+        cx.get(most_listened()),
+        cx.get(document_body(about)),
         newest(Stream::Blog, 3),
         newest(Stream::Updates, 5),
-        async { listed(cx, &cx.get(RecentNotes).await).await }
+        async { listed(cx, &cx.get(recent_notes()).await).await }
     );
     let page = FrontPage {
         about: introduction,
@@ -171,62 +156,50 @@ async fn front(cx: &Cx) -> Rendered {
         notes,
         listening,
     };
-    let errors = unreadable(cx, &about).await;
-    render(cx, errors, page, views::frontpage::index).await
+    render(cx, page, views::frontpage::index).await
 }
 
 async fn document(cx: &Cx, file: DocumentFile) -> Rendered {
-    let errors = unreadable(cx, &file).await;
-    if !errors.is_empty() {
-        return Rendered::new(String::new(), errors);
+    if cx.get(declared(&file)).await.is_none() {
+        return Rendered::default();
     }
-    let (hero_alt, errors) = match hero_alt(cx, &file).await {
-        Ok(alt) => (alt, vec![]),
-        Err(error) => (None, vec![error]),
+    let hero_alt = match hero_alt(cx, &file).await {
+        Ok(alt) => alt,
+        Err(error) => {
+            cx.report(error);
+            return Rendered::default();
+        }
     };
     let is_note = file.is_note();
     let page = document_page(cx, file, hero_alt).await;
     match is_note {
         true => {
-            let tree = cx.get(RailTree).await;
+            let tree = cx.get(rail_tree()).await;
             let page = NotePage { note: page, tree };
-            render(cx, errors, page, views::notes::note).await
+            render(cx, page, views::notes::note).await
         }
-        false => render(cx, errors, page, views::stream::post).await,
+        false => render(cx, page, views::stream::post).await,
     }
 }
 
 async fn document_page(cx: &Cx, file: DocumentFile, hero_alt: Option<String>) -> DocumentPage {
-    let children = cx.get(NoteChildren(file.clone())).await;
-    let children = children.iter().cloned().map(DocumentSummary);
+    let children = cx.get(note_children(&file)).await;
     DocumentPage {
-        summary: cx.get(DocumentSummary(file.clone())).await,
-        body: cx.get(DocumentBody(file.clone())).await,
+        summary: cx.get(document_summary(&file)).await,
+        body: cx.get(document_body(&file)).await,
         hero_alt,
-        folders: cx.get(NoteFolders(file)).await,
-        children: cx.all(children).await,
-    }
-}
-
-/// Why a document can't be read. None if it isn't there, which `CatalogueErrors` reports.
-async fn unreadable(cx: &Cx, file: &DocumentFile) -> Vec<Diagnostic> {
-    if cx.input(Stamp(file.path().to_path_buf())).is_none() {
-        return vec![];
-    }
-    match &*cx.get(Declared(file.clone())).await {
-        Ok(_) => vec![],
-        Err(error) => vec![Diagnostic::error(file.path(), error)],
+        folders: cx.get(note_folders(file)).await,
+        children: cx.all(children.iter().map(document_summary)).await,
     }
 }
 
 /// The description of the image that heads a document's page, if there is one beside it.
 async fn hero_alt(cx: &Cx, file: &DocumentFile) -> Result<Option<String>, Diagnostic> {
     let directory = file.directory();
-    let beside = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
-    if !beside.contains_key(HERO_IMAGE) {
+    if !*cx.get(files::exists(directory.join(HERO_IMAGE))).await {
         return Ok(None);
     }
-    match &*cx.get(Text(directory.join(HERO_TEXT))).await {
+    match &*cx.get(files::text(directory.join(HERO_TEXT))).await {
         Ok(alt) => Ok(Some(alt.clone())),
         Err(error) => Err(Diagnostic::error(
             file.path(),
@@ -235,15 +208,15 @@ async fn hero_alt(cx: &Cx, file: &DocumentFile) -> Result<Option<String>, Diagno
     }
 }
 
-/// Renders a page from what was `gathered` for it, and from the `errors` met in doing so. The view
-/// is no closure, so it can only show what is in there, which is what is looked up.
+/// Renders a page from what was `gathered` for it. The view is no closure, so it can only show what
+/// is in there, which is what is looked up.
 async fn render<G: Gathered>(
     cx: &Cx,
-    errors: Vec<Diagnostic>,
     gathered: G,
     view: for<'a> fn(ViewContext<'a>, &G) -> paxhtml::Document<'a>,
 ) -> Rendered {
     let resolved = resolve(cx, &gathered).await;
+    let generation_date = generation_date(cx).await;
     let bump = Bump::new();
     let found = Diagnostics::default();
     let context = ViewContext {
@@ -252,20 +225,20 @@ async fn render<G: Gathered>(
             diagnostics: &found,
             resolved: &resolved,
         },
-        generation_date: generation_date(cx),
+        generation_date,
     };
     let html = view(context, &gathered)
         .write_to_string()
         .expect("writing to memory succeeds");
-    Rendered::new(html, [errors, found.take()].concat())
+    Rendered::checked(cx, html, found.take())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::site::{
-        Outputs,
-        testing::{TestSite, document, errors_after, post, report},
+        outputs,
+        tests::{TestSite, document, errors_after, post, problems, report},
     };
 
     /// Each of the first two has the title that is the other's address.
@@ -278,7 +251,7 @@ mod tests {
                 post(title, 1, "draft = true"),
             );
         }
-        let outputs = site.get(Outputs).await;
+        let outputs = site.get(outputs()).await;
         let at = |path: &str| outputs[&PathBuf::from(path)].clone();
         let of = |slug: &str| document(&format!("content/blog/{slug}/index.md"));
         for slug in ["a", "b"] {
@@ -313,7 +286,7 @@ mod tests {
             "content/about.md",
             format!("+++\ntitle = \"About\"\n+++\n{markdown}"),
         );
-        let tags = site.io().text("content/tags.toml");
+        let tags = site.files().text("content/tags.toml");
         site.save("content/tags.toml", tags.replace("Short reports", markdown));
 
         for page in [
@@ -325,7 +298,7 @@ mod tests {
             Page::Credits,
         ] {
             let rendered = site.get(page.clone()).await;
-            assert_eq!(rendered.diagnostics, [], "{page:?}");
+            assert_eq!(problems(&site, page.clone()).await, [""; 0], "{page:?}");
             let html = rendered.text.unwrap();
             assert!(html.contains("Gone.md") && html.contains("<a-"), "{page:?}");
         }

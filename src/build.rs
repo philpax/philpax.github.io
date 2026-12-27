@@ -9,47 +9,54 @@ use std::{
 
 use anyhow::Context as _;
 use futures_util::future::join_all;
-use paxsite_engine::Engine;
+use paxsite_engine::{Engine, Limits, LocalDisk, files::file_hash};
 
 use crate::{
     counts::pluralize,
     diagnostics::Diagnostic,
     output::{self, Contents},
-    session::{Purpose, Session},
-    site::{Disk, FileHash, FileHashes, Output, Outputs, SiteReport},
+    site::{Output, RealOutside, Settings, Site, everything, outputs},
 };
 
 /// Builds the site into `out`. Writes nothing if there are errors.
 pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
-    let disk = Disk::here();
-    let output = output::claim_directory(&disk.root, out)?;
+    // Relative, so that messages have short paths.
+    let root = Path::new(".");
+    let output = output::claim_directory(root, out)?;
+    let disk = LocalDisk { root: root.into() };
+    let settings = Settings {
+        drafts,
+        started: chrono::Utc::now(),
+        whole_fonts: false,
+    };
+    let outside = Arc::new(RealOutside(root.into()));
+    let site = Site::new(
+        Arc::new(disk),
+        outside,
+        settings,
+        Limits::all_cores(),
+        |_| {},
+    );
     tokio::runtime::Runtime::new()?.block_on(async {
         let mut steps = Steps::new(verbose);
-        let Session {
-            site,
-            mut scanner,
-            mut memory,
-        } = Session::open(Arc::new(disk), drafts, Purpose::Build, |_| {});
         let engine = site.engine();
-        let mut found = site.fetch_posts(&mut scanner).await?;
-        steps.done("Read the documents and fetched Bluesky posts");
-
-        let outputs = engine.get(Outputs).await?;
-        steps.done("Rendered every page");
-        found.extend(engine.get(SiteReport).await?.iter().cloned());
+        let mut found = fetch_posts(&site).await;
+        steps.done("Read the site and fetched Bluesky posts");
+        found.extend(site.problems(everything()).await);
         report(&found)?;
-        steps.done("Checked the site");
+        let outputs = engine.get(outputs()).await?;
+        steps.done("Rendered every page");
 
         let made = join_all(outputs.iter().map(async |(path, output)| {
             let contents = contents(engine, output.clone()).await;
             (path.clone(), contents)
         }));
         let mut files = BTreeMap::new();
-        let mut failed = Vec::new();
+        let mut failed = BTreeSet::new();
         for (path, contents) in made.await {
             match contents {
                 Ok(contents) => _ = files.insert(path, contents),
-                Err(error) => failed.push(Diagnostic::failed_to_make(&path, &error)),
+                Err(error) => _ = failed.insert(Diagnostic::failed_to_make(&path, &error)),
             }
         }
         report(&failed)?;
@@ -60,7 +67,7 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
             .write(files, async |work| engine.blocking(work).await)
             .await?;
         steps.done("Wrote the site");
-        memory.tidy(&site, engine.get(FileHashes).await?).await;
+        site.tidy().await;
         steps.done("Tidied the cache");
         println!(
             "Built {count} files in {:.2?}: wrote {}, deleted {}",
@@ -70,6 +77,30 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
         );
         Ok(())
     })
+}
+
+/// Fetches every embedded post that isn't archived, and has the graph look at the new files.
+/// Gives what went wrong.
+pub async fn fetch_posts(site: &Site) -> BTreeSet<Diagnostic> {
+    let missing = site.missing_posts().await;
+    let outside = Arc::clone(site.outside());
+    // One after another, since posts by one author share a picture.
+    let archive = move || {
+        let mut files = Vec::new();
+        let mut errors = BTreeSet::new();
+        for missing in missing {
+            match outside.archive_post(&missing.post) {
+                Ok(archived) => files.extend(archived),
+                Err(error) => {
+                    errors.insert(Diagnostic::error(missing.document, format!("{error:#}")));
+                }
+            }
+        }
+        (files, errors)
+    };
+    let (files, errors) = site.engine().blocking(archive).await;
+    site.engine().changed(files);
+    errors
 }
 
 // --- Private implementation details ---
@@ -100,10 +131,9 @@ impl Steps {
     }
 }
 
-/// Prints what was found, errors first, each once however many pages it is on.
-fn report(found: &[Diagnostic]) -> anyhow::Result<()> {
-    let found: BTreeSet<_> = found.iter().collect();
-    for diagnostic in &found {
+/// Prints what was found, and fails if any of it is an error.
+fn report(found: &BTreeSet<Diagnostic>) -> anyhow::Result<()> {
+    for diagnostic in found {
         eprintln!("{diagnostic}");
     }
     let errors = found.iter().filter(|found| found.is_error()).count();
@@ -118,14 +148,14 @@ fn report(found: &[Diagnostic]) -> anyhow::Result<()> {
 async fn contents(engine: &Engine, output: Output) -> anyhow::Result<Contents> {
     Ok(match output {
         Output::Text(text) => {
-            let text = text.rendered(engine).await.text.clone();
+            let text = engine.get(text).await?.text.clone();
             // The build has already stopped if any text has errors.
             Contents::Text(text.context("it has errors")?)
         }
         Output::Made(artifact) => Contents::Made(engine.make(artifact).await?.path),
         Output::File(path) => {
-            let hash = engine.get(FileHash(path.clone())).await?;
-            let hash = Option::clone(&hash).context("it can't be read")?;
+            let hash = Result::clone(&*engine.get(file_hash(&path)).await?);
+            let hash = hash.map_err(|error| anyhow::anyhow!("{error}"))?;
             Contents::Copy { path, hash }
         }
     })

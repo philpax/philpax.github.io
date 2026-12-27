@@ -111,7 +111,8 @@ fn a_post_that_cannot_be_fetched_fails_the_build() {
 fn a_build_remembers_hashes_and_deletes_old_artifacts() {
     let site = FixtureSite::new();
     let out = site.build("out", &[]);
-    let icons = site.root().join(".cache/artifacts/icon");
+    let mut programs = std::fs::read_dir(site.root().join(".cache/artifacts")).unwrap();
+    let icons = programs.next().unwrap().unwrap().path().join("icon");
     let write = |name: &str, days: u64| {
         let path = icons.join(name);
         let written = SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
@@ -175,7 +176,7 @@ fn a_cache_that_cannot_be_written_only_slows_the_next_build() {
     let output = site.run(&["build"]);
     let errors = String::from_utf8(output.stderr).unwrap();
     assert!(output.status.success(), "{errors}");
-    assert!(errors.contains("warning: failed to write"), "{errors}");
+    assert!(errors.contains("warning: failed to save"), "{errors}");
 }
 
 #[cfg(unix)]
@@ -195,7 +196,7 @@ fn a_file_that_cannot_be_read_fails_the_build() {
     let output = site.run(&["build"]);
     assert_eq!(output.status.code(), Some(1));
     let errors = String::from_utf8(output.stderr).unwrap();
-    let error = "error: static/secret.txt: it can't be read\n";
+    let error = "error: static/secret.txt: it can't be read: ";
     assert!(errors.contains(error), "{errors}");
     assert!(!site.root().join("public/index.html").exists());
 }

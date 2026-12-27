@@ -64,15 +64,17 @@ A cycle is an error. The engine detects a cycle when a query starts to wait for 
 
 ### Files
 
-Queries read files through `cx.files()`. It returns the text of a file, the hash of a file, the size of an image, or the entries of a directory. The engine records the path of each read, including paths where no file exists. When a path changes, the engine runs the queries that read that path.
+Queries read files through the queries in `paxsite_engine::files`. These return the text of a file, its hash, its modification time, or the entries of a directory. A query that needs another part of a file, such as the size of an image from its header, opens the file with `cx.open(...)`. The engine records the path of each read, including paths where no file exists. When a path changes, the engine runs the queries that read that path.
 
-The engine does not scan the repository in advance. It stores the hash and the image size of each file between runs, because the site has hundreds of megabytes of media. It stores them with the size, the timestamps and the inode number of the file, and uses them only while those are unchanged.
+The engine does not scan the repository in advance. It stores the hash of each file between runs, because the site has hundreds of megabytes of media. It stores the hash with the size, the timestamps and the inode number of the file, and uses it only while those are unchanged.
+
+A symbolic link in a directory of sources is an error.
 
 ### Makes
 
 A make is work that takes a tenth of a second or more and produces a file, such as a font or a share image. It is a value of a type that implements `Make`. The value contains everything that the work depends on, including the hash of each file that the work reads. A query requests the file with `cx.make(...)`. The engine stores the file in `.cache/` and does not repeat the work for an equal value.
 
-The cache has one directory for each build of `paxsite`, named by a hash of the running executable. A change to any Rust code therefore repeats all makes, which takes about five seconds. The engine keeps the directories of the three most recently used executables. The deploy workflow starts with an empty cache.
+The cache has one directory for each build of `paxsite`, named by a hash of the running executable. A change to any Rust code therefore repeats all makes, which takes about five seconds. The engine keeps the directories of the three most recently used executables. The deploy workflow starts with an empty cache. If a make fails, the query that requested it runs again after the next change.
 
 A published file with a hash in its name, such as a font, takes the hash from its own contents.
 

@@ -1,13 +1,16 @@
 //! The site's icon, in the sizes that are served.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::Context as _;
 use image::ImageFormat;
-use paxsite_engine::{Make, Source};
+use paxsite_engine::{Disk, Make, Source};
 use serde::Serialize;
 
-use crate::{resize, route::Asset};
+use crate::{
+    resize::{self, Size},
+    route::Asset,
+};
 
 /// The original, from the site root.
 pub const SOURCE: &str = "assets/source/icon.png";
@@ -41,38 +44,40 @@ impl Make for Icon {
     /// The icon can be PNG or ICO.
     const EXTENSION: &'static str = "image";
 
-    fn version() -> String {
-        resize::version()
-    }
-
     fn sources(&self) -> Vec<&Source> {
         vec![&self.source]
     }
 
-    fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>> {
+    fn make(&self, disk: &dyn Disk) -> anyhow::Result<Vec<u8>> {
         let format = match self.favicon {
             true => ImageFormat::Ico,
             false => ImageFormat::Png,
         };
-        resize::resized(&self.source.read(root)?, (self.size, self.size), format)
-            .context("failed to read the icon")
+        let size = Size {
+            width: self.size,
+            height: self.size,
+        };
+        resize::resized(&self.source.read(disk)?, size, format).context("failed to read the icon")
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use paxsite_engine::{LocalDisk, sha256};
+
     use super::*;
-    use crate::artifacts;
 
     #[test]
     fn sizes_and_formats() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let source = Source {
             path: SOURCE.into(),
-            hash: artifacts::sha256(&std::fs::read(root.join(SOURCE)).unwrap()),
+            hash: sha256(&std::fs::read(root.join(SOURCE)).unwrap()),
         };
         let icons = Icon::all(&source).map(|(path, icon)| {
-            let made = icon.make(root).unwrap();
+            let made = icon.make(&LocalDisk { root: root.into() }).unwrap();
             let format = image::guess_format(&made).unwrap();
             let size = match format {
                 // Read from the header: `image` only opens ICO files that have transparency.

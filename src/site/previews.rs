@@ -2,53 +2,49 @@
 
 use std::path::PathBuf;
 
-use paxsite_engine::{Cx, query};
+use paxsite_engine::{Cx, files::sources, query};
 
 use super::{
     attachments::{directory_of, files_beside},
-    catalogue::Catalogue,
+    catalogue::catalogue,
     documents::DocumentFile,
-    files::{ImageSize, sources},
-    inputs::Dir,
-    outputs::{Output, Part, Rank},
+    files::{image_size, listing},
+    outputs::{File, Output},
 };
 use crate::previews::{self, Preview};
 
 /// Whether an image is large and beside a document, and so has previews.
 #[query]
-pub async fn needs_preview(cx: &Cx, path: PathBuf) -> bool {
-    let Some(directory) = path.parent() else {
+pub async fn needs_preview(cx: &Cx, image: PathBuf) -> bool {
+    let Some(directory) = image.parent() else {
         return false;
     };
-    let beside = cx.input(Dir(directory.to_path_buf())).unwrap_or_default();
+    let beside = cx.get(listing(directory)).await;
     let has_document =
         (beside.keys()).any(|name| DocumentFile::at(&directory.join(name)).is_some());
-    has_document
-        && cx
-            .get(ImageSize(path.clone()))
-            .await
-            .is_some_and(|size| previews::needs_preview(&path, size))
+    let is_large = |size| previews::needs_preview(&image, size);
+    has_document && cx.get(image_size(&image)).await.is_some_and(is_large)
 }
 
 /// The smaller versions of large images.
 #[query]
-pub async fn previews(cx: &Cx) -> Part {
+pub async fn previews(cx: &Cx) -> Vec<File> {
     let mut images = Vec::new();
-    for document in &cx.get(Catalogue).await.in_sections {
+    for document in &cx.get(catalogue()).await.in_sections {
         let directory = directory_of(document);
-        let files = files_beside(cx, document).into_iter();
+        let files = files_beside(cx, document).await.into_iter();
         images.extend(files.map(|image| (directory.clone(), image)));
     }
-    let needed = images.iter().map(|(_, image)| NeedsPreview(image.clone()));
+    let needed = images.iter().map(|(_, image)| needs_preview(image));
     let mut needed = cx.all(needed).await.into_iter();
     images.retain(|_| *needed.next().expect("one answer for each image"));
 
-    let paths = images.iter().map(|(_, image)| image.clone()).collect();
-    let mut previews = Part::default();
-    for ((directory, _), image) in images.into_iter().zip(sources(cx, paths).await) {
+    let sources = sources(cx, images.iter().map(|(_, image)| image.clone())).await;
+    let mut previews = Vec::new();
+    for ((directory, _), image) in images.into_iter().zip(sources) {
         for (name, preview) in Preview::both(&image) {
             let (path, preview) = (directory.join(name), Output::made(preview));
-            previews.add(path, Rank::Document, preview, Some(&image.path));
+            previews.push(File::new(path, preview, Some(&image.path)));
         }
     }
     previews
@@ -58,14 +54,16 @@ pub async fn previews(cx: &Cx) -> Part {
 mod tests {
     use std::{collections::BTreeMap, path::Path};
 
+    use paxsite_engine::Disk as _;
+
     use super::*;
-    use crate::site::{Io as _, testing::TestSite};
+    use crate::site::tests::TestSite;
 
     #[tokio::test(flavor = "multi_thread")]
     async fn only_large_images_beside_documents_have_previews() {
         let site = TestSite::fixture();
         let wide = site
-            .io()
+            .files()
             .read(Path::new("content/blog/first-post/wide.png"))
             .unwrap();
         site.save("content/blog/first-post/nested/wide.png", wide);
@@ -77,11 +75,8 @@ mod tests {
             // Not served, so its previews would not be either.
             ("content/blog/first-post/nested/wide.png", false),
         ] {
-            assert_eq!(
-                site.get(NeedsPreview(path.into())).await,
-                expected,
-                "{path}"
-            );
+            let needed = site.get(needs_preview(path)).await;
+            assert_eq!(needed, expected, "{path}");
         }
     }
 
@@ -96,8 +91,8 @@ mod tests {
             .write_to(&mut wide, image::ImageFormat::Png)
             .unwrap();
         site.save("content/notes/A/wide.png", wide.get_ref());
-        let previews = site.get(Previews).await;
-        let previews: BTreeMap<_, _> = previews.outputs().collect();
+        let previews = site.get(previews()).await.into_iter();
+        let previews: BTreeMap<_, _> = previews.map(|file| (file.path, file.output)).collect();
         let paths: Vec<_> = previews.keys().map(|path| path.to_str().unwrap()).collect();
         assert_eq!(
             paths,

@@ -21,6 +21,9 @@ pub struct FileDates {
     pub last_commit: DateTime<Utc>,
 }
 
+/// Stands for what `HEAD` leads to, as a path that has changed once another commit is checked out.
+pub const HEAD: &str = ".git/HEAD";
+
 /// The commit at `HEAD`, whose time dates the site: two builds of one commit are then
 /// identical. `None` if `root` isn't in a repository with a commit, or there's no Git.
 pub fn head(root: &Path) -> Option<HeadCommit> {

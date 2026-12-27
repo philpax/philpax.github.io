@@ -13,11 +13,11 @@ use std::{
 };
 
 use anyhow::Context as _;
-use paxsite_engine::{Make, Source};
+use paxsite_engine::{Disk, Make, Source, hex};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use crate::{artifacts, diagnostics::Diagnostic};
+use crate::diagnostics::Diagnostic;
 
 mod draw;
 
@@ -29,13 +29,6 @@ pub const LIBRARY: &str = "assets/source/eglantine";
 
 /// The library's code, in [`LIBRARY`].
 pub const CODE: &str = "src";
-
-/// Whether a path in [`LIBRARY`] is of something that gardens are grown with. The library's own
-/// tools, tests and dependencies are no part of the site.
-pub fn uses(path: &Path) -> bool {
-    let inside = path.strip_prefix(LIBRARY).unwrap_or(path);
-    inside.as_os_str().is_empty() || [CODE, FIGURES].iter().any(|used| inside.starts_with(used))
-}
 
 /// A garden's entry in [`TABLE`], which describes the fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -93,7 +86,7 @@ impl Library {
         }
         Ok(Self {
             modules,
-            hash: artifacts::hex(&hasher.finalize()),
+            hash: hex(&hasher.finalize()),
         })
     }
 
@@ -142,18 +135,12 @@ impl Make for Garden {
     const KIND: &'static str = "garden";
     const EXTENSION: &'static str = "svg";
 
-    fn version() -> String {
-        // Not `oxc`: what it makes of the library is part of `library_hash`.
-        let crates = ["rquickjs", "rquickjs-core", "rquickjs-sys"];
-        artifacts::version(&[include_str!("draw.rs")], &crates)
-    }
-
     fn sources(&self) -> Vec<&Source> {
         self.figure.iter().collect()
     }
 
-    fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>> {
-        let figure = self.figure.as_ref().map(|figure| figure.read(root));
+    fn make(&self, disk: &dyn Disk) -> anyhow::Result<Vec<u8>> {
+        let figure = self.figure.as_ref().map(|figure| figure.read(disk));
         let figure = figure.transpose()?;
         let modules = &self.library.modules;
         draw::grow(modules, &self.name, &self.settings, figure.as_deref())
@@ -228,6 +215,8 @@ fn strip_types(path: &str, source: &str) -> anyhow::Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use paxsite_engine::LocalDisk;
+
     use super::*;
 
     /// Slow: it grows all of the site's own. Run it with
@@ -235,27 +224,28 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "slow, and a build of the site grows them too"]
     async fn grows_every_garden() {
-        use crate::site::{Disk, Output, Outputs, Site, SiteReport};
+        use futures_util::future::join_all;
         use paxsite_engine::{Engine, Limits};
         use paxsite_testing::TestDir;
 
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let io = Arc::new(Disk { root: root.into() });
-        let settings = Default::default();
-        let (site, _) = Site::scan(io, settings, Limits::all_cores(), |_| {});
-        let report = site.engine().get(SiteReport).await.unwrap();
-        assert!(!report.iter().any(Diagnostic::is_error), "{report:?}");
+        use crate::site::{Output, everything, outputs, tests::on_disk};
+
+        let disk = Arc::new(LocalDisk {
+            root: env!("CARGO_MANIFEST_DIR").into(),
+        });
+        let site = on_disk(Arc::clone(&disk));
+        let problems = site.problems(everything()).await;
+        assert!(!problems.iter().any(Diagnostic::is_error), "{problems:?}");
 
         // Without those that are in the cache.
         let cache = TestDir::new("gardens");
-        let limits = Limits::all_cores();
-        let engine = Engine::new((), root.into(), cache.path().into(), limits);
-        let outputs = site.engine().get(Outputs).await.unwrap();
+        let engine = Engine::new(disk, cache.path().into(), (), Limits::all_cores());
+        let outputs = site.engine().get(outputs()).await.unwrap();
         let gardens = outputs.values().filter_map(|output| match output {
             Output::Made(artifact) if artifact.kind() == Garden::KIND => Some(artifact.clone()),
             _ => None,
         });
-        let grown = futures_util::future::join_all(gardens.map(|garden| engine.make(garden))).await;
+        let grown = join_all(gardens.map(|garden| engine.make(garden))).await;
         assert!(grown.len() > 10);
         for garden in grown {
             let svg = std::fs::read_to_string(garden.unwrap().path).unwrap();
@@ -318,7 +308,7 @@ mod tests {
         let library = Arc::new(Library::new(&library()).unwrap());
         let grow = |settings: Settings| {
             let garden = Garden::new("a".into(), settings, None, Arc::clone(&library));
-            String::from_utf8(garden.make(Path::new("")).unwrap()).unwrap()
+            String::from_utf8(garden.make(&LocalDisk { root: "".into() }).unwrap()).unwrap()
         };
         let plain = grow(settings());
         assert!(plain.starts_with("<svg"));

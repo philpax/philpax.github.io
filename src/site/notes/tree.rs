@@ -2,10 +2,11 @@
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
+    path::Path,
     sync::Arc,
 };
 
-use paxsite_content::{DocumentId, DocumentType, Location, slugify};
+use paxsite_content::{DocumentId, DocumentType, INDEX_FILENAME, Location, slugify};
 
 use crate::{
     site::documents::DocumentFile,
@@ -33,7 +34,65 @@ pub enum Leaf {
     Redirect(DocumentFile),
 }
 
+impl Leaf {
+    pub fn file(&self) -> &DocumentFile {
+        match self {
+            Self::Note(file) | Self::Redirect(file) => file,
+        }
+    }
+}
+
 impl Folder {
+    /// The folder at `directory`. `leaves` are those in it at any depth, by path.
+    pub fn holding(directory: &Path, leaves: &[Leaf]) -> Self {
+        let name_of =
+            |location: &Location| location.display_path.last().cloned().unwrap_or_default();
+        // The folder's name comes from this path, whether or not there is such a file.
+        let index_file = DocumentFile::at(&directory.join(INDEX_FILENAME));
+        let index_file = index_file.expect("a folder of notes can have an index");
+        let mut folder = Self {
+            name: name_of(index_file.location()),
+            index: None,
+            children: BTreeMap::new(),
+        };
+        // What is in one folder comes together, since the leaves are in order.
+        let below = |leaf: &Leaf| {
+            let path = leaf.file().path().strip_prefix(directory);
+            let mut names = path.expect("the leaf is in the folder").iter();
+            (
+                names.next().map(|name| directory.join(name)),
+                names.next().is_some(),
+            )
+        };
+        for leaves in leaves.chunk_by(|a, b| below(a).0 == below(b).0) {
+            let (Some(path), is_in_folder) = below(&leaves[0]) else {
+                continue;
+            };
+            let (name, child) = match is_in_folder {
+                true => {
+                    let folder = Self::holding(&path, leaves);
+                    (folder.name.clone(), Child::Folder(folder))
+                }
+                false if path == index_file.path() => {
+                    folder.index = Some(leaves[0].clone());
+                    continue;
+                }
+                false => {
+                    let name = name_of(leaves[0].file().location());
+                    (name, Child::Leaf(leaves[0].clone()))
+                }
+            };
+            // A folder and a note can share a name, and then a URL. Both are kept, so that this
+            // can be reported.
+            let name = match folder.children.contains_key(&name) {
+                true => path.to_string_lossy().into_owned(),
+                false => name,
+            };
+            folder.children.insert(name, child);
+        }
+        folder
+    }
+
     /// Every note at any depth, without redirects.
     pub fn notes(&self) -> Vec<&DocumentFile> {
         let mut notes: Vec<_> = self.page().into_iter().collect();

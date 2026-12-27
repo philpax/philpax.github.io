@@ -11,7 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{Cx, Engine, Input, Limits, Panicked, Query, Revision};
+use super::{engine, more, number};
+use crate::{Cx, Engine, Limits, Panicked, Query, Revision};
 
 const INPUTS: u64 = 6;
 const LEVELS: u64 = 4;
@@ -52,7 +53,7 @@ fn run(seed: u64) {
         .unwrap();
     runtime.block_on(async {
         let limits = Limits::all_cores();
-        let engine = Engine::new(Seed(seed), "root".into(), "cache".into(), limits);
+        let engine = engine(Seed(seed), limits);
         let mut inputs = Inputs::new();
         let mut history = HashMap::from([(engine.revision(), inputs.clone())]);
         let mut requests = Vec::new();
@@ -72,11 +73,7 @@ fn run(seed: u64) {
                             None => inputs.remove(&input),
                         };
                     }
-                    let revision = engine.edit(|edit| {
-                        for (input, value) in changes {
-                            edit.update(Number(input), move |_| value);
-                        }
-                    });
+                    let revision = engine.set(changes);
                     history.insert(revision, inputs.clone());
                 }
                 4..8 => {
@@ -207,13 +204,6 @@ impl Naive<'_> {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
-struct Number(u64);
-
-impl Input for Number {
-    type Value = u64;
-}
-
 struct Seed(u64);
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -224,13 +214,13 @@ impl Query for Cell {
 
     async fn run(self, cx: &Cx) -> u64 {
         let Self(level, index) = self;
-        let seed = cx.io::<Seed>().0;
+        let seed = more::<Seed>(cx).0;
         let mut read = 0;
         for n in 0.. {
             dawdle().await;
             match step(seed, level, index, n, read) {
                 Step::Input(input) => {
-                    let value = cx.input(Number(input)).map_or(MISSING, |n| *n);
+                    let value = number(cx, &input.to_string()).unwrap_or(MISSING);
                     read = mix(&[read, value]);
                 }
                 Step::All(of, cells) => {

@@ -10,13 +10,14 @@ use std::{
 use paxsite_testing::TestDir;
 use serde::Serialize;
 
-use super::{Hold, Number, hold};
-use crate::{Artifact, Engine, Limits, Make, Source, artifact_hash};
+use super::{Hold, hold};
+use crate::{Artifact, Disk, Engine, Limits, LocalDisk, Make, Source, artifact_hash};
 
 /// Engines for the same `dir` share a cache.
 fn engine(dir: &TestDir) -> Engine {
-    let (root, cache) = (dir.path().join("root"), dir.path().join("cache"));
-    Engine::new((), root, cache, Limits::all_cores())
+    let root = dir.path().join("root");
+    let disk = Arc::new(LocalDisk { root });
+    Engine::new(disk, dir.path().join("cache"), (), Limits::all_cores())
 }
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -48,15 +49,11 @@ impl Make for Shout {
     const KIND: &'static str = "shout";
     const EXTENSION: &'static str = "txt";
 
-    fn version() -> String {
-        "1".to_string()
-    }
-
     fn sources(&self) -> Vec<&Source> {
         vec![]
     }
 
-    fn make(&self, _root: &Path) -> anyhow::Result<Vec<u8>> {
+    fn make(&self, _: &dyn Disk) -> anyhow::Result<Vec<u8>> {
         let run = self.runs.fetch_add(1, Ordering::SeqCst);
         if let Some(hold) = &self.hold {
             hold.wait();
@@ -95,14 +92,11 @@ async fn changed_source_is_not_saved_under_the_old_key() {
     impl Make for Copy {
         const KIND: &'static str = "copy";
         const EXTENSION: &'static str = "txt";
-        fn version() -> String {
-            "1".to_string()
-        }
         fn sources(&self) -> Vec<&Source> {
             vec![&self.0]
         }
-        fn make(&self, root: &Path) -> anyhow::Result<Vec<u8>> {
-            self.0.read(root)
+        fn make(&self, disk: &dyn Disk) -> anyhow::Result<Vec<u8>> {
+            self.0.read(disk)
         }
     }
 
@@ -128,7 +122,7 @@ async fn changed_source_is_not_saved_under_the_old_key() {
 
 #[test]
 fn each_input_changes_the_key() {
-    /// Differs from [`Shout`] only in its kind, or only in its version.
+    /// Differs from [`Shout`] only in its kind, or not at all.
     #[derive(Serialize, PartialEq, Debug)]
     struct Other<const KIND: bool> {
         text: &'static str,
@@ -136,13 +130,10 @@ fn each_input_changes_the_key() {
     impl<const KIND: bool> Make for Other<KIND> {
         const KIND: &'static str = if KIND { "whisper" } else { "shout" };
         const EXTENSION: &'static str = "txt";
-        fn version() -> String {
-            if KIND { "1" } else { "2" }.to_string()
-        }
         fn sources(&self) -> Vec<&Source> {
             vec![]
         }
-        fn make(&self, _root: &Path) -> anyhow::Result<Vec<u8>> {
+        fn make(&self, _: &dyn Disk) -> anyhow::Result<Vec<u8>> {
             unreachable!("only its hash is needed")
         }
     }
@@ -151,12 +142,12 @@ fn each_input_changes_the_key() {
         shout("hello", &runs).hash().unwrap(),
         shout("hello!", &runs).hash().unwrap(),
         artifact_hash(&Other::<true> { text: "hello" }).unwrap(),
-        artifact_hash(&Other::<false> { text: "hello" }).unwrap(),
     ];
     for (i, hash) in hashes.iter().enumerate() {
         assert!(!hashes[..i].contains(hash));
     }
-    assert_eq!(hashes[0], shout("hello", &runs).hash().unwrap());
+    let same = artifact_hash(&Other::<false> { text: "hello" }).unwrap();
+    assert_eq!(hashes[0], same);
 }
 
 #[test]
@@ -168,13 +159,10 @@ fn artifacts_are_equal_if_their_types_and_values_are() {
     impl Make for Whisper {
         const KIND: &'static str = "whisper";
         const EXTENSION: &'static str = "txt";
-        fn version() -> String {
-            "1".to_string()
-        }
         fn sources(&self) -> Vec<&Source> {
             vec![]
         }
-        fn make(&self, _root: &Path) -> anyhow::Result<Vec<u8>> {
+        fn make(&self, _: &dyn Disk) -> anyhow::Result<Vec<u8>> {
             unreachable!("it is only compared")
         }
     }
@@ -217,7 +205,7 @@ async fn slow_work_survives_an_edit() {
         tokio::spawn(async move { engine.make(make).await })
     };
     holder.reached().await;
-    engine.edit(|edit| edit.set(Number("a"), 1));
+    engine.next_revision();
     asked.abort();
     assert!(asked.await.unwrap_err().is_cancelled());
     let again = {
@@ -275,13 +263,14 @@ async fn prune_stays_in_its_directory() {
     let cache = dir.path().join("cache");
     let outside = dir.path().join("outside");
     std::fs::create_dir_all(cache.join("notes")).unwrap();
-    std::fs::create_dir_all(cache.join("artifacts/shout/nested")).unwrap();
+    let own = used.path.parent().unwrap();
+    std::fs::create_dir_all(own.join("nested")).unwrap();
     std::fs::create_dir_all(&outside).unwrap();
     let others = [
         cache.join("hashes.json"),
         cache.join("notes/keep.txt"),
         cache.join("artifacts/keep.txt"),
-        cache.join("artifacts/shout/nested/keep.txt"),
+        own.join("nested/keep.txt"),
         outside.join("keep.txt"),
     ];
     for path in &others {
@@ -291,7 +280,7 @@ async fn prune_stays_in_its_directory() {
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&outside, cache.join("artifacts/linked")).unwrap();
-        std::os::unix::fs::symlink(&others[4], cache.join("artifacts/shout/link")).unwrap();
+        std::os::unix::fs::symlink(&others[4], own.join("link")).unwrap();
     }
 
     engine.prune(30 * DAY).unwrap();
@@ -300,4 +289,24 @@ async fn prune_stays_in_its_directory() {
     for path in &others {
         assert!(path.exists(), "{path:?}");
     }
+}
+
+/// Each program has a directory, since its code can make something else of the same value.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_programs_that_ran_last_keep_what_they_made() {
+    let dir = TestDir::new("making");
+    let engine = engine(&dir);
+    let made = engine.make(shout("mine", &Arc::default())).await.unwrap();
+    let program = |days: u32| {
+        let program = dir.path().join(format!("cache/artifacts/{days}"));
+        std::fs::create_dir_all(program.join("shout")).unwrap();
+        let marker = std::fs::File::create(program.join("last-run")).unwrap();
+        marker.set_modified(SystemTime::now() - days * DAY).unwrap();
+        program
+    };
+    let programs = [1, 2, 3, 4].map(program);
+    engine.prune(30 * DAY).unwrap();
+    let kept = programs.map(|program| program.exists());
+    assert_eq!(kept, [true, true, false, false]);
+    assert!(made.path.exists());
 }

@@ -8,83 +8,114 @@ use std::{
 
 use parking_lot::Mutex;
 use paxsite_content::Location;
-use paxsite_engine::Artifact;
+use paxsite_engine::{Artifact, Made};
+use tokio::sync::watch;
 
-use super::live::{Browsers, News};
+use super::{Server, live::News};
 use crate::{
     diagnostics::Diagnostic,
-    markdown::Reference,
-    site::{Output, ServedPage, SiteState},
+    site::{MissingPost, Output, outputs},
 };
 
 /// Every known error. Whatever finds one adds it here instead of printing it, so that it is
 /// printed once, with the rest.
 #[derive(Default)]
-pub struct Errors(Mutex<Known>);
+pub struct Errors {
+    known: Mutex<Known>,
+    /// Has all of them, each time that they change.
+    all: watch::Sender<Arc<BTreeSet<Diagnostic>>>,
+}
 
 impl Errors {
+    pub fn subscribe(&self) -> watch::Receiver<Arc<BTreeSet<Diagnostic>>> {
+        self.all.subscribe()
+    }
+
     /// Replaces what the last check of the site found, and forgets failures that no longer concern
     /// it.
-    pub fn checked(&self, site: &SiteState) {
-        let mut known = self.0.lock();
-        known.site = Arc::clone(&site.diagnostics);
-        (known.failed).retain(|path, (artifact, _)| is_wanted(&site.outputs, path, artifact));
-        (known.posts).retain(|post, _| site.missing_posts.contains_key(post));
+    pub fn checked(
+        &self,
+        found: BTreeSet<Diagnostic>,
+        outputs: &BTreeMap<PathBuf, Output>,
+        missing: &BTreeSet<MissingPost>,
+    ) {
+        self.change(|known| {
+            known.site = found;
+            (known.failed).retain(|path, failed| is_wanted(outputs, path, &failed.artifact));
+            (known.posts).retain(|post, _| missing.contains(post));
+        });
     }
 
-    pub fn not_checked(&self, error: Diagnostic) {
-        self.0.lock().site = Arc::new(vec![error]);
+    /// `error` is why a post couldn't be fetched, if it couldn't.
+    pub fn post_fetched(&self, post: MissingPost, error: Option<String>) {
+        self.change(|known| match error {
+            Some(error) => {
+                let error = Diagnostic::error(&post.document, error);
+                known.posts.insert(post, error);
+            }
+            None => _ = known.posts.remove(&post),
+        });
     }
 
-    /// Forgets that the output at `path` failed. Returns whether it had.
-    pub fn made(&self, path: &Path) -> bool {
-        self.0.lock().failed.remove(path).is_some()
-    }
-
-    /// Returns whether this wasn't known yet.
-    pub fn not_made(&self, path: &Path, artifact: &Artifact, error: &anyhow::Error) -> bool {
-        let failure = (artifact.clone(), Diagnostic::failed_to_make(path, error));
-        let mut known = self.0.lock();
-        let before = known.failed.insert(path.to_path_buf(), failure.clone());
-        before != Some(failure)
-    }
-
-    pub fn post_fetched(&self, post: Reference, error: Option<Diagnostic>) {
-        let posts = &mut self.0.lock().posts;
-        match error {
-            Some(error) => posts.insert(post, error),
-            None => posts.remove(&post),
-        };
-    }
-
-    /// Prints every error, unless they are the same as last time.
-    pub fn print(&self) {
-        let mut known = self.0.lock();
+    /// Prints every error if there are others than before.
+    fn change(&self, change: impl FnOnce(&mut Known)) {
+        let mut known = self.known.lock();
+        change(&mut known);
         let all = known.all();
-        if known.printed == all {
+        let before = self.all.borrow().clone();
+        if *before == all {
             return;
         }
         for diagnostic in &all {
             eprintln!("{diagnostic}");
         }
         let has_errors = |all: &BTreeSet<Diagnostic>| all.iter().any(Diagnostic::is_error);
-        if has_errors(&known.printed) && !has_errors(&all) {
+        if has_errors(&before) && !has_errors(&all) {
             eprintln!("The site has no errors");
         }
-        known.printed = all;
-    }
-
-    /// Shows the errors on every open copy of the page at `path`.
-    pub fn tell(&self, browsers: &Browsers, path: &Path, page: &ServedPage) {
-        // Held until they have been sent, or older ones could arrive last.
-        let known = self.0.lock();
-        browsers.tell(path, &known.about(page));
+        self.all.send_replace(Arc::new(all));
     }
 }
 
-/// Whether the output at a path is still made by this work.
-pub fn is_wanted(outputs: &BTreeMap<PathBuf, Output>, path: &Path, artifact: &Artifact) -> bool {
-    matches!(outputs.get(path), Some(Output::Made(wanted)) if wanted == artifact)
+/// What a page shows of the errors: those of its document and of the whole site, and how many there
+/// are in other documents. `source` is its document, if it has one.
+pub fn news(all: &BTreeSet<Diagnostic>, source: Option<&Path>) -> News {
+    let is_elsewhere = |error: &&Diagnostic| {
+        let of = error.source.as_deref();
+        of != source && of.is_some_and(|of| Location::of(of).is_some())
+    };
+    let errors = all.iter().filter(|error| error.is_error());
+    let (elsewhere, mut here): (Vec<_>, Vec<_>) = errors.partition(is_elsewhere);
+    // The page's own come first.
+    here.sort_by_key(|error| error.source.as_deref() != source);
+    News::Errors {
+        here: here.iter().map(ToString::to_string).collect(),
+        elsewhere: elsewhere.len(),
+    }
+}
+
+impl Server {
+    /// Makes the output at `path`. If that fails, it is an error of the site until it no longer
+    /// does.
+    pub async fn make(&self, path: &Path, artifact: &Artifact) -> anyhow::Result<Made> {
+        let engine = self.site.engine();
+        let made = engine.make(artifact.clone()).await;
+        // It is no error if its source has been replaced meanwhile.
+        let outputs = engine.get(outputs()).await.unwrap_or_default();
+        let error = made.as_ref().err();
+        let error = error.filter(|_| is_wanted(&outputs, path, artifact));
+        self.errors.change(|known| match error {
+            Some(error) => {
+                let failed = Failed {
+                    artifact: artifact.clone(),
+                    error: Diagnostic::failed_to_make(path, error),
+                };
+                known.failed.insert(path.to_path_buf(), failed);
+            }
+            None => _ = known.failed.remove(path),
+        });
+        made
+    }
 }
 
 // --- Private implementation details ---
@@ -92,37 +123,27 @@ pub fn is_wanted(outputs: &BTreeMap<PathBuf, Output>, path: &Path, artifact: &Ar
 #[derive(Default)]
 struct Known {
     /// What the last check of the site found.
-    site: Arc<Vec<Diagnostic>>,
+    site: BTreeSet<Diagnostic>,
     /// The slow work that failed, by the output it was for.
-    failed: BTreeMap<PathBuf, (Artifact, Diagnostic)>,
-    posts: BTreeMap<Reference, Diagnostic>,
-    printed: BTreeSet<Diagnostic>,
+    failed: BTreeMap<PathBuf, Failed>,
+    /// The posts that couldn't be fetched.
+    posts: BTreeMap<MissingPost, Diagnostic>,
+}
+
+struct Failed {
+    artifact: Artifact,
+    error: Diagnostic,
 }
 
 impl Known {
     fn all(&self) -> BTreeSet<Diagnostic> {
-        let failed = self.failed.values().map(|(_, error)| error);
-        let all = self.site.iter().chain(failed);
-        all.chain(self.posts.values()).cloned().collect()
+        let failed = self.failed.values().map(|failed| &failed.error);
+        let all = self.site.iter().chain(failed).chain(self.posts.values());
+        all.cloned().collect()
     }
+}
 
-    /// What a page shows: its own errors and those of the whole site, and how many there are in
-    /// other documents.
-    fn about(&self, page: &ServedPage) -> News {
-        let own: BTreeSet<_> = page.rendered.diagnostics.iter().cloned().collect();
-        let is_elsewhere = |error: &&Diagnostic| {
-            !own.contains(*error)
-                && error.source != page.source
-                && (error.source.as_ref()).is_some_and(|source| Location::of(source).is_some())
-        };
-        let all = &self.all() | &own;
-        let errors = all.iter().filter(|error| error.is_error());
-        let (elsewhere, mut here): (Vec<_>, Vec<_>) = errors.partition(is_elsewhere);
-        // The page's own come first.
-        here.sort_by_key(|error| !own.contains(*error) && error.source != page.source);
-        News::Errors {
-            here: here.iter().map(ToString::to_string).collect(),
-            elsewhere: elsewhere.len(),
-        }
-    }
+/// Whether the output at a path is still made by this work.
+fn is_wanted(outputs: &BTreeMap<PathBuf, Output>, path: &Path, artifact: &Artifact) -> bool {
+    matches!(outputs.get(path), Some(Output::Made(wanted)) if wanted == artifact)
 }

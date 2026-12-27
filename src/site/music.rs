@@ -1,36 +1,37 @@
 //! The music library, and where it is shown.
 
-use std::sync::Arc;
+use std::{str::FromStr as _, sync::Arc};
 
 use chrono::{DateTime, Utc};
 use paxsite_content::md::Component;
-use paxsite_engine::{Cx, query};
+use paxsite_engine::{Cx, files, query};
 use paxsite_music::{LIBRARY_PATH, MusicLibrary};
 
 use super::{
-    documents::{DocumentBody, DocumentFile, components},
-    files::Text,
-    notes::NoteTree,
+    documents::{DocumentFile, components, document_body},
+    notes::note_tree,
 };
+use crate::diagnostics::Diagnostic;
 use crate::views::data::{ListenedAlbum, Listening};
 
-/// The music library.
+/// The music library, or `None` if it can't be read.
 #[query]
-pub async fn music(cx: &Cx) -> Result<Arc<MusicLibrary>, String> {
-    let text = cx.get(Text(LIBRARY_PATH.into())).await;
-    let library: MusicLibrary = text
-        .as_ref()
-        .as_ref()?
-        .parse()
-        .map_err(|error: paxsite_music::ParseError| error.to_string())?;
-    Ok(Arc::new(library))
+pub async fn music(cx: &Cx) -> Option<Arc<MusicLibrary>> {
+    let text = cx.get(files::text(LIBRARY_PATH)).await;
+    let library = (text.as_ref().as_ref())
+        .map_err(ToString::to_string)
+        .and_then(|text| MusicLibrary::from_str(text).map_err(|error| error.to_string()));
+    library
+        .map(Arc::new)
+        .map_err(|error| cx.report(Diagnostic::error(LIBRARY_PATH, error)))
+        .ok()
 }
 
 /// When the library that a document shows was exported. `None` if it shows none.
 #[query]
 pub async fn shown_library_date(cx: &Cx, document: DocumentFile) -> Option<DateTime<Utc>> {
-    match *cx.get(UsesMusicLibrary(document)).await {
-        true => *cx.get(MusicDate).await,
+    match *cx.get(uses_music_library(document)).await {
+        true => *cx.get(music_date()).await,
         false => None,
     }
 }
@@ -38,13 +39,13 @@ pub async fn shown_library_date(cx: &Cx, document: DocumentFile) -> Option<DateT
 /// The front page's listening block. Empty if there is no library.
 #[query]
 pub async fn most_listened(cx: &Cx) -> Listening {
-    let Ok(library) = &*cx.get(Music).await else {
+    let Some(library) = &*cx.get(music()).await else {
         return Listening::default();
     };
     // The first note that shows the library is its page.
-    let tree = cx.get(NoteTree).await;
+    let tree = cx.get(note_tree()).await;
     let notes = tree.notes();
-    let uses = notes.iter().map(|note| UsesMusicLibrary((*note).clone()));
+    let uses = notes.iter().map(|note| uses_music_library(*note));
     let uses = cx.all(uses).await;
     let page = notes.iter().zip(uses).find(|(_, uses)| **uses);
     listening(library, page.map(|(note, _)| note.location().url_path()))
@@ -55,7 +56,7 @@ pub async fn most_listened(cx: &Cx) -> Listening {
 /// Whether a document shows the music library.
 #[query]
 async fn uses_music_library(cx: &Cx, document: DocumentFile) -> bool {
-    let body = cx.get(DocumentBody(document)).await;
+    let body = cx.get(document_body(document)).await;
     components(&body.root).any(|component| *component == Component::MusicLibrary)
 }
 
@@ -63,7 +64,7 @@ async fn uses_music_library(cx: &Cx, document: DocumentFile) -> bool {
 /// can be written again for other reasons.
 #[query]
 async fn music_date(cx: &Cx) -> Option<DateTime<Utc>> {
-    let text = cx.get(Text(LIBRARY_PATH.into())).await;
+    let text = cx.get(files::text(LIBRARY_PATH)).await;
     paxsite_music::exported_at(text.as_ref().as_ref().ok()?).ok()
 }
 

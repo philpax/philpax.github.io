@@ -10,13 +10,14 @@ mod reload;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::atomic::AtomicBool,
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use parking_lot::Mutex;
 use paxsite_content::bluesky::{PostUrl, archive_path};
+use paxsite_engine::{Entries, FileState, Readable};
 use paxsite_testing::{TestDir, copy_fixture, git};
 use reqwest::{StatusCode, redirect::Policy};
 use tokio::{net::TcpStream, sync::watch, time::timeout};
@@ -26,7 +27,6 @@ use super::*;
 use crate::{
     git::{FileDates, HeadCommit},
     markdown::Reference,
-    site::{FileState, Readable},
 };
 
 const OPTIONS: Options = Options {
@@ -47,18 +47,30 @@ struct Running {
     server: Arc<Server>,
     /// The newest revision with nothing left to do.
     settled: watch::Receiver<Option<Revision>>,
+    /// How many queries have started.
+    ran: Arc<AtomicUsize>,
     /// The query to panic in, by its `Debug` text.
     panics: Arc<Mutex<String>>,
     _tasks: JoinSet<anyhow::Result<()>>,
 }
 
 impl Running {
-    async fn start(io: Arc<dyn Io>, options: Options) -> Self {
+    /// Serves the site at `root`.
+    async fn over(root: &Path, options: Options) -> Self {
+        let disk = Arc::new(LocalDisk { root: root.into() });
+        let outside = Arc::new(RealOutside(root.into()));
+        Self::start(disk, outside, options).await
+    }
+
+    async fn start(disk: Arc<dyn Disk>, outside: Arc<dyn Outside>, options: Options) -> Self {
         let (sender, settled) = watch::channel(None);
         let panics = Arc::<Mutex<String>>::default();
         let panicking = Arc::clone(&panics);
+        let ran = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&ran);
         let hooks = Hooks {
             on_query: Box::new(move |query| {
+                count.fetch_add(1, Ordering::Relaxed);
                 let is_it = format!("{query:?}") == *panicking.lock();
                 assert!(!is_it, "this is a test");
             }),
@@ -66,11 +78,12 @@ impl Running {
         };
         let listener = listen(&options).await.unwrap();
         let address = listener.local_addr().unwrap();
-        let (server, follower) = open(io, &options, hooks).unwrap();
+        let (server, follower) = open(disk, outside, &options, hooks).unwrap();
         Self {
             address,
             server: Arc::clone(&server),
             settled,
+            ran,
             panics,
             _tasks: run(server, listener, follower),
         }
@@ -104,14 +117,14 @@ impl TestServer {
     }
 
     async fn over(directory: TestDir) -> Self {
-        let root = directory.path().to_path_buf();
-        Self::with(directory, Arc::new(Disk { root })).await
+        let running = Running::over(directory.path(), OPTIONS).await;
+        Self::with(directory, running).await
     }
 
-    async fn with(directory: TestDir, io: Arc<dyn Io>) -> Self {
+    async fn with(directory: TestDir, running: Running) -> Self {
         let client = reqwest::Client::builder().redirect(Policy::none());
         let server = Self {
-            running: Running::start(io, OPTIONS).await,
+            running,
             client: client.build().unwrap(),
             directory,
         };
@@ -328,7 +341,8 @@ fn without_version(html: &str) -> String {
 
 /// The site on disk, with Bluesky posts that can be fetched without a network.
 struct Fetcher {
-    disk: Disk,
+    disk: LocalDisk,
+    outside: RealOutside,
     /// Their archives, by URL.
     posts: Mutex<BTreeMap<String, String>>,
     /// Holds up every fetch.
@@ -342,16 +356,18 @@ impl Fetcher {
     async fn serve() -> (TestServer, Arc<Self>) {
         let directory = TestServer::directory();
         let fetcher = Arc::new(Self {
-            disk: Disk {
-                root: directory.path().to_path_buf(),
+            disk: LocalDisk {
+                root: directory.path().into(),
             },
+            outside: RealOutside(directory.path().into()),
             posts: Mutex::default(),
             is_slow: AtomicBool::new(false),
             is_reading: AtomicBool::new(false),
             asked: AtomicUsize::new(0),
         });
-        let io = Arc::clone(&fetcher) as Arc<dyn Io>;
-        (TestServer::with(directory, io).await, fetcher)
+        let outside = Arc::clone(&fetcher) as Arc<dyn Outside>;
+        let running = Running::start(Arc::clone(&fetcher) as _, outside, OPTIONS).await;
+        (TestServer::with(directory, running).await, fetcher)
     }
 
     /// Lets [`NEW_POST`] be fetched.
@@ -374,15 +390,15 @@ fn wait_while(held: &AtomicBool) {
 
 const NEW_POST: &str = "https://bsky.app/profile/example.test/post/3new";
 
-impl Io for Fetcher {
+impl Disk for Fetcher {
     fn root(&self) -> &Path {
         self.disk.root()
     }
-    fn list(&self, directory: &Path) -> std::io::Result<Vec<String>> {
+    fn list(&self, directory: &Path) -> std::io::Result<Entries> {
         self.disk.list(directory)
     }
-    fn stamp(&self, file: &Path) -> std::io::Result<FileState> {
-        self.disk.stamp(file)
+    fn state(&self, file: &Path) -> std::io::Result<FileState> {
+        self.disk.state(file)
     }
     fn open(&self, file: &Path) -> std::io::Result<Box<dyn Readable>> {
         if file == Path::new(ENGINE) {
@@ -390,11 +406,14 @@ impl Io for Fetcher {
         }
         self.disk.open(file)
     }
+}
+
+impl Outside for Fetcher {
     fn head(&self) -> Option<HeadCommit> {
-        self.disk.head()
+        self.outside.head()
     }
     fn commit_dates(&self, file: &Path, commit: &str) -> anyhow::Result<Option<FileDates>> {
-        self.disk.commit_dates(file, commit)
+        self.outside.commit_dates(file, commit)
     }
     fn archive_post(&self, post: &Reference) -> anyhow::Result<Vec<PathBuf>> {
         self.asked.fetch_add(1, Ordering::Relaxed);
