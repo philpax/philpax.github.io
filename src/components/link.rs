@@ -1,14 +1,13 @@
 use paxhtml::{DefaultIn, bumpalo::Bump};
-
-use crate::section::Section;
+use paxsite_content::CONFIG;
 
 /// The class that colours a link, by the section that its path starts with. `None` for anything
 /// else, including external links.
 pub fn destination_class(href: &str) -> Option<String> {
     let directory = href.strip_prefix('/')?.split('/').next()?;
-    let mut sections = Section::NAV.into_iter();
-    let section = sections.find(|section| section.directory() == directory)?;
-    Some(format!("link-{}", section.token()))
+    let mut sections = CONFIG.sections().filter(|section| section.in_nav);
+    let section = sections.find(|section| section.name == directory)?;
+    Some(format!("link-{}", section.name))
 }
 
 pub struct AProps<'bump> {
@@ -85,11 +84,11 @@ mod tests {
     #[test]
     fn destination_classes() {
         for (href, class) in [
-            ("/blog/", "link-post"),
-            ("/blog/hello-again/", "link-post"),
-            ("/updates/", "link-update"),
-            ("/notes/ai/", "link-note"),
-            ("/tags/xr/", "link-tag"),
+            ("/blog/", "link-blog"),
+            ("/blog/hello-again/", "link-blog"),
+            ("/updates/", "link-updates"),
+            ("/notes/ai/", "link-notes"),
+            ("/tags/xr/", "link-tags"),
         ] {
             assert_eq!(destination_class(href).as_deref(), Some(class));
         }

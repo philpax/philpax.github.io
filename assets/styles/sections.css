@@ -5,10 +5,10 @@
 
 /* Where a page is: the section on the root, or on a block within it. */
 [data-section='blog'] {
-  --accent: var(--c-post);
+  --accent: var(--c-blog);
   --accent-soft: var(--w-post);
-  --accent-solid: var(--c-post-solid);
-  --icon: var(--icon-post);
+  --accent-solid: var(--c-blog-solid);
+  --icon: var(--icon-blog);
   --garden-start: url('/margins/vesce.svg');
   --garden-end: url('/margins/pensee.svg');
   /* These reach across an empty side or margin column (see margins.css). */
@@ -16,30 +16,30 @@
   --garden-end-reach: url('/margins/gesse.svg');
 }
 [data-section='updates'] {
-  --accent: var(--c-update);
+  --accent: var(--c-updates);
   --accent-soft: var(--w-update);
-  --accent-solid: var(--c-update-solid);
-  --icon: var(--icon-update);
+  --accent-solid: var(--c-updates-solid);
+  --icon: var(--icon-updates);
   --garden-start: url('/margins/barbeau.svg');
   --garden-end: url('/margins/jasmin.svg');
   --garden-start-reach: url('/margins/barbeau-wide.svg');
   --garden-end-reach: url('/margins/jasmin-wide.svg');
 }
 [data-section='notes'] {
-  --accent: var(--c-note);
+  --accent: var(--c-notes);
   --accent-soft: var(--w-note);
-  --accent-solid: var(--c-note-solid);
-  --icon: var(--icon-note);
+  --accent-solid: var(--c-notes-solid);
+  --icon: var(--icon-notes);
   --garden-start: url('/margins/fougere.svg');
   --garden-end: url('/margins/pervenche.svg');
   /* No wide one for the start: the rail always fills the side column. */
   --garden-end-reach: url('/margins/capillaire.svg');
 }
 [data-section='tags'] {
-  --accent: var(--c-tag);
+  --accent: var(--c-tags);
   --accent-soft: var(--w-tag);
-  --accent-solid: var(--c-tag-solid);
-  --icon: var(--icon-tag);
+  --accent-solid: var(--c-tags-solid);
+  --icon: var(--icon-tags);
   --garden-start: url('/margins/rose.svg');
   --garden-end: url('/margins/pavot.svg');
 }
@@ -72,19 +72,19 @@
 .link-here {
   --hue: var(--accent);
 }
-.link-post {
-  --hue: var(--c-post);
-  --icon: var(--icon-post);
+.link-blog {
+  --hue: var(--c-blog);
+  --icon: var(--icon-blog);
 }
-.link-update {
-  --hue: var(--c-update);
-  --icon: var(--icon-update);
+.link-updates {
+  --hue: var(--c-updates);
+  --icon: var(--icon-updates);
 }
-.link-note {
-  --hue: var(--c-note);
-  --icon: var(--icon-note);
+.link-notes {
+  --hue: var(--c-notes);
+  --icon: var(--icon-notes);
 }
-.link-tag {
-  --hue: var(--c-tag);
-  --icon: var(--icon-tag);
+.link-tags {
+  --hue: var(--c-tags);
+  --icon: var(--icon-tags);
 }

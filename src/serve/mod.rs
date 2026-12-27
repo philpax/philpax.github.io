@@ -22,6 +22,7 @@ use std::{
 };
 
 use anyhow::Context as _;
+use paxsite_content::{Git, Repository, Settings};
 use paxsite_engine::{Disk, Event, Limits, LocalDisk, Revision};
 use tokio::{net::TcpListener, task::JoinSet};
 
@@ -32,7 +33,7 @@ use log::Log;
 use shown::LastGood;
 use watcher::Changes;
 
-use crate::site::{Outside, RealOutside, Settings, Site};
+use crate::site::{Fonts, Network, RealNetwork, Site};
 
 pub struct Options {
     pub port: u16,
@@ -49,8 +50,9 @@ pub fn serve(options: Options) -> anyhow::Result<()> {
         let listener = listen(&options).await?;
         let root = Path::new(".").canonicalize()?;
         let disk = Arc::new(LocalDisk { root: root.clone() });
-        let outside = Arc::new(RealOutside(root));
-        let (server, follower) = open(disk, outside, &options, Hooks::default())?;
+        let repository = Arc::new(Git(root.clone()));
+        let network = Arc::new(RealNetwork(root));
+        let (server, follower) = open(disk, repository, network, &options, Hooks::default())?;
         println!("Serving at http://{}", listener.local_addr()?);
         println!("Hit CTRL-C to stop");
         match run(server, listener, follower).join_next().await {
@@ -108,7 +110,8 @@ async fn listen(options: &Options) -> anyhow::Result<TcpListener> {
 /// The root of `disk` must have no symlinks in it.
 fn open(
     disk: Arc<dyn Disk>,
-    outside: Arc<dyn Outside>,
+    repository: Arc<dyn Repository>,
+    network: Arc<dyn Network>,
     options: &Options,
     hooks: Hooks,
 ) -> anyhow::Result<(Arc<Server>, Follower)> {
@@ -125,9 +128,18 @@ fn open(
     let settings = Settings {
         drafts: options.drafts,
         started: chrono::Utc::now(),
-        whole_fonts: true,
+        repository,
     };
-    let site = Site::new(disk, outside, settings, Limits::half_for_makes(), on_event);
+    // An edit then only waits for the page that it changes, and not for all of them.
+    let fonts = Fonts { are_whole: true };
+    let site = Site::new(
+        disk,
+        network,
+        settings,
+        fonts,
+        Limits::half_for_makes(),
+        on_event,
+    );
     let started = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
     let server = Server {
         site,

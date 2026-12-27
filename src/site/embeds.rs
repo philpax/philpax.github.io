@@ -6,22 +6,18 @@ use std::{
 };
 
 use paxsite_content::{
-    CONTENT_DIR,
+    CONTENT_DIR, DocumentFile, Reference,
     bluesky::{PostUrl, archive_path, parse_archive},
+    catalogue, components, document_body,
     md::Component,
 };
 use paxsite_engine::{Cx, files, query};
 
 use super::{
     attachments::directory_of,
-    catalogue::catalogue,
-    documents::{DocumentFile, components, document_body},
     outputs::{File, Output},
 };
-use crate::{
-    diagnostics::Diagnostic,
-    markdown::{Embed, Reference},
-};
+use crate::{diagnostics::Diagnostic, markdown::Embed};
 
 /// An embedded post that has to be fetched, because it has no archive. One whose archive is broken
 /// or lacks media is an error of the site instead: an archive is never replaced.
@@ -229,17 +225,18 @@ mod tests {
             let archive = Path::new("_bluesky/3abcxyz").join(file);
             let bytes = site
                 .files()
+                .disk
                 .read(&Path::new("content/notes/Projects").join(&archive));
             site.save(Path::new("content").join(archive), bytes.unwrap());
         }
-        for (document, page, directory) in [
+        for (path, page, directory) in [
             ("content/about.md", Page::Front, ""),
-            ("content/credits.md", Page::Credits, "credits"),
+            ("content/credits.md", Page::Document(document("content/credits.md")), "credits"),
         ] {
-            let text = site.files().text(document);
+            let text = site.files().text(path);
             let post = "https://bsky.app/profile/example.test/post/3abcxyz";
             site.save(
-                document,
+                path,
                 format!("{text}\n\n<BlueskyPost post=\"{post}\" />\n"),
             );
             let html = site.get(page.clone()).await.text.unwrap();

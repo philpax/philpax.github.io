@@ -1,33 +1,37 @@
 //! The pages. Each first gathers everything it shows, and then renders it in one go: the
 //! elements of a page live in an arena, which can't be held while waiting for something.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+};
 
+use futures_util::future::join_all;
 use paxhtml::bumpalo::Bump;
-use paxsite_content::{HERO_IMAGE, HERO_TEXT, Location, SitePage, Stream};
+use paxsite_content::{
+    CONFIG, DocumentFile, HERO_IMAGE, HERO_TEXT, Kind, SectionId, catalogue, declared,
+    document_body, document_summary, documents_of, generation_date, introduction_path, newest,
+    notes::{note_children, note_folders, note_tree},
+    posts::posts,
+    redirect_target, redirects, redirects_path,
+    tags::{Tag, tag_description, tag_index, tag_members, tags_file, tags_path},
+};
 use paxsite_engine::{Cx, Query, files, query};
 
 use super::{
-    catalogue::catalogue,
-    context::generation_date,
-    documents::{DocumentFile, declared, document_body},
-    links::redirect_target,
-    listings::{listed, rail_tree, recent_notes},
+    listings::{listed, rail_tree},
     music::most_listened,
-    notes::{note_children, note_folders},
     outputs::{File, Output, Page, Rendered, by_path},
-    posts::posts,
     resolve::resolve,
-    summaries::document_summary,
-    tags::{tag_description, tag_index, tag_members, tag_pages},
 };
 use crate::{
     diagnostics::{Diagnostic, Diagnostics},
     markdown,
+    paths::INDEX,
     route::Route,
     views::{
         self, ViewContext,
-        data::{DocumentPage, FrontPage, Gathered, NotePage, StreamPage, TagPage, TagsPage},
+        data::{Block, DocumentPage, FrontPage, Gathered, NotePage, PostsPage, TagPage, TagsPage},
     },
 };
 
@@ -35,9 +39,14 @@ use crate::{
 /// [`super::outputs::outputs`], this doesn't wait for the other files.
 #[query]
 pub async fn pages(cx: &Cx) -> BTreeMap<PathBuf, File> {
-    let (documents, tags) = futures_util::join!(cx.get(document_pages()), cx.get(tag_pages()));
-    let others = documents.iter().chain(&*tags).cloned();
-    by_path(cx, site_pages().into_iter().chain(others))
+    let of_sections = cx.all(CONFIG.sections().map(section_pages)).await;
+    let mut pages: Vec<_> = [Page::Front, Page::NotFound]
+        .map(|page| File::page(page, None))
+        .into();
+    pages.extend(of_sections.iter().flat_map(|pages| pages.iter().cloned()));
+    pages.extend(redirecting(cx, &pages).await);
+    pages.extend(cx.get(alternates()).await.iter().cloned());
+    by_path(cx, pages)
 }
 
 impl Query for Page {
@@ -46,14 +55,7 @@ impl Query for Page {
     async fn run(self, cx: &Cx) -> Self::Output {
         match self {
             Page::Front => front(cx).await,
-            Page::Stream(stream) => index(cx, stream).await,
-            Page::Tags => {
-                let index = cx.get(tag_index()).await;
-                let tags: Vec<_> = (index.iter())
-                    .map(|(tag, documents)| (tag.clone(), documents.len()))
-                    .collect();
-                render(cx, TagsPage(tags), views::tags::index).await
-            }
+            Page::Index(section) => index(cx, section).await,
             Page::Tag(tag) => {
                 let documents = cx.get(tag_members(tag.clone())).await;
                 let page = TagPage {
@@ -64,96 +66,142 @@ impl Query for Page {
                 render(cx, page, views::tags::tag).await
             }
             Page::Document(file) => document(cx, file).await,
-            Page::Credits => {
-                let credits = DocumentFile::of_page(SitePage::Credits);
-                let page = document_page(cx, credits, None).await;
-                render(cx, page, views::credits::index).await
-            }
             Page::NotFound => render(cx, (), views::not_found::index).await,
-            Page::Moved(route) => render(cx, route, views::page::redirect).await,
+            Page::Moved(route) => render(cx, route, views::frame::redirect).await,
         }
     }
 }
 
 // --- Private implementation details ---
 
-/// The pages that are there whatever documents there are.
-fn site_pages() -> Vec<File> {
-    let others = [Page::Front, Page::Tags, Page::Credits, Page::NotFound];
-    let pages = Stream::ALL.map(Page::Stream).into_iter().chain(others);
-    let about = Output::page(Page::Moved(Route::Front));
-    pages
-        .map(|page| File::page(page, None))
-        .chain([File::new(OLD_ABOUT, about, None)])
-        .collect()
-}
-
-/// The page of each document in a section, and what leads to it from elsewhere: notes that only
-/// redirect, and the address that its title gives if that is another.
+/// The pages of a section, and what leads to them from elsewhere.
 #[query]
-async fn document_pages(cx: &Cx) -> Vec<File> {
-    let documents = cx.get(catalogue()).await;
-    let own = documents.in_sections.iter();
-    let own =
-        own.map(|document| File::page(Page::Document(document.clone()), Some(document.path())));
-    let mut pages: Vec<_> = own.collect();
-    let targets = cx
-        .all(documents.redirects.iter().map(redirect_target))
-        .await;
-    for (redirect, target) in documents.redirects.iter().zip(targets) {
-        if let Some(target) = &*target {
-            let page = Output::page(Page::Moved(target.clone()));
-            let path = redirect.route().output();
-            pages.push(File::new(path, page, Some(redirect.path())));
+async fn section_pages(cx: &Cx, section: SectionId) -> Vec<File> {
+    let documents = cx.get(documents_of(section)).await;
+    let documents = documents.iter().map(|document| {
+        let page = Page::Document(document.clone());
+        File::page(page, Some(document.path()))
+    });
+    let mut pages: Vec<_> = documents.collect();
+    match section.kind {
+        Kind::Posts => pages.push(File::page(Page::Index(section), None)),
+        Kind::Notes => {
+            let tree = cx.get(note_tree(section)).await;
+            let redirects = tree.redirects();
+            let targets = redirects.iter().map(|note| redirect_target(*note));
+            for (redirect, target) in redirects.iter().zip(cx.all(targets).await) {
+                if let Some(target) = &*target {
+                    let page = Output::page(Page::Moved(target.into()));
+                    let path = Route::from(*redirect).output();
+                    pages.push(File::new(path, page, Some(redirect.path())));
+                }
+            }
         }
+        Kind::Tags => {
+            pages.push(File::page(Page::Index(section), None));
+            pages.extend(tag_pages(cx).await);
+        }
+        Kind::Page => {}
     }
-    let summaries = cx
-        .all(documents.in_sections.iter().map(document_summary))
-        .await;
-    for (document, summary) in documents.in_sections.iter().zip(summaries) {
-        if let Some(id) = document.location().alternate_id(&summary.title) {
-            let alternate = Location {
-                id,
-                ..document.location().clone()
-            };
-            let page = Output::page(Page::Moved(document.route()));
-            pages.push(File {
-                yields: true,
-                ..File::new(Route::of(&alternate).output(), page, Some(document.path()))
-            });
+    pages
+}
+
+/// The page of each tag, and where its old names lead.
+async fn tag_pages(cx: &Cx) -> Vec<File> {
+    let (index, tags) = futures_util::join!(cx.get(tag_index()), cx.get(tags_file()));
+    let file = tags_path();
+    let page = |tag: &Tag| File::page(Page::Tag(tag.clone()), Some(&file));
+    let mut pages: Vec<_> = index.keys().map(page).collect();
+    for (alias, tag) in tags.iter().flat_map(|tags| &tags.aliases) {
+        if index.contains_key(tag) {
+            let path = Route::Tag(alias.clone()).output();
+            let page = Output::page(Page::Moved(Route::Tag(tag.clone())));
+            pages.push(File::new(path, page, Some(&file)));
         }
     }
     pages
 }
 
-/// Where a page about the site used to be, which is now on the front page.
-const OLD_ABOUT: &str = "about/index.html";
+/// The addresses that the site lists as leading to one of its `pages`.
+async fn redirecting(cx: &Cx, pages: &[File]) -> Vec<File> {
+    let routes = pages.iter().filter_map(|page| page.as_page()?.route());
+    let routes: HashMap<_, _> = routes.map(|route| (route.url(), route)).collect();
+    let file = redirects_path();
+    let mut redirecting = Vec::new();
+    for (from, to) in cx.get(redirects()).await.iter() {
+        let Some(route) = routes.get(to) else {
+            let error = format!("{from:?} redirects to {to:?}, where there is no page");
+            cx.report(Diagnostic::error(&file, error));
+            continue;
+        };
+        let page = Output::page(Page::Moved(route.clone()));
+        let path = PathBuf::from(from.trim_start_matches('/')).join(INDEX);
+        redirecting.push(File::new(path, page, Some(&file)));
+    }
+    redirecting
+}
 
-async fn index(cx: &Cx, stream: Stream) -> Rendered {
-    let posts = listed(cx, &cx.get(posts(stream)).await).await;
-    let page = StreamPage { stream, posts };
-    render(cx, page, views::stream::index).await
+/// The addresses that the titles of documents give, where those are not the documents' own.
+#[query]
+async fn alternates(cx: &Cx) -> Vec<File> {
+    let documents = &cx.get(catalogue()).await.in_sections;
+    let summaries = cx.all(documents.iter().map(document_summary)).await;
+    let alternates = documents
+        .iter()
+        .zip(summaries)
+        .filter_map(|(document, summary)| {
+            let alternate = document.location().alternate(&summary.title)?;
+            let page = Output::page(Page::Moved(document.into()));
+            let path = Route::from(&alternate).output();
+            Some(File {
+                yields: true,
+                ..File::new(path, page, Some(document.path()))
+            })
+        });
+    alternates.collect()
+}
+
+async fn index(cx: &Cx, section: SectionId) -> Rendered {
+    match section.kind {
+        Kind::Posts => {
+            let posts = listed(cx, &cx.get(posts(section)).await).await;
+            render(cx, PostsPage { section, posts }, views::posts::index).await
+        }
+        Kind::Tags => {
+            let index = cx.get(tag_index()).await;
+            let tags = index
+                .iter()
+                .map(|(tag, documents)| (tag.clone(), documents.len()));
+            let page = TagsPage {
+                section,
+                tags: tags.collect(),
+            };
+            render(cx, page, views::tags::index).await
+        }
+        Kind::Notes | Kind::Page => unreachable!("a document is the page of the section"),
+    }
 }
 
 async fn front(cx: &Cx) -> Rendered {
-    let about = DocumentFile::of_page(SitePage::About);
-    let newest = async |stream, count: usize| {
-        let all = cx.get(posts(stream)).await;
-        listed(cx, &all[..all.len().min(count)]).await
-    };
+    let introduction = DocumentFile::at(&introduction_path()).expect("it is a document");
+    let blocks = CONFIG.sections().filter_map(|section| {
+        let count = section.on_front_page.as_ref()?.count;
+        Some(async move {
+            Block {
+                section,
+                documents: listed(cx, &cx.get(newest(section, count)).await).await,
+            }
+        })
+    });
     // At once: reading the music library takes longer than most pages do.
-    let (listening, introduction, posts, updates, notes) = futures_util::join!(
+    let (listening, introduction, blocks) = futures_util::join!(
         cx.get(most_listened()),
-        cx.get(document_body(about)),
-        newest(Stream::Blog, 3),
-        newest(Stream::Updates, 5),
-        async { listed(cx, &cx.get(recent_notes()).await).await }
+        cx.get(document_body(introduction)),
+        join_all(blocks),
     );
     let page = FrontPage {
-        about: introduction,
-        posts,
-        updates,
-        notes,
+        introduction,
+        blocks,
         listening,
     };
     render(cx, page, views::frontpage::index).await
@@ -170,26 +218,29 @@ async fn document(cx: &Cx, file: DocumentFile) -> Rendered {
             return Rendered::default();
         }
     };
-    let is_note = file.is_note();
-    let page = document_page(cx, file, hero_alt).await;
-    match is_note {
-        true => {
-            let tree = cx.get(rail_tree()).await;
-            let page = NotePage { note: page, tree };
-            render(cx, page, views::notes::note).await
-        }
-        false => render(cx, page, views::stream::post).await,
-    }
-}
-
-async fn document_page(cx: &Cx, file: DocumentFile, hero_alt: Option<String>) -> DocumentPage {
     let children = cx.get(note_children(&file)).await;
-    DocumentPage {
+    let page = DocumentPage {
         summary: cx.get(document_summary(&file)).await,
         body: cx.get(document_body(&file)).await,
         hero_alt,
-        folders: cx.get(note_folders(file)).await,
+        folders: cx.get(note_folders(&file)).await,
         children: cx.all(children.iter().map(document_summary)).await,
+    };
+    let section = file.location().section;
+    let section = section.expect("the introduction has no page of its own");
+    match section.kind {
+        Kind::Posts => render(cx, page, views::posts::post).await,
+        Kind::Notes => {
+            let tree = cx.get(rail_tree(section)).await;
+            let page = NotePage {
+                section,
+                note: page,
+                tree,
+            };
+            render(cx, page, views::notes::note).await
+        }
+        Kind::Page => render(cx, page, views::page::page).await,
+        Kind::Tags => unreachable!("a section of tags has no documents"),
     }
 }
 
@@ -258,7 +309,7 @@ mod tests {
             let page = Output::page(Page::Document(of(slug)));
             assert_eq!(at(&format!("blog/{slug}/index.html")), page);
         }
-        let moved = Output::page(Page::Moved(of("c").route()));
+        let moved = Output::page(Page::Moved((&of("c")).into()));
         assert_eq!(at("blog/another/index.html"), moved);
         // Only the two whose titles give the same address are reported.
         assert_eq!(
@@ -291,11 +342,11 @@ mod tests {
 
         for page in [
             Page::Front,
-            Page::Stream(Stream::Blog),
-            Page::Stream(Stream::Updates),
+            Page::Index(SectionId::named("blog")),
+            Page::Index(SectionId::named("updates")),
             Page::Tag("news".into()),
             Page::Document(document("content/blog/new/index.md")),
-            Page::Credits,
+            Page::Document(document("content/credits.md")),
         ] {
             let rendered = site.get(page.clone()).await;
             assert_eq!(problems(&site, page.clone()).await, [""; 0], "{page:?}");
@@ -318,5 +369,17 @@ mod tests {
             let error = format!("it redirects to {target:?}, {error}");
             assert_eq!(errors, [format!("error: content/notes/Old.md: {error}")]);
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn addresses_that_redirect_lead_to_pages() {
+        let path = "content/redirects.toml";
+        let site = TestSite::fixture();
+        let outputs = site.get(outputs()).await;
+        let about = &outputs[&PathBuf::from("about/index.html")];
+        assert_eq!(*about, Output::page(Page::Moved(Route::Front)));
+        let errors = errors_after(|site| site.save(path, "\"/old/\" = \"/gone/\"")).await;
+        let error = "\"/old/\" redirects to \"/gone/\", where there is no page";
+        assert_eq!(errors, [format!("error: {path}: {error}")]);
     }
 }

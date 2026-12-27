@@ -3,23 +3,34 @@
 //! does hiding the rail on wide pages; script adds the filter and note ages, and
 //! remembers whether the rail is hidden.
 
+use std::{collections::HashMap, sync::Arc};
+
+use chrono::{DateTime, Utc};
 use paxhtml::{Document, Element, bumpalo::Bump, html};
-use paxsite_content::DocumentId;
+use paxsite_content::{
+    DocumentFile, DocumentId, SectionId, Summary,
+    notes::{Child, Folder, Leaf},
+    slugify,
+};
 
 use super::{
     ViewContext,
-    data::{Branch, DocumentPage, NotePage},
+    data::{DocumentPage, NotePage},
     document::{self, CONTENTS, Rendered},
-    page::{PageInfo, page},
+    frame::{self, PageInfo},
 };
 use crate::{
     components::{A, AProps, display_timestamp},
     route::Route,
-    section::Section,
 };
 
-pub fn note<'a>(context: ViewContext<'a>, NotePage { note, tree }: &NotePage) -> Document<'a> {
+pub fn note<'a>(context: ViewContext<'a>, page: &NotePage) -> Document<'a> {
     let bump = context.bump;
+    let NotePage {
+        section,
+        note,
+        tree,
+    } = page;
     let summary = &note.summary;
     if !note.body.has_separator {
         context.markdown.diagnostics.error(
@@ -32,9 +43,9 @@ pub fn note<'a>(context: ViewContext<'a>, NotePage { note, tree }: &NotePage) ->
     }
 
     let Rendered { article, contents } = document::render(context, note);
-    let rail = rail(context, note, tree, contents);
+    let rail = rail(context, *section, note, tree, contents);
 
-    page(
+    frame::page(
         context,
         PageInfo::of(note),
         html! { in bump;
@@ -53,10 +64,70 @@ pub fn note<'a>(context: ViewContext<'a>, NotePage { note, tree }: &NotePage) ->
     )
 }
 
+/// A row of the notes rail: a note, or a folder that may have its own page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Branch {
+    /// Ids of notes beneath a folder start with this; a note's is its id.
+    pub path: DocumentId,
+    pub label: String,
+    pub route: Option<String>,
+    /// Last touch of this note, or of the freshest note under this folder.
+    pub at: Option<DateTime<Utc>>,
+    pub children: Vec<Branch>,
+}
+
+/// A folder's children as rows of the rail: folders first, then notes, each by name. A folder
+/// holding only its own page is a note. `path` is the folder's own, as slugs, and `summaries`
+/// has every note.
+pub fn branches(
+    folder: &Folder,
+    path: &[String],
+    summaries: &HashMap<&DocumentFile, Arc<Summary>>,
+) -> Vec<Branch> {
+    let leaf = |note: &DocumentFile| {
+        let summary = &summaries[note];
+        Branch {
+            path: summary.location.id.clone(),
+            label: summary.title.clone(),
+            route: Some(summary.url_path()),
+            at: Some(summary.date()),
+            children: vec![],
+        }
+    };
+    let mut branches: Vec<Branch> = folder
+        .children
+        .values()
+        .filter_map(|child| match child {
+            Child::Folder(folder) if folder.is_leaf() => folder.page().map(leaf),
+            Child::Folder(folder) => {
+                let notes = folder.notes();
+                if notes.is_empty() {
+                    return None;
+                }
+                let path = [path, &[slugify(&folder.name)]].concat();
+                let dates = notes.iter().map(|note| summaries[*note].date());
+                Some(Branch {
+                    label: folder.name.clone(),
+                    route: folder.page().map(|note| note.location().url_path()),
+                    at: dates.max(),
+                    children: branches(folder, &path, summaries),
+                    path,
+                })
+            }
+            Child::Leaf(Leaf::Note(note)) => Some(leaf(note)),
+            Child::Leaf(Leaf::Redirect(_)) => None,
+        })
+        .filter(|b| !b.label.trim().is_empty())
+        .collect();
+    branches.sort_by_cached_key(|b| (b.children.is_empty(), b.label.to_lowercase()));
+    branches
+}
+
 // --- Private implementation details ---
 
 fn rail<'a>(
     context: ViewContext<'a>,
+    section: SectionId,
     current: &DocumentPage,
     tree: &[Branch],
     contents: Option<Element<'a>>,
@@ -65,9 +136,9 @@ fn rail<'a>(
     // Notes with child pages keep the tree open on narrow screens.
     let open = (!current.children.is_empty()).then(|| paxhtml::Attribute::boolean(bump, "checked"));
     html! { in bump;
-        <nav ariaLabel={Section::Notes.name()} class="notes-rail stack">
+        <nav ariaLabel={section.title} class="notes-rail stack">
             <div class="rail-heading">
-                <A href={Route::Section(Section::Notes).url()}>"Index"</A>
+                <A href={Route::Section(section).url()}>"Index"</A>
                 <label r#for="rail-hide" class="rail-hide" title="Hide the notes index">
                     <span class="rail-icon" ariaHidden="true"></span>
                 </label>
@@ -163,14 +234,13 @@ fn row_inner<'a>(bump: &'a Bump, branch: &Branch) -> Element<'a> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use super::*;
     use crate::views::testing::{self, document_page, render_document};
 
     #[test]
     fn a_note_without_a_more_separator_is_an_error() {
         let page = NotePage {
+            section: SectionId::named("notes"),
             note: document_page(testing::note(&["A"]), "All of it.", None),
             tree: Arc::default(),
         };

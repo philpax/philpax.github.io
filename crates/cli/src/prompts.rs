@@ -5,7 +5,10 @@ use std::fmt::Display;
 use anyhow::Context;
 use chrono::{DateTime, NaiveDateTime, NaiveTime, Utc};
 use inquire::{MultiSelect, Select, Text, validator::Validation};
-use paxsite_content::{DocumentMetadata, FrontMatter, Tag, TagConfig, tags_path};
+use paxsite_content::{
+    DocumentMetadata, FrontMatter,
+    tags::{Tag, TagConfig, tags_path},
+};
 
 /// Asks for one of `options`, each a label and its value. Labels don't have to be unique.
 pub(crate) fn select<T>(message: &str, options: Vec<(impl Display, T)>) -> anyhow::Result<T> {
@@ -71,8 +74,8 @@ impl PostAnswers {
 // --- Private implementation details ---
 
 fn current_tags(current: Option<&DocumentMetadata>) -> &[Tag] {
-    let taxonomies = current.and_then(|current| current.taxonomies.as_ref());
-    taxonomies.map_or(&[], |taxonomies| &taxonomies.tags)
+    let tags = current.and_then(|current| current.tags.as_deref());
+    tags.unwrap_or_default()
 }
 
 /// Asks for a date and time. The prompt shows `default` without fractions of a second, but if it is
@@ -172,7 +175,7 @@ mod tests {
         };
         let mut metadata = post.metadata;
         // The CLI replaces aliases when it reads a document.
-        metadata.taxonomies.as_mut().unwrap().tags = vec!["music".into(), "ai".into()];
+        metadata.tags = Some(vec!["music".into(), "ai".into()]);
         let mut answers = PostAnswers {
             title: metadata.title.clone(),
             short: String::new(),

@@ -2,21 +2,18 @@
 //! summaries and dated one-line rows.
 
 use paxhtml::{Element, bumpalo::Bump, html};
-use paxsite_content::slugify;
+use paxsite_content::{SectionId, Summary, slugify};
 
 use super::{
     ViewContext,
     components::{document_time, draft_label, folder_path, gap, summary_meta},
-    data::{Listed, Summary},
+    data::Listed,
 };
-use crate::{
-    components::{A, AProps, Heading, HeadingProps},
-    section::Section,
-};
+use crate::components::{A, AProps, Heading, HeadingProps};
 
-pub fn section_head(bump: &Bump, section: Section) -> Element<'_> {
-    let lede = section.lede().map(|lede| html! { in bump; {lede} });
-    page_head(bump, html! { in bump; {section.name()} }, lede)
+pub fn section_head(bump: &Bump, section: SectionId) -> Element<'_> {
+    let lede = section.lede.map(|lede| html! { in bump; {lede} });
+    page_head(bump, html! { in bump; {section.title} }, lede)
 }
 
 /// The heading that opens every index, tag page and plain page.
@@ -88,10 +85,10 @@ fn summary<'a>(context: ViewContext<'a>, document: &Listed) -> Element<'a> {
     let summary = &document.summary;
     let Summary { source_path, .. } = &**summary;
     let title = context.line(&summary.title_markdown, source_path);
-    let short = match summary.is_note() {
-        true => (summary.excerpt.as_deref()).map(|excerpt| html! { in bump; {excerpt} }),
-        false => (summary.short.as_ref()).map(|short| context.line(short, source_path)),
-    };
+    let short = summary.short.as_ref();
+    let short = short.map(|short| context.line(short, source_path));
+    let excerpt = || Some(html! { in bump; {summary.excerpt.as_deref()?} });
+    let short = short.or_else(excerpt);
     html! { in bump;
         <article class="summary">
             <Heading level={3} id={slugify(&summary.title)} contains_link={true}>

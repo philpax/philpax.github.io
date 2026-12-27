@@ -1,13 +1,11 @@
-use paxsite_content::Stream;
+use paxsite_content::{
+    CONFIG, SectionId, description, document_summary, generation_date, posts::posts,
+};
 use paxsite_engine::{Cx, query};
 
 use super::{
-    context::generation_date,
-    documents::description,
     outputs::{File, Output, Rendered, TextOutput},
-    posts::posts,
     resolve::resolve,
-    summaries::document_summary,
 };
 use crate::{
     diagnostics::Diagnostics,
@@ -18,8 +16,8 @@ use crate::{
 
 /// An RSS feed. It never has drafts, even on a site with them.
 #[query]
-pub async fn feed(cx: &Cx, stream: Stream) -> Rendered {
-    let posts = cx.get(posts(stream)).await;
+pub async fn feed(cx: &Cx, section: SectionId) -> Rendered {
+    let posts = cx.get(posts(section)).await;
     let summaries = cx.all(posts.iter().map(document_summary)).await;
     let posts = posts.iter().zip(summaries);
     let posts: Vec<_> = posts.filter(|(_, summary)| !summary.draft).collect();
@@ -41,14 +39,15 @@ pub async fn feed(cx: &Cx, stream: Stream) -> Rendered {
         diagnostics: &found,
         resolved: &resolved,
     };
-    let xml = feed::feed(stream, &items, context, date);
+    let xml = feed::feed(section, &items, context, date);
     Rendered::checked(cx, xml, found.take())
 }
 
 pub fn files() -> Vec<File> {
-    let file = |stream| {
-        let feed = Output::Text(TextOutput::Feed(stream));
-        File::new(Asset::Feed(stream).output(), feed, None)
-    };
-    Stream::ALL.map(file).to_vec()
+    let sections = CONFIG.sections().filter(|section| section.feed.is_some());
+    let files = sections.map(|section| {
+        let feed = Output::Text(TextOutput::Feed(section));
+        File::new(Asset::Feed(section).output(), feed, None)
+    });
+    files.collect()
 }

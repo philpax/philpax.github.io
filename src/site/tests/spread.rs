@@ -1,14 +1,13 @@
 //! How far changes spread. Each test makes one edit to the fixture site, asks for every page,
 //! and looks at which were rendered again.
 
+use paxsite_content::{CheckedLinks, DocumentBody, Raw, checked_links};
 use paxsite_engine::files::Text;
 
 use super::*;
 use crate::site::{
     Output,
-    documents::{DocumentBody, Raw},
     feeds::Feed,
-    links::{CheckedLinks, checked_links},
     outputs::{Page, outputs},
     resolve::Highlight,
 };
@@ -72,7 +71,7 @@ async fn edit_of_an_uncommitted_post_renders_only_that_page() {
     let post = "content/blog/new/index.md";
     let text = site.files().text(FIRST_POST);
     site.save(post, text.replace("The first post", "Another post"));
-    assert!(site.rendered().await.contains(&"Feed(Blog)".to_string()));
+    assert!(site.rendered().await.contains(&"Feed(blog)".to_string()));
     site.replace(post, "Third, loose", "Third, looser");
     assert_eq!(site.rendered().await, ["blog/new/index.md"]);
 }
@@ -138,7 +137,12 @@ async fn note_rename_reaches_rail_tags_and_parent() {
     assert_eq!(notes_rendered.len(), notes);
     assert_eq!(
         others,
-        ["#building", "Front", "Tags", "blog/first-post/index.md",]
+        [
+            "#building",
+            "Front",
+            "Index(tags)",
+            "blog/first-post/index.md",
+        ]
     );
 }
 
@@ -152,9 +156,9 @@ async fn post_title_edit_skips_notes() {
         [
             "#building",
             "#news",
-            "Feed(Blog)",
+            "Feed(blog)",
             "Front",
-            "Stream(Blog)",
+            "Index(blog)",
             "blog/first-post/index.md",
         ]
     );
@@ -191,29 +195,4 @@ async fn heading_rename_rechecks_inbound_links() {
     let ran = site.ran();
     let checked = ran.of::<CheckedLinks>();
     assert_eq!(checked, [&checked_links(document("content/notes/A.md"))]);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn link_to_draft_follows_drafts_setting() {
-    let site = TestSite::fixture();
-    let link = "[soon](../blog/unfinished/index.md)\n\n<!-- more -->";
-    site.save("content/notes/A.md", link);
-    assert_eq!(report(&site).await, [""; 0]);
-    assert_eq!(
-        report(&site.without_drafts()).await,
-        ["error: content/notes/A.md: broken .md link '../blog/unfinished/index.md'"]
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn link_to_new_redirect_is_an_error() {
-    let site = TestSite::fixture();
-    site.save("content/notes/A.md", "[old](B.md)\n\n<!-- more -->");
-    site.save("content/notes/B.md", "Text.\n\n<!-- more -->");
-    assert_eq!(report(&site).await, [""; 0]);
-    site.save("content/notes/B.md", "#REDIRECT=Projects/Engine.md");
-    assert_eq!(
-        report(&site).await,
-        ["error: content/notes/A.md: broken .md link 'B.md'"]
-    );
 }

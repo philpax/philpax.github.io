@@ -1,0 +1,4 @@
+# Addresses that redirect to a page and have no document of their own.
+
+# The page about the site is on the front page now.
+"/about/" = "/"

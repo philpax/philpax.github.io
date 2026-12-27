@@ -1,29 +1,31 @@
 use paxhtml::{Document, Element, html};
-use paxsite_content::{CONFIG, slugify, tags_path};
+use paxsite_content::{
+    CONFIG, slugify,
+    tags::{tags_path, tags_section},
+};
 
 use super::{
     ViewContext,
     components::{tag_label, tag_link},
     data::{Listed, TagPage, TagsPage},
+    frame::{PageInfo, narrow},
     listings::{index_row, page_head, section_head, summary_list},
-    page::{PageInfo, narrow},
 };
 use crate::{
     components::{A, AProps},
     counts::pluralize,
     route::Route,
-    section::Section,
 };
 
-pub fn index<'a>(context: ViewContext<'a>, TagsPage(tags): &TagsPage) -> Document<'a> {
+pub fn index<'a>(context: ViewContext<'a>, page: &TagsPage) -> Document<'a> {
     let bump = context.bump;
-    let mut tags = tags.clone();
+    let mut tags = page.tags.clone();
     tags.sort_by(|(a, a_count), (b, b_count)| b_count.cmp(a_count).then_with(|| a.cmp(b)));
     let max = tags.iter().map(|(_, count)| *count).max().unwrap_or(1);
 
     let content = html! { in bump;
         <>
-            {section_head(bump, Section::Tags)}
+            {section_head(bump, page.section)}
             <div class="index-groups">
                 {index_row(
                     bump,
@@ -45,13 +47,7 @@ pub fn index<'a>(context: ViewContext<'a>, TagsPage(tags): &TagsPage) -> Documen
             </div>
         </>
     };
-    let description = format!("All tags on {}", CONFIG.name);
-    let info = PageInfo::new(
-        Route::Section(Section::Tags),
-        Some("Tags".to_string()),
-        description,
-    );
-    narrow(context, info, content)
+    narrow(context, PageInfo::of_section(page.section), content)
 }
 
 pub fn tag<'a>(context: ViewContext<'a>, page: &TagPage) -> Document<'a> {
@@ -62,7 +58,7 @@ pub fn tag<'a>(context: ViewContext<'a>, page: &TagPage) -> Document<'a> {
     let content = html! { in bump;
         <>
             {page_head(bump, tag_label(bump, tag), description)}
-            <p><A href={Route::Section(Section::Tags).url()}>"All tags →"</A></p>
+            <p><A href={Route::Section(tags_section()).url()}>"All tags →"</A></p>
             {page.documents.is_empty().then(|| html! { in bump;
                 <p class="empty-message">"nothing has this tag"</p>
             })}
@@ -86,10 +82,10 @@ fn tag_groups<'a>(context: ViewContext<'a>, documents: &[Listed]) -> Element<'a>
     let bump = context.bump;
     html! { in bump;
         <div class="index-groups">
-            #{Section::NAV.into_iter().filter_map(|section| {
-                let label = format!("{}s", section.document()?);
+            #{CONFIG.sections().filter_map(|section| {
+                let label = format!("{}s", section.noun?);
                 let mut group: Vec<_> = documents.iter()
-                    .filter(|document| Section::of(document.summary.document_type()) == Some(section))
+                    .filter(|document| document.summary.location.section == Some(section))
                     .collect();
                 group.sort_by(|a, b| {
                     let (a, b) = (&a.summary, &b.summary);
@@ -112,25 +108,20 @@ mod tests {
     use std::sync::Arc;
 
     use chrono::TimeZone as _;
-    use paxsite_content::{DocumentType, Stream, parse_markdown};
+    use paxsite_content::{Kind, SectionId, Summary, parse_markdown};
 
     use super::*;
-    use crate::views::{
-        data::Summary,
-        testing::{self, render, render_document},
-    };
-
-    const BLOG: DocumentType = DocumentType::Post(Stream::Blog);
-    const UPDATE: DocumentType = DocumentType::Post(Stream::Updates);
+    use crate::views::testing::{self, render, render_document};
 
     /// Published and last changed on these days of January 2025.
-    fn document(kind: DocumentType, title: &str, day: u32, modified_day: u32) -> Listed {
+    fn document(section: &str, title: &str, day: u32, modified_day: u32) -> Listed {
         let date = |day| chrono::Utc.with_ymd_and_hms(2025, 1, day, 0, 0, 0).unwrap();
-        let mut summary = match kind {
-            DocumentType::Note => testing::note(&["shared"]),
+        let section = SectionId::named(section);
+        let mut summary = match section.kind {
+            Kind::Notes => testing::note(&["shared"]),
             _ => testing::post("shared"),
         };
-        summary.location.document_type = kind;
+        summary.location.section = Some(section);
         summary = Summary {
             title: title.into(),
             title_markdown: parse_markdown(title),
@@ -159,7 +150,10 @@ mod tests {
     #[test]
     fn tags_are_listed_by_use_and_then_by_name() {
         let tags = [("b", 1), ("c", 2), ("a", 1)];
-        let tags = TagsPage(tags.map(|(tag, count)| (tag.into(), count)).into());
+        let tags = TagsPage {
+            section: tags_section(),
+            tags: tags.map(|(tag, count)| (tag.into(), count)).into(),
+        };
         let (html, _) = render_document(|context| index(context, &tags));
         let at = |tag: &str| html.find(&format!("href=\"/tags/{tag}/\"")).unwrap();
         assert!(at("c") < at("a") && at("a") < at("b"));
@@ -168,9 +162,9 @@ mod tests {
     #[test]
     fn tag_page_separates_document_types_with_identical_ids() {
         let html = render_tag(vec![
-            document(DocumentType::Note, "The note", 1, 4),
-            document(BLOG, "The post", 2, 2),
-            document(UPDATE, "The update", 3, 3),
+            document("notes", "The note", 1, 4),
+            document("blog", "The post", 2, 2),
+            document("updates", "The update", 3, 3),
         ]);
         let html = html.split_whitespace().collect::<Vec<_>>().join(" ");
         let posts = html.find("<h2 id=\"posts\">").unwrap();
@@ -198,7 +192,7 @@ mod tests {
 
     #[test]
     fn note_only_tag_omits_empty_groups() {
-        let html = render_tag(vec![document(DocumentType::Note, "The note", 1, 4)]);
+        let html = render_tag(vec![document("notes", "The note", 1, 4)]);
         assert!(html.contains("<h2 id=\"notes\">"));
         assert!(!html.contains("<h2 id=\"posts\">"));
         assert!(!html.contains("<h2 id=\"updates\">"));
@@ -207,10 +201,10 @@ mod tests {
     #[test]
     fn tag_groups_sort_posts_by_publication_and_notes_by_modification() {
         let documents = [
-            document(BLOG, "Old post", 1, 5),
-            document(DocumentType::Note, "Old note", 3, 3),
-            document(DocumentType::Note, "New note", 1, 4),
-            document(BLOG, "New post", 2, 2),
+            document("blog", "Old post", 1, 5),
+            document("notes", "Old note", 3, 3),
+            document("notes", "New note", 1, 4),
+            document("blog", "New post", 2, 2),
         ];
         let (html, _) = render(|context| tag_groups(context, &documents));
         assert!(html.find("New post").unwrap() < html.find("Old post").unwrap());

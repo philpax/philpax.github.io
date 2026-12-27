@@ -11,6 +11,8 @@ paxsite-content = { path = "crates/content" }
 paxsite-engine = { path = "crates/engine" }
 paxsite-music = { path = "crates/music" }
 paxsite-testing = { path = "crates/testing" }
+futures-util = "0.3"
+tokio = "1"
 
 anyhow = "1.0"
 serde = { version = "1.0", features = ["derive"] }
@@ -55,6 +57,7 @@ toml = "0.8.12"
 toml_edit = "0.22"
 toml-datetime-compat = { version = "0.3.0", features = ["chrono"] }
 sha2 = "0.10"
+percent-encoding = "2"
 # An alpha release, so it is pinned exactly.
 lightningcss = { version = "=1.0.0-alpha.72", default-features = false, features = ["bundler"] }
 oxc = { version = "0.156", features = ["codegen", "minifier", "semantic", "transformer"] }
@@ -76,7 +79,7 @@ memchr = "2"
 mime_guess = "2"
 notify = "9"
 parking_lot = "0.12"
-percent-encoding = "2"
+percent-encoding = { workspace = true }
 tower = { version = "0.5", default-features = false, features = ["util"] }
 tower-http = { version = "0.7", features = ["fs"] }
 
@@ -95,8 +98,8 @@ image = { workspace = true }
 resvg = { workspace = true }
 ttf-parser = { workspace = true }
 sha2 = { workspace = true }
-futures-util = "0.3"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+futures-util = { workspace = true }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 lightningcss = { workspace = true }
 oxc = { workspace = true }
 # Runs the library that grows the gardens in the margins.
@@ -109,6 +112,7 @@ ttf2woff2 = { version = "0.13", default-features = false }
 clap = { version = "4.6.10", features = ["derive"] }
 
 [dev-dependencies]
+paxsite-content = { workspace = true, features = ["testing"] }
 paxsite-testing = { workspace = true }
 tokio-tungstenite = "0.29"
 reqwest = { workspace = true }

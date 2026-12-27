@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use paxsite_content::Stream;
+use paxsite_content::SectionId;
 
 use super::*;
 use crate::site::{
@@ -84,6 +84,6 @@ async fn static_files_are_where_they_are_in_their_directory() {
     let outputs = site.get(outputs()).await;
     let static_page = Output::File("static/other/index.html".into());
     assert_eq!(outputs[Path::new("other/index.html")], static_page);
-    let posts = Output::page(Page::Stream(Stream::Blog));
+    let posts = Output::page(Page::Index(SectionId::named("blog")));
     assert_eq!(outputs[Path::new("blog/index.html")], posts);
 }

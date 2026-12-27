@@ -1,22 +1,23 @@
 use paxhtml::{Attribute, Document, Element, bumpalo::Bump, html};
-use paxsite_content::{CONFIG, SitePage, Stream, slugify};
+use paxsite_content::{
+    CONFIG, FrontPage as SectionBlock, ListStyle, SectionId, introduction_path, slugify,
+};
 
 use super::{
     ViewContext,
-    data::{FrontPage, ListenedAlbum},
+    data::{Block, FrontPage, ListenedAlbum},
+    frame::{self, PageInfo},
     listings::{dated_list, summary_list},
-    page::{self, PageInfo},
 };
 use crate::{
     components::{A, AProps, Heading, HeadingProps, link_or_text},
     route::{Asset, Route},
-    section::Section,
 };
 
 pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> Document<'a> {
     let bump = context.bump;
     let listening = &page.listening;
-    let introduction = context.document(&page.about.root, &SitePage::About.path());
+    let introduction = context.document(&page.introduction.root, &introduction_path());
     // Elsewhere buttons: `(image in static/88x31, site)`.
     let list_88x31 = [
         ("philpax.png", "https://philpax.me"),
@@ -29,9 +30,9 @@ pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> Document<'a> {
         ("88x31.png", "https://eightyeightthirty.one"),
     ];
 
-    page::page(
+    frame::page(
         context,
-        PageInfo::new(Route::Front, None, CONFIG.description),
+        PageInfo::new(Route::Front, None, &CONFIG.description),
         html! { in bump;
             <div class="frame-narrow home-page stack">
                 <section class="page-column" ariaLabel="Introduction">
@@ -39,23 +40,16 @@ pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> Document<'a> {
                     <div class="prose">{introduction}</div>
                 </section>
 
-                {block(bump, Block {
-                    title: "Recent writing",
-                    ..Block::of(Section::Stream(Stream::Blog))
-                }, summary_list(context, &page.posts, "5"))}
+                #{page.blocks.iter().filter_map(|block| section_block(context, block))}
 
-                {block(bump, Block::of(Section::Stream(Stream::Updates)), dated_list(context, &page.updates))}
-
-                {block(bump, Block::of(Section::Notes), dated_list(context, &page.notes))}
-
-                {(!listening.albums.is_empty()).then(|| block(bump, Block {
+                {(!listening.albums.is_empty()).then(|| block(bump, BlockProps {
                     title: listening.title,
                     href: listening.href.clone(),
                     feed: None,
                     colours: Colours::Tone("listening"),
                 }, listening_list(bump, &listening.albums)))}
 
-                {block(bump, Block {
+                {block(bump, BlockProps {
                     title: "Elsewhere",
                     href: None,
                     feed: None,
@@ -78,7 +72,7 @@ pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> Document<'a> {
 
 // --- Private implementation details ---
 
-struct Block<'s> {
+struct BlockProps<'s> {
     title: &'s str,
     /// The page with the rest, if there is one.
     href: Option<String>,
@@ -86,30 +80,32 @@ struct Block<'s> {
     colours: Colours,
 }
 
-impl Block<'_> {
-    /// For the newest documents in a section.
-    fn of(section: Section) -> Self {
-        Self {
-            title: section.name(),
-            href: Some(Route::Section(section).url()),
-            feed: match section {
-                Section::Stream(stream) => Some(Asset::Feed(stream)),
-                Section::Notes | Section::Tags | Section::Credits => None,
-            },
-            colours: Colours::Section(section),
-        }
-    }
+/// The newest documents of a section. `None` if the section has no place on the front page.
+fn section_block<'a>(context: ViewContext<'a>, block: &Block) -> Option<Element<'a>> {
+    let Block { section, documents } = block;
+    let SectionBlock { title, style, .. } = section.on_front_page.as_ref()?;
+    let props = BlockProps {
+        title,
+        href: Some(Route::Section(*section).url()),
+        feed: section.feed.as_ref().map(|_| Asset::Feed(*section)),
+        colours: Colours::Section(*section),
+    };
+    let list = match style {
+        ListStyle::Summaries => summary_list(context, documents, "5"),
+        ListStyle::Dated => dated_list(context, documents),
+    };
+    Some(self::block(context.bump, props, list))
 }
 
 enum Colours {
-    Section(Section),
+    Section(SectionId),
     /// For a block that is no section: the name of its colour in the stylesheet.
     Tone(&'static str),
 }
 
-fn block<'a>(bump: &'a Bump, props: Block, children: Element<'a>) -> Element<'a> {
+fn block<'a>(bump: &'a Bump, props: BlockProps, children: Element<'a>) -> Element<'a> {
     let colours = match props.colours {
-        Colours::Section(section) => Attribute::new(bump, "data-section", section.directory()),
+        Colours::Section(section) => Attribute::new(bump, "data-section", section.name),
         Colours::Tone(tone) => Attribute::new(bump, "data-tone", tone),
     };
     let feed = props.feed;
@@ -138,7 +134,7 @@ fn listening_list<'a>(bump: &'a Bump, albums: &[ListenedAlbum]) -> Element<'a> {
                         <img class="listening-cover" src={src.clone()} alt="" loading="lazy" />
                     },
                     None => html! { in bump;
-                        <span class="listening-cover" ariaHidden="true" style={format!("--cover: var(--c-{}-solid)", Section::ALL[i % Section::ALL.len()].token())}>
+                        <span class="listening-cover" ariaHidden="true" style={cover_style(i)}>
                             {initials(&album.album)}
                         </span>
                     },
@@ -162,6 +158,13 @@ fn listening_list<'a>(bump: &'a Bump, albums: &[ListenedAlbum]) -> Element<'a> {
             })}
         </ol>
     }
+}
+
+/// Albums without a picture have the colours of the sections, in turn.
+fn cover_style(index: usize) -> String {
+    let section = CONFIG.sections().cycle().nth(index);
+    let name = section.map_or("", |section| section.name);
+    format!("--cover: var(--c-{name}-solid)")
 }
 
 /// The first letters of a title's first two words, or its first two letters if one word.

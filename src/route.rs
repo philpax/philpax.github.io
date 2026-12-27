@@ -3,38 +3,46 @@
 use std::path::{Path, PathBuf};
 
 use paxhtml::RoutePath;
-use paxsite_content::{CONFIG, DocumentType, Location, SitePage, Stream, Tag};
-
-use crate::section::Section;
+use paxsite_content::{
+    CONFIG, DocumentFile, Kind, Location, SectionId,
+    tags::{Tag, tags_section},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Route {
     Front,
-    /// The index page of a section. For the notes, this is the note `content/notes/index.md`.
-    Section(Section),
+    /// The own page of a section. It can be a document.
+    Section(SectionId),
     Tag(Tag),
     /// GitHub Pages serves this for unknown paths.
     NotFound,
-    /// A post, an update or a note.
+    /// A document in a section.
     Document(Location),
 }
 
-impl Route {
-    pub fn of(location: &Location) -> Self {
-        match location.document_type {
-            DocumentType::Note if location.is_notes_root() => Self::Section(Section::Notes),
-            DocumentType::Post(_) | DocumentType::Note => Self::Document(location.clone()),
-            DocumentType::Page(SitePage::About) => Self::Front,
-            DocumentType::Page(SitePage::Credits) => Self::Section(Section::Credits),
+impl From<&Location> for Route {
+    fn from(location: &Location) -> Self {
+        match location.section {
+            None => Self::Front,
+            Some(section) if location.is_section_page() => Self::Section(section),
+            Some(_) => Self::Document(location.clone()),
         }
     }
+}
 
-    pub fn section(&self) -> Option<Section> {
+impl From<&DocumentFile> for Route {
+    fn from(document: &DocumentFile) -> Self {
+        document.location().into()
+    }
+}
+
+impl Route {
+    pub fn section(&self) -> Option<SectionId> {
         match self {
             Self::Front | Self::NotFound => None,
             Self::Section(section) => Some(*section),
-            Self::Tag(_) => Some(Section::Tags),
-            Self::Document(location) => Section::of(location.document_type),
+            Self::Tag(_) => Some(tags_section()),
+            Self::Document(location) => location.section,
         }
     }
 
@@ -57,11 +65,13 @@ impl Route {
         let (directory, name) = match self {
             Self::Front => ("pages", "index".to_string()),
             Self::NotFound => ("pages", "404".to_string()),
-            Self::Section(Section::Notes) => (Section::Notes.directory(), "index".to_string()),
-            Self::Section(section) => ("pages", section.directory().to_string()),
-            Self::Tag(tag) => (Section::Tags.directory(), tag.clone()),
+            Self::Section(section) => match section.kind {
+                Kind::Notes => (section.name, "index".to_string()),
+                Kind::Posts | Kind::Tags | Kind::Page => ("pages", section.name.to_string()),
+            },
+            Self::Tag(tag) => (tags_section().name, tag.clone()),
             Self::Document(location) => {
-                let directory = location.document_type.dir_name().unwrap_or("pages");
+                let directory = location.section.map_or("pages", |section| section.name);
                 (directory, location.id.join("-"))
             }
         };
@@ -76,7 +86,7 @@ pub enum Asset {
     Script,
     Icon,
     Favicon,
-    Feed(Stream),
+    Feed(SectionId),
 }
 
 impl Asset {
@@ -101,8 +111,8 @@ impl Route {
     fn path(&self) -> RoutePath {
         match self {
             Self::Front => RoutePath::new([], None),
-            Self::Section(section) => RoutePath::new([section.directory()], None),
-            Self::Tag(tag) => RoutePath::new([Section::Tags.directory(), tag], None),
+            Self::Section(section) => RoutePath::new([section.name], None),
+            Self::Tag(tag) => RoutePath::new([tags_section().name, tag], None),
             Self::NotFound => RoutePath::new([], "404.html".to_string()),
             Self::Document(location) => location.route_path(),
         }
@@ -116,7 +126,7 @@ impl Asset {
             Self::Script => "scripts.js".to_string(),
             Self::Icon => "icon.png".to_string(),
             Self::Favicon => "favicon.ico".to_string(),
-            Self::Feed(stream) => format!("{}.rss", stream.dir_name()),
+            Self::Feed(section) => format!("{}.rss", section.name),
         };
         RoutePath::new([], name)
     }
@@ -128,12 +138,13 @@ mod tests {
 
     #[test]
     fn a_document_is_on_the_page_that_shows_it() {
-        let of = |path: &str| Route::of(&Location::of(Path::new(path)).unwrap());
+        let of = |path: &str| Route::from(&Location::of(Path::new(path)).unwrap());
+        let section = |name| Route::Section(SectionId::named(name));
         let urls = |route: Route| (route.url(), route.preview_url());
         let expected = |url: &str, preview: &str| (url.to_string(), preview.to_string());
         assert_eq!(of("content/about.md"), Route::Front);
-        assert_eq!(of("content/credits.md"), Route::Section(Section::Credits));
-        assert_eq!(of("content/notes/index.md"), Route::Section(Section::Notes));
+        assert_eq!(of("content/credits.md"), section("credits"));
+        assert_eq!(of("content/notes/index.md"), section("notes"));
         assert_eq!(
             urls(of("content/notes/A/B_c.md")),
             expected("/notes/a/b-c/", "/og-images/notes/a-b-c.png")

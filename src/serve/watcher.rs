@@ -11,6 +11,7 @@ use notify::{
     Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _,
     event::{AccessKind, AccessMode, CreateKind, ModifyKind, RenameMode},
 };
+use paxsite_content::{HEAD, head_log};
 use paxsite_engine::is_temporary;
 use tokio::{
     sync::mpsc,
@@ -19,7 +20,6 @@ use tokio::{
 
 use crate::{
     diagnostics::warn,
-    git,
     layout::{ROOTS, source_directories},
 };
 
@@ -49,7 +49,7 @@ impl Changes {
             waiting: Waiting::default(),
             watcher: RecommendedWatcher::new(send, config)?,
             // Git adds a line to it for each commit and each switch to another.
-            head_log: git::head_log(root),
+            head_log: head_log(root),
         };
         // The root is watched for the source directories themselves, which can go and come back.
         let head_logs = changes.head_log.as_deref().and_then(Path::parent);
@@ -117,7 +117,7 @@ impl Changes {
         };
         for path in event.paths {
             if self.head_log.as_ref() == Some(&path) {
-                self.waiting.look_after(COMMITTED, git::HEAD.into());
+                self.waiting.look_after(COMMITTED, HEAD.into());
             } else if let Some(happened) = Happened::of(&event.kind, &path)
                 && let Ok(inside) = path.strip_prefix(&self.root)
                 && concerns_sources(inside)
@@ -138,7 +138,7 @@ impl Changes {
         for root in ROOTS {
             self.waiting.look_after(NOW, root.into());
         }
-        self.waiting.look_after(COMMITTED, git::HEAD.into());
+        self.waiting.look_after(COMMITTED, HEAD.into());
     }
 
     /// Watches everything in a directory, if it is there.
@@ -350,7 +350,7 @@ mod tests {
         changes.add(Ok(lost));
         let roots: BTreeSet<_> = ROOTS.iter().map(PathBuf::from).collect();
         assert_eq!(changes.next().await.unwrap(), roots);
-        assert_eq!(reported(&mut changes).await, paths([git::HEAD]));
+        assert_eq!(reported(&mut changes).await, paths([HEAD]));
         std::fs::write(root.join("content/new/file"), "").unwrap();
         let reported = reported(&mut changes).await;
         assert!(
@@ -375,14 +375,14 @@ mod tests {
         let new = PathBuf::from("content/new");
         let start = Instant::now();
         waiting.look_after(Happened::NewDirectory.delays(), new.clone());
-        waiting.look_after(COMMITTED, git::HEAD.into());
+        waiting.look_after(COMMITTED, HEAD.into());
         // A little later than each is due, since the clock goes on meanwhile.
         for (after, expected) in [
             (20, &["content/new"][..]),
-            (80, &[git::HEAD, "content/new"]),
+            (80, &[HEAD, "content/new"]),
             (450, &[]),
             (600, &["content/new"]),
-            (1100, &[git::HEAD]),
+            (1100, &[HEAD]),
             (9999, &[]),
         ] {
             let looked = waiting.take(start + Duration::from_millis(after));

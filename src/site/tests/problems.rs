@@ -1,15 +1,14 @@
 //! What is wrong with a site, and what isn't.
 
+use paxsite_content::catalogue;
+
 use super::*;
-use crate::site::{catalogue::catalogue, outputs::Page, static_files::DIRECTORIES};
+use crate::site::{outputs::Page, static_files::DIRECTORIES};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_document_that_cannot_be_read_says_why() {
     for (contents, error) in [
-        (
-            &b"+++\nunknown = 1\n+++\n"[..],
-            "invalid note frontmatter: ",
-        ),
+        (&b"+++\nunknown = 1\n+++\n"[..], "invalid frontmatter: "),
         (&[0xff], "the file is not UTF-8 text"),
     ] {
         let errors = errors_after(|site| site.save("content/notes/A.md", contents)).await;
@@ -22,7 +21,7 @@ async fn a_document_that_cannot_be_read_says_why() {
 #[tokio::test(flavor = "multi_thread")]
 async fn dates_that_git_cannot_say_are_errors_until_it_can() {
     let site = TestSite::fixture();
-    site.files().break_git(true);
+    site.files().repository.set_broken(true);
     // Dates are only asked for again after a new commit.
     site.commit(5);
     let note = "content/notes/Projects/Engine.md";
@@ -35,7 +34,7 @@ async fn dates_that_git_cannot_say_are_errors_until_it_can() {
     }
 
     // A file without commits is no error, and saving a file asks for its dates again.
-    site.files().break_git(false);
+    site.files().repository.set_broken(false);
     site.save("content/notes/New.md", "New.\n\n<!-- more -->\n");
     site.save(note, site.files().text(note));
     let found = report(&site).await;
@@ -78,12 +77,12 @@ async fn posts_and_pages_that_are_not_there() {
 async fn a_directory_that_cannot_be_read_is_an_error_until_it_can() {
     let site = TestSite::fixture();
     let directory = "content/notes/Projects";
-    site.files().lock(directory, true);
+    site.files().disk.lock(directory, true);
     site.changed(directory);
     let errors = report(&site).await;
     let error = format!("error: {directory}: it can't be read: permission denied");
     assert!(errors.contains(&error), "{errors:?}");
-    site.files().lock(directory, false);
+    site.files().disk.lock(directory, false);
     site.changed(directory);
     assert_eq!(report(&site).await, [""; 0]);
 }

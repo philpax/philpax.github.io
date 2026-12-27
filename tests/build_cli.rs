@@ -79,7 +79,7 @@ fn errors_exit_1_and_leave_output_untouched() {
     let errors = String::from_utf8(output.stderr).unwrap();
     for error in [
         "error: content/updates/small-news/index.md: \
-         invalid markdown file: missing front matter\n",
+         invalid frontmatter: there is no title\n",
         "error: content/notes/New.md: broken .md link 'Gone.md'\n",
         "error: assets/scripts/website.js: line 1, column 9: ",
         "Error: the site has 3 errors\n",

@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 
-use paxsite_content::Stream;
+use paxsite_content::SectionId;
 use paxsite_engine::{LocalDisk, sha256};
 
 use super::*;
-use crate::{icon, section::Section, styles};
+use crate::{icon, styles};
 
 #[test]
 fn a_card_is_drawn_in_its_sections_colours() {
@@ -29,8 +29,8 @@ fn a_card_is_drawn_in_its_sections_colours() {
         let is_near = |p: &&image::Rgba<u8>| (0..3).all(|i| near(p[i], colour[i]));
         image.pixels().filter(is_near).count()
     };
-    let [post, tag] = [Section::Stream(Stream::Blog), Section::Tags].map(|section| {
-        let colours = Arc::new(Colours::parse(&tokens, section.token()).unwrap());
+    let [post, tag] = ["blog", "tags"].map(SectionId::named).map(|section| {
+        let colours = Arc::new(Colours::parse(&tokens, section.name).unwrap());
         let card = Card::Title(Title {
             text: "A title".into(),
             ..Default::default()

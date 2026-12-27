@@ -1,18 +1,18 @@
 //! One renderer for posts, updates and notes. What is beside them on their pages is up to
-//! `stream.rs` and `notes.rs`.
+//! `posts.rs` and `notes.rs`.
 
 use paxhtml::{Element, bumpalo::Bump, html};
+use paxsite_content::{Kind, SectionId, notes::ParentFolder};
 
 use super::{
     ViewContext,
     components::{document_meta, gap, notes_index},
-    data::{DocumentPage, ParentFolder},
+    data::DocumentPage,
 };
 use crate::{
     components::{A, AProps, Heading, HeadingProps, link_or_text},
     markdown::{self, Origin, OutlineEntry},
     route::Route,
-    section::Section,
 };
 
 /// The heading of a document's contents, in the aside, the disclosure and the notes rail.
@@ -69,10 +69,14 @@ fn head<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Element<'a> {
             .url_path();
         html! { in bump; <img src={url} alt={alt} /> }
     });
+    let location = &summary.location;
+    let in_folders = location
+        .section
+        .filter(|_| location.is_of(Kind::Notes) && !location.is_section_page());
+    let breadcrumb = in_folders.map(|section| breadcrumb(bump, section, &document.folders));
     html! { in bump;
         <header class="document-header">
-            {(summary.is_note() && !summary.location.is_notes_root())
-                .then(|| breadcrumb(bump, &document.folders))}
+            {breadcrumb}
             <hgroup>
                 <Heading level={1} id={"page-title".to_string()}>{title}</Heading>
                 {short}
@@ -89,7 +93,7 @@ fn contents<'a>(context: ViewContext<'a>, document: &DocumentPage) -> Option<Ele
     let summary = &document.summary;
     let origin = Origin::own_page(&summary.source_path);
     let headings = markdown::outline(bump, context.markdown, &document.body.root, origin);
-    let minimum = match summary.is_note() {
+    let minimum = match summary.location.is_of(Kind::Notes) {
         true => 1,
         false => 2,
     };
@@ -130,11 +134,11 @@ fn toc_list<'a>(
     }
 }
 
-fn breadcrumb<'a>(bump: &'a Bump, folders: &[ParentFolder]) -> Element<'a> {
+fn breadcrumb<'a>(bump: &'a Bump, section: SectionId, folders: &[ParentFolder]) -> Element<'a> {
     html! { in bump;
         <nav ariaLabel="Breadcrumb" class="breadcrumb">
             <ol>
-                <li><A href={Route::Section(Section::Notes).url()}>{Section::Notes.name()}</A></li>
+                <li><A href={Route::Section(section).url()}>{section.title}</A></li>
                 #{folders.iter().map(|folder| html! { in bump;
                     <li>{link_or_text(bump, folder.url.as_deref(), &folder.name)}</li>
                 })}
@@ -147,11 +151,10 @@ fn breadcrumb<'a>(bump: &'a Bump, folders: &[ParentFolder]) -> Element<'a> {
 mod tests {
     use std::sync::Arc;
 
+    use paxsite_content::Summary;
+
     use super::*;
-    use crate::views::{
-        data::Summary,
-        testing::{self, document_page, note},
-    };
+    use crate::views::testing::{self, document_page, note};
 
     #[test]
     fn note_body_automatically_appends_child_excerpts_after_all_prose() {

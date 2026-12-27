@@ -4,10 +4,13 @@
 use std::fmt::Display;
 
 use paxhtml::{Element, builder::Builder, bumpalo::Bump, html};
-use paxsite_content::md::{Image, Link, Node, plain_text};
+use paxsite_content::{
+    Url,
+    md::{Anchors, Image, Link, Node, plain_text},
+};
 
 use super::{
-    Context, Mode, Origin, Url, components::code_block, footnotes::Footnotes, headings::Anchors,
+    Context, Mode, Origin, components::code_block, footnotes::Footnotes, urls::is_local_image,
 };
 use crate::{
     components::{Heading, HeadingProps, destination_class},
@@ -185,7 +188,7 @@ impl<'a, 'd> Converter<'a, 'd> {
 
     /// Whether an image beside the document has smaller versions.
     pub fn has_preview(&self, url: &str) -> bool {
-        if !Url::of(url).is_local_image() {
+        if !is_local_image(Url::of(url)) {
             return false;
         }
         let previews = &self.context.resolved.previews;
@@ -385,11 +388,11 @@ fn component_inside<'e>(element: &'e Element) -> Option<&'e str> {
 mod tests {
     use std::path::Path;
 
-    use paxsite_content::parse_markdown;
+    use paxsite_content::{Reference, parse_markdown};
 
     use super::*;
     use crate::markdown::{
-        Reference, Resolved,
+        Resolved,
         testing::{convert, convert_with_problems, origin, render, render_with, with_context},
     };
 
@@ -468,7 +471,7 @@ mod tests {
             "{html}"
         );
         assert!(
-            html.contains(r#"<a href="/blog/" class="link-post">the blog</a>"#),
+            html.contains(r#"<a href="/blog/" class="link-blog">the blog</a>"#),
             "{html}"
         );
 
@@ -476,7 +479,7 @@ mod tests {
         let origin = Origin::any_page(Path::new("content/blog/a/index.md"));
         let (html, _) = render(&parse_markdown(markdown), origin, Mode::Inline);
         assert!(
-            html.contains(r##"<a href="/blog/a/#below" class="link-post">below</a>"##),
+            html.contains(r##"<a href="/blog/a/#below" class="link-blog">below</a>"##),
             "{html}"
         );
     }
@@ -507,7 +510,7 @@ fn main() {}
         assert_eq!(html.matches("<section>").count(), 1);
         assert!(!html.contains(r#"class="prose""#));
         assert!(html.contains(
-            r##"<h2 id="a-heading-with-a-link"><a class="heading-anchor" href="#a-heading-with-a-link"># </a>A heading with <a href="/notes/foo" class="link-note">a link</a></h2>"##
+            r##"<h2 id="a-heading-with-a-link"><a class="heading-anchor" href="#a-heading-with-a-link"># </a>A heading with <a href="/notes/foo" class="link-notes">a link</a></h2>"##
         ));
         assert!(html.contains(r#"<pre><span class="code-language">rust</span><code>"#));
     }

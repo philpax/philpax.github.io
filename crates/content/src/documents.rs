@@ -8,14 +8,13 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use paxsite_content::{
-    DocumentMetadata, DocumentType, Location, SitePage, Source, inner_text,
+use paxsite_engine::{Cx, Diagnostic, files, query};
+
+use crate::{
+    DocumentMetadata, FileDates, Location, Source, inner_text,
     md::{Component, Node, Root},
     parse_markdown,
 };
-use paxsite_engine::{Cx, files, query};
-
-use crate::{diagnostics::Diagnostic, git::FileDates, route::Route, views::data::Body};
 
 /// The path of a document, with the place on the site that follows from it. There need not be such
 /// a file.
@@ -27,10 +26,6 @@ impl DocumentFile {
     pub fn at(path: &Path) -> Option<Self> {
         let location = Location::of(path)?;
         Some(Self(Arc::new((path.to_path_buf(), location))))
-    }
-
-    pub fn of_page(page: SitePage) -> Self {
-        Self::at(&page.path()).expect("the page is a document")
     }
 
     /// From the site root.
@@ -45,14 +40,6 @@ impl DocumentFile {
 
     pub fn location(&self) -> &Location {
         &self.0.1
-    }
-
-    pub fn is_note(&self) -> bool {
-        self.location().document_type == DocumentType::Note
-    }
-
-    pub fn route(&self) -> Route {
-        Route::of(self.location())
     }
 }
 
@@ -156,6 +143,17 @@ pub async fn document_body(cx: &Cx, document: DocumentFile) -> Body {
         ),
         _ => body("", None),
     }
+}
+
+/// The Markdown of a document.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Body {
+    /// All of it as one tree.
+    pub root: Node,
+    /// What comes before the separator, or everything if there is none.
+    pub description: Node,
+    pub has_separator: bool,
+    pub word_count: usize,
 }
 
 /// `rest` is what follows the separator, if there is one.

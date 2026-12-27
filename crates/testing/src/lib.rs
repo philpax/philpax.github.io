@@ -46,6 +46,18 @@ pub fn fixture() -> impl Iterator<Item = (PathBuf, &'static Path)> {
     std::iter::once(own).chain(shared.map(|path| (repository.join(path), path)))
 }
 
+/// The text of a file of the fixture site.
+pub fn fixture_text(path: impl AsRef<Path>) -> String {
+    let path = path.as_ref();
+    let mut parts = fixture();
+    let file = parts.find_map(|(from, part)| {
+        let file = from.join(path.strip_prefix(part).ok()?);
+        file.is_file().then_some(file)
+    });
+    let file = file.unwrap_or_else(|| panic!("the fixture has no {path:?}"));
+    std::fs::read_to_string(file).unwrap()
+}
+
 pub fn copy_fixture(root: &Path) {
     for (from, path) in fixture() {
         copy(&from, &root.join(path));

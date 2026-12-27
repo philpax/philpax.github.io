@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
+use paxsite_content::files_below;
 use paxsite_engine::{
     Cx,
     files::{self, sources},
@@ -10,7 +11,6 @@ use paxsite_engine::{
 
 use super::{
     bundles::sheet,
-    files::files_below,
     outputs::{File, Output},
 };
 use crate::{

@@ -6,45 +6,36 @@
 mod attachments;
 mod bundles;
 mod cards;
-mod catalogue;
 mod context;
-mod documents;
 mod embeds;
 mod feeds;
-mod files;
 mod fonts;
 mod gardens;
 mod icons;
-mod links;
 mod listings;
 mod music;
-mod notes;
 mod outputs;
 mod pages;
-mod posts;
 mod previews;
 mod resolve;
 mod served;
 mod static_files;
-mod summaries;
-mod tags;
 #[cfg(test)]
 pub mod tests;
 
 use std::{collections::BTreeSet, path::Path, sync::Arc, time::Duration};
 
+use paxsite_content::{Settings, catalogue, checked_links, tags::checked_tags};
 use paxsite_engine::{Cx, Disk, Engine, Event, Limits, files::file_hash, query};
 
 use crate::{
     diagnostics::{self, Diagnostic},
     layout,
 };
-use catalogue::catalogue;
 use gardens::checked_garden_names;
-use links::checked_links;
 use music::music;
 
-pub use context::{Context, Outside, RealOutside, Settings};
+pub use context::{Fonts, Network, RealNetwork};
 pub use embeds::MissingPost;
 pub use outputs::{Output, Rendered, TextOutput, outputs};
 pub use served::{ServedPage, served, version};
@@ -53,28 +44,27 @@ pub use served::{ServedPage, served, version};
 pub struct Site {
     engine: Engine,
     disk: Arc<dyn Disk>,
-    outside: Arc<dyn Outside>,
+    network: Arc<dyn Network>,
 }
 
 impl Site {
     /// Reads nothing yet. `on_event` is called with all that the engine does.
     pub fn new(
         disk: Arc<dyn Disk>,
-        outside: Arc<dyn Outside>,
+        network: Arc<dyn Network>,
         settings: Settings,
+        fonts: Fonts,
         limits: Limits,
         on_event: impl Fn(Event) + Send + Sync + 'static,
     ) -> Self {
         let cache = disk.root().join(layout::CACHE);
-        let context = Context {
-            settings,
-            outside: Arc::clone(&outside),
-        };
-        let engine = Engine::new(Arc::clone(&disk), cache, limits).with_context(context);
+        let engine = Engine::new(Arc::clone(&disk), cache, limits)
+            .with_context(settings)
+            .with_context(fonts);
         Self {
             engine: engine.with_hook(on_event),
             disk,
-            outside,
+            network,
         }
     }
 
@@ -86,9 +76,9 @@ impl Site {
         self.disk.root()
     }
 
-    /// What the site needs from outside, and what isn't here yet can be fetched with.
-    pub fn outside(&self) -> &Arc<dyn Outside> {
-        &self.outside
+    /// Whatever isn't here yet can be fetched with this.
+    pub fn network(&self) -> &Arc<dyn Network> {
+        &self.network
     }
 
     /// Everything that is wrong with what a query gives: errors first, and each once.
@@ -147,7 +137,12 @@ pub async fn everything(cx: &Cx) -> () {
         }
     }
     let links = cx.all(documents.all().map(checked_links));
-    futures_util::join!(links, cx.get(checked_garden_names()), cx.get(music()));
+    futures_util::join!(
+        links,
+        cx.get(checked_tags()),
+        cx.get(checked_garden_names()),
+        cx.get(music())
+    );
 }
 
 // --- Private implementation details ---

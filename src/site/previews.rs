@@ -2,16 +2,17 @@
 
 use std::path::PathBuf;
 
+use paxsite_content::{DocumentFile, catalogue, listing};
 use paxsite_engine::{Cx, files::sources, query};
 
 use super::{
     attachments::{directory_of, files_beside},
-    catalogue::catalogue,
-    documents::DocumentFile,
-    files::{image_size, listing},
     outputs::{File, Output},
 };
-use crate::previews::{self, Preview};
+use crate::{
+    previews::{self, Preview},
+    resize::Size,
+};
 
 /// Whether an image is large and beside a document, and so has previews.
 #[query]
@@ -50,6 +51,18 @@ pub async fn previews(cx: &Cx) -> Vec<File> {
     previews
 }
 
+// --- Private implementation details ---
+
+/// The size of an image, or `None` if it isn't one.
+#[query]
+async fn image_size(cx: &Cx, path: PathBuf) -> Option<Size> {
+    let format = image::ImageFormat::from_path(&path).ok()?;
+    // Only its first bytes are read.
+    let reader = image::ImageReader::with_format(cx.open(&path).ok()?, format);
+    let (width, height) = reader.into_dimensions().ok()?;
+    Some(Size { width, height })
+}
+
 #[cfg(test)]
 mod tests {
     use std::{collections::BTreeMap, path::Path};
@@ -64,6 +77,7 @@ mod tests {
         let site = TestSite::fixture();
         let wide = site
             .files()
+            .disk
             .read(Path::new("content/blog/first-post/wide.png"))
             .unwrap();
         site.save("content/blog/first-post/nested/wide.png", wide);

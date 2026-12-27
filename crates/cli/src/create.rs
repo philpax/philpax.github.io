@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use inquire::Text;
-use paxsite_content::{FrontMatter, MORE_SEPARATOR, Stream, note_path};
+use paxsite_content::{
+    CONFIG, FrontMatter, Kind, MORE_SEPARATOR, SectionId, notes::note_path, posts::post_path,
+};
 
 use crate::{
     content::{Content, read_tags},
@@ -10,21 +12,24 @@ use crate::{
     util::{create_file, open_in_editor},
 };
 
-pub(crate) fn create_content(root: &Path) -> anyhow::Result<()> {
-    let kinds = vec![
-        ("Blog post", Some(Stream::Blog)),
-        ("Update", Some(Stream::Updates)),
-        ("Note", None),
-    ];
-    let path = match prompts::select("What would you like to create?", kinds)? {
-        Some(stream) => {
-            let answers = PostAnswers::ask(&read_tags(root)?, None)?;
-            create_post(root, stream, &answers)?
+pub(crate) async fn create_content(root: &Path) -> anyhow::Result<()> {
+    // Those with a noun are the ones that have documents to create.
+    let sections = CONFIG.sections();
+    let sections = sections.filter_map(|section| Some((section.noun?, section)));
+    let section = prompts::select("What would you like to create?", sections.collect())?;
+    let path = match section.kind {
+        Kind::Posts => {
+            let answers = PostAnswers::ask(&read_tags(root).await?, None)?;
+            create_post(root, section, &answers)?
         }
-        None => {
+        Kind::Notes => {
             let title = Text::new("Title:").prompt()?;
-            let folder = select_note_folder(&Content::read(root)?, &[])?;
-            create_note(root, &folder, &title)?
+            let content = Content::read(root).await?;
+            let folder = select_note_folder(&content, section, &[])?;
+            create_note(root, section, &folder, &title)?
+        }
+        Kind::Tags | Kind::Page => {
+            anyhow::bail!("nothing can be created in {}", section.name)
         }
     };
     open_in_editor(&path)
@@ -33,22 +38,30 @@ pub(crate) fn create_content(root: &Path) -> anyhow::Result<()> {
 // --- Private implementation details ---
 
 /// Creates a draft, and gives the path of its file.
-fn create_post(root: &Path, stream: Stream, answers: &PostAnswers) -> anyhow::Result<PathBuf> {
+fn create_post(root: &Path, section: SectionId, answers: &PostAnswers) -> anyhow::Result<PathBuf> {
     let mut post = FrontMatter::new(&format!(
         "\nIntroduction paragraph.\n\n{MORE_SEPARATOR}\n\nFull content here.\n"
     ));
     answers.write(&mut post, None)?;
     post.set_draft(true);
-    let path = root.join(stream.post_path(&answers.title)?);
+    let path = root.join(post_path(section, &answers.title)?);
     create_file(&path, &post.to_string())?;
     Ok(path)
 }
 
-fn create_note(root: &Path, folder: &[String], title: &str) -> anyhow::Result<PathBuf> {
-    let path = root.join(note_path(&[folder, &[title.to_string()]].concat())?);
+fn create_note(
+    root: &Path,
+    section: SectionId,
+    folder: &[String],
+    title: &str,
+) -> anyhow::Result<PathBuf> {
+    let path = root.join(note_path(
+        section,
+        &[folder, &[title.to_string()]].concat(),
+    )?);
     let text = format!("Description here.\n\n{MORE_SEPARATOR}\n\nContent here.\n");
     create_file(&path, &text)?;
-    ensure_note_folder_indices(root, folder)?;
+    ensure_note_folder_indices(root, section, folder)?;
     Ok(path)
 }
 
@@ -68,10 +81,15 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_new_post_is_a_draft_with_the_answers() {
+    #[tokio::test]
+    async fn a_new_post_is_a_draft_with_the_answers() {
         let site = TestSite::of(&[]);
-        let path = create_post(site.root(), Stream::Updates, &answers("It's new!")).unwrap();
+        let path = create_post(
+            site.root(),
+            SectionId::named("updates"),
+            &answers("It's new!"),
+        )
+        .unwrap();
         let expected = "content/updates/its-new/index.md";
         assert_eq!(path, site.root().join(expected));
         assert_eq!(
@@ -80,16 +98,16 @@ mod tests {
              draft = true\n\n[taxonomies]\ntags = [\"ai\"]\n+++\n\n\
              Introduction paragraph.\n\n<!-- more -->\n\nFull content here.\n"
         );
-        let content = Content::read(site.root()).unwrap();
+        let content = Content::read(site.root()).await.unwrap();
         assert_eq!(content.posts().count(), 1);
     }
 
-    #[test]
-    fn a_new_note_is_in_folders_with_pages() {
+    #[tokio::test]
+    async fn a_new_note_is_in_folders_with_pages() {
         let site = TestSite::of(&[]);
         let folder = ["Projects".to_string(), "Big ideas".to_string()];
-        create_note(site.root(), &folder, "One more").unwrap();
-        let content = Content::read(site.root()).unwrap();
+        create_note(site.root(), SectionId::named("notes"), &folder, "One more").unwrap();
+        let content = Content::read(site.root()).await.unwrap();
         let labels: Vec<_> = content.notes().map(|note| note.label()).collect();
         assert_eq!(
             labels,
@@ -107,7 +125,7 @@ mod tests {
             ("content/blog/a-post/index.md", "A post."),
             ("content/notes/Loose/A_note.md", "A note."),
         ]);
-        let post = |title| create_post(site.root(), Stream::Blog, &answers(title));
+        let post = |title| create_post(site.root(), SectionId::named("blog"), &answers(title));
         let error = post("A post").unwrap_err().to_string();
         assert!(error.starts_with("File already exists: "), "{error}");
         assert_eq!(site.read("content/blog/a-post/index.md"), "A post.");
@@ -118,7 +136,7 @@ mod tests {
         assert!(!site.has("content/blog/index.md"));
 
         let folder = ["Loose".to_string()];
-        assert!(create_note(site.root(), &folder, "A note").is_err());
+        assert!(create_note(site.root(), SectionId::named("notes"), &folder, "A note").is_err());
         assert_eq!(site.read("content/notes/Loose/A_note.md"), "A note.");
         assert!(!site.has("content/notes/Loose/index.md"));
     }

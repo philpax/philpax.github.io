@@ -16,7 +16,7 @@ The root crate is in `src/`. It presents the content and runs the commands. All 
 | Crate | Contents | Depends on |
 |---|---|---|
 | `engine`, `engine-macros` | Running queries, reading files, and storing the results of slow work on disk. These crates contain nothing specific to the site. | |
-| `content` | The sections, the documents and their text, tags, links, summaries, and the configuration of the site | `engine` |
+| `content` | The sections, the documents and their text, tags, links, summaries, and the configuration of the site | `engine`, `music` |
 | `atproto` | Bluesky posts and their archives, and standard.site records | `engine`, `content` |
 | `fonts` | Finding the characters that each font needs, and cutting the fonts | `engine` |
 | `images` | Share images, previews of large images, and icons | `engine`, `fonts` |
@@ -105,13 +105,14 @@ Section {
     lede: Some("slightly more thought-out pieces"),
     noun: Some("Post"),
     kind: Kind::Posts,
+    description: None,
     feed: Some("The blog of Philpax, ..."),
     in_nav: true,
     on_front_page: Some(FrontPage { title: "Recent writing", count: 3, style: ListStyle::Summaries }),
 }
 ```
 
-The lede is the line under the title. The noun is the name of one document in the section.
+The lede is the line under the title. The noun is the name of one document in the section. The description is what search engines show for the page of the section, and defaults to the description of the site.
 
 The name of a section is also the name of its directory in `content/` and of its stylesheet. It is the first part of the section's URLs, and the value of `data-section` in the HTML. The routes, the navigation, the front page, the feeds, the share images and the menus of `paxsite-cli` are computed from the table. Other code names a section only where it links to that section in particular, such as the link to the credits in the footer.
 
@@ -124,7 +125,7 @@ The kind of a section determines how its documents are found and how its pages l
 | Kind | Documents | Pages |
 |---|---|---|
 | `Posts` | One folder for each post, ordered by date with the newest first | A list by year, and a page for each post |
-| `Notes` | A tree of files. The file name gives the title. | A page for each note, with the tree beside it |
+| `Notes` | A tree of files. The file name gives the title, unless the frontmatter has one. | A page for each note, with the tree beside it |
 | `Tags` | None. Other documents name the tags, and `content/tags.toml` describes them. | A list of tags, and a page for each tag with its documents |
 | `Page` | One file | One page |
 

@@ -130,10 +130,10 @@ fn block_name(component: &Component) -> Option<&'static str> {
 mod tests {
     use std::path::Path;
 
-    use paxsite_content::parse_markdown;
+    use paxsite_content::{Reference, parse_markdown};
 
     use crate::markdown::{
-        Embed, Mode, Origin, Reference, Resolved,
+        Embed, Mode, Origin, Resolved,
         testing::{convert, convert_with_problems, origin, render, render_with},
     };
 

@@ -22,8 +22,8 @@
 }
 .notes-index-entry h3 > a {
   min-width: 0;
-  --link-rest: var(--c-note);
-  --link-hover: color-mix(in oklab, var(--c-note) 78%, white);
+  --link-rest: var(--c-notes);
+  --link-hover: color-mix(in oklab, var(--c-notes) 78%, white);
 }
 .notes-index-status {
   margin-inline-start: auto;

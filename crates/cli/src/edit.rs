@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use inquire::Text;
-use paxsite_content::{note_folder, note_path, notes_dir};
+use paxsite_content::notes::{note_folder, note_path};
 
 use crate::{
     content::{Content, Document},
@@ -11,8 +11,8 @@ use crate::{
     util::{edit_frontmatter, open_in_editor},
 };
 
-pub(crate) fn edit_content(root: &Path) -> anyhow::Result<()> {
-    let content = Content::read(root)?;
+pub(crate) async fn edit_content(root: &Path) -> anyhow::Result<()> {
+    let content = Content::read(root).await?;
     if content.documents.is_empty() {
         println!("No content found.");
         return Ok(());
@@ -30,7 +30,7 @@ pub(crate) fn edit_content(root: &Path) -> anyhow::Result<()> {
     let mut actions = vec![("Open in editor", Action::Open)];
     if !document.is_note() {
         actions.push(("Edit metadata", Action::EditMetadata));
-    } else if !document.location.is_notes_root() {
+    } else if !document.location.is_section_page() {
         // The page of all notes has nowhere else to go.
         actions.push(("Rename/move", Action::Rename));
     }
@@ -58,7 +58,8 @@ fn rename_note(root: &Path, content: &Content, note: &Document) -> anyhow::Resul
     let names = note.location.display_path.split_last();
     let (title, folder) = names.context("the note has no name")?;
     let title = Text::new("Title:").with_default(title).prompt()?;
-    let mut to = select_note_folder(content, folder)?;
+    let section = note.location.section.context("the note is in no section")?;
+    let mut to = select_note_folder(content, section, folder)?;
     to.push(title);
     match move_note(root, note, &to)? {
         Some((from, to)) => println!("Moved {} -> {}", from.display(), to.display()),
@@ -75,12 +76,13 @@ fn move_note(
     note: &Document,
     to: &[String],
 ) -> anyhow::Result<Option<(PathBuf, PathBuf)>> {
+    let section = note.location.section.context("the note is in no section")?;
     let (old, new) = match note.is_folder_page() {
         true => {
             let folder = note.path.parent().context("the note is in no folder")?;
-            (folder, note_folder(to)?)
+            (folder, note_folder(section, to)?)
         }
-        false => (note.path.as_path(), note_path(to)?),
+        false => (note.path.as_path(), note_path(section, to)?),
     };
     if new == old || to == note.location.display_path {
         return Ok(None);
@@ -90,14 +92,11 @@ fn move_note(
     }
     anyhow::ensure!(!new.starts_with(old), "a folder can't be moved into itself");
 
-    ensure_note_folder_indices(root, &to[..to.len() - 1])?;
+    ensure_note_folder_indices(root, section, &to[..to.len() - 1])?;
     std::fs::rename(root.join(old), root.join(&new))?;
 
-    for directory in old
-        .ancestors()
-        .skip(1)
-        .take_while(|above| *above != notes_dir())
-    {
+    let all = note_folder(section, &[])?;
+    for directory in old.ancestors().skip(1).take_while(|above| *above != all) {
         let directory = root.join(directory);
         if std::fs::read_dir(&directory)?.next().is_some() {
             break;
@@ -122,25 +121,25 @@ mod tests {
         ])
     }
 
-    fn move_to(
+    async fn move_to(
         site: &TestSite,
         path: &str,
         to: &str,
     ) -> anyhow::Result<Option<(PathBuf, PathBuf)>> {
-        let content = Content::read(site.root()).unwrap();
+        let content = Content::read(site.root()).await.unwrap();
         let mut notes = content.notes();
         let note = notes.find(|note| note.path == Path::new(path)).unwrap();
         let to: Vec<_> = to.split('/').map(String::from).collect();
         move_note(site.root(), note, &to)
     }
 
-    #[test]
-    fn a_note_that_keeps_its_name_stays() {
+    #[tokio::test]
+    async fn a_note_that_keeps_its_name_stays() {
         let site = site();
-        let content = Content::read(site.root()).unwrap();
+        let content = Content::read(site.root()).await.unwrap();
         for note in content
             .notes()
-            .filter(|note| !note.location.is_notes_root())
+            .filter(|note| !note.location.is_section_page())
         {
             let to = &note.location.display_path;
             assert_eq!(move_note(site.root(), note, to).unwrap(), None);
@@ -148,10 +147,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_note_moves_and_leaves_no_empty_folder() {
+    #[tokio::test]
+    async fn a_note_moves_and_leaves_no_empty_folder() {
         let site = site();
-        let moved = move_to(&site, "content/notes/Loose/Note.md", "New folder/A note").unwrap();
+        let moved = move_to(&site, "content/notes/Loose/Note.md", "New folder/A note")
+            .await
+            .unwrap();
         let to = "content/notes/New_folder/A_note.md";
         assert_eq!(
             moved,
@@ -162,14 +163,16 @@ mod tests {
         assert!(!site.has("content/notes/Loose"));
     }
 
-    #[test]
-    fn the_page_of_a_folder_moves_with_its_folder() {
+    #[tokio::test]
+    async fn the_page_of_a_folder_moves_with_its_folder() {
         let site = site();
         let page = "content/notes/AI/index.md";
-        assert!(move_to(&site, page, "AI/Deeper/AI").is_err());
+        assert!(move_to(&site, page, "AI/Deeper/AI").await.is_err());
         assert!(site.has(page) && !site.has("content/notes/AI/Deeper"));
 
-        move_to(&site, page, "Subjects/Machine learning").unwrap();
+        move_to(&site, page, "Subjects/Machine learning")
+            .await
+            .unwrap();
         let folder = "content/notes/Subjects/Machine_learning";
         assert_eq!(site.read(&format!("{folder}/index.md")), "AI.");
         assert_eq!(site.read(&format!("{folder}/Large_models.md")), "Models.");
@@ -177,13 +180,19 @@ mod tests {
         assert!(!site.has("content/notes/AI"));
     }
 
-    #[test]
-    fn a_note_does_not_replace_another() {
+    #[tokio::test]
+    async fn a_note_does_not_replace_another() {
         let site = site();
-        let error = move_to(&site, "content/notes/Loose/Note.md", "AI/Large models").unwrap_err();
+        let error = move_to(&site, "content/notes/Loose/Note.md", "AI/Large models")
+            .await
+            .unwrap_err();
         assert!(error.to_string().starts_with("File already exists: "));
         assert_eq!(site.read("content/notes/AI/Large_models.md"), "Models.");
-        assert!(move_to(&site, "content/notes/Loose/Note.md", "AI/index").is_err());
+        assert!(
+            move_to(&site, "content/notes/Loose/Note.md", "AI/index")
+                .await
+                .is_err()
+        );
         assert_eq!(site.read("content/notes/AI/index.md"), "AI.");
     }
 }

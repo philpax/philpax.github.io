@@ -1,6 +1,5 @@
 +++
 title = "About"
-path = "about"
 +++
 
 G'day! I'm Philpax[^1], a creative polyglot programmer/engineer, and I'm passionate about computers, how we interact with them, and how we can use them to empower people. My real name is Mithun[^2], but let's keep that between friends, family and employers. I hark from the distant southern lands of Australia, and currently live in Sweden. Welcome to my humble website!

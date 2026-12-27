@@ -3,7 +3,11 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use paxsite_content::{CONFIG, HERO_IMAGE, SitePage, Stream, md::plain_text};
+use paxsite_content::{
+    CONFIG, DocumentFile, HERO_IMAGE, Kind, SectionId, Summary, dates, document_summary,
+    md::plain_text,
+    tags::{tag_description, tags_section},
+};
 use paxsite_engine::{
     Cx,
     files::{self, sources},
@@ -11,20 +15,15 @@ use paxsite_engine::{
 };
 
 use super::{
-    documents::DocumentFile,
-    files::dates,
     outputs::{File, Output, Page},
     pages::pages,
-    summaries::document_summary,
-    tags::tag_description,
 };
 use crate::{
     diagnostics::Diagnostic,
     icon,
     og_image::{self, Card, Colours, Og, Style, Theme, Title},
-    section::Section,
     styles,
-    views::{data::Summary, not_found},
+    views::not_found,
 };
 
 /// The image of every page. There are none if the tokens can't be read.
@@ -61,10 +60,10 @@ pub async fn cards(cx: &Cx) -> Vec<File> {
             _ => None,
         };
         let url = route.preview_url();
-        // Outside the sections, a page has the colours of the blog.
-        let section = route.section().unwrap_or(Section::Stream(Stream::Blog));
+        // Outside the sections, a page has the colours of the first.
+        let section = route.section().or(CONFIG.sections().next());
         let (_, colours) = (look.sections.iter())
-            .find(|(other, _)| *other == section)
+            .find(|(other, _)| Some(*other) == section)
             .expect("each section has colours");
         let og = Og::new(&url, card, Arc::clone(colours), Arc::clone(&style));
         images.push(File::new(
@@ -80,13 +79,13 @@ pub async fn cards(cx: &Cx) -> Vec<File> {
 
 struct Look {
     theme: Theme,
-    sections: Vec<(Section, Arc<Colours>)>,
+    sections: Vec<(SectionId, Arc<Colours>)>,
 }
 
 impl Look {
     fn parse(tokens: &str) -> anyhow::Result<Self> {
-        let sections = Section::ALL.into_iter().map(|section| {
-            let colours = Colours::parse(tokens, section.token())?;
+        let sections = CONFIG.sections().map(|section| {
+            let colours = Colours::parse(tokens, section.name)?;
             Ok((section, Arc::new(colours)))
         });
         Ok(Self {
@@ -107,27 +106,26 @@ async fn page_card(cx: &Cx, page: Page) -> Option<Card> {
             ..Default::default()
         })
     };
-    let index = |section: Section| titled(section.name(), section.lede());
     Some(match page {
         Page::Front => Card::Wordmark,
-        Page::Stream(stream) => index(Section::Stream(stream)),
-        Page::Tags => index(Section::Tags),
+        Page::Index(section) => titled(section.title, section.lede),
         Page::Tag(tag) => {
             let description = cx.get(tag_description(tag.clone())).await;
             Card::Title(Title {
                 text: tag,
-                label: Some(Section::Tags.name()),
+                label: Some(tags_section().title),
                 prefix: Some("#"),
                 subtitle: Option::as_ref(&description).map(plain_text),
                 ..Default::default()
             })
         }
-        Page::Document(document) => document_card(cx, document).await,
-        Page::Credits => {
-            let credits = DocumentFile::of_page(SitePage::Credits);
-            let credits = cx.get(document_summary(credits)).await;
-            titled(&credits.title, Section::Credits.lede())
-        }
+        Page::Document(document) => match document.location().section {
+            Some(section) if section.kind == Kind::Page => {
+                let summary = cx.get(document_summary(document)).await;
+                titled(&summary.title, section.lede)
+            }
+            _ => document_card(cx, document).await,
+        },
         Page::NotFound => titled(not_found::TITLE, Some(not_found::LEDE)),
         Page::Moved(_) => return None,
     })
@@ -146,7 +144,7 @@ async fn document_card(cx: &Cx, document: DocumentFile) -> Card {
     };
     Card::Title(Title {
         text: summary.title.clone(),
-        label: document.route().section().map(Section::name),
+        label: document.location().section.map(|section| section.title),
         subtitle: Some(dates_of(&summary, last_modified)),
         hero,
         ..Default::default()

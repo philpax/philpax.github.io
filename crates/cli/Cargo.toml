@@ -9,12 +9,13 @@ chrono = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 paxsite-content = { workspace = true }
+paxsite-engine = { workspace = true }
 inquire = "0.7"
 jacquard = { version = "0.12.0", features = ["loopback"] }
 # jacquard's OAuth client is now generic over an `HttpClient`; we pass a `reqwest::Client`
 # (the same backend jacquard uses, so reqwest's features unify across the build).
 reqwest = { workspace = true }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [dev-dependencies]
 paxsite-testing = { workspace = true }

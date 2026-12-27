@@ -3,13 +3,14 @@
 use std::{collections::BTreeSet, path::Path};
 
 use inquire::Text;
-use paxsite_content::{INDEX_FILENAME, MORE_SEPARATOR, note_folder};
+use paxsite_content::{INDEX_FILENAME, MORE_SEPARATOR, SectionId, notes::note_folder};
 
 use crate::{content::Content, prompts, util::create_file};
 
 /// Asks for a folder, starting from `initial`. A new one is only named, not created on disk.
 pub(crate) fn select_note_folder(
     content: &Content,
+    section: SectionId,
     initial: &[String],
 ) -> anyhow::Result<Vec<String>> {
     enum Step {
@@ -22,7 +23,7 @@ pub(crate) fn select_note_folder(
     let mut folder = initial.to_vec();
     loop {
         let mut options = vec![(">> Place note here <<".to_string(), Step::PlaceHere)];
-        let inside = subfolders(content, &folder).into_iter();
+        let inside = subfolders(content, section, &folder).into_iter();
         options.extend(inside.map(|name| (format!("{name}/"), Step::Enter(name.to_string()))));
         options.push((">> Create new folder <<".to_string(), Step::CreateNew));
         if !folder.is_empty() {
@@ -42,7 +43,7 @@ pub(crate) fn select_note_folder(
                     continue;
                 }
                 folder.push(name);
-                if let Err(error) = note_folder(&folder) {
+                if let Err(error) = note_folder(section, &folder) {
                     println!("{error}");
                     folder.pop();
                 }
@@ -55,10 +56,14 @@ pub(crate) fn select_note_folder(
 }
 
 /// Creates a default `index.md` in `folder` and in each folder that it is in, where there is none.
-pub(crate) fn ensure_note_folder_indices(root: &Path, folder: &[String]) -> anyhow::Result<()> {
+pub(crate) fn ensure_note_folder_indices(
+    root: &Path,
+    section: SectionId,
+    folder: &[String],
+) -> anyhow::Result<()> {
     for depth in 1..=folder.len() {
         let index = root
-            .join(note_folder(&folder[..depth])?)
+            .join(note_folder(section, &folder[..depth])?)
             .join(INDEX_FILENAME);
         if !index.exists() {
             let text = format!("{} notes.\n\n{MORE_SEPARATOR}\n", folder[depth - 1]);
@@ -70,8 +75,14 @@ pub(crate) fn ensure_note_folder_indices(root: &Path, folder: &[String]) -> anyh
 
 // --- Private implementation details ---
 
-fn subfolders<'a>(content: &'a Content, folder: &[String]) -> BTreeSet<&'a str> {
-    let folders = content.notes().map(|note| note.folder());
+fn subfolders<'a>(
+    content: &'a Content,
+    section: SectionId,
+    folder: &[String],
+) -> BTreeSet<&'a str> {
+    let notes = content.notes();
+    let notes = notes.filter(|note| note.location.section == Some(section));
+    let folders = notes.map(|note| note.folder());
     let inside = folders.filter_map(|other| other.strip_prefix(folder)?.first());
     inside.map(String::as_str).collect()
 }
@@ -91,7 +102,7 @@ mod tests {
         let site = TestSite::of(&[("content/notes/Projects/index.md", original)]);
         let folder = names("Projects/New Ideas/Nested");
         for folder in [&folder[..], &folder[..], &[]] {
-            ensure_note_folder_indices(site.root(), folder).unwrap();
+            ensure_note_folder_indices(site.root(), SectionId::named("notes"), folder).unwrap();
         }
         assert_eq!(site.read("content/notes/Projects/index.md"), original);
         assert_eq!(
@@ -105,8 +116,8 @@ mod tests {
         assert!(!site.has("content/notes/index.md"));
     }
 
-    #[test]
-    fn subfolders_are_those_that_hold_notes() {
+    #[tokio::test]
+    async fn subfolders_are_those_that_hold_notes() {
         let site = TestSite::of(&[
             ("content/notes/index.md", "Notes."),
             ("content/notes/Plain.md", "A note."),
@@ -114,9 +125,12 @@ mod tests {
             ("content/notes/Projects/Zeta/index.md", "Zeta."),
             ("content/notes/AI/Deep/Down/Note.md", "Down there."),
         ]);
-        let content = Content::read(site.root()).unwrap();
-        let of =
-            |folder: &[String]| -> Vec<_> { subfolders(&content, folder).into_iter().collect() };
+        let content = Content::read(site.root()).await.unwrap();
+        let of = |folder: &[String]| -> Vec<_> {
+            subfolders(&content, SectionId::named("notes"), folder)
+                .into_iter()
+                .collect()
+        };
         assert_eq!(of(&[]), ["AI", "Projects"]);
         assert_eq!(of(&names("Projects")), ["Big ideas", "Zeta"]);
         assert_eq!(of(&names("AI")), ["Deep"]);

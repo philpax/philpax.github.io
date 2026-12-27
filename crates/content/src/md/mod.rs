@@ -3,12 +3,15 @@
 
 mod component;
 
+use std::collections::HashSet;
+
 use comrak::{
     Arena,
     nodes::{AstNode, ListType, NodeValue},
 };
 
 pub use component::{Component, PrMeta};
+use paxhtml::util::slugify;
 
 /// A Markdown syntax tree, holding only what the site renders.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -179,6 +182,42 @@ pub fn inner_text(node: &Node, ignore_node: Option<fn(&Node) -> bool>) -> String
     let mut text = String::new();
     write_inner_text(node, ignore_node, &mut text);
     text
+}
+
+/// The anchor of each heading in a document: its text as a slug, and a number if an earlier one
+/// has the same.
+#[derive(Default)]
+pub struct Anchors<'d>(Vec<(&'d Node, String)>);
+
+impl<'d> Anchors<'d> {
+    pub fn of(root: &'d Node) -> Self {
+        let headings = root.descendants();
+        let headings = headings.filter(|node| matches!(node, Node::Heading(_)));
+        let mut taken = HashSet::new();
+        let anchors = headings.map(|heading| {
+            let slug = slugify(&plain_text(heading));
+            let mut anchor = slug.clone();
+            let mut number = 2;
+            while !taken.insert(anchor.clone()) {
+                anchor = format!("{slug}-{number}");
+                number += 1;
+            }
+            (heading, anchor)
+        });
+        Self(anchors.collect())
+    }
+
+    /// `heading` must be from the tree that these anchors were made of: nodes are compared by
+    /// address.
+    pub fn get(&self, heading: &Node) -> &str {
+        let mut anchors = self.0.iter();
+        let anchor = anchors.find(|(node, _)| std::ptr::eq(*node, heading));
+        anchor.map_or("", |(_, anchor)| anchor)
+    }
+
+    pub fn into_all(self) -> impl Iterator<Item = String> {
+        self.0.into_iter().map(|(_, anchor)| anchor)
+    }
 }
 
 // --- Private implementation details ---
@@ -380,6 +419,13 @@ mod tests {
                 "{markdown}"
             );
         }
+    }
+
+    #[test]
+    fn headings_with_the_same_text_have_anchors_of_their_own() {
+        let root = parse_markdown("# Same\n\n## Same 2\n\n# *Same*\n\n# Other\n\n# Same");
+        let anchors: Vec<_> = Anchors::of(&root).into_all().collect();
+        assert_eq!(anchors, ["same", "same-2", "same-3", "other", "same-4"]);
     }
 
     #[test]

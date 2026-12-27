@@ -1,5 +1,5 @@
 use paxhtml::{Element, bumpalo::Bump, html};
-use paxsite_content::Tag;
+use paxsite_content::tags::Tag;
 
 use crate::{
     components::{A, AProps},

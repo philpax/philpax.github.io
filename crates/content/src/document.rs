@@ -1,10 +1,14 @@
+//! What the file of a document says.
+
 use anyhow::Context;
 use serde::Deserialize;
 
 use crate::{
-    frontmatter,
-    location::{DocumentType, Location},
-    tags::Tag,
+    Kind, Location, frontmatter,
+    kinds::{
+        notes::{self, ProjectStatus},
+        tags::Tag,
+    },
 };
 
 /// Divides the start of a document, which is its description, from the rest.
@@ -20,7 +24,6 @@ pub enum Source {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedDocument {
-    /// A note's has no `datetime`, since its file doesn't give one.
     pub metadata: DocumentMetadata,
     /// Raw markdown text before the more separator (or the entire content if none).
     pub description_raw: String,
@@ -30,23 +33,16 @@ pub struct ParsedDocument {
 
 impl Source {
     pub fn parse(text: &str, location: &Location) -> anyhow::Result<Self> {
-        let (metadata, content_raw) = match location.document_type {
-            DocumentType::Note => {
-                if let Some(target) = text.trim().strip_prefix(REDIRECT_PREFIX) {
-                    return Ok(Self::Redirect(target.trim().to_string()));
-                }
-                parse_note(text, location).context("invalid note frontmatter")?
-            }
-            DocumentType::Post(_) | DocumentType::Page(_) => {
-                let split = frontmatter::split(text)?;
-                let (metadata, content) =
-                    split.context("invalid markdown file: missing front matter")?;
-                (parse_toml(metadata)?, content)
-            }
-        };
-        let (description_raw, rest_of_content_raw) = match content_raw.split_once(MORE_SEPARATOR) {
+        if location.is_of(Kind::Notes)
+            && let Some(target) = notes::redirect(text)
+        {
+            return Ok(Self::Redirect(target.to_string()));
+        }
+        let (toml, content) = frontmatter::split(text)?.unwrap_or(("", text));
+        let metadata = DocumentMetadata::parse(toml, location).context("invalid frontmatter")?;
+        let (description_raw, rest_of_content_raw) = match content.split_once(MORE_SEPARATOR) {
             Some((desc, rest)) => (desc.trim().to_string(), Some(rest.trim().to_string())),
-            None => (content_raw.to_string(), None),
+            None => (content.to_string(), None),
         };
         Ok(Self::Document(Box::new(ParsedDocument {
             metadata,
@@ -56,38 +52,80 @@ impl Source {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// The frontmatter of a document.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DocumentMetadata {
+    /// If a note doesn't give one, it is the name of its file.
     pub title: String,
     pub short: Option<String>,
     /// Plain text, not Markdown.
     pub authored_by: Option<String>,
-    #[serde(with = "toml_datetime_compat", default)]
     pub datetime: Option<chrono::DateTime<chrono::Utc>>,
-    #[serde(default)]
     pub draft: bool,
-    /// Only for notes.
-    pub status: Option<ProjectStatus>,
-    pub taxonomies: Option<DocumentTaxonomies>,
+    pub tags: Option<Vec<Tag>>,
     /// Present once this document has been published as a `site.standard.document`
     /// record on the PDS.
-    #[serde(default)]
     pub standard_site: Option<StandardSite>,
+    /// Only for notes.
+    pub status: Option<ProjectStatus>,
 }
 
 impl DocumentMetadata {
     pub fn titled(title: impl Into<String>) -> Self {
         Self {
             title: title.into(),
-            short: None,
-            authored_by: None,
-            datetime: None,
-            draft: false,
-            status: None,
-            taxonomies: None,
-            standard_site: None,
+            ..Self::default()
         }
     }
+
+    fn parse(toml: &str, location: &Location) -> anyhow::Result<Self> {
+        // The newline stands for the opening delimiter's line, so that errors give the line in the
+        // file.
+        let fields: Fields = toml::from_str(&format!("\n{toml}"))?;
+        let kind = location.section.map(|section| section.kind);
+        let names_by_path = kind.is_some_and(Kind::names_by_path);
+        let title = fields.title.or(names_by_path.then(|| location.title()));
+        let mut metadata = Self {
+            title: title.context("there is no title")?,
+            short: fields.short,
+            authored_by: fields.authored_by,
+            datetime: fields.datetime,
+            draft: fields.draft,
+            tags: fields.taxonomies.map(|taxonomies| taxonomies.tags),
+            standard_site: fields.standard_site,
+            status: None,
+        };
+        let mut others = fields.others;
+        if let Some(kind) = kind {
+            kind.read_fields(&mut others, &mut metadata)?;
+        }
+        if let Some(unknown) = others.keys().next() {
+            anyhow::bail!("unknown field {unknown:?}");
+        }
+        Ok(metadata)
+    }
+}
+
+/// What every document can have in its frontmatter.
+#[derive(Deserialize)]
+struct Fields {
+    title: Option<String>,
+    short: Option<String>,
+    authored_by: Option<String>,
+    #[serde(with = "toml_datetime_compat", default)]
+    datetime: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default)]
+    draft: bool,
+    taxonomies: Option<Taxonomies>,
+    standard_site: Option<StandardSite>,
+    #[serde(flatten)]
+    others: toml::Table,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Taxonomies {
+    tags: Vec<Tag>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -99,97 +137,12 @@ pub struct StandardSite {
     pub hash: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct DocumentTaxonomies {
-    pub tags: Vec<Tag>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProjectStatus {
-    pub kind: ProjectStatusKind,
-    /// Year the project reached this state, when it is known.
-    pub year: Option<i32>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ProjectStatusKind {
-    Active,
-    Done,
-    Paused,
-    Abandoned,
-}
-
-impl ProjectStatus {
-    /// An active project has nothing to date, so a year beside one is a mistake.
-    fn validate(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            !(self.kind == ProjectStatusKind::Active && self.year.is_some()),
-            "an active status does not take a year"
-        );
-        Ok(())
-    }
-}
-
-impl ProjectStatusKind {
-    /// The name shown in metadata, matching the frontmatter spelling.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Active => "active",
-            Self::Done => "done",
-            Self::Paused => "paused",
-            Self::Abandoned => "abandoned",
-        }
-    }
-}
-
-// --- Private implementation details ---
-
-const REDIRECT_PREFIX: &str = "#REDIRECT=";
-
-/// Gives a note's metadata and content. Its title comes from the name of its file.
-fn parse_note<'a>(
-    text: &'a str,
-    location: &Location,
-) -> anyhow::Result<(DocumentMetadata, &'a str)> {
-    let metadata = DocumentMetadata::titled(location.title());
-    let Some((frontmatter, content)) = frontmatter::split(text)? else {
-        return Ok((metadata, text));
-    };
-    let frontmatter: NoteFrontmatter = parse_toml(frontmatter)?;
-    if let Some(status) = &frontmatter.status {
-        status.validate()?;
-    }
-    let metadata = DocumentMetadata {
-        authored_by: frontmatter.authored_by,
-        status: frontmatter.status,
-        taxonomies: frontmatter.taxonomies,
-        ..metadata
-    };
-    Ok((metadata, content))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct NoteFrontmatter {
-    authored_by: Option<String>,
-    status: Option<ProjectStatus>,
-    taxonomies: Option<DocumentTaxonomies>,
-}
-
-/// Parses frontmatter. The newline stands for the opening delimiter's line, so that errors give
-/// the line in the file.
-fn parse_toml<T: serde::de::DeserializeOwned>(frontmatter: &str) -> anyhow::Result<T> {
-    Ok(toml::from_str(&format!("\n{frontmatter}"))?)
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::{FrontMatter, md};
+    use crate::{FrontMatter, md, notes::ProjectStatusKind};
 
     fn parse(path: &str, text: &str) -> anyhow::Result<ParsedDocument> {
         let location = Location::of(Path::new(path)).unwrap();
@@ -293,7 +246,7 @@ mod tests {
             ]
             .join(newline);
             let note = note(&file).unwrap();
-            let tags = note.metadata.taxonomies.unwrap().tags;
+            let tags = note.metadata.tags.unwrap();
             assert_eq!(tags, ["blackbird", "music"]);
             assert!(note.metadata.authored_by.is_none());
             assert_eq!(note.description_raw, format!("{newline}Note."));
@@ -315,7 +268,7 @@ mod tests {
                 let note = note(&lines.join(newline)).unwrap();
                 let author = note.metadata.authored_by.as_deref();
                 assert_eq!(author, Some("Claude Opus 5.5"));
-                assert_eq!(note.metadata.taxonomies.is_some(), tags);
+                assert_eq!(note.metadata.tags.is_some(), tags);
                 let body = note.description_raw;
                 assert!(body.starts_with(&format!("{newline}## Abstract")));
                 assert_eq!(
@@ -345,9 +298,7 @@ mod tests {
                 short: Some("Short < &".into()),
                 datetime: Some(datetime),
                 draft: true,
-                taxonomies: Some(DocumentTaxonomies {
-                    tags: vec!["ai".into(), "meta".into()],
-                }),
+                tags: Some(vec!["ai".into(), "meta".into()]),
                 standard_site: Some(StandardSite {
                     uri: "at://a/b".into(),
                     hash: "c".into(),
@@ -380,10 +331,9 @@ mod tests {
             "+++\n[taxonomies]\ntags = [\"blackbird\"]",
             "+++\n[taxonomies]\ntags = 1\n+++\n",
             "+++\nnot valid toml\n+++\n",
-            "+++\ntitle = \"Override\"\n+++\n",
-            "+++\ndatetime = 2000-01-01T00:00:00Z\n+++\n",
-            "+++\ndraft = true\n+++\n",
             "+++\nauthored_by = 123\n+++\n",
+            "+++\nmood = \"good\"\n+++\n",
+            "+++\nstatus = { kind = \"asleep\" }\n+++\n",
         ] {
             assert!(note(file).is_err(), "{file}");
         }
@@ -396,15 +346,25 @@ mod tests {
         let expected = ParsedDocument {
             metadata: DocumentMetadata {
                 authored_by: Some("GLM-5.3-Flash".into()),
-                taxonomies: Some(DocumentTaxonomies {
-                    tags: vec!["blackbird".into()],
-                }),
+                tags: Some(vec!["blackbird".into()]),
                 ..DocumentMetadata::titled("blackbird")
             },
             description_raw: "Introduction.".into(),
             rest_of_content_raw: Some("Details.".into()),
         };
         assert_eq!(note(text).unwrap(), expected);
+    }
+
+    #[test]
+    fn a_field_that_nothing_has_is_an_error() {
+        let error = |path: &str, text: &str| format!("{:#}", parse(path, text).unwrap_err());
+        for path in ["content/blog/a/index.md", "content/credits.md"] {
+            let text = "+++\ntitle = \"A\"\nstatus = { kind = \"done\" }\n+++\n";
+            let expected = "invalid frontmatter: unknown field \"status\"";
+            assert_eq!(error(path, text), expected, "{path}");
+            let expected = "invalid frontmatter: there is no title";
+            assert_eq!(error(path, "Text."), expected, "{path}");
+        }
     }
 
     #[test]

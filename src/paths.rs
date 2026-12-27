@@ -2,18 +2,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-/// `path` with its `.` and `..` resolved. It goes no higher than where it starts.
-pub fn normalize(path: &Path) -> PathBuf {
-    let mut components = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::ParentDir => _ = components.pop(),
-            Component::CurDir => {}
-            component => components.push(component),
-        }
-    }
-    components.iter().collect()
-}
+use paxsite_engine::normalize;
 
 /// The path in the output of what the path of a URL leads to, from a page or a sheet in
 /// `directory`. Like in a browser, `..` goes no higher than the root. `None` if it can't be the
@@ -61,17 +50,5 @@ mod tests {
         }
         assert_eq!(from_post("/%ff"), None);
         assert_eq!(from_post("//etc/hosts"), None);
-    }
-
-    #[test]
-    fn paths_are_normalized() {
-        for (path, expected) in [
-            ("a/b/../c/d.md", "a/c/d.md"),
-            ("a/./b/c.md", "a/b/c.md"),
-            ("a/b/c/../../d.md", "a/d.md"),
-            ("a/../../b.md", "b.md"),
-        ] {
-            assert_eq!(normalize(Path::new(path)), Path::new(expected));
-        }
     }
 }

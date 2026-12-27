@@ -4,8 +4,8 @@ use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    config::CONFIG, document::ParsedDocument, location::Location, md::markdown_to_plaintext,
-    tags::Tag,
+    config::CONFIG, document::ParsedDocument, kinds::tags::Tag, location::Location,
+    md::markdown_to_plaintext,
 };
 
 /// Collection NSID for the publication record.
@@ -52,14 +52,13 @@ impl<'a> Record<'a> {
     /// replaced already, with [`crate::TagConfig::canonicalize`].
     pub fn of(location: &'a Location, document: &'a ParsedDocument) -> Self {
         let metadata = &document.metadata;
-        let tags = metadata.taxonomies.as_ref();
         Self {
             site: publication_uri(),
             title: &metadata.title,
             published_at: metadata.datetime,
             location,
             description: metadata.short.as_deref(),
-            tags: tags.map_or(&[], |taxonomies| &taxonomies.tags),
+            tags: metadata.tags.as_deref().unwrap_or_default(),
             markdown: (
                 &document.description_raw,
                 document.rest_of_content_raw.as_deref(),

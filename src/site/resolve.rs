@@ -1,17 +1,13 @@
 //! Looks up what the Markdown on a page refers to: other documents, images, Bluesky posts, the
 //! music library, and code to highlight.
 
+use paxsite_content::{DocumentFile, link_target, linked_file};
 use paxsite_engine::{Cx, query};
 
-use super::{
-    documents::DocumentFile,
-    embeds::bluesky_post,
-    links::{link_target, linked_file},
-    music::music,
-    previews::needs_preview,
-};
+use super::{embeds::bluesky_post, music::music, previews::needs_preview};
 use crate::{
     markdown::{Code, Highlighted, Needs, Resolved},
+    route::Route,
     syntax::highlighter,
     views::data::Gathered,
 };
@@ -43,7 +39,7 @@ pub async fn resolve(cx: &Cx, gathered: &impl Gathered) -> Resolved {
         let url = target.as_ref().as_ref().map(|page| {
             let fragment = link.url.split_once('#').map(|(_, fragment)| fragment);
             let fragment = fragment.map(|fragment| format!("#{fragment}"));
-            page.url() + &fragment.unwrap_or_default()
+            Route::from(page).url() + &fragment.unwrap_or_default()
         });
         resolved.links.insert(link, url);
     }

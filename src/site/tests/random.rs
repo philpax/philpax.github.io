@@ -7,11 +7,11 @@ use std::{
     sync::Arc,
 };
 
-use paxsite_engine::files::file_hash;
+use paxsite_engine::{MemoryDisk, files::file_hash};
 use paxsite_testing::TestDir;
 
 use super::*;
-use crate::site::{Output, Settings, outputs};
+use crate::site::{Fonts, Output, outputs};
 
 /// Makes 60 random changes for each of several seeds, 960 in all, and compares every output with
 /// a new engine's after each. Run it after a change to a query or to the engine. To try more, set
@@ -43,15 +43,14 @@ fn incremental_matches_clean() {
 async fn change_at_random(seed: u64, changes: usize) {
     let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     // A site like that of the server, and one like that of a build.
-    let settings = Settings {
-        drafts: seed.is_multiple_of(2),
-        whole_fonts: seed.is_multiple_of(2),
-        ..settings()
+    let is_server = seed.is_multiple_of(2);
+    let fonts = Fonts {
+        are_whole: is_server,
     };
     let cache = TestDir::new("random");
-    let files = Arc::new(Memory::fixture().apart(&cache));
-    let site = TestSite::with(files, settings.clone());
-    let original = site.files().all();
+    let files = Files::fixture(MemoryDisk::new(cache.path().into()));
+    let site = TestSite::with(files, is_server, fonts);
+    let original = site.files().disk.files();
     let mut log = Vec::new();
     for change in 0..changes {
         // Several at once now and then, and sometimes with work from the last one under way.
@@ -64,7 +63,7 @@ async fn change_at_random(seed: u64, changes: usize) {
         site.engine().changed(paths);
         if random.below(8) == 0 {
             log.push("commit".to_string());
-            site.commit(change as i64);
+            site.commit(change as u64);
         }
         if random.below(4) == 0 {
             log.push("(not looked at)".to_string());
@@ -74,7 +73,7 @@ async fn change_at_random(seed: u64, changes: usize) {
         }
 
         // It also has what an earlier run knew of the files, which have changed since.
-        let clean = TestSite::with(Arc::clone(site.files()), settings.clone());
+        let clean = TestSite::with(site.files().clone(), is_server, fonts);
         if random.below(4) == 0 {
             site.engine().save().unwrap();
         }
@@ -110,16 +109,20 @@ async fn everything(site: &TestSite) -> BTreeMap<String, String> {
     all
 }
 
-type Files = BTreeMap<PathBuf, Arc<[u8]>>;
+type Contents = BTreeMap<PathBuf, Arc<[u8]>>;
 
 /// Changes the files. Gives what it did, and the paths to report.
-fn random_change(site: &TestSite, original: &Files, random: &mut Random) -> (String, Vec<PathBuf>) {
-    let disk = site.files();
+fn random_change(
+    site: &TestSite,
+    original: &Contents,
+    random: &mut Random,
+) -> (String, Vec<PathBuf>) {
+    let disk = &site.files().disk;
     // These are large, and only copied or hashed. They have a kind of change to themselves.
     let is_dull = |path: &PathBuf| {
         path.starts_with("assets/source/fonts") || path.starts_with("assets/source/eglantine")
     };
-    let mut files = disk.all();
+    let mut files = disk.files();
     let dull: Vec<_> = files.keys().filter(|path| is_dull(path)).cloned().collect();
     files.retain(|path, _| !is_dull(path));
     let missing: Vec<_> = (original.iter())
@@ -136,7 +139,7 @@ fn random_change(site: &TestSite, original: &Files, random: &mut Random) -> (Str
         // Back to how it was, so that the site doesn't only fall apart.
         0..=2 if !missing.is_empty() => {
             let (path, contents) = missing[random.below(missing.len())];
-            let new = disk.write_new(path, contents);
+            let new = disk.write(path, contents);
             (format!("restore {path:?}"), new)
         }
         3 => {
@@ -186,10 +189,10 @@ fn random_change(site: &TestSite, original: &Files, random: &mut Random) -> (Str
         10 => {
             let path = dull[random.below(dull.len())].clone();
             let original = &original[&path];
-            match disk.all()[&path] == *original {
+            match disk.files()[&path] == *original {
                 true => disk.write(&path, [original, &b"\n"[..]].concat()),
                 false => disk.write(&path, original),
-            }
+            };
             (format!("change or restore {path:?}"), vec![path])
         }
         _ if !documents.is_empty() => {

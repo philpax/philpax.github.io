@@ -3,7 +3,14 @@ name = "paxsite-content"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+# What the tests of other crates need.
+testing = []
+
 [dependencies]
+paxsite-engine = { workspace = true }
+paxsite-music = { workspace = true }
+futures-util = { workspace = true }
 anyhow = { workspace = true }
 serde = { workspace = true }
 chrono = { workspace = true }
@@ -15,6 +22,8 @@ serde_json = { workspace = true }
 reqwest = { workspace = true }
 sha2 = { workspace = true }
 comrak = { workspace = true }
+percent-encoding = { workspace = true }
 
 [dev-dependencies]
 paxsite-testing = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

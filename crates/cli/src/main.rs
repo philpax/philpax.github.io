@@ -17,7 +17,7 @@ async fn main() -> anyhow::Result<ExitCode> {
 
     // The pre-push hook runs this, so it must not prompt.
     if std::env::args().nth(1).as_deref() == Some("check-standard-site") {
-        return Ok(match publish::check_standard_site(&root)? {
+        return Ok(match publish::check_standard_site(&root).await? {
             true => ExitCode::SUCCESS,
             false => ExitCode::FAILURE,
         });
@@ -48,8 +48,8 @@ async fn main() -> anyhow::Result<ExitCode> {
         ),
     ];
     match prompts::select("What would you like to do?", actions)? {
-        Action::Create => create::create_content(&root)?,
-        Action::Edit => edit::edit_content(&root)?,
+        Action::Create => create::create_content(&root).await?,
+        Action::Edit => edit::edit_content(&root).await?,
         Action::Publish => publish::publish_content(&root).await?,
         Action::PublishOne => publish::publish_one_standard_site(&root).await?,
         Action::Backfill => publish::backfill_standard_site(&root).await?,

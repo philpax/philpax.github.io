@@ -114,7 +114,7 @@ impl SourceProvider for Files<'_> {
 
     fn resolve(&self, specifier: &str, importer: &Path) -> Result<ResolveResult, Self::Error> {
         let directory = importer.parent().unwrap_or(Path::new(""));
-        let path = crate::paths::normalize(&directory.join(specifier));
+        let path = paxsite_engine::normalize(&directory.join(specifier));
         // Checked here, so that the error is placed at the import.
         self.read(&path)?;
         Ok(ResolveResult::File(path))

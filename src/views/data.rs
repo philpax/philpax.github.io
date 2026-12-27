@@ -1,15 +1,15 @@
 //! What pages show: plain data, gathered before any of it is rendered.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::Path, sync::Arc};
 
-use chrono::{DateTime, Utc};
 use paxsite_content::{
-    DocumentType, Location, ProjectStatus, SitePage, Stream, Tag, md::Node, tags_path,
+    Body, SectionId, Summary, introduction_path,
+    md::Node,
+    notes::ParentFolder,
+    tags::{Tag, tags_path},
 };
 
+use super::notes::Branch;
 use crate::{markdown::Needs, route::Route};
 
 /// Everything that a view is given. What the Markdown in it refers to is looked up before the view
@@ -39,55 +39,6 @@ impl<T: Gathered> Gathered for Vec<T> {
     }
 }
 
-/// What other pages show of a document. It has no word count, which only the document's own
-/// page shows, so that most edits to a document's body leave it as it was.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Summary {
-    pub source_path: PathBuf,
-    pub location: Location,
-    /// Without its markup.
-    pub title: String,
-    pub title_markdown: Node,
-    /// A post's or an update's short description.
-    pub short: Option<Node>,
-    /// The start of a note.
-    pub excerpt: Option<String>,
-    /// When it was published, or a note was first committed.
-    pub datetime: DateTime<Utc>,
-    /// Only of a note.
-    pub last_modified: Option<DateTime<Utc>>,
-    /// `None` if the document doesn't mention tags at all.
-    pub tags: Option<Vec<Tag>>,
-    pub status: Option<ProjectStatus>,
-    pub authored_by: Option<String>,
-    pub draft: bool,
-    /// AT-URI of the document's `site.standard.document` record, once it has one.
-    pub standard_site_uri: Option<String>,
-}
-
-impl Summary {
-    pub fn document_type(&self) -> DocumentType {
-        self.location.document_type
-    }
-
-    pub fn is_note(&self) -> bool {
-        self.document_type() == DocumentType::Note
-    }
-
-    pub fn url_path(&self) -> String {
-        self.location.url_path()
-    }
-
-    /// The date shown with the document, which it is sorted by: when a note was last
-    /// changed, and when anything else was published.
-    pub fn date(&self) -> DateTime<Utc> {
-        match self.is_note() {
-            true => self.last_modified.unwrap_or(self.datetime),
-            false => self.datetime,
-        }
-    }
-}
-
 impl Gathered for Summary {
     fn add_needs(&self, needs: &mut Needs) {
         let Self {
@@ -111,34 +62,15 @@ impl Gathered for Summary {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Body {
-    /// All of it as one tree.
-    pub root: Node,
-    /// What comes before the separator, or everything if there is none.
-    pub description: Node,
-    pub has_separator: bool,
-    pub word_count: usize,
-}
-
-impl Body {
-    fn add_needs(&self, source_path: &Path, needs: &mut Needs) {
-        let Self {
-            root,
-            // A part of `root`.
-            description: _,
-            has_separator: _,
-            word_count: _,
-        } = self;
-        needs.add(root, source_path);
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ParentFolder {
-    pub name: String,
-    /// The URL of its page, if it has one.
-    pub url: Option<String>,
+fn add_body_needs(body: &Body, source_path: &Path, needs: &mut Needs) {
+    let Body {
+        root,
+        // A part of `root`.
+        description: _,
+        has_separator: _,
+        word_count: _,
+    } = body;
+    needs.add(root, source_path);
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -179,12 +111,13 @@ impl Gathered for DocumentPage {
             children,
         } = self;
         summary.add_needs(needs);
-        body.add_needs(&summary.source_path, needs);
+        add_body_needs(body, &summary.source_path, needs);
         children.add_needs(needs);
     }
 }
 
 pub struct NotePage {
+    pub section: SectionId,
     pub note: DocumentPage,
     /// The rail beside it.
     pub tree: Arc<Vec<Branch>>,
@@ -193,41 +126,39 @@ pub struct NotePage {
 impl Gathered for NotePage {
     fn add_needs(&self, needs: &mut Needs) {
         // The rail has the titles without their markup.
-        let Self { note, tree: _ } = self;
+        let Self {
+            section: _,
+            note,
+            tree: _,
+        } = self;
         note.add_needs(needs);
     }
 }
 
-/// A row of the notes rail: a note, or a folder that may have its own page.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Branch {
-    /// Ids of notes beneath a folder start with this; a note's is its id.
-    pub path: paxsite_content::DocumentId,
-    pub label: String,
-    pub route: Option<String>,
-    /// Last touch of this note, or of the freshest note under this folder.
-    pub at: Option<DateTime<Utc>>,
-    pub children: Vec<Branch>,
-}
-
-pub struct StreamPage {
-    pub stream: Stream,
+pub struct PostsPage {
+    pub section: SectionId,
     pub posts: Vec<Listed>,
 }
 
-impl Gathered for StreamPage {
+impl Gathered for PostsPage {
     fn add_needs(&self, needs: &mut Needs) {
-        let Self { stream: _, posts } = self;
+        let Self { section: _, posts } = self;
         posts.add_needs(needs);
     }
 }
 
-/// The list of all tags, each with the number of documents that have it.
-pub struct TagsPage(pub Vec<(Tag, usize)>);
+pub struct TagsPage {
+    pub section: SectionId,
+    /// Every tag, with the number of documents that have it.
+    pub tags: Vec<(Tag, usize)>,
+}
 
 impl Gathered for TagsPage {
     fn add_needs(&self, _: &mut Needs) {
-        let Self(_) = self;
+        let Self {
+            section: _,
+            tags: _,
+        } = self;
     }
 }
 
@@ -252,24 +183,30 @@ impl Gathered for TagPage {
 }
 
 pub struct FrontPage {
-    pub about: Arc<Body>,
-    pub posts: Vec<Listed>,
-    pub updates: Vec<Listed>,
-    pub notes: Vec<Listed>,
+    pub introduction: Arc<Body>,
+    pub blocks: Vec<Block>,
     pub listening: Arc<Listening>,
+}
+
+/// The newest documents of a section.
+pub struct Block {
+    pub section: SectionId,
+    pub documents: Vec<Listed>,
 }
 
 impl Gathered for FrontPage {
     fn add_needs(&self, needs: &mut Needs) {
         let Self {
-            about,
-            posts,
-            updates,
-            notes,
+            introduction,
+            blocks,
             listening: _,
         } = self;
-        about.add_needs(&SitePage::About.path(), needs);
-        for documents in [posts, updates, notes] {
+        add_body_needs(introduction, &introduction_path(), needs);
+        for Block {
+            section: _,
+            documents,
+        } in blocks
+        {
             documents.add_needs(needs);
         }
     }

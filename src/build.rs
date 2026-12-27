@@ -9,13 +9,14 @@ use std::{
 
 use anyhow::Context as _;
 use futures_util::future::join_all;
+use paxsite_content::{Git, Settings};
 use paxsite_engine::{Engine, Limits, LocalDisk, files::file_hash};
 
 use crate::{
     counts::pluralize,
     diagnostics::{self, Diagnostic},
     output::{self, Contents},
-    site::{Output, RealOutside, Settings, Site, everything, outputs},
+    site::{Fonts, Output, RealNetwork, Site, everything, outputs},
 };
 
 /// Builds the site into `out`. Writes nothing if there are errors.
@@ -27,13 +28,13 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
     let settings = Settings {
         drafts,
         started: chrono::Utc::now(),
-        whole_fonts: false,
+        repository: Arc::new(Git(root.into())),
     };
-    let outside = Arc::new(RealOutside(root.into()));
     let site = Site::new(
         Arc::new(disk),
-        outside,
+        Arc::new(RealNetwork(root.into())),
         settings,
+        Fonts { are_whole: false },
         Limits::all_cores(),
         |_| {},
     );
@@ -83,13 +84,13 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
 /// Gives what went wrong.
 pub async fn fetch_posts(site: &Site) -> BTreeSet<Diagnostic> {
     let missing = site.missing_posts().await;
-    let outside = Arc::clone(site.outside());
+    let network = Arc::clone(site.network());
     // One after another, since posts by one author share a picture.
     let archive = move || {
         let mut files = Vec::new();
         let mut errors = BTreeSet::new();
         for missing in missing {
-            match outside.archive_post(&missing.post) {
+            match network.archive_post(&missing.post) {
                 Ok(archived) => files.extend(archived),
                 Err(error) => {
                     errors.insert(Diagnostic::error(missing.document, format!("{error:#}")));

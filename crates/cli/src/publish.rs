@@ -12,7 +12,7 @@ use paxsite_content::{
 
 use crate::{
     atproto::{Publication, Publisher},
-    content::{Content, Document, read_tags},
+    content::{Content, Document},
     prompts,
     util::edit_frontmatter,
 };
@@ -22,7 +22,7 @@ pub(crate) const BACKFILL: &str = "Backfill standard.site records";
 
 /// Publishes a chosen draft, on the site and to standard.site.
 pub(crate) async fn publish_content(root: &Path) -> anyhow::Result<()> {
-    let content = Content::read(root)?;
+    let content = Content::read(root).await?;
     let drafts = content.posts().filter(|post| post.parsed.metadata.draft);
     let drafts: Vec<_> = drafts.map(|draft| (draft.label(), draft)).collect();
     if drafts.is_empty() {
@@ -31,14 +31,14 @@ pub(crate) async fn publish_content(root: &Path) -> anyhow::Result<()> {
     }
 
     let draft = prompts::select("Select a draft to publish:", drafts)?;
-    let post = end_draft(root, draft, Utc::now())?;
+    let post = end_draft(root, draft, Utc::now()).await?;
     println!("Published {}", post.path.display());
     publish_post(&open_publication(root).await?, root, &post).await
 }
 
 /// Publishes a chosen post that isn't a draft to standard.site, even if its record is up to date.
 pub(crate) async fn publish_one_standard_site(root: &Path) -> anyhow::Result<()> {
-    let content = Content::read(root)?;
+    let content = Content::read(root).await?;
     let posts = published(&content).map(|post| {
         let status = match needs_publish(post) {
             true => "",
@@ -58,7 +58,7 @@ pub(crate) async fn publish_one_standard_site(root: &Path) -> anyhow::Result<()>
 
 /// Publishes every non-draft blog/update post that lacks an up-to-date record.
 pub(crate) async fn backfill_standard_site(root: &Path) -> anyhow::Result<()> {
-    let content = Content::read(root)?;
+    let content = Content::read(root).await?;
     let stale = stale_posts(&content);
     if stale.is_empty() {
         println!("All non-draft blog/update posts are already up to date.");
@@ -75,8 +75,8 @@ pub(crate) async fn backfill_standard_site(root: &Path) -> anyhow::Result<()> {
 }
 
 /// Whether every post that isn't a draft has an up-to-date record. Prints those that don't.
-pub(crate) fn check_standard_site(root: &Path) -> anyhow::Result<bool> {
-    let content = Content::read(root)?;
+pub(crate) async fn check_standard_site(root: &Path) -> anyhow::Result<bool> {
+    let content = Content::read(root).await?;
     let stale = stale_posts(&content);
     if stale.is_empty() {
         return Ok(true);
@@ -92,7 +92,7 @@ pub(crate) fn check_standard_site(root: &Path) -> anyhow::Result<bool> {
             Some(_) => "content changed since last publish",
         };
         let id = post.location.id.join("/");
-        eprintln!("  - [{}] {id} ({reason})", post.type_name());
+        eprintln!("  - [{}] {id} ({reason})", post.section_name());
     }
     eprintln!("Run `paxsite-cli` → \"{BACKFILL}\" (or publish) to fix.");
     Ok(false)
@@ -186,14 +186,13 @@ pub(crate) async fn clean_up_publications(root: &Path) -> anyhow::Result<()> {
 
 /// Turns a draft into a post published `now`. The post is read back from its file, which has no
 /// fractions of a second in its date.
-fn end_draft(root: &Path, draft: &Document, now: DateTime<Utc>) -> anyhow::Result<Document> {
+async fn end_draft(root: &Path, draft: &Document, now: DateTime<Utc>) -> anyhow::Result<Document> {
     edit_frontmatter(&root.join(&draft.path), |post| {
         post.set_draft(false);
         post.set_datetime(now);
         Ok(())
     })?;
-    let post = Document::read(root, draft.path.clone(), &read_tags(root)?)?;
-    post.context("the post is gone")
+    Content::read(root).await?.into_document(&draft.path)
 }
 
 /// Logs in, and writes the publication that posts refer to, so that it exists and matches the
@@ -277,36 +276,38 @@ mod tests {
 
     const PATH: &str = "content/blog/a-post/index.md";
 
-    fn post(site: &TestSite) -> Document {
-        let content = Content::read(site.root()).unwrap();
+    async fn post(site: &TestSite) -> Document {
+        let content = Content::read(site.root()).await.unwrap();
         content.documents.into_iter().next().unwrap()
     }
 
     /// All that publishing does to the site, without what goes to the PDS.
-    #[test]
-    fn a_post_is_up_to_date_from_its_record_to_its_next_change() {
+    #[tokio::test]
+    async fn a_post_is_up_to_date_from_its_record_to_its_next_change() {
         let draft = "+++\n# Soon.\ntitle = \"A post\"\ndraft = true\n+++\n\nText.\n";
         let site = TestSite::of(&[(PATH, draft), ("content/notes/A.md", "A note.")]);
-        let is_up_to_date = || check_standard_site(site.root()).unwrap();
+        let is_up_to_date = async || check_standard_site(site.root()).await.unwrap();
         // Drafts and notes need no record.
-        assert!(is_up_to_date());
+        assert!(is_up_to_date().await);
 
         // The file has no fractions of a second, and the record must not have any either.
         let now = DateTime::from_timestamp(1_738_454_400, 987_654_321).unwrap();
-        let published = end_draft(site.root(), &post(&site), now).unwrap();
-        assert!(!is_up_to_date());
+        let published = end_draft(site.root(), &post(&site).await, now)
+            .await
+            .unwrap();
+        assert!(!is_up_to_date().await);
 
         note_record(site.root(), &published, "at://a/b/c").unwrap();
         assert_eq!(
-            post(&site).parsed.metadata.standard_site.unwrap().uri,
+            post(&site).await.parsed.metadata.standard_site.unwrap().uri,
             "at://a/b/c"
         );
-        assert!(is_up_to_date());
+        assert!(is_up_to_date().await);
 
         let text = site.read(PATH);
         assert!(text.contains("# Soon.\ntitle = \"A post\"\ndatetime = 2025-02-02T00:00:00Z\n"));
         site.write(PATH, &text.replace("Text.", "Other text."));
-        assert!(!is_up_to_date());
+        assert!(!is_up_to_date().await);
     }
 
     #[test]

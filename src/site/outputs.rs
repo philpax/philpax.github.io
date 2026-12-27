@@ -8,14 +8,13 @@ use std::{
 };
 
 use futures_util::{FutureExt as _, future::join_all};
-use paxsite_content::{Stream, Tag, standard_site};
+use paxsite_content::{DocumentFile, SectionId, standard_site, tags::Tag};
 use paxsite_engine::{Artifact, Cx, Make, Query, query};
 
 use super::{
     attachments::attachments,
     bundles,
     cards::cards,
-    documents::DocumentFile,
     embeds::embed_media,
     feeds,
     fonts::{fonts, stylesheet},
@@ -29,7 +28,6 @@ use crate::{
     diagnostics::{Diagnostic, Severity},
     paths::INDEX,
     route::Route,
-    section::Section,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -68,7 +66,7 @@ impl Output {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TextOutput {
     Page(Page),
-    Feed(Stream),
+    Feed(SectionId),
     Stylesheet,
     Script,
     /// This text, which depends on nothing.
@@ -78,13 +76,10 @@ pub enum TextOutput {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Page {
     Front,
-    /// The list of a stream's posts.
-    Stream(Stream),
-    Tags,
+    /// The list of what is in a section.
+    Index(SectionId),
     Tag(Tag),
-    /// A post, an update or a note.
     Document(DocumentFile),
-    Credits,
     NotFound,
     /// Leads to another page, from an address that is not in use or not the page's own.
     Moved(Route),
@@ -95,11 +90,9 @@ impl Page {
     pub fn route(&self) -> Option<Route> {
         Some(match self {
             Self::Front => Route::Front,
-            Self::Stream(stream) => Route::Section(Section::Stream(*stream)),
-            Self::Tags => Route::Section(Section::Tags),
+            Self::Index(section) => Route::Section(*section),
             Self::Tag(tag) => Route::Tag(tag.clone()),
-            Self::Document(document) => document.route(),
-            Self::Credits => Route::Section(Section::Credits),
+            Self::Document(document) => document.into(),
             Self::NotFound => Route::NotFound,
             Self::Moved(_) => return None,
         })
@@ -224,7 +217,7 @@ impl Query for TextOutput {
     async fn run(self, cx: &Cx) -> Self::Output {
         match self {
             Self::Page(page) => cx.get(page).await,
-            Self::Feed(stream) => cx.get(feeds::feed(stream)).await,
+            Self::Feed(section) => cx.get(feeds::feed(section)).await,
             Self::Stylesheet => cx.get(stylesheet()).await,
             Self::Script => cx.get(bundles::script()).await,
             Self::Fixed(text) => Arc::new(Rendered::new(text)),

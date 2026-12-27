@@ -1,64 +1,17 @@
-//! What the URLs in a document lead to, and what they become where it is shown.
+//! What the URLs in a document become where it is shown.
 
 use std::path::Path;
 
-use paxsite_content::{DocumentType, Location};
+use paxsite_content::{Kind, Location, Url};
 
 use crate::{
     previews,
     route::{Route, absolute},
 };
 
-/// A URL in a document, classified only by how it is written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Url<'a> {
-    /// Another site, or something that is no page at all, such as an email address.
-    External,
-    /// A place on the same page: `#part`. An empty URL is an empty fragment.
-    Fragment(&'a str),
-    /// The file of another document: `../a/index.md#part`.
-    Document {
-        path: &'a str,
-        fragment: Option<&'a str>,
-    },
-    /// Anything else from the root of the site: `/blog/#part`.
-    Site {
-        path: &'a str,
-        fragment: Option<&'a str>,
-    },
-    /// Anything else from the directory of the document: `image.png`.
-    File { path: &'a str },
-}
-
-impl<'a> Url<'a> {
-    pub fn of(url: &'a str) -> Self {
-        let (path, fragment) = match url.split_once('#') {
-            Some((path, fragment)) => (path, Some(fragment)),
-            None => (url, None),
-        };
-        let has_scheme = path.split_once(':').is_some_and(|(scheme, _)| {
-            scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-                && scheme
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
-        });
-        if has_scheme || path.starts_with("//") {
-            Self::External
-        } else if path.is_empty() {
-            Self::Fragment(fragment.unwrap_or_default())
-        } else if path.ends_with(".md") {
-            Self::Document { path, fragment }
-        } else if path.starts_with('/') {
-            Self::Site { path, fragment }
-        } else {
-            Self::File { path }
-        }
-    }
-
-    /// Whether it is an image beside a document, of a kind that may have previews.
-    pub fn is_local_image(self) -> bool {
-        matches!(self, Self::File { path } if previews::may_have_previews(Path::new(path)))
-    }
+/// Whether a URL is that of an image beside a document, of a kind that may have previews.
+pub fn is_local_image(url: Url) -> bool {
+    matches!(url, Url::File { path } if previews::may_have_previews(Path::new(path)))
 }
 
 /// The file that some Markdown is from and where it is shown, which decide what its URLs become.
@@ -116,12 +69,12 @@ impl<'p> Origin<'p> {
             Shown::AnyPage | Shown::Feed => true,
             // Relative URLs work on the document's own page. Those of a post's files are written in
             // full all the same.
-            Shown::OwnPage => !is_fragment && matches!(page.document_type, DocumentType::Post(_)),
+            Shown::OwnPage => !is_fragment && page.is_of(Kind::Posts),
         });
         match page {
             Some(page) => {
                 let url = url.strip_prefix("./").unwrap_or(url);
-                from_site(&format!("{}{url}", Route::of(&page).url()))
+                from_site(&format!("{}{url}", Route::from(&page).url()))
             }
             None => url.to_string(),
         }
@@ -142,45 +95,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn urls_are_told_apart_by_how_they_are_written() {
-        let part = Some("part");
-        for (url, expected) in [
-            ("https://example.com/a.md#part", Url::External),
-            ("//example.com/a.png", Url::External),
-            // `.md` is also Moldova's domain.
-            ("mailto:someone@example.md", Url::External),
-            ("tel:123", Url::External),
-            ("data:image/png;base64,a", Url::External),
-            ("", Url::Fragment("")),
-            ("#part", Url::Fragment("part")),
-            (
-                "../a/index.md",
-                Url::Document {
-                    path: "../a/index.md",
-                    fragment: None,
-                },
-            ),
-            (
-                "A.md#part",
-                Url::Document {
-                    path: "A.md",
-                    fragment: part,
-                },
-            ),
-            (
-                "/blog/?to=https://example.com#part",
-                Url::Site {
-                    path: "/blog/?to=https://example.com",
-                    fragment: part,
-                },
-            ),
-            ("./a.png#part", Url::File { path: "./a.png" }),
-        ] {
-            assert_eq!(Url::of(url), expected, "{url}");
-        }
-    }
-
-    #[test]
     fn only_images_beside_a_document_are_local() {
         for (url, expected) in [
             ("a/PHOTO.JPG", true),
@@ -189,7 +103,7 @@ mod tests {
             ("//example.com/a.png", false),
             ("", false),
         ] {
-            assert_eq!(Url::of(url).is_local_image(), expected, "{url}");
+            assert_eq!(is_local_image(Url::of(url)), expected, "{url}");
         }
     }
 

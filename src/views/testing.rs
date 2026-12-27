@@ -4,12 +4,9 @@ use std::{path::PathBuf, sync::Arc};
 
 use chrono::TimeZone as _;
 use paxhtml::{Element, bumpalo::Bump};
-use paxsite_content::{Location, parse_markdown};
+use paxsite_content::{Body, Location, Summary, notes::ParentFolder, parse_markdown};
 
-use super::{
-    ViewContext,
-    data::{Body, DocumentPage, ParentFolder, Summary},
-};
+use super::{ViewContext, data::DocumentPage};
 use crate::{
     diagnostics::Diagnostics,
     markdown::{self, Resolved},

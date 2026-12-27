@@ -16,7 +16,10 @@ use std::{
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use parking_lot::Mutex;
-use paxsite_content::bluesky::{PostUrl, archive_path};
+use paxsite_content::{
+    Reference,
+    bluesky::{PostUrl, archive_path},
+};
 use paxsite_engine::{Entries, FileState, Readable};
 use paxsite_testing::{TestDir, copy_fixture, git};
 use reqwest::{StatusCode, redirect::Policy};
@@ -24,10 +27,6 @@ use tokio::{net::TcpStream, sync::watch, time::timeout};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite};
 
 use super::*;
-use crate::{
-    git::{FileDates, HeadCommit},
-    markdown::Reference,
-};
 
 const OPTIONS: Options = Options {
     port: 0,
@@ -58,11 +57,11 @@ impl Running {
     /// Serves the site at `root`.
     async fn over(root: &Path, options: Options) -> Self {
         let disk = Arc::new(LocalDisk { root: root.into() });
-        let outside = Arc::new(RealOutside(root.into()));
-        Self::start(disk, outside, options).await
+        let network = Arc::new(RealNetwork(root.into()));
+        Self::start(disk, network, options).await
     }
 
-    async fn start(disk: Arc<dyn Disk>, outside: Arc<dyn Outside>, options: Options) -> Self {
+    async fn start(disk: Arc<dyn Disk>, network: Arc<dyn Network>, options: Options) -> Self {
         let (sender, settled) = watch::channel(None);
         let panics = Arc::<Mutex<String>>::default();
         let panicking = Arc::clone(&panics);
@@ -76,9 +75,10 @@ impl Running {
             }),
             on_settled: Box::new(move |revision| _ = sender.send_replace(Some(revision))),
         };
+        let repository = Arc::new(Git(disk.root().into()));
         let listener = listen(&options).await.unwrap();
         let address = listener.local_addr().unwrap();
-        let (server, follower) = open(disk, outside, &options, hooks).unwrap();
+        let (server, follower) = open(disk, repository, network, &options, hooks).unwrap();
         Self {
             address,
             server: Arc::clone(&server),
@@ -342,7 +342,6 @@ fn without_version(html: &str) -> String {
 /// The site on disk, with Bluesky posts that can be fetched without a network.
 struct Fetcher {
     disk: LocalDisk,
-    outside: RealOutside,
     /// Their archives, by URL.
     posts: Mutex<BTreeMap<String, String>>,
     /// Holds up every fetch.
@@ -359,14 +358,13 @@ impl Fetcher {
             disk: LocalDisk {
                 root: directory.path().into(),
             },
-            outside: RealOutside(directory.path().into()),
             posts: Mutex::default(),
             is_slow: AtomicBool::new(false),
             is_reading: AtomicBool::new(false),
             asked: AtomicUsize::new(0),
         });
-        let outside = Arc::clone(&fetcher) as Arc<dyn Outside>;
-        let running = Running::start(Arc::clone(&fetcher) as _, outside, OPTIONS).await;
+        let network = Arc::clone(&fetcher) as Arc<dyn Network>;
+        let running = Running::start(Arc::clone(&fetcher) as _, network, OPTIONS).await;
         (TestServer::with(directory, running).await, fetcher)
     }
 
@@ -408,13 +406,7 @@ impl Disk for Fetcher {
     }
 }
 
-impl Outside for Fetcher {
-    fn head(&self) -> Option<HeadCommit> {
-        self.outside.head()
-    }
-    fn commit_dates(&self, file: &Path, commit: &str) -> anyhow::Result<Option<FileDates>> {
-        self.outside.commit_dates(file, commit)
-    }
+impl Network for Fetcher {
     fn archive_post(&self, post: &Reference) -> anyhow::Result<Vec<PathBuf>> {
         self.asked.fetch_add(1, Ordering::Relaxed);
         wait_while(&self.is_slow);

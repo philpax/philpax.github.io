@@ -2,21 +2,17 @@
 
 use std::path::{Path, PathBuf};
 
-use paxsite_content::is_document_asset;
+use paxsite_content::{DocumentFile, catalogue, is_document_asset, listing};
 use paxsite_engine::{Cx, EntryKind, query};
 
-use super::{
-    catalogue::catalogue,
-    documents::DocumentFile,
-    files::listing,
-    outputs::{File, Output},
-};
+use super::outputs::{File, Output};
+use crate::route::Route;
 
 /// The files beside documents, which are served with them.
 #[query]
 pub async fn attachments(cx: &Cx) -> Vec<File> {
     let mut attachments = Vec::new();
-    // Not of the introduction and the credits, which have all of `content/` beside them.
+    // Not of the others, which have all of `content/` beside them.
     for document in &cx.get(catalogue()).await.in_sections {
         let directory = directory_of(document);
         for file in files_beside(cx, document).await {
@@ -41,6 +37,6 @@ pub async fn files_beside(cx: &Cx, document: &DocumentFile) -> Vec<PathBuf> {
 
 /// The directory in the output that a document's page is in, and the files beside it.
 pub fn directory_of(document: &DocumentFile) -> PathBuf {
-    let page = document.route().output();
+    let page = Route::from(document).output();
     page.parent().unwrap_or(Path::new("")).to_path_buf()
 }

@@ -8,21 +8,14 @@ use std::{
 };
 
 use paxsite_content::{
+    Reference, Url,
     bluesky::BlueskyPostData,
     md::{Component, Node},
 };
 use paxsite_music::MusicLibrary;
 
-use super::Url;
+use super::urls::is_local_image;
 use crate::syntax::highlighter;
-
-/// A URL as a document in `directory` writes it. Several documents can be rendered on one
-/// page, and the same URL means something else in each directory.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Reference {
-    pub directory: PathBuf,
-    pub url: String,
-}
 
 /// Code in a language that can be highlighted.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -62,7 +55,7 @@ impl Needs {
             Node::Link(link) if matches!(Url::of(&link.url), Url::Document { .. }) => {
                 self.links.insert(reference(&link.url));
             }
-            Node::Image(image) if Url::of(&image.url).is_local_image() => {
+            Node::Image(image) if is_local_image(Url::of(&image.url)) => {
                 self.images.insert(reference(&image.url));
             }
             Node::Code(code) => self.add_code(code.language(), &code.value),
@@ -74,7 +67,7 @@ impl Needs {
                 Component::BlueskyPost { url } => {
                     self.embeds.insert(reference(url));
                 }
-                Component::CityPoster { image, .. } if Url::of(image).is_local_image() => {
+                Component::CityPoster { image, .. } if is_local_image(Url::of(image)) => {
                     self.images.insert(reference(image));
                 }
                 Component::MusicLibrary => self.music_library = true,

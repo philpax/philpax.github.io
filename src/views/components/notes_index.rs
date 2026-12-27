@@ -1,14 +1,13 @@
 use std::sync::Arc;
 
 use paxhtml::{Element, html};
-use paxsite_content::slugify;
+use paxsite_content::{Summary, slugify};
 
 use crate::{
     components::{A, AProps, Heading, HeadingProps},
     views::{
         ViewContext,
         components::{gap, status_class},
-        data::Summary,
     },
 };
 

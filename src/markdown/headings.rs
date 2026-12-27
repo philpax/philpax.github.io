@@ -1,12 +1,9 @@
 //! Headings: their anchors, and a document's contents.
 
-use std::{collections::HashSet, iter::Peekable};
+use std::iter::Peekable;
 
 use paxhtml::{Element, bumpalo::Bump};
-use paxsite_content::{
-    md::{Node, plain_text},
-    slugify,
-};
+use paxsite_content::md::{Anchors, Node, plain_text};
 
 use super::{Context, Mode, Origin, convert::Converter};
 
@@ -40,42 +37,6 @@ pub fn outline<'a>(
         Some((heading.depth, entry))
     });
     nested(&mut headings.peekable(), 0)
-}
-
-/// The anchor of each heading in a document: its text as a slug, and a number if an earlier one
-/// has the same.
-#[derive(Default)]
-pub struct Anchors<'d>(Vec<(&'d Node, String)>);
-
-impl<'d> Anchors<'d> {
-    pub fn of(root: &'d Node) -> Self {
-        let headings = root.descendants();
-        let headings = headings.filter(|node| matches!(node, Node::Heading(_)));
-        let mut taken = HashSet::new();
-        let anchors = headings.map(|heading| {
-            let slug = slugify(&plain_text(heading));
-            let mut anchor = slug.clone();
-            let mut number = 2;
-            while !taken.insert(anchor.clone()) {
-                anchor = format!("{slug}-{number}");
-                number += 1;
-            }
-            (heading, anchor)
-        });
-        Self(anchors.collect())
-    }
-
-    /// `heading` must be from the tree that these anchors were made of: nodes are compared by
-    /// address.
-    pub fn get(&self, heading: &Node) -> &str {
-        let mut anchors = self.0.iter();
-        let anchor = anchors.find(|(node, _)| std::ptr::eq(*node, heading));
-        anchor.map_or("", |(_, anchor)| anchor)
-    }
-
-    pub fn into_all(self) -> impl Iterator<Item = String> {
-        self.0.into_iter().map(|(_, anchor)| anchor)
-    }
 }
 
 // --- Private implementation details ---
@@ -138,7 +99,6 @@ mod tests {
         let markdown = "# Same\n\n## Same 2\n\n# *Same*\n\n# Other\n\n# Same";
         let expected = ["same", "same-2", "same-3", "other", "same-4"];
         let root = parse_markdown(markdown);
-        assert_eq!(Vec::from_iter(Anchors::of(&root).into_all()), expected);
 
         let html = convert(markdown);
         for anchor in expected {

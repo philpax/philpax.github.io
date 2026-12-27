@@ -1,11 +1,9 @@
 //! The files that are published as they are.
 
+use paxsite_content::{files_below, required_entries};
 use paxsite_engine::{Cx, query};
 
-use super::{
-    files::{files_below, required_entries},
-    outputs::{File, Output},
-};
+use super::outputs::{File, Output};
 use crate::layout;
 
 /// The directories whose files are published where they are in them, from the site root.

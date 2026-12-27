@@ -10,16 +10,16 @@ use paxsite_content::md::Node;
 use crate::markdown::{self, Mode, Origin};
 
 pub mod components;
-pub mod credits;
 pub mod data;
 pub mod document;
 pub mod feed;
+pub mod frame;
 pub mod frontpage;
 pub mod listings;
 pub mod not_found;
 pub mod notes;
 pub mod page;
-pub mod stream;
+pub mod posts;
 pub mod tags;
 #[cfg(test)]
 pub mod testing;

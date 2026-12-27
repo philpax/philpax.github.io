@@ -3,7 +3,7 @@ use paxsite_content::CONFIG;
 
 use super::{
     ViewContext,
-    page::{PageInfo, narrow},
+    frame::{PageInfo, narrow},
 };
 use crate::{
     components::{A, AProps, Heading, HeadingProps},
@@ -17,7 +17,11 @@ pub const LEDE: &str =
 
 pub fn index<'a>(context: ViewContext<'a>, (): &()) -> Document<'a> {
     let bump = context.bump;
-    let info = PageInfo::new(Route::NotFound, Some(TITLE.to_string()), CONFIG.description);
+    let info = PageInfo::new(
+        Route::NotFound,
+        Some(TITLE.to_string()),
+        &CONFIG.description,
+    );
     let content = html! { in bump;
         <>
             <header class="page-head run-on">

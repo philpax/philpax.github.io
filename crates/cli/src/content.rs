@@ -1,18 +1,22 @@
-//! The site's documents, found and read in the same way as the site does it.
+//! The site's documents, as the site itself reads them.
 
 use std::{
     cmp::Reverse,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
-use anyhow::Context;
+use anyhow::Context as _;
+use chrono::Utc;
 use paxsite_content::{
-    DocumentType, INDEX_FILENAME, Location, ParsedDocument, Source, Stream, TagConfig, notes_dir,
-    tags_path,
+    CONFIG, DocumentFile, Git, INDEX_FILENAME, Kind, Location, ParsedDocument, Settings, Source,
+    documents_of, raw,
+    tags::{TagConfig, document_tags, tags_file},
 };
+use paxsite_engine::{Diagnostic, Engine, Limits, LocalDisk, Query};
 
 pub(crate) struct Content {
-    /// The posts of each stream, newest first, and then the notes by folder. With drafts, but
+    /// The posts of each section, newest first, and then the notes by folder. With drafts, but
     /// without notes that only redirect.
     pub documents: Vec<Document>,
     pub tags: TagConfig,
@@ -27,30 +31,29 @@ pub(crate) struct Document {
 }
 
 impl Content {
-    pub fn read(root: &Path) -> anyhow::Result<Self> {
-        let tags = read_tags(root)?;
-        let mut paths = vec![];
-        for directory in Stream::ALL.map(Stream::content_dir) {
-            find(root, &directory, &mut paths)?;
+    /// Fails if any document can't be read.
+    pub async fn read(root: &Path) -> anyhow::Result<Self> {
+        let engine = open(root);
+        let mut documents = Vec::new();
+        for section in CONFIG.sections() {
+            if !matches!(section.kind, Kind::Posts | Kind::Notes) {
+                continue;
+            }
+            for file in engine.get(documents_of(section)).await?.iter() {
+                documents.push(Document::read(&engine, file).await?);
+            }
         }
-        find(root, &notes_dir(), &mut paths)?;
-        paths.sort();
-
-        let documents = paths
-            .into_iter()
-            .map(|path| Document::read(root, path, &tags));
-        let documents: anyhow::Result<Vec<_>> = documents.filter_map(Result::transpose).collect();
-        let mut documents = documents?;
         documents.sort_by_cached_key(|document| {
             let location = &document.location;
             (
-                location.document_type,
+                location.section,
                 Reverse(document.parsed.metadata.datetime),
                 // The page of all notes comes first, whatever it is called.
-                !location.is_notes_root(),
+                !location.is_section_page(),
                 location.display_path.clone(),
             )
         });
+        let tags = tags(&engine).await?;
         Ok(Self { documents, tags })
     }
 
@@ -61,31 +64,22 @@ impl Content {
     pub fn notes(&self) -> impl Iterator<Item = &Document> {
         self.documents.iter().filter(|document| document.is_note())
     }
+
+    /// The document at `path`, given from the site root.
+    pub fn into_document(self, path: &Path) -> anyhow::Result<Document> {
+        let mut documents = self.documents.into_iter();
+        let document = documents.find(|document| document.path == path);
+        document.with_context(|| format!("there is no document at {path:?}"))
+    }
+}
+
+pub(crate) async fn read_tags(root: &Path) -> anyhow::Result<TagConfig> {
+    tags(&open(root)).await
 }
 
 impl Document {
-    /// Reads the document at `path`, given from the site root. `None` if it only redirects.
-    pub fn read(root: &Path, path: PathBuf, tags: &TagConfig) -> anyhow::Result<Option<Self>> {
-        let text = std::fs::read_to_string(root.join(&path))
-            .with_context(|| format!("failed to read {path:?}"))?;
-        let location =
-            Location::of(&path).with_context(|| format!("no document can be at {path:?}"))?;
-        let source = Source::parse(&text, &location).with_context(|| format!("in {path:?}"))?;
-        let Source::Document(mut parsed) = source else {
-            return Ok(None);
-        };
-        if let Some(taxonomies) = &mut parsed.metadata.taxonomies {
-            tags.canonicalize(&mut taxonomies.tags);
-        }
-        Ok(Some(Self {
-            path,
-            location,
-            parsed: *parsed,
-        }))
-    }
-
     pub fn is_note(&self) -> bool {
-        self.location.document_type == DocumentType::Note
+        self.location.is_of(Kind::Notes)
     }
 
     /// The folder that a note is in, by the names that it is shown with. A folder's own page is
@@ -93,7 +87,7 @@ impl Document {
     pub fn folder(&self) -> &[String] {
         let names = &self.location.display_path;
         match self.is_folder_page() {
-            true if self.location.is_notes_root() => &[],
+            true if self.location.is_section_page() => &[],
             true => names,
             false => &names[..names.len() - 1],
         }
@@ -109,35 +103,57 @@ impl Document {
             true => self.location.display_path.join(" · "),
             false => self.parsed.metadata.title.clone(),
         };
-        format!("[{}] {name}", self.type_name())
+        format!("[{}] {name}", self.section_name())
     }
 
-    pub fn type_name(&self) -> &'static str {
-        self.location.document_type.dir_name().unwrap_or("pages")
+    pub fn section_name(&self) -> &'static str {
+        self.location
+            .section
+            .map_or("pages", |section| section.name)
     }
-}
-
-pub(crate) fn read_tags(root: &Path) -> anyhow::Result<TagConfig> {
-    let path = tags_path();
-    let text = std::fs::read_to_string(root.join(&path));
-    let text = text.with_context(|| format!("failed to read {}", path.display()))?;
-    TagConfig::parse(&text).with_context(|| format!("invalid {}", path.display()))
 }
 
 // --- Private implementation details ---
 
-/// Finds the files in a directory that are documents. All paths are from the site root.
-fn find(root: &Path, directory: &Path, paths: &mut Vec<PathBuf>) -> anyhow::Result<()> {
-    let entries = std::fs::read_dir(root.join(directory));
-    for entry in entries.with_context(|| format!("failed to read {directory:?}"))? {
-        let path = directory.join(entry?.file_name());
-        if root.join(&path).is_dir() {
-            find(root, &path, paths)?;
-        } else if Location::of(&path).is_some() {
-            paths.push(path);
-        }
+fn open(root: &Path) -> Engine {
+    let settings = Settings {
+        drafts: true,
+        started: Utc::now(),
+        repository: Arc::new(Git(root.into())),
+    };
+    let disk = Arc::new(LocalDisk { root: root.into() });
+    Engine::new(disk, root.join(".cache"), Limits::all_cores()).with_context(settings)
+}
+
+async fn tags(engine: &Engine) -> anyhow::Result<TagConfig> {
+    let tags = engine.get(tags_file()).await?;
+    match &*tags {
+        Some(tags) => Ok(tags.clone()),
+        None => anyhow::bail!("{}", problems(engine, tags_file()).await?),
     }
-    Ok(())
+}
+
+impl Document {
+    async fn read(engine: &Engine, file: &DocumentFile) -> anyhow::Result<Self> {
+        let source = engine.get(raw(file)).await?;
+        let Some(Source::Document(parsed)) = &*source else {
+            anyhow::bail!("{}", problems(engine, raw(file)).await?);
+        };
+        let mut parsed = ParsedDocument::clone(parsed);
+        parsed.metadata.tags = Option::clone(&*engine.get(document_tags(file)).await?);
+        Ok(Self {
+            path: file.path().into(),
+            location: file.location().clone(),
+            parsed,
+        })
+    }
+}
+
+/// What the site would say is wrong with what a query gives.
+async fn problems(engine: &Engine, query: impl Query) -> anyhow::Result<String> {
+    let problems = engine.reports::<Diagnostic>(query).await?;
+    let problems: Vec<_> = problems.iter().map(ToString::to_string).collect();
+    Ok(problems.join("\n"))
 }
 
 #[cfg(test)]
@@ -149,8 +165,8 @@ mod tests {
         format!("+++\ntitle = \"{title}\"\ndatetime = 2025-01-{day:02}T00:00:00Z\n+++\nText.")
     }
 
-    #[test]
-    fn posts_are_newest_first_and_notes_by_folder() {
+    #[tokio::test]
+    async fn posts_are_newest_first_and_notes_by_folder() {
         let site = TestSite::of(&[
             ("content/blog/c/index.md", &post("C", 1)),
             ("content/blog/b/index.md", &post("B", 2)),
@@ -165,7 +181,7 @@ mod tests {
             ("content/notes/A_first_one.md", "The first."),
             ("content/notes/Old.md", "#REDIRECT=AI/index.md"),
         ]);
-        let content = Content::read(site.root()).unwrap();
+        let content = Content::read(site.root()).await.unwrap();
         let labels: Vec<_> = content.documents.iter().map(Document::label).collect();
         assert_eq!(
             labels,
@@ -190,8 +206,8 @@ mod tests {
         assert_eq!(folders, ["", "", "AI", "", "AI"]);
     }
 
-    #[test]
-    fn tags_have_their_own_names() {
+    #[tokio::test]
+    async fn tags_have_their_own_names() {
         let site = TestSite::of(&[
             (
                 "content/tags.toml",
@@ -202,28 +218,28 @@ mod tests {
                 "+++\n[taxonomies]\ntags = [\"old\", \"new\"]\n+++\n",
             ),
         ]);
-        let content = Content::read(site.root()).unwrap();
+        let content = Content::read(site.root()).await.unwrap();
         let metadata = &content.documents[0].parsed.metadata;
-        assert_eq!(metadata.taxonomies.as_ref().unwrap().tags, ["new"]);
+        assert_eq!(metadata.tags.as_ref().unwrap(), &["new"]);
     }
 
     /// Emacs marks a file with unsaved changes by a link beside it that leads nowhere.
     #[cfg(unix)]
-    #[test]
-    fn a_note_that_is_being_edited_is_no_obstacle() {
+    #[tokio::test]
+    async fn a_note_that_is_being_edited_is_no_obstacle() {
         let site = TestSite::of(&[("content/notes/A.md", "A note.")]);
         let mark = site.root().join("content/notes/.#A.md");
         std::os::unix::fs::symlink("someone@somewhere.1234", mark).unwrap();
-        assert_eq!(Content::read(site.root()).unwrap().notes().count(), 1);
+        assert_eq!(Content::read(site.root()).await.unwrap().notes().count(), 1);
     }
 
-    #[test]
-    fn a_document_that_cannot_be_read_is_named() {
+    #[tokio::test]
+    async fn a_document_that_cannot_be_read_is_named() {
         let site = TestSite::of(&[("content/blog/a/index.md", "No frontmatter.")]);
-        let error = Content::read(site.root()).err().unwrap();
+        let error = Content::read(site.root()).await.err().unwrap();
         assert_eq!(
             format!("{error:#}"),
-            "in \"content/blog/a/index.md\": invalid markdown file: missing front matter"
+            "error: content/blog/a/index.md: invalid frontmatter: there is no title"
         );
     }
 }

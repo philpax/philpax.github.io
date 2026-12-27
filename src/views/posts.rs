@@ -1,40 +1,26 @@
-//! The blog and the updates: the list of each, and the pages of their posts.
+//! A section of posts: the list of them, and their pages.
 
 use chrono::Datelike as _;
 use paxhtml::{Document, Element, html};
-use paxsite_content::{CONFIG, Stream};
 
 use super::{
     ViewContext,
-    data::{DocumentPage, Listed, StreamPage},
+    data::{DocumentPage, Listed, PostsPage},
     document::{self, CONTENTS, Rendered},
+    frame::{PageInfo, narrow, page},
     listings::{index_row, section_head, summary_list},
-    page::{PageInfo, narrow, page},
 };
-use crate::{
-    components::{Heading, HeadingProps},
-    route::Route,
-    section::Section,
-};
+use crate::components::{Heading, HeadingProps};
 
-pub fn index<'a>(context: ViewContext<'a>, page: &StreamPage) -> Document<'a> {
-    let StreamPage { stream, posts } = page;
-    let (title, description) = match stream {
-        Stream::Blog => (None, CONFIG.description.to_string()),
-        Stream::Updates => (
-            Some("Updates".to_string()),
-            format!("All updates from {}", CONFIG.name),
-        ),
-    };
-    let section = Section::Stream(*stream);
-    let info = PageInfo::new(Route::Section(section), title, description);
+pub fn index<'a>(context: ViewContext<'a>, page: &PostsPage) -> Document<'a> {
+    let PostsPage { section, posts } = page;
     let content = html! { in context.bump;
         <>
-            {section_head(context.bump, section)}
+            {section_head(context.bump, *section)}
             {year_groups(context, posts)}
         </>
     };
-    narrow(context, info, content)
+    narrow(context, PageInfo::of_section(*section), content)
 }
 
 pub fn post<'a>(context: ViewContext<'a>, post: &DocumentPage) -> Document<'a> {

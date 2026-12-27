@@ -53,11 +53,11 @@ impl Server {
                 },
                 missing = self.catch_up(may_fetch, &asked, &on_settled) => {
                     asked.insert(missing.clone());
-                    let (outside, post) = (self.site.outside().clone(), missing.post.clone());
+                    let (network, post) = (self.site.network().clone(), missing.post.clone());
                     fetch = Some(Fetch {
                         post: missing,
                         // A task of its own, so that no change stops it.
-                        task: spawn_blocking(move || outside.archive_post(&post)),
+                        task: spawn_blocking(move || network.archive_post(&post)),
                     });
                 }
             }

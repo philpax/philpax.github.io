@@ -1,21 +1,21 @@
 use paxhtml::{Element, bumpalo::Bump, html};
-use paxsite_content::ProjectStatus;
+use paxsite_content::{
+    Kind, Summary,
+    notes::{ParentFolder, ProjectStatus},
+};
 
 use super::tag_list;
 use crate::{
     components::{A, AProps, display_date},
     counts::with_commas,
-    section::Section,
-    views::data::{Listed, ParentFolder, Summary},
+    views::data::Listed,
 };
 
 /// The facts and tags under the title of a document's own page.
 pub fn document_meta<'a>(bump: &'a Bump, document: &Summary, word_count: usize) -> Element<'a> {
-    let section = Section::of(document.document_type());
+    let noun = document.location.section.and_then(|section| section.noun);
     // A note has its breadcrumb instead.
-    let kind = section
-        .and_then(Section::document)
-        .filter(|_| !document.is_note());
+    let kind = noun.filter(|_| !document.location.is_of(Kind::Notes));
     let words = format!("{} words", with_commas(word_count));
     let segments = [
         kind.map(|kind| ("metadata-kind", html! { in bump; <span>{kind}</span> })),
@@ -142,7 +142,7 @@ fn tags<'a>(bump: &'a Bump, document: &Summary) -> Option<Segment<'a>> {
 mod tests {
     use std::sync::Arc;
 
-    use paxsite_content::ProjectStatusKind;
+    use paxsite_content::notes::ProjectStatusKind;
 
     use super::*;
     use crate::views::testing::{folder, note, post, render};

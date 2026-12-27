@@ -1,12 +1,12 @@
-//! The RSS feed of a stream.
+//! The RSS feed of a section.
 
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use paxhtml::bumpalo::Bump;
-use paxsite_content::{CONFIG, Stream, md::Node};
+use paxsite_content::{CONFIG, SectionId, Summary, md::Node};
 
-use super::data::{Gathered, Summary};
+use super::data::Gathered;
 use crate::{
     markdown::{self, Mode, Needs, Origin},
     route::{Asset, absolute},
@@ -30,33 +30,26 @@ impl Gathered for Item {
 }
 
 pub fn feed(
-    stream: Stream,
+    section: SectionId,
     items: &[Item],
     context: markdown::Context,
     generation_date: DateTime<Utc>,
 ) -> String {
-    let description = match stream {
-        Stream::Blog => CONFIG.description.to_string(),
-        Stream::Updates => format!(
-            "More-frequent, less-formal updates from {}, {}",
-            CONFIG.author, CONFIG.tagline
-        ),
-    };
     let atom_ext = rss::extension::atom::AtomExtensionBuilder::default()
         .link(rss::extension::atom::Link {
             rel: "self".into(),
-            href: absolute(&Asset::Feed(stream).url()),
+            href: absolute(&Asset::Feed(section).url()),
             mime_type: Some("application/rss+xml".to_string()),
             ..Default::default()
         })
         .build();
     let items = items.iter().map(|item| build_item(context, item));
     let channel = rss::ChannelBuilder::default()
-        .title(format!("{} [{}]", CONFIG.name, stream.dir_name()))
+        .title(format!("{} [{}]", CONFIG.name, section.name))
         .link(CONFIG.base_url)
         .atom_ext(atom_ext)
-        .description(description)
-        .language("en-AU".to_string())
+        .description(section.feed.clone().unwrap_or_default())
+        .language(CONFIG.language.to_string())
         .last_build_date(generation_date.to_rfc2822())
         .generator("paxsite".to_string())
         .items(items.collect::<Vec<_>>())

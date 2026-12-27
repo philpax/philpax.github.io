@@ -2,12 +2,10 @@
 
 use std::path::Path;
 
+use paxsite_content::listing;
 use paxsite_engine::{Cx, EntryKind, files, query};
 
-use super::{
-    files::listing,
-    outputs::{File, Output, Rendered, TextOutput},
-};
+use super::outputs::{File, Output, Rendered, TextOutput};
 use crate::{
     diagnostics::Diagnostic,
     js,

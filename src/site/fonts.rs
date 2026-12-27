@@ -5,7 +5,7 @@ use paxsite_engine::{Cx, files::sources, query};
 
 use super::{
     bundles::{script, sheet},
-    context::settings,
+    context::Fonts as FontSettings,
     outputs::{File, Output, Page, Rendered},
     pages::pages,
 };
@@ -66,7 +66,7 @@ async fn font_files(cx: &Cx) -> Vec<FontFile> {
 #[query]
 async fn needed_fonts(cx: &Cx) -> Vec<Font> {
     let sources = sources(cx, fonts::source_paths()).await;
-    if settings(cx).whole_fonts {
+    if cx.context::<FontSettings>().are_whole {
         return fonts::whole(sources);
     }
     let pages = cx.get(pages()).await;
@@ -98,23 +98,15 @@ async fn page_characters(cx: &Cx, page: Page) -> Characters {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use super::*;
-    use crate::site::{
-        context::Settings,
-        tests::{TestSite, settings},
-    };
+    use crate::site::tests::TestSite;
 
     const NOTE: &str = "content/notes/Projects/Engine.md";
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_new_character_changes_the_fonts_that_set_it() {
-        let settings = Settings {
-            whole_fonts: false,
-            ..settings()
-        };
-        let site = TestSite::with(Arc::clone(TestSite::fixture().files()), settings);
+        let fonts = FontSettings { are_whole: false };
+        let site = TestSite::with(TestSite::fixture().files().clone(), true, fonts);
         let before = site.get(font_files()).await;
         let text = site.files().text(NOTE);
         site.save(NOTE, format!("{text}\n\nThe same letters.\n"));
@@ -144,8 +136,8 @@ mod tests {
     /// Otherwise every edit would wait for all pages to be rendered.
     #[tokio::test(flavor = "multi_thread")]
     async fn whole_fonts_do_not_depend_on_the_pages() {
-        let site = TestSite::fixture();
-        assert!(settings().whole_fonts);
+        let fonts = FontSettings { are_whole: true };
+        let site = TestSite::with(TestSite::fixture().files().clone(), true, fonts);
         let sheet = site.get(stylesheet()).await.text.unwrap();
         assert!(sheet.contains(".ttf) format('truetype')"));
         assert!(site.ran().of::<Page>().is_empty());
