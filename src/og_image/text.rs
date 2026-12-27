@@ -9,12 +9,12 @@ use anyhow::{Context as _, Result};
 use paxsite_engine::Source;
 use resvg::usvg::fontdb;
 
-use crate::fonts;
+use crate::fonts::{self, Axis};
 
 /// The original of each face that previews use, from the site root.
 pub fn paths() -> Vec<PathBuf> {
     [DISPLAY, UI, WORDMARK]
-        .map(|(file, _)| Path::new(fonts::SOURCE_DIR).join(file))
+        .map(|font| Path::new(fonts::SOURCE_DIR).join(font.file))
         .to_vec()
 }
 
@@ -38,8 +38,8 @@ impl Fonts {
         let [display, ui, wordmark] = sources else {
             anyhow::bail!("previews need three fonts, not {}", sources.len());
         };
-        let mut load = |source: &Source, (_, axes): Instance| -> Result<Font> {
-            let data = fonts::static_instance(&source.read(root)?, axes)
+        let mut load = |source: &Source, instance: Instance| -> Result<Font> {
+            let data = fonts::instance(&source.read(root)?, instance.axes)
                 .with_context(|| format!("failed to instance {:?}", source.path))?;
             let before = db.len();
             db.load_font_data(data.clone());
@@ -123,21 +123,32 @@ pub fn truncate(
 
 // --- Private implementation details ---
 
-/// A font's file and where on its axes it is used.
-type Instance = (&'static str, &'static [(&'static [u8; 4], Option<f32>)]);
+/// A font's file and where on its axes it is used. It names every axis, since the renderer can't
+/// vary any.
+struct Instance {
+    /// Under [`fonts::SOURCE_DIR`].
+    file: &'static str,
+    axes: &'static [Axis],
+}
 
 /// Document title: heading face, semibold, display optical size.
-const DISPLAY: Instance = (
-    "fraunces/Fraunces[SOFT,WONK,opsz,wght].ttf",
-    &[
-        (b"wght", Some(560.0)),
-        (b"opsz", Some(72.0)),
-        (b"SOFT", None),
-        (b"WONK", None),
+const DISPLAY: Instance = Instance {
+    file: "fraunces/Fraunces[SOFT,WONK,opsz,wght].ttf",
+    axes: &[
+        Axis::Pin(*b"wght", 560.0),
+        Axis::Pin(*b"opsz", 72.0),
+        Axis::Default(*b"SOFT"),
+        Axis::Default(*b"WONK"),
     ],
-);
-const UI: Instance = ("figtree/Figtree[wght].ttf", &[(b"wght", Some(400.0))]);
-const WORDMARK: Instance = ("alegreya/Alegreya[wght].ttf", &[(b"wght", Some(600.0))]);
+};
+const UI: Instance = Instance {
+    file: "figtree/Figtree[wght].ttf",
+    axes: &[Axis::Pin(*b"wght", 400.0)],
+};
+const WORDMARK: Instance = Instance {
+    file: "alegreya/Alegreya[wght].ttf",
+    axes: &[Axis::Pin(*b"wght", 600.0)],
+};
 
 impl Font {
     fn face(&self) -> ttf_parser::Face<'_> {

@@ -158,6 +158,7 @@ pub fn settings(drafts: bool) -> SiteSettings {
     SiteSettings {
         drafts,
         started: DateTime::UNIX_EPOCH,
+        whole_fonts: false,
     }
 }
 

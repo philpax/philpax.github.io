@@ -74,6 +74,8 @@ pub struct SiteSettings {
     pub drafts: bool,
     /// The time to give as the site's if it isn't in a repository.
     pub started: DateTime<Utc>,
+    /// Whether to use fonts with all of their characters, and not only those on the pages.
+    pub whole_fonts: bool,
 }
 
 /// The date that the site gives as its own: that of the checked-out commit, if there is one.

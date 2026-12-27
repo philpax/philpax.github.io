@@ -49,10 +49,6 @@ impl Errors {
         before != Some(failure)
     }
 
-    pub fn fonts_cut(&self, error: Option<Diagnostic>) {
-        self.0.lock().fonts = error;
-    }
-
     pub fn post_fetched(&self, post: Reference, error: Option<Diagnostic>) {
         let posts = &mut self.0.lock().posts;
         match error {
@@ -99,7 +95,6 @@ struct Known {
     site: Arc<Vec<Diagnostic>>,
     /// The slow work that failed, by the output it was for.
     failed: BTreeMap<PathBuf, (Artifact, Diagnostic)>,
-    fonts: Option<Diagnostic>,
     posts: BTreeMap<Reference, Diagnostic>,
     printed: BTreeSet<Diagnostic>,
 }
@@ -108,10 +103,7 @@ impl Known {
     fn all(&self) -> BTreeSet<Diagnostic> {
         let failed = self.failed.values().map(|(_, error)| error);
         let all = self.site.iter().chain(failed);
-        all.chain(&self.fonts)
-            .chain(self.posts.values())
-            .cloned()
-            .collect()
+        all.chain(self.posts.values()).cloned().collect()
     }
 
     /// What a page shows: its own errors and those of the whole site, and how many there are in

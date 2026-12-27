@@ -48,7 +48,6 @@ use paxsite_engine::{Engine, Event, Limits, Revision};
 use crate::layout;
 
 pub use files::{FileHash, HashIndex, KnownFiles};
-pub use fonts::{FontCut, WantedFonts};
 pub use inputs::{Head, Settings, SiteSettings, concerns_sources};
 pub use io::{Disk, Io, SiteIo};
 #[cfg(test)]

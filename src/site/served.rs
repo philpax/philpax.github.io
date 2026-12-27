@@ -11,16 +11,12 @@ use paxsite_engine::{Cx, query};
 use super::{
     embeds::MissingPosts,
     files::KnownFiles,
-    fonts::WantedFonts,
     outputs::{Output, Page, Rendered, TextOutput},
     pages::Pages,
     published::{FileHashes, IsComplete, Outputs},
     report::SiteReport,
 };
-use crate::{
-    artifacts::sha256, diagnostics::Diagnostic, fonts::Font, markdown::Reference,
-    paths::output_path,
-};
+use crate::{artifacts::sha256, diagnostics::Diagnostic, markdown::Reference, paths::output_path};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ServedPage {
@@ -98,8 +94,6 @@ pub struct SiteState {
     /// See [`IsComplete`].
     pub is_complete: bool,
     pub outputs: Arc<BTreeMap<PathBuf, Output>>,
-    /// What the pages need now, whatever has been cut.
-    pub fonts: Arc<Vec<Font>>,
     pub hashes: Arc<KnownFiles>,
     /// The embedded posts without an archive, each with a document that embeds it.
     pub missing_posts: Arc<BTreeMap<Reference, PathBuf>>,
@@ -110,11 +104,10 @@ pub struct SiteState {
 #[query]
 pub async fn whole_site(cx: &Cx) -> SiteState {
     // All at once, beginning with what the others wait for.
-    let (outputs, diagnostics, is_complete, fonts, hashes, missing_posts) = futures_util::join!(
+    let (outputs, diagnostics, is_complete, hashes, missing_posts) = futures_util::join!(
         cx.get(Outputs),
         cx.get(SiteReport),
         cx.get(IsComplete),
-        cx.get(WantedFonts),
         cx.get(FileHashes),
         cx.get(MissingPosts)
     );
@@ -122,7 +115,6 @@ pub async fn whole_site(cx: &Cx) -> SiteState {
         diagnostics,
         is_complete: *is_complete,
         outputs,
-        fonts,
         hashes,
         missing_posts,
     }

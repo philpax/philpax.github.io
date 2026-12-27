@@ -1,10 +1,10 @@
 //! Pins and narrows the axes of variable fonts, with HarfBuzz.
 
 use hb_subset::{Blob, FontFace, SubsetInput, Tag, sys};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// What to do with one axis, named by its tag.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub enum Axis {
     Pin([u8; 4], f32),
     /// Pinned at the font's default.
@@ -44,19 +44,13 @@ pub fn set(input: &SubsetInput, font: &FontFace<'_>, axes: &[Axis]) -> anyhow::R
     Ok(())
 }
 
-/// A font pinned on every axis, all glyphs kept, as TTF; for renderers that can't vary axes
-/// (the preview images). `axes` must name every axis the font has: a value, or `None` for the
-/// default.
-pub fn static_instance(source: &[u8], axes: &[(&[u8; 4], Option<f32>)]) -> anyhow::Result<Vec<u8>> {
+/// The font with its axes set and all glyphs kept, as TTF.
+pub fn instance(source: &[u8], axes: &[Axis]) -> anyhow::Result<Vec<u8>> {
     let font = FontFace::new(Blob::from_bytes(source)?)?;
     let input = SubsetInput::new()?;
     // SAFETY: the input is live for the call.
     unsafe { sys::hb_subset_input_keep_everything(input.as_raw()) };
-    let axes = axes.iter().map(|&(tag, value)| match value {
-        Some(value) => Axis::Pin(*tag, value),
-        None => Axis::Default(*tag),
-    });
-    set(&input, &font, &axes.collect::<Vec<_>>())?;
+    set(&input, &font, axes)?;
     let instance = input.subset_font(&font)?;
     Ok(instance.underlying_blob().to_vec())
 }

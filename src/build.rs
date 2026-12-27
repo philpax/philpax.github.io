@@ -15,8 +15,8 @@ use crate::{
     counts::pluralize,
     diagnostics::Diagnostic,
     output::{self, Contents},
-    session::{Purpose, Session, outputs_with_exact_fonts},
-    site::{Disk, FileHash, FileHashes, Output, SiteReport},
+    session::{Purpose, Session},
+    site::{Disk, FileHash, FileHashes, Output, Outputs, SiteReport},
 };
 
 /// Builds the site into `out`. Writes nothing if there are errors.
@@ -34,7 +34,7 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
         let mut found = site.fetch_posts(&mut scanner).await?;
         steps.done("Read the documents and fetched Bluesky posts");
 
-        let outputs = outputs_with_exact_fonts(engine).await?;
+        let outputs = engine.get(Outputs).await?;
         steps.done("Rendered every page");
         found.extend(engine.get(SiteReport).await?.iter().cloned());
         report(&found)?;

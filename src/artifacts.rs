@@ -89,9 +89,8 @@ mod tests {
 
     #[test]
     fn everything_that_is_made_names_crates_that_are_there() {
-        use crate::{fonts::Font, gardens::Garden, icon::Icon, og_image::Og, previews::Preview};
+        use crate::{gardens::Garden, icon::Icon, og_image::Og, previews::Preview};
         for version in [
-            Font::version,
             Garden::version,
             Icon::version,
             Og::version,

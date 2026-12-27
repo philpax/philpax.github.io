@@ -28,8 +28,8 @@ use crate::{
     gardens::Garden,
     icon::Icon,
     markdown::Reference,
-    session::{Memory, NewFonts, recut},
-    site::{Output, Scanner, SiteState, TextOutput, WholeSite},
+    session::Memory,
+    site::{Output, Scanner, SiteState, WholeSite},
 };
 
 /// What belongs to the one task that follows the files. Nothing else edits the graph.
@@ -72,17 +72,14 @@ impl Server {
                     let error = error.map(|error| Diagnostic::error(document, error));
                     self.errors.post_fetched(post, error);
                 },
-                need = self.catch_up(
+                (post, document) = self.catch_up(
                     timing.take(), may_fetch, &asked, &on_settled, &mut memory
-                ) => match need {
-                    Need::Fonts(fonts) => fonts.put_to_use(self.site.engine()),
-                    Need::Post(post, document) => {
-                        asked.insert(post.clone());
-                        // A task of its own, so that no change stops it. The watcher reports the
-                        // files that it writes.
-                        let task = spawn_blocking(self.site.post_fetcher(post.clone()));
-                        fetch = Some(Fetch { post, document, task });
-                    }
+                ) => {
+                    asked.insert(post.clone());
+                    // A task of its own, so that no change stops it. The watcher reports the files
+                    // that it writes.
+                    let task = spawn_blocking(self.site.post_fetcher(post.clone()));
+                    fetch = Some(Fetch { post, document, task });
                 }
             }
         }
@@ -105,7 +102,8 @@ impl Server {
     }
 
     /// Does everything that a change calls for, the most urgent first, and then waits for ever.
-    /// Returns only if the loop has something to do. `asked` are the posts not to fetch again.
+    /// Returns only if there is a post to fetch, with a document that embeds it. `asked` are those
+    /// not to fetch again.
     async fn catch_up(
         &self,
         timing: Option<Timing>,
@@ -113,17 +111,14 @@ impl Server {
         asked: &HashSet<Reference>,
         on_settled: &OnSettled,
         memory: &mut Memory,
-    ) -> Need {
+    ) -> (Reference, PathBuf) {
         self.update_browsers(timing).await;
         if let Some((revision, site)) = self.check_site().await {
             let mut missing = site.missing_posts.iter();
             if may_fetch
                 && let Some((post, document)) = missing.find(|(post, _)| !asked.contains(post))
             {
-                return Need::Post(post.clone(), document.clone());
-            }
-            if let Some(fonts) = self.cut_fonts(&site).await {
-                return Need::Fonts(fonts);
+                return (post.clone(), document.clone());
             }
             on_settled(revision);
             // Only once nothing has changed for a while.
@@ -195,34 +190,9 @@ impl Server {
             self.good.keep_outputs(&site.outputs);
         }
     }
-
-    /// Cuts new fonts if the pages need them.
-    async fn cut_fonts(&self, site: &SiteState) -> Option<NewFonts> {
-        let engine = self.site.engine();
-        let sheet = TextOutput::Stylesheet.rendered(engine).await;
-        let is_broken = sheet.text.is_none();
-        if is_broken {
-            // The last good one is still served, and names the fonts that there are now.
-            return None;
-        }
-        let (fonts, error) = match recut(engine, site).await {
-            Ok(fonts) => (fonts, None),
-            Err(error) => (None, Some(Diagnostic::general(format!("{error:#}")))),
-        };
-        self.errors.fonts_cut(error);
-        self.tell_everyone().await;
-        fonts
-    }
 }
 
 // --- Private implementation details ---
-
-/// What [`Server::catch_up`] leaves to the loop.
-enum Need {
-    Fonts(NewFonts),
-    /// To fetch a post, with a document that embeds it.
-    Post(Reference, PathBuf),
-}
 
 /// A Bluesky post that is being fetched. Only one is at a time, since posts by one author share the
 /// file of their picture.

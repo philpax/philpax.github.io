@@ -54,7 +54,7 @@ async fn reload_latency_on_real_content() {
     std::fs::remove_dir_all(root.join("assets")).unwrap();
     copy(&repository.join("assets"), &root.join("assets"));
     let cache = repository.join(crate::layout::CACHE);
-    for kept in ["artifacts", "hashes.json", "fonts.json"] {
+    for kept in ["artifacts", "hashes.json"] {
         if cache.join(kept).exists() {
             copy(
                 &cache.join(kept),
