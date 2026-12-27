@@ -1,0 +1,38 @@
+//! The files beside documents, which are served with them.
+
+use std::path::PathBuf;
+
+use paxsite_content::{DocumentFile, catalogue, is_document_asset, listing};
+use paxsite_engine::{Cx, EntryKind, query};
+
+use super::{
+    outputs::{File, Output},
+    route::Route,
+};
+
+/// The files beside documents, which are served with them.
+#[query]
+pub async fn attachments(cx: &Cx) -> Vec<File> {
+    let mut attachments = Vec::new();
+    // Not of the others, which have all of `content/` beside them.
+    for document in &cx.get(catalogue()).await.in_sections {
+        let page = Route::from(document).output();
+        for file in files_beside(cx, document).await {
+            let path = page.beside(file.file_name().unwrap_or_default());
+            attachments.push(File::new(path, Output::File(file.clone()), Some(&file)));
+        }
+    }
+    attachments
+}
+
+/// The files beside a document that are served with it. Every note in a folder has all of the
+/// folder's.
+pub async fn files_beside(cx: &Cx, document: &DocumentFile) -> Vec<PathBuf> {
+    let directory = document.directory();
+    let entries = cx.get(listing(directory)).await;
+    entries
+        .iter()
+        .filter(|(name, kind)| **kind == EntryKind::File && is_document_asset(name))
+        .map(|(name, _)| directory.join(name))
+        .collect()
+}

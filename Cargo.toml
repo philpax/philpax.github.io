@@ -4,9 +4,21 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = [".", "bake_assets", "music-export", "paxsite-content", "paxsite-cli", "paxsite-music"]
+members = [".", "crates/*"]
 
 [workspace.dependencies]
+paxsite-atproto = { path = "crates/atproto" }
+paxsite-bundle = { path = "crates/bundle" }
+paxsite-content = { path = "crates/content" }
+paxsite-engine = { path = "crates/engine" }
+paxsite-fonts = { path = "crates/fonts" }
+paxsite-images = { path = "crates/images" }
+paxsite-music = { path = "crates/music" }
+paxsite-syntax = { path = "crates/syntax" }
+paxsite-testing = { path = "crates/testing" }
+futures-util = "0.3"
+tokio = "1"
+
 anyhow = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1"
@@ -25,18 +37,16 @@ arborium = { version = "2.18", default-features = false, features = [
     "lang-toml",
     "lang-powershell"
 ] }
+arborium-theme = "2.18"
 image = { version = "0.25.1", features = [
     "png",
     "ico",
     "jpeg",
 ], default-features = false }
 resvg = "0.44"
-usvg = "0.44"
-fontdb = "0.22"
 ttf-parser = "0.24"
-rayon = "1.10"
 base64 = "0.22.1"
-# Shared HTTP client. `blocking` is for paxsite-content's sync build-time Bluesky fetches;
+# Shared HTTP client. `blocking` is for paxsite-atproto's sync build-time Bluesky fetches;
 # `rustls-tls` matches the TLS backend jacquard pulls in, so reqwest's features unify to a
 # single rustls stack across the workspace rather than dragging in native-tls too.
 reqwest = { version = "0.12", default-features = false, features = [
@@ -49,9 +59,14 @@ chrono = { version = "0.4.37", default-features = false, features = [
     "now",
 ] }
 toml = "0.8.12"
+toml_edit = "0.22"
 toml-datetime-compat = { version = "0.3.0", features = ["chrono"] }
 sha2 = "0.10"
-markdown = "1.0.0"
+percent-encoding = "2"
+# An alpha release, so it is pinned exactly.
+lightningcss = { version = "=1.0.0-alpha.72", default-features = false, features = ["bundler"] }
+oxc = { version = "0.156", features = ["codegen", "minifier", "semantic", "transformer"] }
+comrak = { version = "1.4", default-features = false }
 paxhtml = { git = "https://github.com/philpax/paxhtml.git" }
 # paxhtml = { path = "../paxhtml/paxhtml" }
 blackbird-shared = { git = "https://github.com/philpax/blackbird.git" }
@@ -61,47 +76,56 @@ blackbird-state = { git = "https://github.com/philpax/blackbird.git" }
 
 [dependencies]
 paxhtml = { workspace = true }
-paxsite-music = { path = "paxsite-music" }
+paxsite-music = { workspace = true }
 
 # serve
-sha1 = { version = "0.10.6", optional = true }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
+mime_guess = "2"
+notify = "9"
+parking_lot = "0.12"
+percent-encoding = { workspace = true }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+tower-http = { version = "0.7", features = ["fs"] }
 
 anyhow = { workspace = true }
 base64 = { workspace = true }
-chrono = { workspace = true }
-markdown = { workspace = true }
+chrono = { workspace = true, features = ["serde"] }
 rss = { version = "2.0.7", features = ["atom"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
-arborium = { workspace = true }
 toml = { workspace = true }
-paxsite-content = { path = "paxsite-content" }
-toml-datetime-compat = { workspace = true }
-image = { workspace = true }
-resvg = { workspace = true }
-usvg = { workspace = true }
-fontdb = { workspace = true }
-ttf-parser = { workspace = true }
-rayon = { workspace = true }
+paxsite-atproto = { workspace = true }
+paxsite-bundle = { workspace = true }
+paxsite-content = { workspace = true }
+paxsite-engine = { workspace = true }
+paxsite-fonts = { workspace = true }
+paxsite-images = { workspace = true }
+paxsite-syntax = { workspace = true }
 sha2 = { workspace = true }
-# Fonts: HarfBuzz subsetter/instancer (the `sys` module exposes the axis calls
-# the safe API lacks), WOFF2 encoder, HTML parser.
-mkwebfont_hb-subset = "0.5"
-scraper = "0.27"
-ttf2woff2 = { version = "0.13", default-features = false }
+futures-util = { workspace = true }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+oxc = { workspace = true }
+# Runs the library that grows the gardens in the margins.
+rquickjs = { version = "0.14", features = ["loader"] }
+clap = { version = "4.6.10", features = ["derive"] }
 
-[features]
-serve = ["dep:sha1"]
-dump_tree = ["paxhtml/dump_tree"]
-draft = []
+[dev-dependencies]
+image = { workspace = true }
+paxsite-content = { workspace = true, features = ["testing"] }
+paxsite-testing = { workspace = true }
+tokio-tungstenite = "0.29"
+reqwest = { workspace = true }
+scraper = "0.27"
 
 [profile.dev.package]
 image.opt-level = 3
 crc32fast.opt-level = 3
 miniz_oxide.opt-level = 3
 png.opt-level = 3
-markdown.opt-level = 3
-unicode-id.opt-level = 3
+comrak.opt-level = 3
+lightningcss.opt-level = 3
+cssparser.opt-level = 3
+parcel_selectors.opt-level = 3
 arborium.opt-level = 3
 arborium-bash.opt-level = 3
 arborium-c.opt-level = 3
@@ -110,14 +134,19 @@ arborium-d.opt-level = 3
 arborium-highlight.opt-level = 3
 arborium-html.opt-level = 3
 arborium-javascript.opt-level = 3
+arborium-jsdoc.opt-level = 3
 arborium-lua.opt-level = 3
 arborium-nix.opt-level = 3
+arborium-powershell.opt-level = 3
 arborium-python.opt-level = 3
+arborium-regex.opt-level = 3
 arborium-ruby.opt-level = 3
+arborium-rust.opt-level = 3
+arborium-sysroot.opt-level = 3
 arborium-theme.opt-level = 3
 arborium-toml.opt-level = 3
 arborium-tree-sitter.opt-level = 3
-# Font subsetting (see src/fonts/).
+# Font subsetting (see crates/fonts/).
 mkwebfont_hb-subset.opt-level = 3
 ttf2woff2.opt-level = 3
 brotli.opt-level = 3
@@ -129,3 +158,22 @@ string_cache.opt-level = 3
 scraper.opt-level = 3
 selectors.opt-level = 3
 ego-tree.opt-level = 3
+# Growing the gardens (see src/gardens/).
+rquickjs-core.opt-level = 3
+rquickjs-sys.opt-level = 3
+oxc_allocator.opt-level = 3
+oxc_ast.opt-level = 3
+oxc_ast_visit.opt-level = 3
+oxc_codegen.opt-level = 3
+oxc_minifier.opt-level = 3
+oxc_parser.opt-level = 3
+oxc_semantic.opt-level = 3
+oxc_transformer.opt-level = 3
+oxc_traverse.opt-level = 3
+
+# For `cargo serve`: optimised, but quick to build again after a change.
+[profile.serve]
+inherits = "release"
+incremental = true
+codegen-units = 256
+debug = "line-tables-only"

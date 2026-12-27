@@ -1,108 +1,120 @@
-use paxhtml::bumpalo::Bump;
+//! The front page.
 
-use super::*;
+use std::sync::Arc;
 
-use crate::{
-    content::DocumentType,
-    markdown::MarkdownConverter,
-    views::{
-        components::{Heading, HeadingProps},
-        listings::{dated_list, listed, summary_list},
-    },
+use futures_util::future::join_all;
+use paxhtml::{Attribute, Element, bumpalo::Bump, html};
+use paxsite_content::{
+    CONFIG, DocumentFile, FrontPage as SectionBlock, ListStyle, SectionId, document_body,
+    introduction_path, newest, slugify,
 };
+use paxsite_engine::Cx;
 
-pub fn index<'a>(context: ViewContext<'a>) -> paxhtml::Document<'a> {
-    let bump = context.bump;
-    let content = &context.content;
-    // Elsewhere buttons: `(image in static/88x31, site)`.
-    let list_88x31 = [
-        ("philpax.png", "https://philpax.me"),
-        ("ackwell.png", "https://ackwell.au"),
-        ("arcanedisgea.png", "https://arcanedisgea.com"),
-        ("blooym.webp", "https://blooym.dev"),
-        ("lun4.gif", "https://l4.pm"),
-        ("notnite.png", "https://notnite.com"),
-        ("goatcorp.png", "https://goatcorp.github.io"),
-        ("88x31.png", "https://eightyeightthirty.one"),
-    ];
+use super::{
+    ViewContext,
+    components::{A, AProps, Heading, HeadingProps, link_or_text},
+    frame::{self, PageInfo},
+    listings::{Listed, dated_list, summary_list},
+    tree::{Origin, Text, prepare},
+};
+use crate::site::{Asset, Route, most_listened};
 
-    let posts = content.blog.documents.iter().filter(|d| listed(d)).take(3);
-    let updates: Vec<&Document> = content
-        .updates
-        .documents
-        .iter()
-        .filter(|d| listed(d))
-        .take(5)
-        .collect();
-    let notes = recent_notes(content, 5);
-    let listening = most_listened(content, paxsite_music::MOST_LISTENED);
+pub struct FrontPage {
+    pub introduction: Text,
+    pub blocks: Vec<Block>,
+    pub listening: Arc<Listening>,
+}
 
-    layout(
-        context,
-        SocialMeta {
-            description: Some(context.website_description.to_string()),
-            url: Some(Route::Index.abs_url(context.website_base_url)),
-            type_: Some("website".to_string()),
-            ..Default::default()
+/// The newest documents of a section.
+pub struct Block {
+    pub section: SectionId,
+    pub documents: Vec<Listed>,
+}
+
+impl FrontPage {
+    pub async fn load(cx: &Cx) -> Self {
+        let path = introduction_path();
+        let introduction = DocumentFile::at(&path).expect("it is a document");
+        let introduction = async {
+            let body = cx.get(document_body(introduction)).await;
+            prepare(cx, &body.root, Origin::own_page(&path)).await
+        };
+        let blocks = CONFIG.sections().filter_map(|section| {
+            let count = section.on_front_page.as_ref()?.count;
+            Some(async move {
+                let newest = cx.get(newest(section, count)).await;
+                Block {
+                    section,
+                    documents: Listed::load_all(cx, &newest).await,
+                }
+            })
+        });
+        // At once: reading the music library takes longer than most pages do.
+        let (listening, introduction, blocks) =
+            futures_util::join!(cx.get(most_listened()), introduction, join_all(blocks));
+        Self {
+            introduction,
+            blocks,
+            listening,
         }
-        .with_preview(
-            context.website_base_url,
-            &crate::og_image::page_image_path("index"),
-        ),
-        CurrentPage::Home,
+    }
+}
+
+/// The front page's listening block.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Listening {
+    pub title: &'static str,
+    /// The page of the whole library.
+    pub href: Option<String>,
+    pub albums: Vec<ListenedAlbum>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListenedAlbum {
+    pub artist: String,
+    pub album: String,
+    pub plays: u64,
+    /// Cover art URL, if the export saved one.
+    pub cover: Option<String>,
+    /// The album's and artist's locations in the library.
+    pub album_href: Option<String>,
+    pub artist_href: Option<String>,
+}
+
+pub fn index<'a>(context: ViewContext<'a>, page: &FrontPage) -> Element<'a> {
+    let bump = context.bump;
+    let listening = &page.listening;
+
+    frame::page(
+        context,
+        PageInfo::new(Route::Front, None, &CONFIG.description),
         html! { in bump;
             <div class="frame-narrow home-page stack">
                 <section class="page-column" ariaLabel="Introduction">
                     <Heading level={1} id={"page-title".to_string()}>"I've seen things you people wouldn't believe..."</Heading>
-                    <div class="prose">
-                        {MarkdownConverter::new(context, Route::Index.url_path()).with_source_path(content.about.source_path.clone()).convert_blocks(&crate::markdown::document_root(&content.about))}
-                    </div>
+                    <div class="prose">{page.introduction.blocks(bump)}</div>
                 </section>
 
-                {section(bump, Section {
-                    title: "Recent writing",
-                    href: Some(Route::Blog.url_path()),
-                    feed: Some(Route::BlogRss.url_path()),
-                    section: Some("blog"),
-                    tone: None,
-                }, summary_list(context, posts, "5"))}
+                #{page.blocks.iter().filter_map(|block| section_block(bump, block))}
 
-                {section(bump, Section {
-                    title: CurrentPage::Updates.name(),
-                    href: Some(Route::Updates.url_path()),
-                    feed: Some(Route::UpdatesRss.url_path()),
-                    section: Some("updates"),
-                    tone: None,
-                }, dated_list(context, &updates))}
-
-                {section(bump, Section {
-                    title: CurrentPage::Notes.name(),
-                    href: Some(CurrentPage::Notes.url_path()),
-                    feed: None,
-                    section: Some("notes"),
-                    tone: None,
-                }, dated_list(context, &notes))}
-
-                {(!listening.albums.is_empty()).then(|| section(bump, Section {
+                {(!listening.albums.is_empty()).then(|| block(bump, BlockProps {
                     title: listening.title,
                     href: listening.href.clone(),
                     feed: None,
-                    section: None,
-                    tone: Some("listening"),
+                    colours: Colours::Tone("listening"),
                 }, listening_list(bump, &listening.albums)))}
 
-                {section(bump, Section {
+                {block(bump, BlockProps {
                     title: "Elsewhere",
                     href: None,
                     feed: None,
-                    section: None,
-                    tone: Some("elsewhere"),
+                    colours: Colours::Tone("elsewhere"),
                 }, html! { in bump;
                     <ul class="button-list">
-                        #{list_88x31.iter().map(|(img, url)| html! { in bump;
+                        #{BUTTONS.iter().map(|Button { image, site }| html! { in bump;
                             <li>
-                                <a href={url}>
-                                    <img src={format!("/88x31/{img}")} alt={host(url)} width="88" height="31" />
+                                <a href={site}>
+                                    <img src={format!("/88x31/{image}")} alt={host(site)} width="88" height="31" />
                                 </a>
                             </li>
                         })}
@@ -115,127 +127,92 @@ pub fn index<'a>(context: ViewContext<'a>) -> paxhtml::Document<'a> {
 
 // --- Private implementation details ---
 
-/// Most recently touched notes, newest first.
-fn recent_notes(content: &Content, count: usize) -> Vec<&Document> {
-    let mut notes: Vec<&Document> = content
-        .notes
-        .documents
-        .all_documents()
-        .into_iter()
-        // The section's own page is the index, not a note.
-        .filter(|d| !d.id.is_empty())
-        .collect();
-    notes.sort_by_key(|d| std::cmp::Reverse(d.metadata.last_modified.or(d.metadata.datetime)));
-    notes.truncate(count);
-    notes
+/// A button that leads to another site.
+struct Button {
+    /// In `static/88x31/`.
+    image: &'static str,
+    site: &'static str,
 }
 
-struct Listening {
-    title: &'static str,
-    /// The page of the whole library.
-    href: Option<String>,
-    albums: Vec<ListenedAlbum>,
-}
+const BUTTONS: &[Button] = &[
+    Button {
+        image: "philpax.png",
+        site: "https://philpax.me",
+    },
+    Button {
+        image: "ackwell.png",
+        site: "https://ackwell.au",
+    },
+    Button {
+        image: "arcanedisgea.png",
+        site: "https://arcanedisgea.com",
+    },
+    Button {
+        image: "blooym.webp",
+        site: "https://blooym.dev",
+    },
+    Button {
+        image: "lun4.gif",
+        site: "https://l4.pm",
+    },
+    Button {
+        image: "notnite.png",
+        site: "https://notnite.com",
+    },
+    Button {
+        image: "goatcorp.png",
+        site: "https://goatcorp.github.io",
+    },
+    Button {
+        image: "88x31.png",
+        site: "https://eightyeightthirty.one",
+    },
+];
 
-struct ListenedAlbum {
-    artist: String,
-    album: String,
-    plays: u64,
-    /// Cover art URL, if the export saved one.
-    cover: Option<String>,
-    /// The album's and artist's locations in the library.
-    album_href: Option<String>,
-    artist_href: Option<String>,
-}
-
-/// The listening block's data: top albums from the month before the export (or lifetime
-/// if it has no recent plays), and the note holding the library.
-fn most_listened(content: &Content, count: usize) -> Listening {
-    let library = &content.music_library;
-    let recent = library.has_recent_plays();
-    let href = content
-        .notes
-        .documents
-        .all_documents()
-        .into_iter()
-        .find(|d| {
-            d.document_type == DocumentType::Note
-                && (d.description_raw.contains("<MusicLibrary")
-                    || d.rest_of_content_raw
-                        .as_deref()
-                        .is_some_and(|r| r.contains("<MusicLibrary")))
-        })
-        .map(|d| d.route_path().url_path());
-    let anchors = library.anchors();
-    let in_library = |anchor: Option<&str>| {
-        href.as_ref()
-            .zip(anchor)
-            .map(|(href, anchor)| format!("{href}#{anchor}"))
-    };
-
-    let albums = library
-        .most_listened(count)
-        .into_iter()
-        .map(|album| {
-            let index = library.albums.iter().position(|a| std::ptr::eq(a, album));
-            ListenedAlbum {
-                artist: album.artist.clone(),
-                album: album.album.clone(),
-                plays: if recent {
-                    album.recent_plays
-                } else {
-                    album.play_count()
-                },
-                cover: album
-                    .cover
-                    .as_ref()
-                    .map(|file| format!("/{}/{file}", paxsite_music::COVERS_DIR)),
-                album_href: in_library(index.map(|i| anchors.album(i))),
-                artist_href: in_library(anchors.artist(&album.artist)),
-            }
-        })
-        .collect();
-    let title = if recent {
-        "Most listened this month"
-    } else {
-        "Most played"
-    };
-
-    Listening {
-        title,
-        href,
-        albums,
-    }
-}
-
-struct Section<'s> {
+struct BlockProps<'s> {
     title: &'s str,
-    /// The rest of the section, if there's more than shown.
+    /// The page with the rest, if there is one.
     href: Option<String>,
-    /// The section's RSS feed, if any.
-    feed: Option<String>,
-    section: Option<&'static str>,
-    tone: Option<&'static str>,
+    feed: Option<Asset>,
+    colours: Colours,
 }
 
-/// A front page block: a heading in the section's colour, with feed and "rest of" links.
-fn section<'a>(bump: &'a Bump, props: Section, children: Element<'a>) -> Element<'a> {
-    let attrs = [
-        props
-            .section
-            .map(|s| paxhtml::Attribute::new(bump, "data-section", s)),
-        props
-            .tone
-            .map(|t| paxhtml::Attribute::new(bump, "data-tone", t)),
-    ];
+/// The newest documents of a section. `None` if the section has no place on the front page.
+fn section_block<'a>(bump: &'a Bump, block: &Block) -> Option<Element<'a>> {
+    let Block { section, documents } = block;
+    let SectionBlock { title, style, .. } = section.on_front_page.as_ref()?;
+    let props = BlockProps {
+        title,
+        href: Some(Route::Section(*section).url()),
+        feed: section.feed.as_ref().map(|_| Asset::Feed(*section)),
+        colours: Colours::Section(*section),
+    };
+    let list = match style {
+        ListStyle::Summaries => summary_list(bump, documents, "5"),
+        ListStyle::Dated => dated_list(bump, documents),
+    };
+    Some(self::block(bump, props, list))
+}
+
+enum Colours {
+    Section(SectionId),
+    /// For a block that is no section: the name of its colour in the stylesheet.
+    Tone(&'static str),
+}
+
+fn block<'a>(bump: &'a Bump, props: BlockProps, children: Element<'a>) -> Element<'a> {
+    let colours = match props.colours {
+        Colours::Section(section) => Attribute::new(bump, "data-section", section.name),
+        Colours::Tone(tone) => Attribute::new(bump, "data-tone", tone),
+    };
     let feed = props.feed;
     html! { in bump;
-        <section {attrs.into_iter().flatten()}>
+        <section {[colours]}>
             <header>
-                <Heading level={2} id={crate::util::slugify(props.title)}>{props.title}</Heading>
+                <Heading level={2} id={slugify(props.title)}>{props.title}</Heading>
                 {props.href.map(|href| html! { in bump;
                     <p>
-                        {feed.map(|feed| html! { in bump; <a href={feed}>"RSS"</a> })}
+                        {feed.map(|feed| html! { in bump; <a href={feed.url()}>"RSS"</a> })}
                         <A href={href}>"All →"</A>
                     </p>
                 })}
@@ -244,9 +221,6 @@ fn section<'a>(bump: &'a Bump, props: Section, children: Element<'a>) -> Element
         </section>
     }
 }
-
-/// Stand-in for missing cover art: the album's initials on a solid hue.
-const COVER_HUES: [&str; 5] = ["post", "update", "note", "tag", "credits"];
 
 fn listening_list<'a>(bump: &'a Bump, albums: &[ListenedAlbum]) -> Element<'a> {
     html! { in bump;
@@ -257,7 +231,7 @@ fn listening_list<'a>(bump: &'a Bump, albums: &[ListenedAlbum]) -> Element<'a> {
                         <img class="listening-cover" src={src.clone()} alt="" loading="lazy" />
                     },
                     None => html! { in bump;
-                        <span class="listening-cover" ariaHidden="true" style={format!("--cover: var(--c-{}-solid)", COVER_HUES[i % COVER_HUES.len()])}>
+                        <span class="listening-cover" ariaHidden="true" {cover_colour(bump, i)}>
                             {initials(&album.album)}
                         </span>
                     },
@@ -283,11 +257,10 @@ fn listening_list<'a>(bump: &'a Bump, albums: &[ListenedAlbum]) -> Element<'a> {
     }
 }
 
-fn link_or_text<'a>(bump: &'a Bump, href: Option<&str>, text: &str) -> Element<'a> {
-    match href {
-        Some(href) => html! { in bump; <A href={href.to_string()}>{text.to_string()}</A> },
-        None => html! { in bump; {text.to_string()} },
-    }
+/// Albums without a picture have the colours of the sections, in turn.
+fn cover_colour(bump: &Bump, index: usize) -> Option<Attribute<'_>> {
+    let section = CONFIG.sections().cycle().nth(index)?;
+    Some(Attribute::new(bump, "data-section", section.name))
 }
 
 /// The first letters of a title's first two words, or its first two letters if one word.
@@ -308,7 +281,6 @@ fn initials(title: &str) -> String {
     mark.to_uppercase()
 }
 
-/// A site's host name, used as its button's alt text.
 fn host(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     rest.split('/').next().unwrap_or(rest)

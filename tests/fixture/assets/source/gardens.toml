@@ -1,0 +1,12 @@
+[ancolie]
+plant = "de l'ancolie"
+width = 6
+t = 0.55
+fullness = 0.65
+
+[lilas]
+plant = "du lilas"
+width = 6
+guest = "abeille"
+t = 0.55
+fullness = 0.65

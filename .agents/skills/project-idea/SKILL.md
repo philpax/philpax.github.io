@@ -9,10 +9,12 @@ Capture an idea with enough detail to revisit it. A note records a possibility, 
 
 ## Output requirements
 
-Every approval draft contains the complete note in this order, including the model attribution at the top and unchanged sections:
+Every approval draft contains the complete note in this order, including the frontmatter with the model attribution and unchanged sections:
 
 ```markdown
-*Drafted by <model name>.*
++++
+authored_by = "<model name>"
++++
 
 ## Abstract
 
@@ -33,7 +35,7 @@ The mechanism that defines the idea, with relevant constraints or open questions
 - [Project or reference](URL): What it does and how it relates to the idea.
 ```
 
-Place `<!-- more -->` after the Abstract and before Implementation. The site uses the attribution and Abstract before the marker as the preview and requires nonempty content after the marker to render a note.
+Place `<!-- more -->` after the Abstract and before Implementation. The site shows the first sentence of the Abstract wherever it lists the note, so that sentence has to stand on its own. A note without the marker is an error. Put content on both sides of it.
 
 Include `## Implementations` only when a known implementation of this idea can be linked. Place it after Implementation and before Prior art. Link to the project's repository or homepage and briefly describe it. Keep actual implementations separate from related prior art, and omit the section entirely when none is known. Adding a link does not require rewriting the original proposal or changing its drafting attribution.
 
@@ -41,7 +43,7 @@ Aim for roughly 200 to 400 words, including prior art. This is a soft target, no
 
 ## Workflow
 
-1. **Read the context once.** Read repository instructions, note naming conventions, and the Projects/Ideas indexes at the start, unless already available in the session. Identify the required validation commands and whether indexes need manual updates before saving. Check for an existing note about the idea. Use directory discovery for directories and file reads for files. Read relevant local notes or code only when they can answer a factual question. Do not rediscover conventions, probe unrelated package files, or inspect site internals after saving unless a concrete issue requires it. Establish the drafting model's identity from explicit session information or an operator-supplied name. If neither is available, ask for the attribution label without suggesting a guessed model or version.
+1. **Read the context once.** Read repository instructions, note naming conventions, and the Projects/Ideas indexes at the start, unless already available in the session. Identify the required validation commands before saving. Check for an existing note about the idea. Use directory discovery for directories and file reads for files. Read relevant local notes or code only when they can answer a factual question. Do not rediscover conventions, probe unrelated package files, or inspect site internals after saving unless a concrete issue requires it. Establish the drafting model's identity from explicit session information or an operator-supplied name. If neither is available, ask for the attribution label without suggesting a guessed model or version.
 
 2. **Interview for meaning and motivation.** Start from the description already supplied. Establish the central idea and what makes it useful or interesting before asking about secondary implementation choices. Ask about motivation only if it is not already clear. Ask questions that materially affect the note, not every choice an implementer will eventually face. Track settled choices and dependent questions. Ask independent questions together in small rounds; defer dependent questions until their prerequisites are answered. Use a structured question tool when available, with a self-contained briefing for each question. Recommend an answer only when there is a reason for it. Find facts through inspection or research rather than asking the user to supply them. Stop once the idea, motivation, and defining mechanism are clear enough to record. Point out direct contradictions or existing solutions without requiring a case for pursuing the project.
 
@@ -51,13 +53,13 @@ Aim for roughly 200 to 400 words, including prior art. This is a soft target, no
 
 5. **Present a complete draft.** Apply the output requirements and pre-approval check below. Present the proposed filename and the complete note before asking for approval, including after revisions. Never replace a section with a statement that it carries over from an earlier draft. Keep the complete draft visible at approval; if a question tool hides earlier messages, include it in the question's context. Do not include the interview transcript, research log, or an extra list of implementation decisions to settle. Wait for approval before creating or updating the note.
 
-6. **Save and verify.** Save exactly the approved note under `content/notes/Projects/Ideas/<Title_with_underscores>.md`, following existing filename conventions. Do not overwrite a different idea. Notes have no frontmatter; the filename supplies the title, so omit a repeated H1. Preserve the section indexes and use the validation instructions identified at the start. Check links to local notes and headings. Report the saved path and any unresolved research or validation limitation without repeating the note. Do not commit or push as part of this skill.
+6. **Save and verify.** Save exactly the approved note under `content/notes/Projects/Ideas/<Title_with_underscores>.md`, following existing filename conventions. Do not overwrite a different idea. The filename supplies the title and Git the dates, so omit a repeated H1 and never put either in the frontmatter. Notes support only `authored_by`, `status` and `[taxonomies]` there, and any other key is an error. Add tags only if the user asks for them, and only those described in `content/tags.toml`. Folder pages list their notes by themselves, so leave the indexes as they are. Use the validation instructions identified at the start. Check links to local notes and headings. Report the saved path and any unresolved research or validation limitation without repeating the note. Do not commit or push as part of this skill.
 
 ## Pre-approval check
 
 Check silently before each approval request:
 
-- The italic model attribution appears at the top, followed by the complete Abstract, Implementation, optional Implementations, and Prior art, including unchanged content after revisions. Include Implementations only when an implementation link is known, and distinguish it from prior art. No horizontal rule separates the attribution from the content. Exactly one `<!-- more -->` marker separates the Abstract from Implementation, with nonempty content on both sides.
+- The frontmatter has the model attribution and is followed by the complete Abstract, Implementation, optional Implementations, and Prior art, including unchanged content after revisions. Include Implementations only when an implementation link is known, and distinguish it from prior art. The text itself does not repeat the attribution. Exactly one `<!-- more -->` marker separates the Abstract from Implementation, with nonempty content on both sides.
 - The Abstract includes the user's motivation. Implementation uses short prose without bullets, milestones, or nonessential specifics. The note contains no invented preferences or repeated informal framing.
 - Retained source claims and comparisons have checked support. The attribution uses a confirmed drafting model name. Research limitations and important unknowns are stated accurately.
 
@@ -69,9 +71,9 @@ Preserve the meaning of informal descriptions without repeatedly copying or ampl
 
 ## Attribution
 
-Every idea starts with the italic paragraph `*Drafted by <model name>.*` before the Abstract, without a horizontal rule. This attribution is the exception to the guidance against decorative emphasis. Use the drafting model's confirmed name, including a variant label when supplied. For example, the operator-supplied label `GPT-6.1-Sol` produces `*Drafted by GPT-6.1-Sol.*` Do not infer model identity from an assistant persona or product name. A research subagent's model does not replace the drafting model in the attribution.
+Every idea names the model that drafted it in `authored_by`, in the frontmatter. The site shows this as "by <model name>" beside the note's date, and keeps it out of the text and the excerpt. Use the drafting model's confirmed name, including a variant label when supplied. For example, the operator-supplied label `GPT-6.1-Sol` produces `authored_by = "GPT-6.1-Sol"`. Do not infer model identity from an assistant persona or product name. A research subagent's model does not replace the drafting model in the attribution.
 
-When revising an existing note, preserve its original drafting attribution. If another model materially redrafts the text, append `Revised by <model name>.` within the same italic paragraph in the complete draft for approval. Save that attribution only with approval of the complete draft. Do not replace an original drafting credit with the model that merely researched or made a small edit.
+When revising an existing note, preserve its original drafting attribution. If another model materially redrafts the text, add it to the same value in the complete draft for approval, as in `authored_by = "<model name>, revised by <model name>"`. Save that attribution only with approval of the complete draft. Do not replace an original drafting credit with the model that merely researched or made a small edit.
 
 ## Interview reference
 

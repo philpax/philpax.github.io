@@ -1,92 +1,97 @@
 use chrono::NaiveDate;
-use markdown::mdast::Node;
-use paxhtml::{bumpalo::Bump, html};
+use paxhtml::{Element, bumpalo::Bump, html};
+use paxsite_content::tree::{Node, plain_text};
+use serde::Deserialize;
 
-use super::{display_date, month_day};
-use crate::markdown::inner_text;
+use super::{
+    Component, display_date, month_day,
+    pr_meta::{PrMeta, PullRequest, pr_anchor, timeline_anchor},
+};
+use crate::views::tree::{Loading, Rendering};
 
-#[derive(Debug, Clone)]
+/// `<PrTimeline />`: a timeline of every pull request that the document mentions with a
+/// [`PrMeta`], or nothing if there are none. Rows and mentions link to each other.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrTimeline {}
+
+impl Component for PrTimeline {
+    type Loaded = Vec<PrEntry>;
+
+    const IS_BLOCK: bool = true;
+
+    async fn load(&self, loading: &Loading<'_>) -> Result<Vec<PrEntry>, String> {
+        let mut entries = Vec::new();
+        add_entries(loading.root, &mut String::new(), &mut entries);
+        Ok(entries)
+    }
+
+    fn render<'a>(
+        &self,
+        rendering: Rendering<'a>,
+        entries: &Vec<PrEntry>,
+        _: Element<'a>,
+    ) -> Element<'a> {
+        pr_timeline(rendering.bump, entries)
+    }
+}
+
 pub struct PrEntry {
-    pub url: String,
-    pub title: String,
-    pub project: String,
-    pub start: NaiveDate,
-    pub end: NaiveDate,
-    pub add: u32,
-    pub sub: u32,
-    pub closed: bool,
+    /// See [`PullRequest::id`].
+    id: String,
+    /// The top-level heading that it is under.
+    project: String,
+    meta: PullRequest,
 }
 
-impl PrEntry {
-    pub fn anchor_id(&self) -> Option<String> {
-        pr_id_from_url(&self.url)
+// --- Private implementation details ---
+
+/// Adds the pull requests that are mentioned in a node. `project` is the last top-level heading
+/// before it, and then the last in it.
+fn add_entries(node: &Node, project: &mut String, entries: &mut Vec<PrEntry>) {
+    if let Node::Heading(heading) = node
+        && heading.depth == 1
+    {
+        *project = plain_text(node);
     }
-    pub fn timeline_id(&self) -> Option<String> {
-        tl_id_from_url(&self.url)
+    let children = node.children();
+    for (index, child) in children.iter().enumerate() {
+        let before = &children[..index];
+        let before = &before[index - PrMeta::count_before(before)..];
+        // The mention itself reports what is wrong with it.
+        if let Node::Component(component) = child
+            && component.name == "PrMeta"
+            && let Ok(meta) = component.read::<PrMeta>()
+            && let Ok(meta) = meta.pull_request(before)
+            && let Some(id) = meta.id.clone()
+        {
+            entries.push(PrEntry {
+                id,
+                project: project.clone(),
+                meta,
+            });
+        }
+        add_entries(child, project, entries);
     }
-    pub fn duration_days(&self) -> u32 {
-        ((self.end - self.start).num_days().max(0) as u32) + 1
-    }
 }
 
-/// Convert a GitHub PR URL into a stable anchor id for the inline mention.
-/// `https://github.com/owner/repo/pull/123` → `Some("pr-owner-repo-123")`
-pub fn pr_id_from_url(url: &str) -> Option<String> {
-    pr_anchor_suffix(url).map(|s| format!("pr-{s}"))
-}
-
-/// Anchor id for the timeline row corresponding to this PR.
-pub fn tl_id_from_url(url: &str) -> Option<String> {
-    pr_anchor_suffix(url).map(|s| format!("tl-{s}"))
-}
-
-fn pr_anchor_suffix(url: &str) -> Option<String> {
-    let path = url.strip_prefix("https://github.com/")?;
-    let mut parts = path.split('/');
-    let owner = parts.next()?;
-    let repo = parts.next()?;
-    if parts.next()? != "pull" {
-        return None;
-    }
-    let number_part = parts.next()?;
-    let number: String = number_part
-        .chars()
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
-    if number.is_empty() {
-        return None;
-    }
-    Some(format!("{owner}-{repo}-{number}"))
-}
-
-/// Walk an mdast tree and collect every Link followed by a `<PrMeta>` HTML node, tagged
-/// by the most recent `# heading` for project context.
-pub fn collect_pr_entries(bump: &Bump, root: &Node) -> Vec<PrEntry> {
-    let mut entries = Vec::new();
-    let mut current_project = String::new();
-    walk(bump, root, &mut current_project, &mut entries);
-    entries
-}
-
-/// A timeline of every pull request the document mentions: a bar per PR over its span,
-/// with dates, diff, project and title. Rows and prose mentions link to each other.
-pub fn pr_timeline<'bump>(bump: &'bump Bump, entries: &[PrEntry]) -> paxhtml::Element<'bump> {
+fn pr_timeline<'bump>(bump: &'bump Bump, entries: &[PrEntry]) -> Element<'bump> {
     if entries.is_empty() {
-        return paxhtml::Element::Empty;
+        return Element::Empty;
     }
 
     let mut sorted: Vec<&PrEntry> = entries.iter().collect();
-    sorted.sort_by_key(|e| (e.start, e.end));
+    sorted.sort_by_key(|e| (e.meta.start, e.meta.end));
 
-    let timeline_start = sorted.first().unwrap().start;
-    let timeline_end = sorted.iter().map(|e| e.end).max().unwrap();
+    let timeline_start = sorted.first().unwrap().meta.start;
+    let timeline_end = sorted.iter().map(|e| e.meta.end).max().unwrap();
     let total_days = ((timeline_end - timeline_start).num_days() as u32) + 1;
 
     // Closed PRs contributed no lines.
-    let merged: Vec<&PrEntry> = entries.iter().filter(|e| !e.closed).collect();
+    let merged: Vec<&PrEntry> = entries.iter().filter(|e| !e.meta.closed).collect();
     let closed = entries.len() - merged.len();
-    let total_add: u64 = merged.iter().map(|e| e.add as u64).sum();
-    let total_sub: u64 = merged.iter().map(|e| e.sub as u64).sum();
+    let total_add: u64 = merged.iter().map(|e| e.meta.add as u64).sum();
+    let total_sub: u64 = merged.iter().map(|e| e.meta.sub as u64).sum();
 
     let rows = sorted
         .iter()
@@ -109,155 +114,50 @@ pub fn pr_timeline<'bump>(bump: &'bump Bump, entries: &[PrEntry]) -> paxhtml::El
     }
 }
 
-fn walk(bump: &Bump, node: &Node, current_project: &mut String, entries: &mut Vec<PrEntry>) {
-    if let Node::Heading(h) = node
-        && h.depth == 1
-    {
-        *current_project = inner_text(node, None).trim().to_string();
-    }
-    if let Some(children) = node.children() {
-        let mut i = 0;
-        while i < children.len() {
-            if let Node::Link(link) = &children[i]
-                && let Some(j) = find_following_prmeta(children, i)
-                && let Some(entry) = parse_pr_entry(bump, link, &children[j], current_project)
-            {
-                entries.push(entry);
-            }
-            walk(bump, &children[i], current_project, entries);
-            i += 1;
-        }
-    }
-}
-
-/// Search forward from a Link for a `<PrMeta>` HTML node, allowing trivial inline
-/// nodes between them (whitespace, footnote references).
-fn find_following_prmeta(children: &[Node], start: usize) -> Option<usize> {
-    let mut j = start + 1;
-    while j < children.len() {
-        match &children[j] {
-            Node::Text(t) if t.value.chars().all(|c| c.is_whitespace()) => j += 1,
-            Node::FootnoteReference(_) => j += 1,
-            Node::Html(h) if h.value.trim_start().starts_with("<PrMeta") => return Some(j),
-            _ => return None,
-        }
-    }
-    None
-}
-
-fn parse_pr_entry(
-    bump: &Bump,
-    link: &markdown::mdast::Link,
-    prmeta_node: &Node,
-    current_project: &str,
-) -> Option<PrEntry> {
-    let Node::Html(h) = prmeta_node else {
-        return None;
-    };
-    let element = paxhtml::parse_html(bump, h.value.trim()).ok()?;
-    if element.tag() != Some("PrMeta") {
-        return None;
-    }
-
-    let date = element
-        .attr("date")
-        .and_then(|a| a.value_as_str())
-        .map(String::from);
-    let start_raw = element
-        .attr("start")
-        .and_then(|a| a.value_as_str())
-        .map(String::from);
-    let end_raw = element
-        .attr("end")
-        .and_then(|a| a.value_as_str())
-        .map(String::from);
-    let add = element
-        .attr("add")
-        .and_then(|a| a.value.as_ref())
-        .and_then(|v| v.as_int())
-        .unwrap_or(0) as u32;
-    let sub = element
-        .attr("sub")
-        .and_then(|a| a.value.as_ref())
-        .and_then(|v| v.as_int())
-        .unwrap_or(0) as u32;
-    let closed = element.attr("closed").is_some();
-
-    let (start, end) = match (date, start_raw, end_raw) {
-        (Some(d), _, _) => {
-            let d = NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok()?;
-            (d, d)
-        }
-        (None, Some(s), Some(e)) => (
-            NaiveDate::parse_from_str(&s, "%Y-%m-%d").ok()?,
-            NaiveDate::parse_from_str(&e, "%Y-%m-%d").ok()?,
-        ),
-        _ => return None,
-    };
-
-    pr_anchor_suffix(&link.url)?;
-
-    let title_node = Node::Link(link.clone());
-    let title = inner_text(&title_node, None).trim().to_string();
-
-    Some(PrEntry {
-        url: link.url.clone(),
-        title,
-        project: current_project.to_string(),
-        start,
-        end,
-        add,
-        sub,
-        closed,
-    })
-}
-
 fn pr_row<'bump>(
     bump: &'bump Bump,
     e: &PrEntry,
     t_start: NaiveDate,
     total_days: u32,
-) -> paxhtml::Element<'bump> {
-    let day_offset = (e.start - t_start).num_days() as u32;
-    let span = e.duration_days();
+) -> Element<'bump> {
+    let PullRequest {
+        start,
+        end,
+        add,
+        sub,
+        closed,
+        ..
+    } = e.meta;
+    let day_offset = (start - t_start).num_days() as u32;
+    let span = (end - start).num_days() as u32 + 1;
     let left_pct = (day_offset as f32 / total_days as f32) * 100.0;
     let width_pct = ((span as f32 / total_days as f32) * 100.0).max(0.8);
 
-    let href = format!(
-        "#{}",
-        e.anchor_id().expect("PR entry should have anchor id")
-    );
-    let timeline_id = e.timeline_id().expect("PR entry should have timeline id");
-
-    let dates = if e.start == e.end {
-        display_date(e.start)
+    let dates = if start == end {
+        display_date(start)
     } else {
-        format!("{} \u{2192} {}", display_date(e.start), display_date(e.end))
+        format!("{} \u{2192} {}", display_date(start), display_date(end))
     };
     let title_attr = format!(
-        "{}: {} ({dates}, +{}, \u{2212}{}{})",
+        "{}: {} ({dates}, +{add}, \u{2212}{sub}{})",
         e.project,
-        e.title,
-        e.add,
-        e.sub,
-        if e.closed { ", closed" } else { "" }
+        e.meta.title,
+        if closed { ", closed" } else { "" }
     );
-    let closed = e
-        .closed
-        .then(|| paxhtml::Attribute::new(bump, "data-closed", "true"));
+    let closed = closed.then(|| paxhtml::Attribute::new(bump, "data-closed", "true"));
 
     html! { in bump;
-        <a id={timeline_id} href={href} class="timeline-row" title={title_attr} {closed}>
-            <time class="timeline-date" datetime={e.start.to_string()}>{month_day(e.start)}</time>
+        <a id={timeline_anchor(&e.id)} href={format!("#{}", pr_anchor(&e.id))} class="timeline-row" title={title_attr} {closed}>
+            <time class="timeline-date" datetime={start.to_string()}>{month_day(start)}</time>
             <span class="timeline-track" ariaHidden="true">
                 <span style={format!("left: {left_pct:.2}%; width: {width_pct:.2}%;")}></span>
             </span>
-            <time class="timeline-date" datetime={e.end.to_string()}>{month_day(e.end)}</time>
-            <span class="timeline-add">{format!("+{}", e.add)}</span>
-            <span class="timeline-sub">{format!("\u{2212}{}", e.sub)}</span>
+            <time class="timeline-date" datetime={end.to_string()}>{month_day(end)}</time>
+            <span class="timeline-add">{format!("+{add}")}</span>
+            <span class="timeline-sub">{format!("\u{2212}{sub}")}</span>
             <span class="timeline-title">
                 <span class="timeline-project">{format!("{}: ", e.project)}</span>
-                {e.title.clone()}
+                {e.meta.title.clone()}
             </span>
         </a>
     }

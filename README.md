@@ -1,24 +1,15 @@
 # paxsite
 
-A custom SSG backed by `paxhtml`, a HTML templating library.
+The source of [philpax.me](https://philpax.me), and the static site generator that builds it. The generator uses `paxhtml`, an HTML templating library.
 
-Use
+Clone the repository with `--recurse-submodules`, or run `git submodule update --init`. The gardens in the page margins come from a submodule.
 
-    cargo watch -x clippy -x 'test --workspace' -x 'run -F serve' --poll
+    cargo serve
 
-to develop. (The `--poll` flag is needed as change detection sometimes detects changes to `contents` when they're read.)
+serves the site at <http://localhost:8192>, and reloads open pages after each change to the content, the styles or the scripts.
 
-Consider turning on fast mode by adding `-- --fast` to `run -F serve` to skip a few slow steps.
-This may lead to inconsistencies in the output, so this should be used with caution and only during iteration.
+    cargo run --release
 
-## Flags
+builds the site into `public/`. If the site has errors, the command prints them and writes nothing.
 
-- `--fast`: Skips directory cleaning and OG image generation, and reuses the last subset of each font rather than cutting new ones.
-
-## Fonts
-
-The faces are cut at build time from the variable originals in `assets/source/fonts/`: each is subset to the characters the built pages set in it and instanced to the weights and optical sizes the stylesheet uses, then served as WOFF2. The results are cached in `.cache/fonts/`, so a build that doesn't change the text reuses them. Building HarfBuzz for this needs a C++ compiler. See CONTRIBUTING.md for details.
-
-## Music library
-
-`assets/baked/music.json` is exported from Navidrome (0.64 or later) with `cargo run -p music-export`, using the server and credentials in Blackbird's config (`~/.config/blackbird/config.toml`). See CONTRIBUTING.md for details.
+[CONTRIBUTING.md](CONTRIBUTING.md) describes the setup, the commands, the content and the publishing of posts. [docs/architecture.md](docs/architecture.md) describes how the site is built.

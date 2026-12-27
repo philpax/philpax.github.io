@@ -8,7 +8,7 @@ tags=["ai", "pyxis", "website", "genresinspace", "blackbird", "perchanceinterpre
 
 [standard_site]
 uri = "at://did:plc:wamidydbgu3u6fk3yckaglnz/site.standard.document/3mn73mfzhxf2v"
-hash = "27a044603938590a12b128340bf7cdc7d5ecae6419ed6f795d36c96949108004"
+hash = "1e32a5c9d6b185304f30baf50b68e47e8929e855a6d975da42598fe2c441d08a"
 +++
 
 _With apologies to [Nine Inch Nails](https://www.youtube.com/watch?v=9gg2p7_PnTQ)._

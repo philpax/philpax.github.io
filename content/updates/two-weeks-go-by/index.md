@@ -8,7 +8,7 @@ tags=["hardware", "paxboard", "genresinspace", "nixos"]
 
 [standard_site]
 uri = "at://did:plc:wamidydbgu3u6fk3yckaglnz/site.standard.document/3mn73mgz4ma26"
-hash = "aefeba711a472b409424c8d0651812581cef58101263f8c68641c7f0965c3676"
+hash = "23652413b8d77fbc220a90c23e9b250f69bc9c64354e448c283c0f6ff3de774a"
 +++
 
 It has been over two weeks since my last update. I've worked on a few things, but not a lot: I realised that, after my last update, that I was running myself ragged, and I'd be better served by taking my foot off the pedal and taking things a bit more leisurely, so that's what I did. That's not to say that I did nothing, though...

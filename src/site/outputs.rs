@@ -1,0 +1,243 @@
+//! What a file of the output is made from, and all of the files that there are. Nothing else says
+//! what exists: a build deletes whatever this leaves out.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, btree_map::Entry as MapEntry},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use futures_util::{FutureExt as _, future::join_all};
+use paxsite_atproto::standard_site;
+use paxsite_content::{DocumentFile, SectionId, tags::Tag};
+use paxsite_engine::{Artifact, Cx, Diagnostic, Make, Severity, query};
+
+use super::{
+    attachments::attachments,
+    bundles,
+    embeds::embed_media,
+    feeds,
+    fonts::{fonts, stylesheet},
+    gardens::gardens,
+    icons::icons,
+    pages::{pages, rendered_page},
+    paths::OutputPath,
+    previews::previews,
+    route::{Asset, Route},
+    share_images::share_images,
+    static_files::static_files,
+};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Output {
+    Text(TextOutput),
+    /// What slow work makes.
+    Made(Artifact),
+    /// A copy of a file, given from the site root.
+    File(PathBuf),
+}
+
+impl Output {
+    pub fn page(page: Page) -> Self {
+        Self::Text(TextOutput::Page(page))
+    }
+
+    pub fn made(make: impl Make) -> Self {
+        Self::Made(Artifact::new(make))
+    }
+
+    /// The files that it is copied or made from, from the site root. A text has none: the queries
+    /// that write it report what they can't read.
+    pub fn sources(&self) -> Vec<&Path> {
+        match self {
+            Self::Text(_) => vec![],
+            Self::Made(artifact) => {
+                let sources = artifact.sources().into_iter();
+                sources.map(|source| &*source.path).collect()
+            }
+            Self::File(path) => vec![path],
+        }
+    }
+}
+
+/// A file that a query writes as text.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TextOutput {
+    Page(Page),
+    Feed(SectionId),
+    Stylesheet,
+    Script,
+    /// This text, which depends on nothing.
+    Fixed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Page {
+    Front,
+    /// The list of what is in a section.
+    Index(SectionId),
+    Tag(Tag),
+    Document(DocumentFile),
+    NotFound,
+    /// Leads to another page, from an address that is not in use or not the page's own.
+    Moved(Route),
+}
+
+impl Page {
+    /// `None` if it only leads to another page.
+    pub fn route(&self) -> Option<Route> {
+        Some(match self {
+            Self::Front => Route::Front,
+            Self::Index(section) => Route::Section(*section),
+            Self::Tag(tag) => Route::Tag(tag.clone()),
+            Self::Document(document) => document.into(),
+            Self::NotFound => Route::NotFound,
+            Self::Moved(_) => return None,
+        })
+    }
+}
+
+/// What a query has written.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Rendered {
+    /// `None` if there are errors, which the query has reported.
+    pub text: Option<String>,
+    /// The files that a browser loads because of it, as far as the site has them.
+    pub loads: BTreeSet<OutputPath>,
+}
+
+impl Rendered {
+    pub fn new(text: impl Into<String>, loads: BTreeSet<OutputPath>) -> Self {
+        let text = Some(text.into());
+        Self { text, loads }
+    }
+
+    /// Drops the text if the query has reported any error, so that it can't be published.
+    pub fn unless_errors(self, cx: &Cx) -> Self {
+        let has_errors = cx.has_reported(Diagnostic::is_error);
+        Self {
+            text: self.text.filter(|_| !has_errors),
+            ..self
+        }
+    }
+}
+
+/// A file in the output.
+#[derive(Debug, Clone, PartialEq)]
+pub struct File {
+    pub path: OutputPath,
+    pub output: Output,
+    /// What it comes from, which is to blame if it is in the way of another. A file of the site as
+    /// a whole has none.
+    pub source: Option<PathBuf>,
+    /// Whether any other file at the path comes before this one. It leads to a document from the
+    /// address that its title gives, which nobody chose.
+    pub yields: bool,
+}
+
+impl File {
+    pub fn new(path: OutputPath, output: Output, source: Option<&Path>) -> Self {
+        Self {
+            path,
+            output,
+            source: source.map(Path::to_path_buf),
+            yields: false,
+        }
+    }
+
+    pub fn as_page(&self) -> Option<&Page> {
+        match &self.output {
+            Output::Text(TextOutput::Page(page)) => Some(page),
+            _ => None,
+        }
+    }
+
+    /// A page at its own address. Panics if it only leads to another page.
+    pub fn page(page: Page, source: Option<&Path>) -> Self {
+        let route = page.route().expect("the page has an address of its own");
+        Self::new(route.output(), Output::page(page), source)
+    }
+}
+
+/// Every file of the site.
+#[query]
+pub async fn outputs(cx: &Cx) -> BTreeMap<OutputPath, Output> {
+    let others = [
+        cx.get(fonts()).boxed(),
+        cx.get(share_images()).boxed(),
+        cx.get(static_files()).boxed(),
+        cx.get(attachments()).boxed(),
+        cx.get(previews()).boxed(),
+        cx.get(embed_media()).boxed(),
+        cx.get(icons()).boxed(),
+        cx.get(gardens()).boxed(),
+    ];
+    let (pages, others) = futures_util::join!(cx.get(pages()), join_all(others));
+    let mut files: Vec<_> = pages.values().cloned().collect();
+    files.extend(feeds::files());
+    files.extend(bundles::files());
+    let uri = Output::Text(TextOutput::Fixed(standard_site::publication_uri()));
+    files.push(File::new(Asset::Publication.output(), uri, None));
+    files.extend(others.iter().flat_map(|files| files.iter().cloned()));
+    let files = by_path(cx, files);
+    files
+        .into_iter()
+        .map(|(path, file)| (path, file.output))
+        .collect()
+}
+
+/// Files by their paths. Reports each that is in the way of another.
+pub fn by_path(cx: &Cx, files: impl IntoIterator<Item = File>) -> BTreeMap<OutputPath, File> {
+    let mut all = BTreeMap::<OutputPath, File>::new();
+    for file in files {
+        match all.entry(file.path.clone()) {
+            MapEntry::Vacant(place) => _ = place.insert(file),
+            MapEntry::Occupied(mut place) => match (place.get().yields, file.yields) {
+                (true, false) => _ = place.insert(file),
+                (false, true) => {}
+                // Two documents can have the same file, such as the picture of an author.
+                _ if place.get().output == file.output => {}
+                _ => cx.report(collision(place.get(), &file)),
+            },
+        }
+    }
+    all
+}
+
+/// The contents of a file that a query writes as text.
+///
+/// Shared with the query that wrote it, since a page can be large.
+#[query]
+pub async fn rendered_text(cx: &Cx, text: TextOutput) -> Arc<Rendered> {
+    match text {
+        TextOutput::Page(page) => cx.get(rendered_page(page)).await,
+        TextOutput::Feed(section) => cx.get(feeds::feed(section)).await,
+        TextOutput::Stylesheet => cx.get(stylesheet()).await,
+        TextOutput::Script => cx.get(bundles::script()).await,
+        TextOutput::Fixed(text) => Arc::new(Rendered::new(text, BTreeSet::new())),
+    }
+}
+
+// --- Private implementation details ---
+
+/// What is wrong if `second` is to be where `first` is.
+fn collision(first: &File, second: &File) -> Diagnostic {
+    let owner = match &first.source {
+        Some(source) => source.display().to_string(),
+        None => "another part of the site".to_string(),
+    };
+    let url = &second.path;
+    let (severity, message) = match second.yields {
+        // Both documents can be read at their own addresses.
+        true => (
+            Severity::Warning,
+            format!("{url}, the address that its title gives, already leads to {owner}"),
+        ),
+        false => (Severity::Error, format!("{url} is already used by {owner}")),
+    };
+    Diagnostic {
+        severity,
+        source: second.source.clone(),
+        message,
+    }
+}

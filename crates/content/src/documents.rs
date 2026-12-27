@@ -1,0 +1,208 @@
+//! One document: its file, what that says, and its Markdown.
+
+use std::{
+    fmt,
+    hash::{Hash, Hasher},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use chrono::{DateTime, Utc};
+use paxsite_engine::{Cx, Diagnostic, files, query};
+
+use crate::{
+    Component, DocumentMetadata, FileDates, Location, Source, parse_markdown,
+    tree::{Node, Root, inner_text},
+};
+
+/// The path of a document, with the place on the site that follows from it. There need not be such
+/// a file.
+#[derive(Clone)]
+pub struct DocumentFile(Arc<Place>);
+
+struct Place {
+    path: PathBuf,
+    location: Location,
+}
+
+impl DocumentFile {
+    /// `None` if there can't be a document at `path`, which is given from the site root.
+    pub fn at(path: &Path) -> Option<Self> {
+        let location = Location::of(path)?;
+        let path = path.to_path_buf();
+        Some(Self(Arc::new(Place { path, location })))
+    }
+
+    /// From the site root.
+    pub fn path(&self) -> &Path {
+        &self.0.path
+    }
+
+    /// The directory it is in, where its relative URLs start.
+    pub fn directory(&self) -> &Path {
+        self.path().parent().unwrap_or(Path::new(""))
+    }
+
+    pub fn location(&self) -> &Location {
+        &self.0.location
+    }
+}
+
+impl From<&DocumentFile> for DocumentFile {
+    fn from(file: &DocumentFile) -> Self {
+        file.clone()
+    }
+}
+
+/// By path alone, since the location follows from it.
+impl PartialEq for DocumentFile {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.path() == other.path()
+    }
+}
+
+impl Eq for DocumentFile {}
+
+impl Hash for DocumentFile {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.path().hash(state);
+    }
+}
+
+impl PartialOrd for DocumentFile {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for DocumentFile {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.path().cmp(other.path())
+    }
+}
+
+impl fmt::Debug for DocumentFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.path().fmt(f)
+    }
+}
+
+/// What a document's file says, or `None` if it can't be read. That is an error of the site, unless
+/// there is no such file.
+#[query]
+pub async fn raw(cx: &Cx, document: DocumentFile) -> Option<Source> {
+    let source = match &*cx.get(files::text(document.path())).await {
+        Ok(text) => Source::parse(text, document.location()).map_err(|error| format!("{error:#}")),
+        Err(error) if error.is_missing => return None,
+        Err(error) => Err(error.to_string()),
+    };
+    match source {
+        Ok(source) => Some(source),
+        Err(error) => {
+            cx.report(Diagnostic::error(document.path(), error));
+            None
+        }
+    }
+}
+
+/// A document's frontmatter, or `None` if it can't be read. Few edits change it, so whatever doesn't
+/// show the text should ask for this and not for [`raw`].
+#[query]
+pub async fn declared(cx: &Cx, document: DocumentFile) -> Option<Declaration> {
+    Some(match cx.get(raw(document)).await.as_ref().as_ref()? {
+        Source::Document(document) => Declaration::Document(Box::new(document.metadata.clone())),
+        Source::Redirect(target) => Declaration::Redirect(target.clone()),
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Declaration {
+    Document(Box<DocumentMetadata>),
+    /// A note that only redirects, to a path from its directory.
+    Redirect(String),
+}
+
+/// `None` if the document can't be read, or only redirects.
+pub fn metadata(declared: &Option<Declaration>) -> Option<&DocumentMetadata> {
+    match declared {
+        Some(Declaration::Document(metadata)) => Some(metadata),
+        Some(Declaration::Redirect(_)) | None => None,
+    }
+}
+
+/// When a document was published, or when its file was first committed if it doesn't say. A note
+/// never does. A post has to, but one that doesn't is still listed: it is an error of the site, and
+/// not of every page that lists it.
+pub fn published(declared: &Option<Declaration>, dates: &FileDates) -> DateTime<Utc> {
+    let datetime = metadata(declared).and_then(|metadata| metadata.datetime);
+    datetime.unwrap_or(dates.first_commit)
+}
+
+/// A document's Markdown. Empty if it can't be read, or only redirects.
+#[query]
+pub async fn document_body(cx: &Cx, document: DocumentFile) -> Body {
+    match &*cx.get(raw(document)).await {
+        Some(Source::Document(document)) => body(
+            &document.description_raw,
+            document.rest_of_content_raw.as_deref(),
+        ),
+        _ => body("", None),
+    }
+}
+
+/// The Markdown of a document.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Body {
+    /// All of it as one tree.
+    pub root: Node,
+    /// What comes before the separator, or everything if there is none.
+    pub description: Node,
+    pub has_separator: bool,
+    pub word_count: usize,
+}
+
+/// `rest` is what follows the separator, if there is one.
+pub fn body(description: &str, rest: Option<&str>) -> Body {
+    let description = parse_markdown(description);
+    let has_separator = rest.is_some();
+    let Node::Root(rest) = parse_markdown(rest.unwrap_or_default()) else {
+        unreachable!("Markdown is parsed into a root");
+    };
+
+    let ignored = |node: &Node| {
+        matches!(
+            node,
+            Node::Code(_) | Node::FootnoteReference(_) | Node::FootnoteDefinition(_)
+        )
+    };
+    let words = |nodes: &[Node]| {
+        let text: String = nodes
+            .iter()
+            .map(|node| inner_text(node, Some(ignored)))
+            .collect();
+        text.split_whitespace().count()
+    };
+    let word_count = words(description.children()) + words(&rest.children);
+    // The rest is moved, since a long document takes a while to copy.
+    let mut children = description.children().to_vec();
+    children.extend(rest.children);
+    Body {
+        word_count,
+        root: Node::Root(Root { children }),
+        description,
+        has_separator,
+    }
+}
+
+/// A document's Markdown before the separator, which is all that a feed shows of it.
+#[query]
+pub async fn description(cx: &Cx, document: DocumentFile) -> Node {
+    cx.get(document_body(document)).await.description.clone()
+}
+
+pub fn components(root: &Node) -> impl Iterator<Item = &Component> {
+    root.descendants().filter_map(|node| match node {
+        Node::Component(component) => Some(component),
+        _ => None,
+    })
+}

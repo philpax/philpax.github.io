@@ -1,379 +1,126 @@
-## Development Workflow
+# Contributing
 
-### Prerequisites
+[docs/architecture.md](docs/architecture.md) describes how the site is built and what each crate does. Its table of [common changes](docs/architecture.md#common-changes) lists the files to edit for each kind of change. Keep it in step with the code: a commit that changes something it describes also changes the description.
 
-- **Rust**: Install via [rustup](https://rustup.rs/)
-- **cargo-watch**: Install with `cargo install cargo-watch`
-- **Git**: Required for automatic date retrieval from commit history
+## Setup
 
-### Running the Dev Server
+- Rust, from [rustup](https://rustup.rs/).
+- The submodule `assets/source/eglantine/`, which draws the gardens in the page margins. Clone with `--recurse-submodules`, or run `git submodule update --init`. The site cannot be built without it.
+- On Linux, `clang` and `lld`, which `.cargo/config.toml` selects as the linker.
+- A C++ compiler, for HarfBuzz.
+- The full Git history. The dates of notes come from it.
 
-**For humans:** You should have a `cargo-watch` process running as described in the README:
+## Commands
+
+| Command | Effect |
+|---|---|
+| `cargo serve` | Serves the site with drafts at `http://localhost:8192`, and shows the graph of queries at `/__graph`. It does not follow changes to the Rust code. |
+| `cargo watch -w src -w crates -w Cargo.toml -x serve` | The same, with a rebuild and a restart after each change to the Rust code. Requires `cargo-watch`. |
+| `cargo run --release -- build` | Builds the site into `public/`. `--out` selects another directory, and `--drafts` includes drafts. |
+| `cargo run -p paxsite-cli` | Creates, edits and publishes posts and notes. |
+| `cargo run -p music-export` | Exports the music library. |
+
+`build` deletes every file in the output directory that is not part of the site. It refuses a directory that it did not create, unless the directory is empty.
+
+A server of the user may be running from the same checkout. An agent starts its own server with another `--port`, stops it afterwards, and builds into a temporary directory with `--out`.
+
+## Checks
+
+CI runs these commands, and builds the site without drafts:
 
 ```sh
-cargo watch -x clippy -x 'test --workspace' -x 'run -F serve' --poll
+cargo clippy --all-targets --all-features --all -- -D warnings
+cargo test --workspace
+node assets/scripts/bluesky.test.cjs
 ```
 
-This automatically rebuilds and runs clippy/tests on file changes. The site is served at `http://localhost:8192`.
+Run `cargo fmt` before each commit.
 
-The `-F serve` flag enables the `serve` feature, which adds a local dev server that automatically serves the built site. Without this flag, the binary just builds and exits.
+`tests/golden.rs` compares a build of the small site in `tests/fixture/` with `tests/golden/`. After an intended change to the output, run `PAXSITE_BLESS=1 cargo test --test golden` and review the difference. Add each new kind of page or component to the fixture.
 
-**For agents:** Assume the user has this `cargo-watch` process running. This means:
-- **Always run** `cargo clippy` and `cargo fmt` after making changes to verify correctness
-- **Do NOT run** `cargo build` or `cargo run` - the watch process handles rebuilds automatically
-- **NEVER use release mode** (`--release`) - it provides no benefit for this project and significantly slows down iteration
+Some tests are slow and run only on request:
 
-### System Dependencies
+| Test | When to run it |
+|---|---|
+| `cargo test --release -- --ignored incremental_matches_clean` | After a change to a query or to the engine. It finds results that are not updated after an edit. Such an error appears in `serve`, but not on the live site, which is always built from nothing. |
+| `cargo test --release -- --ignored grows_every_garden` | After an update of Églantine |
+| `cargo test --release --test build_cli -- --include-ignored` | After a change to `src/build/` |
 
-On Linux, the project uses `lld` for faster linking (configured in `.cargo/config.toml`). Install with:
-```sh
-sudo apt-get install lld  # Debian/Ubuntu
-```
+## Code
 
-Font subsetting builds HarfBuzz from source, so a C++ compiler is needed too. `.cargo/config.toml` builds it without exceptions and on pthreads, which keeps the binary off libstdc++ (NixOS doesn't put it on the library path).
+- In a module, public items come first. Private items follow under a `// --- Private implementation details ---` comment, in the order in which the public items use them.
+- A value with several parts is a struct with named fields, not a tuple.
+- Each fact has one definition. Pass a value on from where it is produced instead of parsing or scanning for it later.
+- Views use the `html!` macro of paxhtml. The `Builder` API is only for elements whose tag is not known in advance.
+- In `html!`, a hyphenated attribute is written in camel case (`ariaLabel`). `#{...}` inserts each element of an iterator, and `{...}` in the place of an attribute inserts several attributes. An `Option<Element>` that is `None` inserts nothing, so use `.map(...)` instead of `if`.
 
-### Build Flags
+### Queries
 
-- `--fast` / `-f`: Skips output directory clearing, OG image generation, and uses file mtime instead of Git dates for notes. It also reuses each font's last subset instead of cutting new ones, so characters new since the last full build may fall back to a system font. Use during rapid iteration, but note some features may behave differently.
-- `--verbose` / `-v`: Shows detailed timing for each build step.
-- `--public` / `-p`: Binds the dev server to `0.0.0.0` instead of `127.0.0.1`, allowing access from other devices on the network.
-- `--check`: Runs the content-phase validation only (every markdown link resolves and every `#anchor` points at a real heading) and exits — no site is built, nothing is written, no dev server starts. Prints one line per broken link and exits non-zero if any are found; otherwise prints `check: all links valid`. Fast, and handy after editing content (e.g. renaming a heading changes its anchor slug and can break links elsewhere):
-
-  ```sh
-  cargo run -F serve -F draft -- --check
-  ```
-
-  The same validation runs at the start of a normal build, so a broken link fails the build too — `--check` just skips straight to it.
+- A query reads files, the clock and settings only through its `Cx`. The engine does not notice other reads, and the result of the query then becomes stale.
+- Request independent results together, with `cx.all` or `join!`. A loop that awaits each result in turn runs one query at a time.
+- Return only what the readers need. A page that lists documents requests their summaries, because a query that reads a whole document runs again after every edit to it.
+- The result must be the same for the same input. For example, do not return items in the order of a `HashMap`.
+- Work that takes a tenth of a second or more is a `Make`. Shorter work that blocks goes in `cx.blocking`.
+- Only the engine and `src/serve/` use threads, tasks, locks and channels. `clippy.toml` enforces this.
 
 ### Styles
 
-The stylesheet is plain CSS in `src/styles/`. `site/` is the site's sheet (`site.css` imports the rest, in order); `src/styles/mod.rs` inlines those imports at build time and bundles them with `document.css` and the syntax highlighter's generated theme into `/styles.css`, behind the fonts' generated `@font-face` rules. A new file in `site/` must also be listed in `SITE_FILES` there.
+- A new stylesheet in `assets/styles/` needs an import in `site.css`. The stylesheets of the sections are imported automatically.
+- Lightning CSS removes a declaration that a later one in the same rule overrides, such as `100vh` before `100svh`. Put the newer value in an `@supports` block.
+- Container queries cannot read custom properties. The widths in them are written out, and a test compares them with the tokens.
+- A rule that sets a font cannot use a selector for a state, such as `:hover`. The build determines from these rules which characters each font needs.
+- The weights and optical sizes that each font keeps are in `FACES` in `crates/fonts/src/lib.rs`. A new weight or size in the stylesheet needs a change there.
 
-### Page Grid
+## Content
 
-Posts, updates and notes lay out on one grid, `.page-grid` in `layout.css`, inside the frame the header and footer share: a side column, the measure and a margin column of the same width (`--side-width`, `--measure` and `--grid-gap` in `tokens.css`). A document goes in the measure and the margin unless placed, so every document's text starts in the same place and sidenotes have the margin; the side column holds a post's contents or the notes rail. Narrower than the whole grid, the margin column goes; narrower than 64rem, everything stacks. The listings, the front page and the credits keep the narrow frame (`.frame-narrow`) and their own layouts.
+| Kind | Path | Title and date |
+|---|---|---|
+| Post or update | `content/blog/<slug>/index.md`, `content/updates/<slug>/index.md` | From the frontmatter |
+| Note | `content/notes/<Folder>/<Title>.md`, or `index.md` for the page of a folder | From the file name and the Git history |
 
-### Fonts
+- Images and other files go beside the document, and the document refers to them with relative paths.
+- Frontmatter is TOML between two lines of `+++`. It is optional for notes. An unknown field is an error.
+- `<!-- more -->` separates the introduction of a document from the rest. A note without it is an error.
+- `hero.jpg` beside a document is the image at the top of its page. `hero.txt` has the description of the image.
+- Each tag needs a description in `content/tags.toml`. To rename a tag, add the old name under `[aliases]`. The old page then redirects to the new one, and documents can keep the old name.
+- `content/redirects.toml` lists other URLs that redirect.
+- The components for Markdown, such as `<CityPoster>`, are in `src/views/components/`. `mod.rs` lists them, and the fields of each struct are the attributes. A block component in a title, a description or a footnote is an error.
+- Images in `static/88x31/` are local copies. Do not link to the images of other sites.
 
-The site's faces are cut at build time by `src/fonts/`, from the originals in `assets/source/fonts/` (each beside its licence): Source Serif 4 roman and italic, Fraunces, Figtree and Alegreya as variable TTFs from google/fonts, and Iosevka's static Regular from its 33.3.6 release.
+### Bluesky posts
 
-Once every page is written, the build reads the built HTML (pages that load `/styles.css`) and gives each face the characters of the elements it's used for: the wordmark (Alegreya) the site's name in `.site-brand`, the display face (Fraunces) `h1`–`h3`, the reading face (Source Serif) `.prose` (leaving out its `.embed`s) and the other reading selectors in `patterns.css`, the mono face (Iosevka) `code`, `pre`, `kbd` and `samp`, and the UI face (Figtree) everything. This is by element, not by evaluating the CSS, so it errs towards spare glyphs. All faces but the wordmark also get printable ASCII, the sheet's `content:` strings, the characters in the script (anything it might insert), and the ellipsis and quotation marks the browser draws; every character also brings its other case.
+`<BlueskyPost post="..." />` shows an archived post. `build` and `serve` download a post that has no archive into `_bluesky/<rkey>/` beside the document. Commit the archive with the document. An archive is never updated: to download a post again, delete its directory. Pictures of authors are in `content/_bluesky/avatars/`, and several archives can use the same one. Videos are not archived. The page streams them from Bluesky.
 
-Each variable font is then instanced with HarfBuzz to what the sheet uses: the weight axis narrowed to the weights it asks of that face, optical size narrowed to that face's sizes on the type scale, and Fraunces' `SOFT` and `WONK` pinned to their defaults. These are set per face in `FACES` in `src/fonts/mod.rs`, which also generates the `@font-face` rules (weight ranges matching the instances, `font-display: swap`). If the sheet starts using a new weight, size range or face, update `FACES`; its tests check the families against `tokens.css` and the `--font-weight-*` tokens against the ranges.
+### Music library
 
-Results are cached in `.cache/fonts/` (gitignored), keyed by the source file, the instancing and the character set, and served as `/fonts/<face>.<key>.woff2`. A build whose text hasn't changed reuses them; a change costs a few seconds. Pass `-v` to print each face's source and served sizes (a new cut always prints them).
+`assets/baked/music.txt` is an export from Navidrome 0.64 or later. `cargo run -p music-export` replaces it, and also updates the album covers in `assets/baked/static/music-covers/`. It reads the address of the server and the credentials from the configuration of Blackbird, `~/.config/blackbird/config.toml`. Commit both.
 
-### Margin Gardens
+### Gardens
 
-On windows wide enough to leave room beside the page's frame, each page has a plant either side of its frame, drawn by [Églantine](https://github.com/cadaeix/eglantine-marginalia). Each section has its own pair (`--garden-start` and `--garden-end`, set in `tokens.css` for the front page and in `sections.css` for the rest), and `margins.css` places them: like bookends, each hangs from the header's border with its stems against the frame and its leaves reaching into the margin, cropped at the window's edge when the margin is narrow. Every document shares one frame (see Page Grid), so their gardens stand in the same place. A post, update or note with nothing in its margin column (no sidenotes, city posters or music library) gets a wider end garden instead, its section's `--garden-end-reach` (sweet pea, jasmine and maidenhair fern, set in `sections.css`), grown in a wider column so it reaches across the empty column from the text's edge. A post or update without contents likewise gets a wider start garden, `--garden-start-reach` (vetch and cornflower), across its empty side column. The drawings are white ink on clear paper, drawn as backgrounds and inked in the section's accent by an SVG filter in the layout (`#garden-ink`), so they follow the section and the theme without a copy per colour, and paint nothing until they've loaded.
+`assets/source/gardens.toml` describes the gardens, and the stylesheets name them in the `--garden-*` properties: `tokens.css` for pages outside the sections, and `sections/<name>.css` for each section. To update Églantine, check out the newer version in the submodule, look at the gardens with `cargo serve`, and commit the submodule. A new version can change or rename a plant.
 
-The SVGs in `assets/baked/static/margins/` are committed. `bake_assets` regenerates them: it fetches Églantine's TypeScript at the commit pinned in `bake_assets/src/margins.rs`, strips the types with oxc and runs it in QuickJS, so no Node is needed. The plants are chosen by their names in Églantine's calendar, in `GARDENS` there, along with the calendar figure visiting or resting beside each and the moment it is drawn at; a new plant also needs its file named in the sheet.
+## Publishing to standard.site
 
-## Project Structure
+Each published post and update has a [standard.site](https://standard.site/) record on a PDS. `paxsite-cli` writes the records, and stores the AT-URI and a hash of the record in the frontmatter of the post.
 
-This is a static site generator written in Rust that produces a personal blog/notes website.
+- "Publish a draft" publishes the post and writes its record. "Backfill standard.site records" writes every record that is missing or out of date.
+- The first use opens a browser to log in with OAuth. The session is in `.standard-site-session.json`, which Git ignores, and lasts for about two weeks. The permission is limited to the two types of standard.site records.
+- After a change to `CONFIG`, use "Update standard.site publication".
+- `PUBLICATION_RKEY` is the key of the publication record, and must be a TID. After a change to it, run the backfill, deploy the site, and then use "Delete outdated standard.site publications".
+- A change to the computation of the hash does not require new records. Check that the records on the PDS match the posts, and write the new hashes to the frontmatter in the same commit.
 
-### Content Types
-
-Three document types defined in `paxsite-content/src/lib.rs`:
-
-1. **Blog** (`content/blog/`) - Long-form posts with TOML frontmatter
-2. **Update** (`content/updates/`) - Shorter updates with TOML frontmatter
-3. **Note** (`content/notes/`) - Wiki-style notes, hierarchical folders, optional TOML frontmatter for tags and author credits
-
-### Document Metadata
-
-**Blog/Update posts** use TOML frontmatter between `+++` delimiters:
-```toml
-+++
-title = "Hello, again!"
-short = "A new beginning."
-datetime = 2025-02-02T00:00:00Z
-
-[taxonomies]
-tags=["personal", "meta"]
-+++
-```
-
-Every tag used by a blog post, update, or note must be described in `content/tags.toml` (one line of inline Markdown, which opens the tag's page); a tag without a description fails the build, and a description nothing uses is a warning. Tag pages group their documents into Posts, Updates, and Notes, omitting empty groups. Posts and updates sort by publication date; notes sort by last modification, newest first. Tagged notes use the same summary layout as posts and updates, with the folder path between the date and tags. Their summary text is the first sentence of the opening paragraph, or the whole paragraph if it has no full stop. The shared extractor is `paxsite_content::md::note_excerpt`, which returns plain text from a parsed Markdown description.
-
-Tag renames use an `[aliases]` table at the end of `content/tags.toml`. Each entry maps an old name to a canonical tag with a description:
-
-```toml
-[aliases]
-jc3vrs = "jc3vr"
-```
-
-The old `/tags/jc3vrs/` page redirects to `/tags/jc3vr/`. Aliases do not appear in tag indexes. Document tags resolve to their canonical names before rendering and indexing, including older frontmatter that still uses an alias. Duplicate names collapse to one tag per document. Alias chains resolve directly to the final target. Cycles, missing targets, and names that have both an alias and a description fail validation. Tag names use lowercase ASCII letters, digits, and hyphens; `index` is reserved for the tag index page.
-
-Document headings and listing summaries use `src/views/components/document_meta.rs` for slash-separated metadata. Their shared styles are in `src/styles/site/metadata.css`. Full headings include the document type and word count; summaries include a note's parent folders. Optional author credits appear as a separate segment. Draft labels and tags follow the other metadata.
-
-**Notes** derive their title and dates from the filename and Git:
-- `title` = filename (without `.md` extension)
-- `datetime` = first Git commit date; `last_modified` = last Git commit date (both use file mtime in fast mode). Notes display `last_modified`.
-- Hierarchical path becomes the display path (e.g., "Hardware · Laptop")
-
-Notes may start with optional TOML frontmatter for tags and a plain-text author credit. The supported top-level fields are `taxonomies` and `authored_by`; titles and dates remain derived. `authored_by = "Claude Opus 5.5"` displays as "by Claude Opus 5.5" in the metadata row, outside the body and excerpt. Existing notes without frontmatter need no changes.
-
-```toml
-+++
-[taxonomies]
-tags = ["blackbird"]
-+++
-```
-
-### Creating Content
-
-**New blog post:**
-```
-content/blog/<slug>/index.md
-```
-Create a folder with your post slug, then add `index.md` with TOML frontmatter. Images and other assets go in the same folder and can be referenced with relative paths.
-
-**New update:**
-```
-content/updates/<slug>/index.md
-```
-Same structure as blog posts, but for shorter updates.
-
-**New note:**
-```
-content/notes/<Category>/<Subcategory>/<Title>.md
-```
-Frontmatter is optional and supplies tags and an author credit. The directory structure becomes the breadcrumb path. For example, `content/notes/Hardware/Laptop.md` displays as "Hardware · Laptop".
-
-A folder's `index.md` automatically ends with a compact index when it has immediate child pages. Each entry has a smaller, note-coloured title link and the shared note excerpt, without a metadata row. Subfolders with index pages appear first, then notes, each alphabetically by title. Leaf folders appear as notes. Redirects and folders without index pages are omitted. No Markdown component marker is needed; an ordinary note or a folder without eligible child pages gets no appended index.
-
-### Key Files
-
-| File | Purpose |
-|------|---------|
-| `paxsite-content/src/lib.rs` | Document types, metadata, reading content from disk, Git date retrieval |
-| `paxsite-content/src/bluesky.rs` | Bluesky API client, post caching, URL helpers |
-| `src/content.rs` | Wraps `paxsite-content` documents with parsed markdown ASTs, Bluesky post loading |
-| `src/markdown.rs` | Markdown AST to HTML conversion, custom component dispatch |
-| `src/views/document.rs` | The one document renderer for posts, updates and notes (heading, meta row, contents, body) |
-| `src/views/listings.rs` | Page heads, index rows, summaries and dated rows, shared by the indexes, tag pages and front page |
-| `src/views/blog/mod.rs` | Blog index and individual post pages |
-| `src/views/updates/mod.rs` | Updates index and individual update pages |
-| `src/views/notes/mod.rs` | Note pages and the notes rail (the tree, which opens and closes with checkboxes, so it works without script; on wide pages another checkbox hides the rail and centres the note, and script remembers that choice between pages) |
-| `src/views/components/` | Reusable UI components (Link, dates, BlueskyPost, etc.) |
-| `src/og_image/` | OpenGraph image generation (1200x630 PNG): a contour field seeded by the document's path, in its section's colours, or the document's hero image softened into the background where it has one, with the site's faces instanced from `assets/source/fonts/` |
-| `src/fonts/` | Font subsetting: characters from the built pages, HarfBuzz instancing, WOFF2, cache, `@font-face` rules |
-| `src/main.rs` | Build orchestration, output generation |
-
-### View Rendering
-
-- Uses `paxhtml` crate with `html!` macro and `bumpalo` arena allocation
-  - `bump` in code examples refers to a `bumpalo::Bump` arena allocator that `paxhtml` uses for efficient memory management
-  - Views receive a `ViewContext` which contains a reference to the bump allocator
-- `layout()` wraps pages with common structure and social meta tags
-- `document::page()` renders a post or an update in the wide document frame; `document::article()` is the document itself, which the notes put beside their rail
-- `Option<paxhtml::Element>` resolves to `Element::Empty` when `None`, so use monadic operators instead of if-else:
-  ```rust
-  // Prefer this:
-  {some_option
-      .filter(|x| condition)
-      .map(|x| html! { in bump; <span>{x}</span> })}
-
-  // Over this:
-  {if let Some(x) = some_option {
-      if condition {
-          html! { in bump; <span>{x}</span> }
-      } else {
-          paxhtml::Element::Empty
-      }
-  } else {
-      paxhtml::Element::Empty
-  }}
-  ```
-
-- Prefer the `html!` macro for all view/component code. The `Builder` API should only be used in `src/markdown.rs` where programmatic element construction is necessary; everywhere else, use `html!` for readability and consistency.
-
-### `paxhtml` `html!` Macro Syntax
-
-The `html!` macro uses JSX-like syntax with some Rust-specific extensions:
-
-- **Arena allocator**: All `html!` invocations require `in bump;` to specify the arena:
-  ```rust
-  paxhtml::html! { in bump; <div>"hello"</div> }
-  ```
-- **Hyphenated attributes**: Write them in camelCase; `ariaLabel={label}` renders as `aria-label`.
-- **Attribute values**: Expressions use `{expr}`, which calls `.to_string()` on the value. String literals and booleans work directly:
-  ```rust
-  <a href={url} class="my-class" disabled>...</a>
-  ```
-- **Attribute spread**: Use `{expr}` in attribute position (outside a `name={value}` pair) to spread an iterable of `paxhtml::Attribute`:
-  ```rust
-  let extra_attrs = some_condition.then(|| [
-      paxhtml::Attribute::new(bump, "target", "_blank"),
-      paxhtml::Attribute::new(bump, "rel", "noopener noreferrer"),
-  ]);
-  html! { in bump; <a href={url} {extra_attrs.into_iter().flatten()}>...</a> }
-  ```
-- **Child interpolation**: `{expr}` for single elements/text, `#{iter}` for iterating over collections:
-  ```rust
-  <ul>#{items.iter().map(|item| html! { in bump; <li>{item}</li> })}</ul>
-  ```
-- **Components**: PascalCase tags are treated as function calls. The function receives `(bump, Props)` where props are populated from attributes using `DefaultIn` for defaults:
-  ```rust
-  <Link external underline target={url}>"click me"</Link>
-  // Expands to: Link(bump, LinkProps { external: true, underline: true, target: url, ..DefaultIn::default_in(bump) })
-  ```
-- **Fragments**: Use `<>...</>` for fragment syntax, or `Builder::new(bump).fragment(iter)` programmatically
-
-### Code Organization
-
-Within each module, organize code as follows:
-1. **Public API first** - all `pub` structs, enums, and functions at the top
-2. **Private implementation below** - constants, helper functions, and internal types
-3. **Order by use** - private items should appear in the order they're called/used by the public API (topological order)
-
-### Directory Structure
-
-| Directory | Purpose |
-|-----------|---------|
-| `public/` | Build output (gitignored, cleared on each non-fast build) |
-| `static/` | Static files copied as-is to output (CNAME, etc.) |
-| `assets/source/` | Source assets for processing (e.g., icon.png); `fonts/` holds the faces' originals and licences |
-| `.cache/fonts/` | Subset fonts kept between builds (gitignored) |
-| `assets/baked/` | Pre-processed assets (generated by `bake_assets`) |
-| `content/` | Markdown content (blog/, updates/, notes/) |
-| `static/88x31/` | 88x31 button images for the frontpage (must be saved locally, no hotlinking) |
-
-### Custom Components in Markdown
-
-Custom components are written as PascalCase HTML tags in markdown and handled in `src/markdown.rs`:
-
-**Void (self-closing) components:**
-- `<MusicLibrary />` — Interactive music library display
-- `<PrMeta date="2025-11-06" add=128 sub=1 />` — Inline pill row with date and diff stats (always noyear)
-- `<PrMeta start="2025-11-08" end="2025-11-12" add=3130 sub=876 closed />` — Date range variant with optional `closed` badge
-- `<PrTimeline />` — Renders a Gantt-style timeline of every PR mentioned in the post (entries collected from the document's PR headings/`<PrMeta>`s)
-- `<MonthDayDate date="2025-11-06" noyear />` — Formatted date
-- `<MonthDayDateRange start="2025-11-06" end="2025-12-14" noyear />` — Date range
-- `<BlueskyPost post="https://bsky.app/profile/handle/post/rkey" />` — Archived Bluesky post embed (data fetched into `_bluesky/<rkey>/post.json` beside the Markdown source on first build)
-
-**Paired (block) components:**
-- `<CityPoster image="path">...content...</CityPoster>` — Two-column layout with image and text
-
-Component implementations live in `src/views/components/`. `MarkdownConverter::convert_blocks` renders a document in `<section>`s that follow the outline: each heading and what follows it, up to the next heading at its level or above, is a section. The caller puts the result in a `.prose` element (a document's `.document-body`, the front page's introduction, the credits). The block components (`<PrTimeline />`, `<BlueskyPost />`, `<MusicLibrary />`, `<CityPoster>`) render where they're written, with an `.embed` class on their root; the prose rules are written in `@scope (.prose) to (.embed)`, so they never reach into a component, and `.embed` puts the chrome's text styles back. Footnotes are rendered in place, beside their markers (`.fn`, `.fn-mark`, `.fn-note`).
-
-### Bluesky Post Embeds
-
-`<BlueskyPost>` tags trigger automatic fetching and caching of post data from the Bluesky API:
-- Each post has an archive folder at `_bluesky/<rkey>/` beside the Markdown source. It contains `post.json`, `image-<index>.<ext>` attachments and an optional `poster.<ext>`. The cache records these asset paths relative to the source directory. Image assets retain this directory structure in the output; JSON stays source-only. Note discovery ignores `_bluesky` folders.
-- Author avatars live once per author under `content/_bluesky/avatars/<handle>-<content-hash>.<ext>` and are recorded as site-root-relative paths (`/_bluesky/avatars/...`). Identical bytes share one file, so an author's avatar is never duplicated across posts or content directories. The build copies each referenced avatar once to `public/_bluesky/avatars/`; avatars are not copied into individual post output directories. Old content-addressed avatars are retained because posts archived against them still reference them; an unreferenced file can be deleted by hand.
-- Flat `bluesky-<rkey>.json` files from the previous layout are ignored; a post without an archive folder is fetched fresh. Shared avatars are no longer migrated: the store is authoritative.
-- Image attachments retain their alt text and dimensions. Image and video attachments inside a quote-with-media wrapper use the same rendering; nested quoted posts are not expanded.
-- Video files are not backed up. The page streams Bluesky's remote HLS playlist when playback starts, using native HLS where supported and the vendored hls.js light player otherwise. The non-native player shows a centred play overlay on the poster, then standard video controls during playback. The linked post timestamp remains available when playback fails or JavaScript is disabled.
-- The footer shows the post's ISO 8601 UTC datetime, linked to the original post, followed by engagement counts and `archived <datetime>` from the cache's `fetched_at`. Displayed datetimes use seconds without fractional digits; cached timestamps remain unchanged.
-- Existing text-only caches receive a one-time media upgrade without replacing their archived text, counts or author information. Cache updates use a temporary file and atomic replacement. Subsequent builds use the cache without refreshing the post. Each source directory retains its own archive and local image filenames, including when the same post appears in several directories; avatars are shared.
-- Fetching runs even in `--fast` mode. Image downloads have time and size limits. Media created during the content phase is included in the same build's output.
-- Fetching and caching live in `paxsite-content/src/bluesky.rs`; rendering in `src/views/components/bluesky_post.rs`; player setup in `src/js/bluesky.js`. The pinned player version and licence are in `static/vendor/`. Run the player event tests with `node src/js/bluesky.test.cjs`; these use a simulated document and do not start a browser.
-- All Bluesky URL construction is centralised in the bluesky module (`profile_url()`, `hashtag_url()`).
-
-### Workspace Crates
-
-| Crate | Purpose |
-|-------|---------|
-| `paxsite` (root) | Main SSG: markdown rendering, views, build orchestration |
-| `paxsite-content` | Content layer: document types, disk I/O, frontmatter parsing, Git dates, Bluesky API/caching |
-| `paxsite-cli` | CLI tool for creating content and publishing to standard.site (the `atproto` module: OAuth localhost public client + record writes) |
-| `bake_assets` | Asset preprocessing tool (run manually: `cargo run -p bake_assets`): the icons, and the margin gardens (see Margin Gardens) |
-| `paxsite-music` | Music library types shared by the SSG and `music-export`, plus the front page's `most_listened` |
-| `music-export` | Exports the music library to `assets/baked/music.json` (run manually; see below) |
-
-## Music Library
-
-`assets/baked/music.json` is the music library behind `<MusicLibrary />` and the front page's most-listened albums. It's committed, and regenerated by hand with:
-
-```sh
-cargo run -p music-export
-```
-
-(pass a path to write somewhere else). It reads the server URL and credentials from Blackbird's config (`~/.config/blackbird/config.toml`, the `[server]` section), fetches the library over the Subsonic API, and counts each album's scrobbles in the 30 days before the export through Navidrome's native API, which needs Navidrome 0.64 or later. It also saves the covers of the albums the front page shows to `assets/baked/static/music-covers/` (also committed), and removes covers that have dropped off. The format is defined in `paxsite-music`.
-
-## standard.site Publishing
-
-The site can mirror its blog/update posts to a PDS as [standard.site](https://standard.site/)
-records, making them discoverable on the AT Protocol network while the content stays here.
-
-### How it works
-
-- **Config**: site identity (author/name/description/base URL) and the AT Protocol DID live in
-  `paxsite_content::CONFIG` — the single source of truth, from which `ViewContextBase` is derived.
-  Standard.site is **disabled** while `CONFIG.atproto_did` is `None`; set it to
-  `Some("did:plc:...")` to enable. No on-disk config file is involved.
-- **Publication**: a singleton `site.standard.publication` record at a fixed rkey, so its AT-URI is
-  fully derived from the DID — nothing is persisted. The rkey is a TID
-  (`standard_site::PUBLICATION_RKEY`) because the lexicon declares `"key": "tid"`: a PDS validates
-  record keys against the published schema on write, and rejects anything else with
-  `Invalid record key for site.standard.publication: Invalid TID string format`. The key is
-  hardcoded rather than minted at publish time so the AT-URI stays derivable; it is a TID from the
-  moment the record was created, and a TID is only an identifier.
-- **Records**: each published post gets a `site.standard.document` record on the PDS. The
-  document's AT-URI and a content fingerprint are written back into the post's frontmatter under
-  `[standard_site]`. Its `path` and the SSG's output route share one canonical derivation
-  (`Document::route_path`), and `textContent` uses the shared `markdown_to_plaintext` — so neither
-  can drift from the site. The fingerprint also covers the publication's AT-URI, so moving the
-  publication repoints every document through a normal backfill instead of leaving stale `site`
-  references behind.
-- **Build output**: the SSG emits `/.well-known/site.standard.publication` (the derived AT-URI)
-  and, for any post with a `[standard_site]` URI, a `<link rel="site.standard.document" href="at://…">`
-  tag in its `<head>`. Posts without a record emit no link, so unpublished content is never advertised.
-
-### Auth model
-
-Publishing uses a **localhost public OAuth client** (no private key, no hosted client metadata),
-scoped to `repo:site.standard.publication repo:site.standard.document` only — a compromised
-machine can touch nothing else on the account. The rotating session is cached locally in
-`.standard-site-session.json` (gitignored); the repo carries no secrets, so you can pull and
-publish from any machine, logging in via the browser when the cached session has expired
-(public-client sessions last ~2 weeks).
-
-### Publishing
-
-Run `cargo run -p paxsite-cli`:
-
-- **Publish a draft** — flips the draft to published *and* upserts its standard.site record.
-- **Backfill standard.site records** — publishes every non-draft blog/update post that has no
-  record yet or whose content has changed since it was last published.
-- **Update standard.site publication** — pushes the name/description/URL from `CONFIG` and shows the
-  before/after.
-- **Delete outdated standard.site publications** — deletes this site's publication records that sit
-  at a rkey other than the current one, so changing `PUBLICATION_RKEY` can't leave a second
-  publication describing the same site.
-
-The first publish opens a browser for OAuth login and creates the publication record. Changing
-`PUBLICATION_RKEY` requires a backfill (the fingerprint covers the publication AT-URI, so every
-record repoints) followed by a rebuild, so the emitted well-known file matches. Run the cleanup
-action afterwards to remove the record at the old rkey.
-
-### Pre-push hook
-
-A pre-push check runs `paxsite-cli check-standard-site`, which blocks a push if any non-draft
-blog/update post is missing or has a stale record. (No-op when standard.site is disabled, i.e.
-`CONFIG.atproto_did` is `None`.) Git won't auto-run committed hooks, so each clone enables it once.
-
-**Git 2.54+** (config-based hooks — the definition lives in `.githooks/hooks.gitconfig`):
+A Git hook runs `paxsite-cli check-standard-site` before each push, and stops the push if a record is missing or out of date. Each clone has to enable it. With Git 2.54 or later:
 
 ```sh
 git config --local include.path ../.githooks/hooks.gitconfig
 ```
 
-**Git < 2.54** (script + `core.hooksPath`, using `.githooks/pre-push`):
+With an older Git:
 
 ```sh
 git config --local core.hooksPath .githooks
 ```
 
-Setting `include.path` is harmless on older Git (the `[hook]` section is ignored) and activates
-automatically on upgrade. When you move to 2.54+, unset `core.hooksPath` so the check doesn't run
-twice: `git config --local --unset core.hooksPath`.
+## Deployment
 
-## CI Requirements
-
-- **Clippy warnings are errors**: CI runs `cargo clippy --all-targets --all-features --all -- -D warnings`
-- **All workspace tests must pass**: CI runs `cargo test --workspace`
-- Always run `cargo clippy` and `cargo fmt` before committing
+A push to `main` builds and deploys the site. A build with errors stops the deployment.

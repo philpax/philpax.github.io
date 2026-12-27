@@ -1,0 +1,22 @@
+[package]
+name = "paxsite-engine"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = { workspace = true }
+chrono = { workspace = true, features = ["serde"] }
+dashmap = "6.2"
+futures-util = { workspace = true }
+parking_lot = "0.12"
+paxsite-engine-macros = { path = "../engine-macros" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
+# From 0.7.18, `run_until_cancelled` documents that it checks the token first.
+tokio-util = "0.7.18"
+
+[dev-dependencies]
+paxsite-testing = { workspace = true }
+tokio = { workspace = true, features = ["macros"] }

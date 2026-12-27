@@ -1,0 +1,16 @@
+[package]
+name = "paxsite-cli"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = { workspace = true }
+chrono = { workspace = true }
+paxsite-atproto = { workspace = true, features = ["publish"] }
+paxsite-content = { workspace = true }
+paxsite-engine = { workspace = true }
+inquire = "0.7"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[dev-dependencies]
+paxsite-testing = { workspace = true }

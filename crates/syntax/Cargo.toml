@@ -1,0 +1,12 @@
+[package]
+name = "paxsite-syntax"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+arborium = { workspace = true }
+arborium-theme = { workspace = true }
+paxsite-engine = { workspace = true }
+
+[dev-dependencies]
+toml = { workspace = true }

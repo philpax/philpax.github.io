@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Graph</title>
+<style>
+  /* In a layer, so that every rule here comes before the site's. */
+  @import url("/styles.css") layer(site);
+  body, body :not(svg, svg *) { all: revert; }
+  [hidden] { display: none; }
+
+  :root {
+    --changed: light-dark(oklch(62% .15 75), oklch(84% .15 85));
+    --same: var(--ink-faint);
+    --read: light-dark(oklch(52% .15 250), oklch(78% .12 240));
+    --reader: light-dark(oklch(55% .17 30), oklch(76% .13 40));
+  }
+  html, body { height: 100%; overflow: hidden; }
+  body { margin: 0; display: flex; flex-direction: column; background: var(--canvas); color: var(--ink); font: 13px/1.4 var(--f-ui); }
+
+  .bar { display: flex; align-items: baseline; gap: 28px; padding: 18px 28px 14px; border-bottom: 1px solid var(--line); }
+  .bar h1 { margin: 0; font: 500 24px var(--f-display); }
+  .bar input { margin-left: auto; width: 26ch; padding: 5px 10px; font: inherit; color: inherit; background: var(--raised); border: 1px solid var(--line-strong); border-radius: 5px; }
+  #title { font-weight: 600; margin-right: 8px; }
+  #detail { color: var(--ink-muted); }
+  .key::before { content: ""; display: inline-block; width: 8px; height: 8px; margin: 0 6px 0 16px; border-radius: 50%; background: var(--dot); }
+
+  #graph { flex: 1; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+  #graph:active { cursor: grabbing; }
+  #cards { position: relative; display: flex; justify-content: space-between; gap: 38px; box-sizing: border-box; width: max-content; min-width: 100vw; padding: 26px 28px 40px; transform-origin: 0 0; }
+  svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  path { fill: none; stroke: var(--dot); stroke-width: 1.75; }
+
+  .column { display: flex; flex-direction: column; gap: 18px; width: 168px; }
+  .card { position: relative; padding: 9px 12px 11px; background: var(--raised); border: 1px solid var(--line); border-radius: 5px; }
+  .card h2 { margin: 0 0 5px; font: 600 11px var(--f-ui); letter-spacing: .06em; text-transform: uppercase; color: light-dark(oklch(42% .13 var(--hue)), oklch(76% .1 var(--hue))); }
+  .query { margin-top: 5px; color: var(--ink-faint); }
+  .query .name { display: flex; justify-content: space-between; gap: 6px; }
+  .query .count { font-size: 11px; }
+  .query.lit { color: var(--ink); }
+  .query.lit .name { font-weight: 600; }
+  .query.lit .count { font-weight: 400; }
+  .query.single { display: flex; justify-content: space-between; align-items: center; }
+  .dots { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 3px; }
+  .query.single .dots { margin: 0; }
+  .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--line-strong); cursor: pointer; }
+  .dot.lit { background: var(--dot); box-shadow: 0 0 0 1.5px var(--dot); }
+  .dot:hover { box-shadow: 0 0 0 2px var(--ink); }
+  #name { position: fixed; z-index: 1; max-width: 60ch; padding: 3px 8px; border-radius: 5px; background: var(--ink); color: var(--canvas); font-size: 12px; overflow-wrap: anywhere; pointer-events: none; }
+</style>
+
+<div class="bar">
+  <h1>Graph</h1>
+  <div><span id="title"></span><span id="detail"></span></div>
+  <input id="find" type="search" placeholder="Find a page, file or query" aria-label="Find a page, file or query">
+</div>
+<div id="graph"><div id="cards"></div></div>
+<div id="name" hidden></div>
+
+<script>
+  const at = (id) => document.getElementById(id);
+
+  const make = (parent, tag, className, text = "") => {
+    const made = document.createElement(tag);
+    made.className = className;
+    made.textContent = text;
+    return parent.appendChild(made);
+  };
+
+  // What is shown now: its nodes by id, its queries and its groups.
+  let graph = null;
+
+  // Groups the nodes by their queries, and those by their modules. Everything refers to everything
+  // else directly.
+  function arrange({ nodes, change }) {
+    const byId = new Map();
+    const queries = new Map();
+    const groups = new Map();
+    const entry = (map, key, value) => {
+      if (!map.has(key)) map.set(key, value());
+      return map.get(key);
+    };
+    for (const { id, query: name, module, arguments: args, reads } of nodes) {
+      const group = entry(groups, module, () => {
+        const path = module.split("::");
+        const last = path.at(-1).replace(/^paxsite_/, "");
+        return { name: last.replaceAll("_", " "), crate: path[0], queries: [], reads: new Set() };
+      });
+      const query = entry(queries, `${module} ${name}`, () => {
+        const query = { name, group, nodes: [], reads: new Set() };
+        group.queries.push(query);
+        return query;
+      });
+      const text = args.map((argument) => argument.replace(/^"(.*)"$/, "$1")).join(", ");
+      const node = { id, query, text, title: `${name} ${text}`.trim(), readIds: reads, reads: [], readers: [] };
+      query.nodes.push(node);
+      byId.set(id, node);
+    }
+    for (const node of byId.values()) {
+      node.reads = node.readIds.map((id) => byId.get(id)).filter(Boolean);
+      for (const read of node.reads) {
+        read.readers.push(node);
+        if (read.query !== node.query) node.query.reads.add(read.query);
+        if (read.query.group !== node.query.group) node.query.group.reads.add(read.query.group);
+      }
+    }
+    for (const query of queries.values()) {
+      query.nodes.sort((a, b) => a.text.localeCompare(b.text));
+    }
+    return { nodes: byId, queries: [...queries.values()], groups: [...groups.values()], change };
+  }
+
+  // How many steps an item is from one that reads nothing, by the longest way. Groups can read each
+  // other, so a step back to where the search came from doesn't count.
+  const within = new Set();
+  function depth(item) {
+    if (item.depth !== undefined || within.has(item)) return item.depth ?? -1;
+    within.add(item);
+    item.depth = 1 + Math.max(-1, ...[...item.reads].map(depth));
+    within.delete(item);
+    return item.depth;
+  }
+
+  // Draws a card for each group. It goes to the right of what it reads and to the left of what reads
+  // it, in the least filled of the columns that allow this.
+  function draw() {
+    const { groups } = graph;
+    const crates = [...new Set(groups.map((group) => group.crate))].sort();
+    const cards = at("cards");
+    cards.replaceChildren(document.createElementNS("http://www.w3.org/2000/svg", "svg"));
+
+    groups.sort((a, b) => depth(b) - depth(a) || a.name.localeCompare(b.name));
+    const deepest = groups[0]?.depth ?? 0;
+    for (const group of groups) {
+      for (const read of group.reads) read.before = Math.min(read.before ?? Infinity, group.depth);
+    }
+    const columns = Array.from({ length: deepest + 1 }, () => ({
+      element: make(cards, "div", "column"),
+      filled: 0,
+    }));
+    const last = (group) => Math.max(group.depth, (group.before ?? group.depth + 1) - 1);
+    const choice = (group) => last(group) - group.depth;
+    for (const group of groups) {
+      group.card = card(group, (360 * crates.indexOf(group.crate)) / crates.length);
+      group.height = height(group);
+    }
+    // Those with the least choice come first, and then the tallest.
+    groups.sort((a, b) => choice(a) - choice(b) || b.height - a.height);
+    for (const group of groups) {
+      const allowed = columns.slice(group.depth, last(group) + 1);
+      const column = allowed.reduce((best, next) => (next.filled < best.filled ? next : best));
+      column.filled += group.height;
+      column.element.append(group.card);
+    }
+  }
+
+  function card(group, hue) {
+    const card = document.createElement("div");
+    card.className = "card";
+    make(card, "h2", "", group.name).style.setProperty("--hue", hue);
+    group.queries.sort((a, b) => depth(a) - depth(b) || a.name.localeCompare(b.name));
+    for (const query of group.queries) {
+      const isSingle = query.nodes.length === 1;
+      query.row = make(card, "div", isSingle ? "query single" : "query");
+      const name = make(query.row, "span", "name", query.name);
+      if (!isSingle) make(name, "span", "count", query.nodes.length);
+      const dots = make(query.row, "div", "dots");
+      for (const node of query.nodes) {
+        node.dot = make(dots, "span", "dot");
+        node.dot.dataset.id = node.id;
+      }
+    }
+    return card;
+  }
+
+  // About how many pixels a card takes, before it is in the page.
+  const height = (group) => {
+    const rows = group.queries.map(({ nodes: { length } }) => (length > 1 ? 20 + 7 * Math.ceil(length / 21) : 20));
+    return rows.reduce((sum, row) => sum + row, 60);
+  };
+
+  // Shows some nodes, each in a colour, and how the queries among them read each other.
+  function light(lit, title, details) {
+    at("title").textContent = title;
+    at("detail").replaceChildren();
+    for (const { text, colour } of details) {
+      const detail = make(at("detail"), "span", colour ? "key" : "", text);
+      if (colour) detail.style.setProperty("--dot", colour);
+    }
+    const reads = new Map();
+    for (const node of graph.nodes.values()) {
+      const colour = lit.get(node);
+      node.dot.classList.toggle("lit", colour !== undefined);
+      node.dot.style.setProperty("--dot", colour ?? "");
+      if (!colour) continue;
+      if (!reads.has(node.query)) reads.set(node.query, new Map());
+      for (const read of node.reads) {
+        if (lit.has(read) && read.query !== node.query) reads.get(node.query).set(read.query, colour);
+      }
+    }
+    for (const query of graph.queries) query.row.classList.toggle("lit", reads.has(query));
+
+    const reaches = (from, to, seen) => {
+      if (from === to) return true;
+      if (seen.has(from)) return false;
+      seen.add(from);
+      return [...reads.get(from).keys()].some((next) => reaches(next, to, seen));
+    };
+    const svg = at("cards").querySelector("svg");
+    svg.replaceChildren();
+    for (const [reader, all] of reads) {
+      for (const [read, colour] of all) {
+        // Others already show that one needs the other.
+        const isImplied = [...all.keys()].some((other) => other !== read && reaches(other, read, new Set([reader])));
+        if (!isImplied) svg.append(line(read, reader, colour));
+      }
+    }
+  }
+
+  // A curve from the right of the card of one query to the left of the other's.
+  function line(from, to, colour) {
+    const base = at("cards").getBoundingClientRect();
+    const [a, b] = [from, to].map(({ group, row }) => {
+      const card = group.card.getBoundingClientRect();
+      const { top, height } = row.getBoundingClientRect();
+      return {
+        left: (card.left - base.left) / view.scale,
+        right: (card.right - base.left) / view.scale,
+        y: (top - base.top) / view.scale + Math.min(height / view.scale / 2, 11),
+      };
+    });
+    const isWithin = from.group === to.group;
+    const bend = isWithin ? 22 : Math.min(60, Math.abs(b.left - a.right) / 2);
+    const [end, control] = isWithin ? [b.right, b.right + bend] : [b.left, b.left - bend];
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", `M${a.right} ${a.y}C${a.right + bend} ${a.y} ${control} ${b.y} ${end} ${b.y}`);
+    path.style.setProperty("--dot", colour);
+    return path;
+  }
+
+  function showChange() {
+    const { change, nodes } = graph;
+    if (!change) return light(new Map(), "", [{ text: `${nodes.size} nodes, and no change yet` }]);
+    const ran = Object.entries(change.ran).filter(([id]) => nodes.has(Number(id)));
+    const changed = ran.filter(([, hasChanged]) => hasChanged).length;
+    const colours = ran.map(([id, hasChanged]) => [nodes.get(Number(id)), hasChanged ? "var(--changed)" : "var(--same)"]);
+    const [first, ...others] = change.paths;
+    light(new Map(colours), others.length ? `${first} and ${others.length} more` : first, [
+      { text: `${ran.length} of ${nodes.size} nodes ran in ${change.milliseconds.toFixed(1)} ms` },
+      { text: `${changed} changed`, colour: "var(--changed)" },
+      { text: `${ran.length - changed} gave the same`, colour: "var(--same)" },
+    ]);
+  }
+
+  function showNode(node) {
+    const follow = (side) => {
+      const found = new Set([node]);
+      for (const next of found) for (const other of next[side]) found.add(other);
+      found.delete(node);
+      return [...found];
+    };
+    const reads = follow("reads");
+    const readers = follow("readers");
+    const colours = [
+      ...readers.map((node) => [node, "var(--reader)"]),
+      ...reads.map((node) => [node, "var(--read)"]),
+      [node, "var(--ink)"],
+    ];
+    light(new Map(colours), node.title, [
+      { text: `depends on ${reads.length}`, colour: "var(--read)" },
+      { text: `affects ${readers.length}`, colour: "var(--reader)" },
+    ]);
+  }
+
+  // The wheel zooms at the pointer, and dragging moves.
+  const view = { x: 0, y: 0, scale: 1 };
+  function move(x, y, scale = view.scale) {
+    Object.assign(view, { x, y, scale });
+    at("cards").style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+  }
+  const fit = () => {
+    const { offsetWidth, offsetHeight } = at("cards");
+    move(0, 0, Math.min(1, at("graph").clientWidth / offsetWidth, at("graph").clientHeight / offsetHeight));
+  };
+  at("graph").ondblclick = fit;
+  at("graph").addEventListener("wheel", (event) => {
+    event.preventDefault();
+    const byLines = event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL;
+    const factor = Math.exp(-event.deltaY * (byLines ? 0.05 : 0.0015));
+    const scale = Math.min(8, Math.max(0.1, view.scale * factor));
+    const by = scale / view.scale;
+    const { left, top } = at("graph").getBoundingClientRect();
+    const [x, y] = [event.clientX - left, event.clientY - top];
+    move(x - (x - view.x) * by, y - (y - view.y) * by, scale);
+  }, { passive: false });
+
+  let dragged = 0;
+  at("graph").onpointerdown = () => (dragged = 0);
+  at("graph").onpointermove = ({ buttons, movementX, movementY }) => {
+    if (!(buttons & 1)) return;
+    dragged += Math.abs(movementX) + Math.abs(movementY);
+    move(view.x + movementX, view.y + movementY);
+  };
+
+  const pointedAt = ({ target }) => graph?.nodes.get(Number(target.dataset.id));
+  at("graph").onclick = (event) => {
+    if (!graph || dragged >= 4) return;
+    const node = pointedAt(event);
+    at("find").value = "";
+    node ? showNode(node) : showChange();
+  };
+  at("graph").onmouseleave = () => (at("name").hidden = true);
+  at("graph").onmousemove = (event) => {
+    const node = pointedAt(event);
+    const name = at("name");
+    name.hidden = !node;
+    if (!node) return;
+    name.textContent = node.title;
+    name.style.left = `${Math.min(event.clientX + 12, innerWidth - name.offsetWidth - 8)}px`;
+    name.style.top = `${Math.min(event.clientY + 14, innerHeight - name.offsetHeight - 8)}px`;
+  };
+
+  // A query by its name, or else whichever node has the text in it and reads the most: for the name
+  // of a document that is its page, and for that of another file the file itself.
+  function find(text) {
+    const query = graph.queries.find((query) => query.name === text);
+    if (query) return query.nodes[0];
+    const found = [...graph.nodes.values()].filter((node) => node.title.includes(text));
+    return found.reduce((best, next) => (next.reads.length > best.reads.length ? next : best), found[0]);
+  }
+  at("find").oninput = ({ target: { value } }) => {
+    if (!graph) return;
+    const node = value && find(value);
+    if (!node) return showChange();
+    showNode(node);
+    const box = node.dot.getBoundingClientRect();
+    const seen = at("graph").getBoundingClientRect();
+    const isSeen = box.left > seen.left && box.right < seen.right && box.top > seen.top && box.bottom < seen.bottom;
+    if (!isSeen) {
+      move(view.x + (seen.left + seen.right) / 2 - box.left, view.y + (seen.top + seen.bottom) / 2 - box.top);
+    }
+  };
+
+  // The server sends the graph at once, and again after each change. The browser connects again by
+  // itself if the server is started anew.
+  new EventSource("/__graph/changes").onmessage = ({ data }) => {
+    const isFirst = !graph;
+    graph = arrange(JSON.parse(data));
+    draw();
+    if (isFirst) fit();
+    showChange();
+    // The rows can move once their font is there, and the lines with them.
+    document.fonts.ready.then(showChange);
+  };
+</script>
+</html>

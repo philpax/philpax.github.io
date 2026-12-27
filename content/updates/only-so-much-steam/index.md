@@ -8,7 +8,7 @@ tags=["hardware"]
 
 [standard_site]
 uri = "at://did:plc:wamidydbgu3u6fk3yckaglnz/site.standard.document/3mn73mh7gxu2k"
-hash = "3e067898f1d3e02f2befb7358bfd73667f4f456d0f3531a33dbf07f2a03e651b"
+hash = "dcae143f58961f845ad4e82a7e353e3756a215f308217d97c3d0a71527872dd8"
 +++
 
 Not an awful lot to say this week, unfortunately; between work, my failing GPU, and the Battlefield 6 open beta, I haven't been able to get much done.

@@ -1,0 +1,62 @@
+/* ========================================================================
+   SECTIONS — the colours and the icon of a section, on its pages and on the
+   links that lead to it. Each section has a file of its own in sections/,
+   which says how it differs from the others. In that, `:scope` stands for a
+   page of the section (`data-section`), and for a link to one (`data-to`).
+   For the first section it also stands for the root, so that a page outside
+   the sections looks like that one. Custom properties only.
+   ======================================================================== */
+
+/* Imports the file of each section. */
+@import './sections/all.css';
+
+:root,
+[data-section],
+[data-to] {
+  /* At the light theme's lightness in both themes, for boxes that carry white
+     text (the wordmark, the nav). */
+  --section-solid: oklch(42% var(--section-chroma) var(--section-hue));
+  --section-colour: light-dark(
+    var(--section-solid),
+    oklch(74% var(--section-chroma-dark) var(--section-hue))
+  );
+  /* The same hue at surface weight. */
+  --section-wash: light-dark(
+    oklch(94.5% 0.032 var(--section-hue)),
+    oklch(29.5% 0.058 var(--section-hue))
+  );
+}
+
+/* Where a page is: the section on the page, or on a block within it. */
+:root,
+[data-section] {
+  --accent: var(--section-colour);
+  --accent-soft: var(--section-wash);
+  --accent-solid: var(--section-solid);
+}
+/* A tone is an accent for a block that is not a section. */
+[data-tone='elsewhere'] {
+  --accent: var(--c-elsewhere);
+}
+[data-tone='listening'] {
+  --accent: var(--c-listening);
+}
+
+/* Colours mixed from the accent. Declared wherever the accent changes, since a
+   custom property resolves where it is declared. */
+:root,
+[data-section],
+[data-tone] {
+  --separator: color-mix(in oklab, var(--accent) 62%, var(--line));
+  --tint: color-mix(in oklab, var(--accent-soft) 72%, var(--canvas));
+}
+
+/* Where a link goes. One to another site has the colour of the root, and one to
+   elsewhere on the page stays in its section. */
+:root,
+[data-to] {
+  --hue: var(--section-colour);
+}
+.link-here {
+  --hue: var(--accent);
+}

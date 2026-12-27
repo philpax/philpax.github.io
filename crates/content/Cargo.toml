@@ -1,0 +1,26 @@
+[package]
+name = "paxsite-content"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+# What the tests of other crates need.
+testing = []
+
+[dependencies]
+paxsite-engine = { workspace = true }
+paxsite-music = { workspace = true }
+futures-util = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+chrono = { workspace = true }
+toml = { workspace = true }
+toml_edit = { workspace = true }
+toml-datetime-compat = { workspace = true }
+paxhtml = { workspace = true }
+comrak = { workspace = true }
+percent-encoding = { workspace = true }
+
+[dev-dependencies]
+paxsite-testing = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

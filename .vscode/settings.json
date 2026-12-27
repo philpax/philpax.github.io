@@ -1,4 +1,3 @@
 {
-  "rust-analyzer.checkOnSave": false,
-  "rust-analyzer.cargo.features": ["serve"]
+  "rust-analyzer.checkOnSave": false
 }

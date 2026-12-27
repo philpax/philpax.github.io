@@ -1,0 +1,37 @@
+[package]
+name = "paxsite-atproto"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+# Writing records to the site's account. The site itself is built without it, because the OAuth
+# client brings many dependencies.
+publish = ["dep:jacquard", "jacquard-api/site_standard"]
+
+[dependencies]
+anyhow = { workspace = true }
+chrono = { workspace = true }
+http = "1"
+jacquard = { version = "0.12.2", optional = true, default-features = false, features = [
+    "api",
+    "cache",
+    "derive",
+    "dns",
+    "loopback",
+] }
+jacquard-api = { version = "0.12.2", default-features = false, features = [
+    "app_bsky",
+    "std",
+] }
+jacquard-common = "0.12.2"
+paxsite-content = { workspace = true }
+paxsite-engine = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+paxsite-content = { workspace = true, features = ["testing"] }
+paxsite-testing = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

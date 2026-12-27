@@ -1,16 +1,12 @@
 use paxhtml::{DefaultIn, bumpalo::Bump};
+use paxsite_content::{CONFIG, SectionId};
 
-/// The class that colours a link, by the section its path starts with. `None` for
-/// anything else, including external links.
-pub fn destination_class(href: &str) -> Option<&'static str> {
-    let section = href.strip_prefix('/')?.split('/').next()?;
-    match section {
-        "blog" => Some("link-post"),
-        "updates" => Some("link-update"),
-        "notes" => Some("link-note"),
-        "tags" => Some("link-tag"),
-        _ => None,
-    }
+/// The attribute that gives a link the colour and the icon of the section that it leads to, by the
+/// start of its path. `None` for anything else, including external links. Of the sections, only
+/// those in the navigation have links that look like them.
+pub fn data_to<'a>(bump: &'a Bump, href: &str) -> Option<paxhtml::Attribute<'a>> {
+    let name = destination(href)?.name;
+    Some(paxhtml::Attribute::new(bump, "data-to", name))
 }
 
 pub struct AProps<'bump> {
@@ -35,18 +31,15 @@ impl DefaultIn<'_> for AProps<'_> {
     }
 }
 
-/// An internal link carries its destination class; an external one opens in a new tab.
+/// A link to a section looks like it, and an external one opens in a new tab.
 #[allow(non_snake_case)]
 pub fn A<'bump>(bump: &'bump Bump, props: AProps<'bump>) -> paxhtml::Element<'bump> {
     let external = is_external(&props.href);
-    let class = [props.class.as_deref(), destination_class(&props.href)]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" ");
-
     let attrs = [
-        (!class.is_empty()).then(|| paxhtml::Attribute::new(bump, "class", &class)),
+        props
+            .class
+            .map(|class| paxhtml::Attribute::new(bump, "class", &class)),
+        data_to(bump, &props.href),
         props
             .style
             .map(|style| paxhtml::Attribute::new(bump, "style", &style)),
@@ -67,6 +60,21 @@ pub fn A<'bump>(bump: &'bump Bump, props: AProps<'bump>) -> paxhtml::Element<'bu
     }
 }
 
+pub fn link_or_text<'a>(bump: &'a Bump, href: Option<&str>, text: &str) -> paxhtml::Element<'a> {
+    match href {
+        Some(href) => paxhtml::html! { in bump; <A href={href.to_string()}>{text}</A> },
+        None => paxhtml::html! { in bump; {text} },
+    }
+}
+
+// --- Private implementation details ---
+
+fn destination(href: &str) -> Option<SectionId> {
+    let name = href.strip_prefix('/')?.split('/').next()?;
+    let mut sections = CONFIG.sections().filter(|section| section.in_nav);
+    sections.find(|section| section.name == name)
+}
+
 fn is_external(href: &str) -> bool {
     href.starts_with("http:") || href.starts_with("https:")
 }
@@ -76,15 +84,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn destination_classes() {
-        assert_eq!(destination_class("/blog/"), Some("link-post"));
-        assert_eq!(destination_class("/blog/hello-again/"), Some("link-post"));
-        assert_eq!(destination_class("/updates/"), Some("link-update"));
-        assert_eq!(destination_class("/notes/ai/"), Some("link-note"));
-        assert_eq!(destination_class("/tags/xr/"), Some("link-tag"));
-        assert_eq!(destination_class("/credits/"), None);
-        assert_eq!(destination_class("/"), None);
-        assert_eq!(destination_class("https://example.com/blog/"), None);
-        assert_eq!(destination_class("#fn-1"), None);
+    fn links_look_like_their_section() {
+        for (href, expected) in [
+            ("/blog/", "blog"),
+            ("/blog/hello-again/", "blog"),
+            ("/updates/", "updates"),
+            ("/notes/ai/", "notes"),
+            ("/tags/xr/", "tags"),
+        ] {
+            assert_eq!(destination(href), Some(SectionId::named(expected)));
+        }
+        for href in ["/credits/", "/", "https://example.com/blog/", "#fn-1"] {
+            assert_eq!(destination(href), None);
+        }
     }
 }

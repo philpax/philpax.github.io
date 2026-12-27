@@ -8,7 +8,7 @@ tags=["meta", "paxboard", "nixos"]
 
 [standard_site]
 uri = "at://did:plc:wamidydbgu3u6fk3yckaglnz/site.standard.document/3mn73mhmjmw2w"
-hash = "03b9fbff5fe8c1434231e18681ce78d37a210ce1fd21a982b2b2225848992257"
+hash = "2dff2da049821ce1b89819879befa338183820b98d70c74b2ab6d62c7f0f3bb8"
 +++
 
 Between work and social engagements, I had limited time to work on my own personal projects this week.

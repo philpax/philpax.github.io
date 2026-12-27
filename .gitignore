@@ -5,7 +5,7 @@ public
 /.standard-site-session.json
 /.standard-site-session.json.ref
 
-# Subset fonts, cut at build time (see src/fonts/)
+# Slow results kept between builds, such as subset fonts (see src/artifacts.rs)
 /.cache
 
 # An interrupted build can leave a Bluesky archive write behind
