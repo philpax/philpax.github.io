@@ -62,11 +62,11 @@ runs:
         name="made-${hash:0:16}"
         echo "name=$name" >> "$GITHUB_OUTPUT"
 
-        mkdir -p .cache
+        mkdir -p .cache/artifacts
         if "$GITHUB_ACTION_PATH/download.sh" "$name" "$RUNNER_TEMP/made"; then
           tar -xf "$RUNNER_TEMP/made/made.tar" -C .cache
         fi
-        list() { find .cache/artifacts -type f 2> /dev/null | sort; }
+        list() { find .cache/artifacts -type f | sort; }
         before=$(list)
         "$program" build --verbose --out "$OUT"
         if [ "$before" != "$(list)" ]; then
