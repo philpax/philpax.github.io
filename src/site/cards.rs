@@ -26,6 +26,7 @@ use super::{
     layout::STYLES,
     outputs::{File, Output, Page},
     pages::pages,
+    paths::OutputPath,
 };
 use crate::views::not_found;
 
@@ -61,11 +62,7 @@ pub async fn cards(cx: &Cx) -> Vec<File> {
             .find(|(other, _)| Some(*other) == section)
             .expect("each section has colours");
         let og = Og::new(&url, card, Arc::clone(colours), Arc::clone(&style));
-        images.push(File::new(
-            url.trim_start_matches('/'),
-            Output::made(og),
-            source,
-        ));
+        images.push(File::new(OutputPath::at(&url), Output::made(og), source));
     }
     images
 }
@@ -196,7 +193,7 @@ mod tests {
             let changed = before.iter().zip(&after);
             changed
                 .filter(|(before, after)| before != after)
-                .map(|(_, after)| after.path.display().to_string())
+                .map(|(_, after)| after.path.to_string())
                 .collect()
         };
         let text = site.files().text(POST);
@@ -206,7 +203,7 @@ mod tests {
         );
         let retitled = text.replacen("The first post", "The very first post", 1);
         let changed_images = changed(POST, &retitled).await;
-        assert_eq!(changed_images, ["og-images/blog/first-post.png"]);
+        assert_eq!(changed_images, ["/og-images/blog/first-post.png"]);
         let all = site.get(cards()).await.len();
         assert_eq!(changed(icon::SOURCE, "another").await.len(), all);
     }

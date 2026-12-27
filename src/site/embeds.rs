@@ -7,8 +7,9 @@ use paxsite_content::{CONTENT_DIR, DocumentFile, Reference, catalogue, component
 use paxsite_engine::{Cx, Diagnostic, query};
 
 use super::{
-    attachments::directory_of,
     outputs::{File, Output},
+    paths::OutputPath,
+    route::Route,
 };
 use crate::views::components::BlueskyPost;
 
@@ -36,11 +37,12 @@ pub async fn embed_media(cx: &Cx) -> Vec<File> {
                     cx.report(Diagnostic::error(document.path(), error));
                 }
             }
-            let page = directory_of(document);
+            let page = Route::from(document).output();
             let avatar = archive.avatar_path();
-            let avatar = avatar.map(|path| (path.to_path_buf(), Path::new(CONTENT_DIR).join(path)));
+            let avatar =
+                avatar.map(|path| (OutputPath::new(path), Path::new(CONTENT_DIR).join(path)));
             let beside = archive.local_asset_filenames();
-            let beside = beside.map(|name| (page.join(name), document.directory().join(name)));
+            let beside = beside.map(|name| (page.beside(name), document.directory().join(name)));
             for (path, file) in beside.chain(avatar) {
                 if !missing.contains(&file) {
                     media.push(File::new(path, Output::File(file), Some(document.path())));
@@ -163,11 +165,11 @@ mod tests {
             site.save(Path::new("content").join(archive), bytes.unwrap());
         }
         for (path, page, directory) in [
-            ("content/about.md", Page::Front, ""),
+            ("content/about.md", Page::Front, "/"),
             (
                 "content/credits.md",
                 Page::Document(document("content/credits.md")),
-                "credits",
+                "/credits/",
             ),
         ] {
             let text = site.files().text(path);
@@ -176,7 +178,7 @@ mod tests {
             let html = site.get(page.clone()).await.text.unwrap();
             assert_eq!(problems(&site, page).await, [""; 0]);
             assert!(html.contains("\"_bluesky/3abcxyz/image-0.png"));
-            let image = Path::new(directory).join("_bluesky/3abcxyz/image-0.png");
+            let image = OutputPath::at(directory).beside("_bluesky/3abcxyz/image-0.png");
             let file = Output::File("content/_bluesky/3abcxyz/image-0.png".into());
             assert_eq!(site.get(outputs()).await.get(&image), Some(&file));
         }
@@ -186,7 +188,7 @@ mod tests {
     async fn media_of_embeds_stays_in_its_place() {
         let site = TestSite::fixture();
         let poster = "_bluesky/3abcxyz/poster.png";
-        let output = Path::new("notes/projects").join(poster);
+        let output = OutputPath::at("/notes/projects/").beside(poster);
         let file = Output::File(Path::new("content/notes/Projects").join(poster));
         assert_eq!(site.get(outputs()).await[&output], file);
 
@@ -201,7 +203,7 @@ mod tests {
         ] {
             site.save(archive, post.replace(image, elsewhere));
             let outputs = site.get(outputs()).await;
-            assert!(!outputs.contains_key(Path::new("notes/projects").join(image).as_path()));
+            assert!(!outputs.contains_key(&OutputPath::at("/notes/projects/").beside(image)));
             let tags = Output::File("content/tags.toml".into());
             assert!(outputs.values().all(|output| *output != tags));
             let page = Page::Document(document("content/notes/Projects/index.md"));

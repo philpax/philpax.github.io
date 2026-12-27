@@ -152,7 +152,7 @@ async fn document_urls(cx: &Cx) -> HashMap<String, DocumentFile> {
     let documents = cx.get(catalogue()).await;
     let documents = documents.all();
     documents
-        .map(|document| (document.location().url_path(), document.clone()))
+        .map(|document| (document.location().url(), document.clone()))
         .collect()
 }
 
@@ -192,7 +192,7 @@ async fn link_error(cx: &Cx, from: &DocumentFile, url: &str) -> Option<String> {
     if Option::as_ref(&anchors)?.contains(fragment) {
         return None;
     }
-    let page = target.location().url_path();
+    let page = target.location().url();
     Some(format!("broken anchor '{url}' → '{page}#{fragment}'"))
 }
 

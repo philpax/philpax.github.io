@@ -16,10 +16,9 @@ pub mod layout;
 mod music;
 mod outputs;
 mod pages;
-pub mod paths;
+mod paths;
 mod previews;
-pub mod route;
-mod served;
+mod route;
 mod static_files;
 #[cfg(test)]
 pub mod tests;
@@ -35,9 +34,11 @@ use gardens::checked_garden_names;
 
 pub use context::{Fonts, Network, RealNetwork};
 pub use music::{most_listened, music};
-pub use outputs::{Output, Rendered, TextOutput, outputs};
+pub use outputs::{File, Output, Page, Rendered, TextOutput, outputs};
+pub use pages::pages;
+pub use paths::OutputPath;
 pub use previews::needs_preview;
-pub use served::{ServedPage, served, version};
+pub use route::{Asset, Route, absolute};
 
 /// The graph of a site.
 pub struct Site {

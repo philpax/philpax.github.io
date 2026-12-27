@@ -87,7 +87,7 @@ impl<'a> Record<'a> {
             site.to_string(),
             title.to_string(),
             published_at.map_or_else(String::new, |date| date.to_rfc3339()),
-            location.url_path(),
+            location.url(),
             description.unwrap_or_default().to_string(),
         ];
         parts.extend(tags.iter().cloned());

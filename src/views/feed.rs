@@ -11,7 +11,7 @@ use paxsite_content::{
 use paxsite_engine::Cx;
 
 use super::tree::{Origin, Text, prepare};
-use crate::site::route::{Asset, absolute};
+use crate::site::{Asset, absolute};
 
 pub struct Item {
     pub summary: Arc<Summary>,
@@ -71,7 +71,7 @@ pub fn feed(section: SectionId, items: &[Item], generation_date: DateTime<Utc>) 
 
 fn build_item(item: &Item) -> rss::Item {
     let summary = &item.summary;
-    let url = absolute(&summary.url_path());
+    let url = absolute(&summary.url());
     let bump = Bump::new();
     let description = paxhtml::Document::new(&bump, [item.description.blocks(&bump)])
         .write_to_string()

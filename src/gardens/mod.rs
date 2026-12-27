@@ -147,9 +147,8 @@ impl Make for Garden {
     }
 }
 
-/// Where a garden is served, from the root of the output.
-pub fn output(name: &str) -> PathBuf {
-    format!("{DIRECTORY}/{name}.svg").into()
+pub fn url(name: &str) -> String {
+    format!("{DIRECTORY}{name}.svg")
 }
 
 /// The drawing of a figure, from the site root.
@@ -161,7 +160,7 @@ pub fn figure_path(figure: &str) -> PathBuf {
 
 pub fn named_in(sheet: &str) -> BTreeSet<&str> {
     sheet
-        .split(&format!("/{DIRECTORY}/"))
+        .split(DIRECTORY)
         .skip(1)
         .filter_map(|rest| rest.split_once(".svg"))
         .map(|(name, _)| name)
@@ -173,7 +172,8 @@ pub fn named_in(sheet: &str) -> BTreeSet<&str> {
 /// The drawings of the library's figures, in [`LIBRARY`].
 const FIGURES: &str = "figures";
 
-const DIRECTORY: &str = "margins";
+/// The URL that those of the gardens start with.
+const DIRECTORY: &str = "/margins/";
 
 /// In centimetres. A wider garden takes minutes to grow.
 const WIDTHS: std::ops::RangeInclusive<u32> = 1..=30;

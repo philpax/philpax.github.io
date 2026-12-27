@@ -60,7 +60,7 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
         let mut failed = BTreeSet::new();
         for (path, contents) in made.await {
             match contents {
-                Ok(contents) => _ = files.insert(path, contents),
+                Ok(contents) => _ = files.insert(path.into(), contents),
                 Err(error) => _ = failed.insert(util::failed_to_make(&path, &error)),
             }
         }

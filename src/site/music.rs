@@ -38,7 +38,7 @@ pub async fn most_listened(cx: &Cx) -> Listening {
         .map(|document| uses_music_library(*document));
     let uses = cx.all(uses).await;
     let page = documents.iter().zip(uses).find(|(_, uses)| **uses);
-    listening(library, page.map(|(page, _)| page.location().url_path()))
+    listening(library, page.map(|(page, _)| page.location().url()))
 }
 
 // --- Private implementation details ---

@@ -13,8 +13,7 @@ mod subset;
 mod text;
 pub use axes::{Axis, instance};
 pub use families::Families;
-pub use text::Characters;
-pub use text::css_content_strings;
+pub use text::{Characters, css_content_strings};
 
 /// Original fonts and their licences, from the site root.
 pub const SOURCE_DIR: &str = "assets/source/fonts";
@@ -38,7 +37,7 @@ impl Font {
         let (name, extension) = (self.face.name, self.make.extension());
         let hash = &sha256(contents)[..16];
         FontFile {
-            path: format!("fonts/{name}.{hash}.{extension}").into(),
+            url: format!("/fonts/{name}.{hash}.{extension}"),
             font: self,
         }
     }
@@ -47,8 +46,7 @@ impl Font {
 /// A font that the stylesheet names.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FontFile {
-    /// From the root of the output.
-    pub path: PathBuf,
+    pub url: String,
     pub font: Font,
 }
 
@@ -88,10 +86,7 @@ pub fn whole(sources: Vec<Source>) -> Vec<Font> {
 
 /// The `@font-face` rules for `fonts`.
 pub fn rules(fonts: &[FontFile]) -> String {
-    let rules: Vec<_> = fonts
-        .iter()
-        .map(|file| rule(file.font.face, &file.path))
-        .collect();
+    let rules: Vec<_> = fonts.iter().map(rule).collect();
     rules.join("\n")
 }
 
@@ -239,7 +234,8 @@ const FACES: &[Face] = &[
     },
 ];
 
-fn rule(face: &Face, output: &Path) -> String {
+fn rule(file: &FontFile) -> String {
+    let face = file.font.face;
     let weight = face
         .axes
         .iter()
@@ -249,18 +245,15 @@ fn rule(face: &Face, output: &Path) -> String {
             _ => None,
         })
         .unwrap_or_else(|| "400".to_string());
-    let format = match output
-        .extension()
-        .is_some_and(|extension| extension == "ttf")
-    {
-        true => "truetype",
-        false => "woff2",
+    let format = match file.font.make.extension() {
+        "ttf" => "truetype",
+        extension => extension,
     };
     format!(
-        "@font-face {{\n  font-family: '{family}';\n  font-style: {style};\n  font-weight: {weight};\n  font-display: swap;\n  src: url(/{output}) format('{format}');\n}}\n",
+        "@font-face {{\n  font-family: '{family}';\n  font-style: {style};\n  font-weight: {weight};\n  font-display: swap;\n  src: url({url}) format('{format}');\n}}\n",
         family = face.family,
         style = if face.italic { "italic" } else { "normal" },
-        output = output.display(),
+        url = file.url,
     )
 }
 
@@ -323,13 +316,18 @@ mod tests {
 
     #[test]
     fn rules_follow_the_weight_axis() {
+        let source = |path| Source {
+            path,
+            hash: String::new(),
+        };
+        let fonts = whole(source_paths().map(source).collect());
         for (name, weight) in [
             ("figtree", "font-weight: 400 700;"),
             ("alegreya", "font-weight: 600;"),
             ("iosevka", "font-weight: 400;"),
         ] {
-            let face = FACES.iter().find(|face| face.name == name).unwrap();
-            let rule = rule(face, Path::new("x.woff2"));
+            let font = fonts.iter().find(|font| font.face.name == name).unwrap();
+            let rule = rule(&font.clone().file(b""));
             assert!(rule.contains(weight), "{rule}");
         }
     }

@@ -1,8 +1,8 @@
 //! Small helper functions.
 
-use std::path::Path;
-
 use paxsite_engine::{Diagnostic, Severity};
+
+use crate::site::OutputPath;
 
 pub fn pluralize(word: &str, count: usize) -> String {
     match count {
@@ -23,9 +23,8 @@ pub fn with_commas(count: usize) -> String {
     text
 }
 
-/// `output` is from the root of the output.
-pub fn failed_to_make(output: &Path, error: &anyhow::Error) -> Diagnostic {
-    Diagnostic::general(format!("failed to make {}: {error:#}", output.display()))
+pub fn failed_to_make(output: &OutputPath, error: &anyhow::Error) -> Diagnostic {
+    Diagnostic::general(format!("failed to make {output}: {error:#}"))
 }
 
 /// Prints a warning about something that the site can do without.

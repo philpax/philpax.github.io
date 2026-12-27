@@ -10,8 +10,9 @@ use paxsite_images::{
 };
 
 use super::{
-    attachments::{directory_of, files_beside},
+    attachments::files_beside,
     outputs::{File, Output},
+    route::Route,
 };
 
 /// Whether an image is large and beside a document, and so has previews.
@@ -32,9 +33,9 @@ pub async fn needs_preview(cx: &Cx, image: PathBuf) -> bool {
 pub async fn previews(cx: &Cx) -> Vec<File> {
     let mut images = Vec::new();
     for document in &cx.get(catalogue()).await.in_sections {
-        let directory = directory_of(document);
+        let page = Route::from(document).output();
         let files = files_beside(cx, document).await.into_iter();
-        images.extend(files.map(|image| (directory.clone(), image)));
+        images.extend(files.map(|image| (page.clone(), image)));
     }
     let needed = images.iter().map(|(_, image)| needs_preview(image));
     let mut needed = cx.all(needed).await.into_iter();
@@ -42,9 +43,9 @@ pub async fn previews(cx: &Cx) -> Vec<File> {
 
     let sources = sources(cx, images.iter().map(|(_, image)| image.clone())).await;
     let mut previews = Vec::new();
-    for ((directory, _), image) in images.into_iter().zip(sources) {
+    for ((page, _), image) in images.into_iter().zip(sources) {
         for (name, preview) in Preview::both(&image) {
-            let (path, preview) = (directory.join(name), Output::made(preview));
+            let (path, preview) = (page.beside(name), Output::made(preview));
             previews.push(File::new(path, preview, Some(&image.path)));
         }
     }
@@ -58,7 +59,7 @@ mod tests {
     use paxsite_engine::Disk as _;
 
     use super::*;
-    use crate::site::tests::TestSite;
+    use crate::site::{paths::OutputPath, tests::TestSite};
 
     #[tokio::test(flavor = "multi_thread")]
     async fn only_large_images_beside_documents_have_previews() {
@@ -95,20 +96,20 @@ mod tests {
         site.save("content/notes/A/wide.png", wide.get_ref());
         let previews = site.get(previews()).await.into_iter();
         let previews: BTreeMap<_, _> = previews.map(|file| (file.path, file.output)).collect();
-        let paths: Vec<_> = previews.keys().map(|path| path.to_str().unwrap()).collect();
+        let paths: Vec<_> = previews.keys().map(ToString::to_string).collect();
         assert_eq!(
             paths,
             [
-                "notes/a/one/wide_preview.png",
-                "notes/a/one/wide_small.png",
-                "notes/a/two/wide_preview.png",
-                "notes/a/two/wide_small.png",
+                "/notes/a/one/wide_preview.png",
+                "/notes/a/one/wide_small.png",
+                "/notes/a/two/wide_preview.png",
+                "/notes/a/two/wide_small.png",
             ]
         );
         // Each is only made once.
         assert_eq!(
-            previews[&PathBuf::from("notes/a/one/wide_small.png")],
-            previews[&PathBuf::from("notes/a/two/wide_small.png")]
+            previews[&OutputPath::at("/notes/a/one/wide_small.png")],
+            previews[&OutputPath::at("/notes/a/two/wide_small.png")]
         );
     }
 }

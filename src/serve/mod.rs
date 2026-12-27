@@ -8,6 +8,7 @@ mod follow;
 mod http;
 mod live;
 mod log;
+mod served;
 mod shown;
 #[cfg(test)]
 mod tests;

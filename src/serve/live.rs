@@ -2,7 +2,6 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
-    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -22,8 +21,8 @@ use axum::{
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-use super::{Server, errors::news, http::NO_STORE};
-use crate::site::{paths::output_path, served};
+use super::{Server, errors::news, http::NO_STORE, served::served};
+use crate::site::OutputPath;
 
 pub fn router() -> Router<Arc<Server>> {
     let content_type = [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")];
@@ -59,21 +58,21 @@ pub enum News {
     },
 }
 
-/// The pages that are open in a browser, by their paths in the output.
+/// The pages that are open in a browser.
 #[derive(Default)]
 pub struct OpenPages {
-    paths: Mutex<HashMap<u64, PathBuf>>,
+    paths: Mutex<HashMap<u64, OutputPath>>,
     next: AtomicU64,
 }
 
 impl OpenPages {
     /// Each once.
-    pub fn paths(&self) -> BTreeSet<PathBuf> {
+    pub fn paths(&self) -> BTreeSet<OutputPath> {
         self.paths.lock().values().cloned().collect()
     }
 
     /// Adds a page until the result is dropped.
-    fn add(&self, path: PathBuf) -> impl Drop {
+    fn add(&self, path: OutputPath) -> impl Drop {
         struct Open<'a>(&'a OpenPages, u64);
         impl Drop for Open<'_> {
             fn drop(&mut self) {
@@ -133,7 +132,7 @@ impl Server {
         let Ok(hello) = serde_json::from_str::<Hello>(&hello) else {
             return Ok(());
         };
-        let Some(path) = output_path(&hello.path, Path::new("")) else {
+        let Some(path) = OutputPath::requested(&hello.path) else {
             return Ok(());
         };
 

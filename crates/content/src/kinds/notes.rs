@@ -59,7 +59,7 @@ pub async fn note_folders(cx: &Cx, document: DocumentFile) -> Vec<ParentFolder> 
         };
         ParentFolder {
             name: folder.title(),
-            url: notes.contains(&folder.id).then(|| folder.url_path()),
+            url: notes.contains(&folder.id).then(|| folder.url()),
         }
     });
     folders.collect()

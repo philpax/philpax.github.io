@@ -5,7 +5,7 @@ use std::path::Path;
 use paxsite_content::{Kind, Location, Url};
 use paxsite_images::previews;
 
-use crate::site::route::{Route, absolute};
+use crate::site::absolute;
 
 /// Whether a URL is that of an image beside a document, of a kind that may have previews.
 pub fn is_local_image(url: Url) -> bool {
@@ -72,7 +72,7 @@ impl<'p> Origin<'p> {
         match page {
             Some(page) => {
                 let url = url.strip_prefix("./").unwrap_or(url);
-                from_site(&format!("{}{url}", Route::from(&page).url()))
+                from_site(&format!("{}{url}", page.url()))
             }
             None => url.to_string(),
         }

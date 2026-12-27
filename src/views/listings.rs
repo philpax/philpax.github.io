@@ -109,7 +109,7 @@ pub fn dated_list<'a>(bump: &'a Bump, documents: &[Listed]) -> Element<'a> {
                 <li class="dated-row">
                     {document_time(bump, summary)}
                     <span class="dated-entry">
-                        <A href={summary.url_path()}>{summary.title.clone()}</A>
+                        <A href={summary.url()}>{summary.title.clone()}</A>
                         {draft_label(bump, summary)}
                         {folder_path(bump, folders)}
                     </span>
@@ -131,7 +131,7 @@ fn summary<'a>(bump: &'a Bump, document: &Listed) -> Element<'a> {
     html! { in bump;
         <article class="summary">
             <Heading level={3} id={slugify(&summary.title)} contains_link={true}>
-                <A href={summary.url_path()}>
+                <A href={summary.url()}>
                     <span>{title.line(bump)}</span>
                 </A>
             </Heading>

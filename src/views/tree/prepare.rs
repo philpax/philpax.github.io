@@ -17,7 +17,7 @@ use paxsite_syntax::{self as syntax, highlight, highlighter};
 
 use super::{Code, Heading, Origin, Piece, Text, is_local_image};
 use crate::{
-    site::{needs_preview, route::Route},
+    site::needs_preview,
     views::components::{Definition, definition},
 };
 
@@ -386,7 +386,7 @@ impl<'a> Preparing<'a> {
             return origin.resolve(url);
         };
         let fragment = fragment.map(|fragment| format!("#{fragment}"));
-        origin.resolve(&(Route::from(&target).url() + &fragment.unwrap_or_default()))
+        origin.resolve(&(target.url() + &fragment.unwrap_or_default()))
     }
 
     async fn block_code(&self, language: Option<&str>, code: &str) -> Code {

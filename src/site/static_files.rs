@@ -6,6 +6,7 @@ use paxsite_engine::{Cx, query};
 use super::{
     layout,
     outputs::{File, Output},
+    paths::OutputPath,
 };
 
 /// The directories whose files are published where they are in them, from the site root.
@@ -19,7 +20,11 @@ pub async fn static_files(cx: &Cx) -> Vec<File> {
         required_entries(cx, directory.into()).await;
         for file in cx.get(files_below(directory)).await.iter() {
             let path = file.strip_prefix(directory).unwrap_or(file);
-            files.push(File::new(path, Output::File(file.clone()), Some(file)));
+            files.push(File::new(
+                OutputPath::new(path),
+                Output::File(file.clone()),
+                Some(file),
+            ));
         }
     }
     files

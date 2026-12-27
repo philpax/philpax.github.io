@@ -251,7 +251,7 @@ fn document(record: &Record) -> Result<Document<Str>> {
         .site(uri(&record.site)?)
         .title(record.title)
         .published_at(Datetime::from(published_at.fixed_offset()))
-        .path(Str::from(record.location.url_path()))
+        .path(Str::from(record.location.url()))
         .maybe_description(record.description.map(Str::from))
         .maybe_tags((!tags.is_empty()).then_some(tags))
         .maybe_text_content((!text.is_empty()).then(|| Str::from(text)))

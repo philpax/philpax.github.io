@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
+    path::Path,
     sync::Arc,
 };
 
@@ -14,7 +14,7 @@ use tokio::sync::watch;
 
 use super::{Server, live::News};
 use crate::{
-    site::{Output, outputs},
+    site::{Output, OutputPath, outputs},
     util,
 };
 
@@ -37,7 +37,7 @@ impl Errors {
     pub fn checked(
         &self,
         found: BTreeSet<Diagnostic>,
-        outputs: &BTreeMap<PathBuf, Output>,
+        outputs: &BTreeMap<OutputPath, Output>,
         missing: &BTreeSet<MissingPost>,
     ) {
         self.change(|known| {
@@ -98,7 +98,7 @@ pub fn news(all: &BTreeSet<Diagnostic>, source: Option<&Path>) -> News {
 impl Server {
     /// Makes the output at `path`. If that fails, it is an error of the site until it no longer
     /// does.
-    pub async fn make(&self, path: &Path, artifact: &Artifact) -> anyhow::Result<Made> {
+    pub async fn make(&self, path: &OutputPath, artifact: &Artifact) -> anyhow::Result<Made> {
         let engine = self.site.engine();
         let made = engine.make(artifact.clone()).await;
         // It is no error if its source has been replaced meanwhile.
@@ -111,7 +111,7 @@ impl Server {
                     artifact: artifact.clone(),
                     error: util::failed_to_make(path, error),
                 };
-                known.failed.insert(path.to_path_buf(), failed);
+                known.failed.insert(path.clone(), failed);
             }
             None => _ = known.failed.remove(path),
         });
@@ -126,7 +126,7 @@ struct Known {
     /// What the last check of the site found.
     site: BTreeSet<Diagnostic>,
     /// The slow work that failed, by the output it was for.
-    failed: BTreeMap<PathBuf, Failed>,
+    failed: BTreeMap<OutputPath, Failed>,
     /// The posts that couldn't be fetched.
     posts: BTreeMap<MissingPost, Diagnostic>,
 }
@@ -145,6 +145,10 @@ impl Known {
 }
 
 /// Whether the output at a path is still made by this work.
-fn is_wanted(outputs: &BTreeMap<PathBuf, Output>, path: &Path, artifact: &Artifact) -> bool {
+fn is_wanted(
+    outputs: &BTreeMap<OutputPath, Output>,
+    path: &OutputPath,
+    artifact: &Artifact,
+) -> bool {
     matches!(outputs.get(path), Some(Output::Made(wanted)) if wanted == artifact)
 }

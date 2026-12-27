@@ -1,6 +1,6 @@
 //! The files beside documents, which are served with them.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use paxsite_content::{DocumentFile, catalogue, is_document_asset, listing};
 use paxsite_engine::{Cx, EntryKind, query};
@@ -16,9 +16,9 @@ pub async fn attachments(cx: &Cx) -> Vec<File> {
     let mut attachments = Vec::new();
     // Not of the others, which have all of `content/` beside them.
     for document in &cx.get(catalogue()).await.in_sections {
-        let directory = directory_of(document);
+        let page = Route::from(document).output();
         for file in files_beside(cx, document).await {
-            let path = directory.join(file.file_name().unwrap_or_default());
+            let path = page.beside(file.file_name().unwrap_or_default());
             attachments.push(File::new(path, Output::File(file.clone()), Some(&file)));
         }
     }
@@ -35,10 +35,4 @@ pub async fn files_beside(cx: &Cx, document: &DocumentFile) -> Vec<PathBuf> {
         .filter(|(name, kind)| **kind == EntryKind::File && is_document_asset(name))
         .map(|(name, _)| directory.join(name))
         .collect()
-}
-
-/// The directory in the output that a document's page is in, and the files beside it.
-pub fn directory_of(document: &DocumentFile) -> PathBuf {
-    let page = Route::from(document).output();
-    page.parent().unwrap_or(Path::new("")).to_path_buf()
 }

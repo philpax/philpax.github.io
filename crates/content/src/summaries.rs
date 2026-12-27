@@ -90,8 +90,8 @@ impl Summary {
         self.location.is_of(Kind::Notes)
     }
 
-    pub fn url_path(&self) -> String {
-        self.location.url_path()
+    pub fn url(&self) -> String {
+        self.location.url()
     }
 
     /// The date shown with the document, which it is sorted by: when a note was last

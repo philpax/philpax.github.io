@@ -10,6 +10,7 @@ use super::{
     layout::STYLES,
     outputs::{File, Output, Page, Rendered},
     pages::pages,
+    paths::OutputPath,
     route::Asset,
 };
 use crate::gardens;
@@ -20,7 +21,7 @@ pub async fn fonts(cx: &Cx) -> Vec<File> {
     let fonts = cx.get(font_files()).await;
     let file = |font: &FontFile| {
         let made = Output::Made(font.font.make.clone());
-        File::new(&font.path, made, Some(&font.font.source()))
+        File::new(OutputPath::at(&font.url), made, Some(&font.font.source()))
     };
     fonts.iter().map(file).collect()
 }
@@ -33,10 +34,11 @@ pub async fn stylesheet(cx: &Cx) -> Rendered {
     let Some(sheet) = &*sheet else {
         return Rendered::default();
     };
-    let fonts_loaded = fonts.iter().map(|font| font.path.clone());
-    let gardens = gardens::named_in(sheet).into_iter().map(gardens::output);
+    let fonts_loaded = fonts.iter().map(|font| font.url.clone());
+    let gardens = gardens::named_in(sheet).into_iter().map(gardens::url);
     let text = [fonts::rules(&fonts), sheet.clone()].join("\n");
-    Rendered::new(text, fonts_loaded.chain(gardens).collect())
+    let loads = fonts_loaded.chain(gardens).map(|url| OutputPath::at(&url));
+    Rendered::new(text, loads.collect())
 }
 
 // --- Private implementation details ---
@@ -130,7 +132,7 @@ mod tests {
         site.save(NOTE, format!("{text}\n\nẞomething new.\n"));
         let after = site.get(font_files()).await;
         let name = |font: &FontFile| {
-            let name = font.path.file_name().unwrap().to_string_lossy();
+            let name = font.url.strip_prefix("/fonts/").unwrap();
             name.split('.').next().unwrap().to_string()
         };
         let changed: Vec<_> = (before.iter().zip(&after))
@@ -143,7 +145,7 @@ mod tests {
         );
         let with_fonts = site.get(stylesheet()).await.text.unwrap();
         for font in &after {
-            assert!(with_fonts.contains(&format!("url(/{})", font.path.display())));
+            assert!(with_fonts.contains(&format!("url({})", font.url)));
         }
         assert!(with_fonts.ends_with(&site.get(sheet()).await.unwrap()));
     }

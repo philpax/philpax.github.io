@@ -26,7 +26,7 @@ pub fn introduction_path() -> PathBuf {
 pub struct Location {
     /// `None` for the introduction, which is on the front page.
     pub section: Option<SectionId>,
-    /// Empty if it is the section's own page.
+    /// Empty if it is on the section's own page or the front page.
     pub id: DocumentId,
     /// The names of the folders it is in, then its own.
     pub display_path: Vec<String>,
@@ -42,7 +42,7 @@ impl Location {
         if source_path == introduction_path() {
             return Some(Self {
                 section: None,
-                id: vec!["about".to_string()],
+                id: vec![],
                 display_path: vec!["About".to_string()],
             });
         }
@@ -60,15 +60,18 @@ impl Location {
         self.section.is_some() && self.id.is_empty()
     }
 
-    /// The document's place in the output: its id in the directory of its section.
-    pub fn route_path(&self) -> paxhtml::RoutePath {
-        let directory = self.section.map(|section| section.name).into_iter();
-        paxhtml::RoutePath::new(directory.chain(self.id.iter().map(String::as_str)), None)
-    }
-
-    /// The document's URL from the site root, such as `/blog/hello-again/`.
-    pub fn url_path(&self) -> String {
-        self.route_path().url_path()
+    /// The URL of the page that shows the document, such as `/blog/hello-again/`.
+    pub fn url(&self) -> String {
+        let section = self.section.map(|section| section.name);
+        let names = section
+            .into_iter()
+            .chain(self.id.iter().map(String::as_str));
+        let mut url = "/".to_string();
+        for name in names {
+            url += name;
+            url.push('/');
+        }
+        url
     }
 
     /// The location that the title gives, if it isn't the document's own. The page there redirects
@@ -115,10 +118,10 @@ mod tests {
         let of = |path: &str| {
             let location = Location::of(Path::new(path))?;
             let names = location.display_path.join("/");
-            Some((location.url_path(), names, location.title()))
+            Some((location.url(), names, location.title()))
         };
         for (path, url, names, title) in [
-            ("content/about.md", "/about/", "About", "About"),
+            ("content/about.md", "/", "About", "About"),
             ("content/credits.md", "/credits/", "Credits", "Credits"),
             ("content/blog/a-b/index.md", "/blog/a-b/", "a-b", "a-b"),
             ("content/updates/x/index.md", "/updates/x/", "x", "x"),

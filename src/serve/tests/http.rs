@@ -12,7 +12,7 @@ async fn every_output_is_served() {
     let engine = server.running.server.site.engine();
     let outputs = engine.get(outputs()).await.unwrap();
     let requests = outputs.keys().map(async |path| {
-        let response = server.get(&format!("/{}", path.display())).await;
+        let response = server.get(&path.to_string()).await;
         assert_eq!(response.status(), StatusCode::OK, "{path:?}");
         // Browsers may keep files, but not what an edit can change.
         let is_file = matches!(outputs[path], Output::File(_) | Output::Made(_));

@@ -159,8 +159,8 @@ fn every_output_that_cannot_be_made_is_reported() {
     assert_eq!(output.status.code(), Some(1));
     let errors = String::from_utf8(output.stderr).unwrap();
     for made in [
-        "blog/first-post/wide_small.png",
-        "notes/postcards/tall_small.png",
+        "/blog/first-post/wide_small.png",
+        "/notes/postcards/tall_small.png",
     ] {
         let error = format!("error: failed to make {made}: ");
         assert!(errors.contains(&error), "no {error:?} in:\n{errors}");

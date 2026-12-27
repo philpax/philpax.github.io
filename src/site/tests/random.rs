@@ -104,7 +104,7 @@ async fn everything(site: &TestSite) -> BTreeMap<String, String> {
             Output::File(path) => format!("{path:?} {:?}", site.get(file_hash(&path)).await),
             Output::Made(artifact) => artifact.hash().unwrap(),
         };
-        all.insert(path.display().to_string(), contents);
+        all.insert(path.to_string(), contents);
     }
     all
 }

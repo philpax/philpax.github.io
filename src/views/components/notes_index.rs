@@ -15,7 +15,7 @@ pub fn notes_index<'a>(bump: &'a Bump, entries: &[Listed]) -> Element<'a> {
                     html! { in bump;
                         <li class="notes-index-entry">
                             <Heading level={3} id={slugify(&document.title)} contains_link={true}>
-                                <A href={document.url_path()}>{title.line(bump)}</A>
+                                <A href={document.url()}>{title.line(bump)}</A>
                                 {document.status.as_ref().map(|status| html! { in bump;
                                     <span class="notes-index-status">
                                         <span class={status_class(status)}>

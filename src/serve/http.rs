@@ -15,10 +15,7 @@ use tower::ServiceExt as _;
 use tower_http::services::ServeFile;
 
 use super::{Server, live};
-use crate::site::{
-    Output, TextOutput, outputs,
-    paths::{INDEX, output_path},
-};
+use crate::site::{Output, OutputPath, TextOutput, outputs};
 
 pub fn router(server: Arc<Server>) -> Router {
     Router::new()
@@ -64,13 +61,17 @@ const NO_CACHE: HeaderValue = HeaderValue::from_static("no-cache");
 
 impl Server {
     async fn respond(&self, request: Request) -> anyhow::Result<Response> {
-        let Some(path) = output_path(request.uri().path(), Path::new("")) else {
+        let Some(path) = OutputPath::requested(request.uri().path()) else {
             return Ok(StatusCode::BAD_REQUEST.into_response());
         };
         let engine = self.site.engine();
         let outputs = engine.get(outputs()).await.unwrap_or_default();
+        let is_directory = |path: &OutputPath| {
+            let index = OutputPath::at(&format!("{path}/"));
+            outputs.contains_key(&index)
+        };
         let text = match outputs.get(&path) {
-            None if outputs.contains_key(&path.join(INDEX)) => {
+            None if is_directory(&path) => {
                 return Ok(to_directory(request.uri()));
             }
             Some(Output::Text(TextOutput::Page(_))) | None => return Ok(self.page(&path).await),
@@ -99,7 +100,7 @@ impl Server {
         })
     }
 
-    async fn page(&self, path: &Path) -> Response {
+    async fn page(&self, path: &OutputPath) -> Response {
         let shown = self.shown(path).await;
         let html = shown.html + &self.script_tag(&shown.version);
         (shown.status, NO_STORE, Html(html)).into_response()
@@ -115,7 +116,7 @@ fn to_directory(uri: &Uri) -> Response {
 
 /// Its tag is the hash of what it was made from. The time of the file is left out, since it says
 /// when it was last used.
-async fn artifact_file(path: &Path, made: &Made, request: Request) -> Response {
+async fn artifact_file(path: &OutputPath, made: &Made, request: Request) -> Response {
     let tag = format!("\"{}\"", made.hash);
     let tag = HeaderValue::try_from(tag).expect("a hash is a header's value");
     let is_known = request.headers().get(header::IF_NONE_MATCH) == Some(&tag);
@@ -130,7 +131,7 @@ async fn artifact_file(path: &Path, made: &Made, request: Request) -> Response {
     response
 }
 
-async fn file(path: &Path, source: &Path, request: Request) -> Response {
+async fn file(path: &OutputPath, source: &Path, request: Request) -> Response {
     let served = ServeFile::new(source).oneshot(request).await;
     let mut response = served.unwrap_or_else(|never| match never {}).map(Body::new);
     if response.status() != StatusCode::NOT_FOUND {
@@ -146,7 +147,8 @@ async fn file(path: &Path, source: &Path, request: Request) -> Response {
     response
 }
 
-fn content_type(path: &Path) -> String {
+fn content_type(path: &OutputPath) -> String {
+    let path = path.as_path();
     let guess = match path.extension().and_then(|extension| extension.to_str()) {
         Some("rss") => "application/rss+xml".parse().expect("this is a media type"),
         _ => mime_guess::from_path(path).first_or_octet_stream(),

@@ -1,12 +1,13 @@
-//! The URLs and output paths of the site's pages, and of its other files at fixed addresses.
+//! The URLs of the site's pages, and of its other files at fixed addresses. The path of the file at
+//! each follows from its URL.
 
-use std::path::{Path, PathBuf};
-
-use paxhtml::RoutePath;
+use paxsite_atproto::standard_site;
 use paxsite_content::{
     CONFIG, DocumentFile, Kind, Location, SectionId,
     tags::{Tag, tags_section},
 };
+
+use super::paths::OutputPath;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Route {
@@ -47,12 +48,17 @@ impl Route {
     }
 
     pub fn url(&self) -> String {
-        self.path().url_path()
+        match self {
+            Self::Front => "/".to_string(),
+            Self::Section(section) => format!("/{}/", section.name),
+            Self::Tag(tag) => format!("/{}/{tag}/", tags_section().name),
+            Self::NotFound => "/404.html".to_string(),
+            Self::Document(location) => location.url(),
+        }
     }
 
-    /// The page's file, from the root of the output.
-    pub fn output(&self) -> PathBuf {
-        self.path().file_path(Path::new(""))
+    pub fn output(&self) -> OutputPath {
+        OutputPath::at(&self.url())
     }
 
     /// `None` for the not-found page, which is served at any address.
@@ -87,16 +93,24 @@ pub enum Asset {
     Icon,
     Favicon,
     Feed(SectionId),
+    /// Points at the site's own standard.site record.
+    Publication,
 }
 
 impl Asset {
     pub fn url(self) -> String {
-        self.path().url_path()
+        match self {
+            Self::Stylesheet => "/styles.css".to_string(),
+            Self::Script => "/scripts.js".to_string(),
+            Self::Icon => "/icon.png".to_string(),
+            Self::Favicon => "/favicon.ico".to_string(),
+            Self::Feed(section) => format!("/{}.rss", section.name),
+            Self::Publication => format!("/.well-known/{}", standard_site::PUBLICATION_NSID),
+        }
     }
 
-    /// Its path from the root of the output.
-    pub fn output(self) -> PathBuf {
-        self.path().file_path(Path::new(""))
+    pub fn output(self) -> OutputPath {
+        OutputPath::at(&self.url())
     }
 }
 
@@ -105,35 +119,10 @@ pub fn absolute(url: &str) -> String {
     format!("{}{url}", CONFIG.base_url)
 }
 
-// --- Private implementation details ---
-
-impl Route {
-    fn path(&self) -> RoutePath {
-        match self {
-            Self::Front => RoutePath::new([], None),
-            Self::Section(section) => RoutePath::new([section.name], None),
-            Self::Tag(tag) => RoutePath::new([tags_section().name, tag], None),
-            Self::NotFound => RoutePath::new([], "404.html".to_string()),
-            Self::Document(location) => location.route_path(),
-        }
-    }
-}
-
-impl Asset {
-    fn path(self) -> RoutePath {
-        let name = match self {
-            Self::Stylesheet => "styles.css".to_string(),
-            Self::Script => "scripts.js".to_string(),
-            Self::Icon => "icon.png".to_string(),
-            Self::Favicon => "favicon.ico".to_string(),
-            Self::Feed(section) => format!("{}.rss", section.name),
-        };
-        RoutePath::new([], name)
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     #[test]

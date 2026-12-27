@@ -1,14 +1,9 @@
 //! Which files the site has, and what comes before what at one path.
 
-use std::path::Path;
-
 use paxsite_content::SectionId;
 
 use super::*;
-use crate::site::{
-    Output,
-    outputs::{Page, outputs},
-};
+use crate::site::{Output, OutputPath, Page, outputs};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn unparsable_document_stays_in_outputs() {
@@ -19,10 +14,10 @@ async fn unparsable_document_stays_in_outputs() {
     // Its title and tags aren't known, so neither is where they led.
     let own = before
         .keys()
-        .filter(|path| path.starts_with("blog/second-post"));
+        .filter(|path| path.as_path().starts_with("blog/second-post"));
     let gone: Vec<_> = own.filter(|path| !after.contains_key(*path)).collect();
     assert!(gone.is_empty(), "{gone:?}");
-    assert!(after.contains_key(Path::new("blog/second-post/index.html")));
+    assert!(after.contains_key(&OutputPath::at("/blog/second-post/")));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -83,7 +78,7 @@ async fn static_files_are_where_they_are_in_their_directory() {
     site.save("static/other/index.html", "A page of its own.");
     let outputs = site.get(outputs()).await;
     let static_page = Output::File("static/other/index.html".into());
-    assert_eq!(outputs[Path::new("other/index.html")], static_page);
+    assert_eq!(outputs[&OutputPath::at("/other/")], static_page);
     let posts = Output::page(Page::Index(SectionId::named("blog")));
-    assert_eq!(outputs[Path::new("blog/index.html")], posts);
+    assert_eq!(outputs[&OutputPath::at("/blog/")], posts);
 }

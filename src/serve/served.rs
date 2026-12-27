@@ -8,10 +8,9 @@ use std::{
 
 use paxsite_engine::{Cx, files::file_hash, query, sha256};
 
-use super::{
-    outputs::{File, Output, Page, Rendered, TextOutput, outputs},
-    pages::pages,
-};
+use crate::site::{File, Output, OutputPath, Page, Rendered, TextOutput, outputs, pages};
+
+/// A page as the server has it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ServedPage {
     /// `false` if this is the page that says there is none.
@@ -19,14 +18,13 @@ pub struct ServedPage {
     /// The document that the page shows, if any.
     pub source: Option<PathBuf>,
     pub rendered: Arc<Rendered>,
-    /// The files that a browser loads for it, by their paths in the output, each with its
-    /// [`file_version`].
-    pub files: BTreeMap<PathBuf, Option<String>>,
+    /// The files that a browser loads for it, each with its [`file_version`].
+    pub files: BTreeMap<OutputPath, Option<String>>,
 }
 
-/// The page at a path in the output, or the one that says there is none.
+/// The page at a path, or the one that says there is none.
 #[query]
-pub async fn served(cx: &Cx, path: PathBuf) -> ServedPage {
+pub async fn served(cx: &Cx, path: OutputPath) -> ServedPage {
     let pages = cx.get(pages()).await;
     let page = pages.get(&path).and_then(File::as_page).cloned();
     let is_there = page.is_some();
@@ -46,7 +44,7 @@ pub async fn served(cx: &Cx, path: PathBuf) -> ServedPage {
 /// Tells one version of a file in the output from another. For the stylesheet, that includes the
 /// files that it loads. `None` if the file has errors, and empty if there is no such file.
 #[query]
-pub async fn file_version(cx: &Cx, path: PathBuf) -> Option<String> {
+pub async fn file_version(cx: &Cx, path: OutputPath) -> Option<String> {
     let outputs = cx.get(outputs()).await;
     Some(match outputs.get(&path) {
         Some(Output::File(source)) => {
@@ -74,7 +72,7 @@ pub fn version(text: &str, files: impl IntoIterator<Item = String>) -> String {
 
 // --- Private implementation details ---
 
-async fn versions(cx: &Cx, files: &BTreeSet<PathBuf>) -> BTreeMap<PathBuf, Option<String>> {
+async fn versions(cx: &Cx, files: &BTreeSet<OutputPath>) -> BTreeMap<OutputPath, Option<String>> {
     let versions = cx.all(files.iter().map(file_version)).await;
     let versions = versions.iter().map(|version| Option::clone(version));
     files.iter().cloned().zip(versions).collect()
@@ -88,7 +86,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_missing_page_changes_once_it_is_there() {
         let site = TestSite::fixture();
-        let new = async || site.get(served("notes/new/index.html")).await;
+        let new = async || site.get(served(OutputPath::at("/notes/new/"))).await;
         let before = new().await;
         assert!(!before.is_there && before.rendered.text.is_some());
         site.save("content/notes/New.md", "Text.\n\n<!-- more -->\n");

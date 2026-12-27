@@ -2,7 +2,7 @@ use paxhtml::{Element, bumpalo::Bump, html};
 use paxsite_content::tags::Tag;
 
 use super::{A, AProps};
-use crate::site::route::Route;
+use crate::site::Route;
 
 pub fn tag_link<'a>(bump: &'a Bump, tag: &str) -> Element<'a> {
     html! { in bump;

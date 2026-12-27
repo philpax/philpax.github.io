@@ -22,9 +22,9 @@ use super::{
     gardens::gardens,
     icons::icons,
     pages::pages,
-    paths::INDEX,
+    paths::OutputPath,
     previews::previews,
-    route::Route,
+    route::{Asset, Route},
     static_files::static_files,
 };
 
@@ -102,12 +102,12 @@ impl Page {
 pub struct Rendered {
     /// `None` if there are errors, which the query has reported.
     pub text: Option<String>,
-    /// The files that a browser loads because of it, by their paths in the output.
-    pub loads: BTreeSet<PathBuf>,
+    /// The files that a browser loads because of it, as far as the site has them.
+    pub loads: BTreeSet<OutputPath>,
 }
 
 impl Rendered {
-    pub fn new(text: impl Into<String>, loads: BTreeSet<PathBuf>) -> Self {
+    pub fn new(text: impl Into<String>, loads: BTreeSet<OutputPath>) -> Self {
         let text = Some(text.into());
         Self { text, loads }
     }
@@ -125,8 +125,7 @@ impl Rendered {
 /// A file in the output.
 #[derive(Debug, Clone, PartialEq)]
 pub struct File {
-    /// From the root of the output.
-    pub path: PathBuf,
+    pub path: OutputPath,
     pub output: Output,
     /// What it comes from, which is to blame if it is in the way of another. A file of the site as
     /// a whole has none.
@@ -137,9 +136,9 @@ pub struct File {
 }
 
 impl File {
-    pub fn new(path: impl Into<PathBuf>, output: Output, source: Option<&Path>) -> Self {
+    pub fn new(path: OutputPath, output: Output, source: Option<&Path>) -> Self {
         Self {
-            path: path.into(),
+            path,
             output,
             source: source.map(Path::to_path_buf),
             yields: false,
@@ -160,9 +159,9 @@ impl File {
     }
 }
 
-/// Every file of the site, by its path from the root of the output.
+/// Every file of the site.
 #[query]
-pub async fn outputs(cx: &Cx) -> BTreeMap<PathBuf, Output> {
+pub async fn outputs(cx: &Cx) -> BTreeMap<OutputPath, Output> {
     let others = [
         cx.get(fonts()).boxed(),
         cx.get(cards()).boxed(),
@@ -177,10 +176,8 @@ pub async fn outputs(cx: &Cx) -> BTreeMap<PathBuf, Output> {
     let mut files: Vec<_> = pages.values().cloned().collect();
     files.extend(feeds::files());
     files.extend(bundles::files());
-    // Points at the publication's standard.site record.
-    let path = Path::new(".well-known").join(standard_site::PUBLICATION_NSID);
     let uri = Output::Text(TextOutput::Fixed(standard_site::publication_uri()));
-    files.push(File::new(path, uri, None));
+    files.push(File::new(Asset::Publication.output(), uri, None));
     files.extend(others.iter().flat_map(|files| files.iter().cloned()));
     let files = by_path(cx, files);
     files
@@ -190,8 +187,8 @@ pub async fn outputs(cx: &Cx) -> BTreeMap<PathBuf, Output> {
 }
 
 /// Files by their paths. Reports each that is in the way of another.
-pub fn by_path(cx: &Cx, files: impl IntoIterator<Item = File>) -> BTreeMap<PathBuf, File> {
-    let mut all = BTreeMap::<PathBuf, File>::new();
+pub fn by_path(cx: &Cx, files: impl IntoIterator<Item = File>) -> BTreeMap<OutputPath, File> {
+    let mut all = BTreeMap::<OutputPath, File>::new();
     for file in files {
         match all.entry(file.path.clone()) {
             MapEntry::Vacant(place) => _ = place.insert(file),
@@ -230,7 +227,7 @@ fn collision(first: &File, second: &File) -> Diagnostic {
         Some(source) => source.display().to_string(),
         None => "another part of the site".to_string(),
     };
-    let url = url_of(&second.path);
+    let url = &second.path;
     let (severity, message) = match second.yields {
         // Both documents can be read at their own addresses.
         true => (
@@ -244,13 +241,4 @@ fn collision(first: &File, second: &File) -> Diagnostic {
         source: second.source.clone(),
         message,
     }
-}
-
-fn url_of(path: &Path) -> String {
-    let path = path.to_string_lossy();
-    let path = match path.strip_suffix(INDEX) {
-        Some(directory) if directory.is_empty() || directory.ends_with('/') => directory,
-        _ => &path,
-    };
-    format!("/{path}")
 }

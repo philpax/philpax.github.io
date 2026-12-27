@@ -1,25 +1,22 @@
 //! The files that a browser loads for a page.
 
-use std::{
-    collections::BTreeSet,
-    path::{Path, PathBuf},
-};
+use std::collections::BTreeSet;
 
 use paxhtml::Element;
 
-use crate::site::paths::output_path;
+use crate::site::OutputPath;
 
-/// The files of the site that a browser loads for a page in `directory`, by their paths in the
-/// output. What the page only links to isn't among them.
-pub fn loads_of(page: &Element, directory: &Path) -> BTreeSet<PathBuf> {
+/// The files of the site that a browser loads for the page at `path`. What the page only links to
+/// isn't among them.
+pub fn loads_of(page: &Element, path: &OutputPath) -> BTreeSet<OutputPath> {
     let mut files = BTreeSet::new();
-    add(page, directory, &mut files);
+    add(page, path, &mut files);
     files
 }
 
 // --- Private implementation details ---
 
-fn add(element: &Element, directory: &Path, files: &mut BTreeSet<PathBuf>) {
+fn add(element: &Element, page: &OutputPath, files: &mut BTreeSet<OutputPath>) {
     let children = match element {
         Element::Tag {
             name,
@@ -40,7 +37,7 @@ fn add(element: &Element, directory: &Path, files: &mut BTreeSet<PathBuf>) {
                 let is_elsewhere = url.contains("://") || url.starts_with("data:");
                 let path = url.split(['?', '#']).next().unwrap_or_default();
                 if !is_elsewhere && !path.is_empty() && !path.ends_with('/') {
-                    files.extend(output_path(path, directory));
+                    files.extend(page.linked(path));
                 }
             }
             children
@@ -49,7 +46,7 @@ fn add(element: &Element, directory: &Path, files: &mut BTreeSet<PathBuf>) {
         Element::Empty | Element::Text { .. } | Element::Raw { .. } => return,
     };
     for child in children {
-        add(child, directory, files);
+        add(child, page, files);
     }
 }
 
@@ -69,14 +66,14 @@ mod tests {
             <p><img src="../../../../top.txt" /></p></div>"#;
         let element = paxhtml::parse_html(bump, html).unwrap();
         let expected = [
-            "blog/post/a b.png",
-            "blog/x&y.jpg",
-            "scripts.js",
-            "styles.css",
+            "/blog/post/a b.png",
+            "/blog/x&y.jpg",
+            "/scripts.js",
+            "/styles.css",
             // A browser goes no higher than the root.
-            "top.txt",
+            "/top.txt",
         ];
-        let files = loads_of(&element, Path::new("blog/post"));
-        assert_eq!(files, BTreeSet::from(expected.map(PathBuf::from)));
+        let files = loads_of(&element, &OutputPath::at("/blog/post/"));
+        assert_eq!(files, BTreeSet::from(expected.map(OutputPath::at)));
     }
 }

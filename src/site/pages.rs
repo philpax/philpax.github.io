@@ -1,9 +1,6 @@
 //! Which pages there are, and what is on each.
 
-use std::{
-    collections::{BTreeMap, HashMap},
-    path::{Path, PathBuf},
-};
+use std::collections::{BTreeMap, HashMap};
 
 use paxhtml::{Document, Element, bumpalo::Bump};
 use paxsite_content::{
@@ -16,7 +13,7 @@ use paxsite_engine::{Cx, Diagnostic, Query, query};
 
 use super::{
     outputs::{File, Output, Page, Rendered, by_path},
-    paths::INDEX,
+    paths::OutputPath,
     route::Route,
 };
 use crate::views::{
@@ -32,10 +29,9 @@ use crate::views::{
     tags::{self, TagPage, TagsPage},
 };
 
-/// Every page, by the path of its file from the root of the output. Unlike
-/// [`super::outputs::outputs`], this doesn't wait for the other files.
+/// Every page. Unlike [`super::outputs::outputs`], this doesn't wait for the other files.
 #[query]
-pub async fn pages(cx: &Cx) -> BTreeMap<PathBuf, File> {
+pub async fn pages(cx: &Cx) -> BTreeMap<OutputPath, File> {
     let of_sections = cx.all(CONFIG.sections().map(section_pages)).await;
     let mut pages: Vec<_> = [Page::Front, Page::NotFound]
         .map(|page| File::page(page, None))
@@ -53,14 +49,15 @@ impl Query for Page {
     /// arena, which can't be held while waiting for something.
     async fn run(self, cx: &Cx) -> Self::Output {
         let generation_date = generation_date(cx).await;
-        let directory = directory_of(&self);
+        // Any will do for a page that leads to another, which has no relative URLs.
+        let path = self.route().unwrap_or(Route::Front).output();
         let draw = |view: &dyn for<'a> Fn(ViewContext<'a>) -> Element<'a>| {
             let bump = Bump::new();
             let page = view(ViewContext {
                 bump: &bump,
                 generation_date,
             });
-            let loads = loads_of(&page, &directory);
+            let loads = loads_of(&page, &path);
             let html = Document::new_with_doctype(&bump, page).write_to_string();
             Rendered::new(html.expect("writing to memory succeeds"), loads)
         };
@@ -177,8 +174,7 @@ async fn redirecting(cx: &Cx, pages: &[File]) -> Vec<File> {
             continue;
         };
         let page = Output::page(Page::Moved(route.clone()));
-        let path = PathBuf::from(from.trim_start_matches('/')).join(INDEX);
-        redirecting.push(File::new(path, page, Some(&file)));
+        redirecting.push(File::new(OutputPath::at(from), page, Some(&file)));
     }
     redirecting
 }
@@ -203,13 +199,6 @@ async fn alternates(cx: &Cx) -> Vec<File> {
     alternates.collect()
 }
 
-/// Where the page's relative URLs start, in the output.
-fn directory_of(page: &Page) -> PathBuf {
-    let output = page.route().map(|route| route.output());
-    let directory = output.as_deref().and_then(Path::parent);
-    directory.map(Path::to_path_buf).unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,14 +218,14 @@ mod tests {
             );
         }
         let outputs = site.get(outputs()).await;
-        let at = |path: &str| outputs[&PathBuf::from(path)].clone();
+        let at = |path: &str| outputs[&OutputPath::at(path)].clone();
         let of = |slug: &str| document(&format!("content/blog/{slug}/index.md"));
         for slug in ["a", "b"] {
             let page = Output::page(Page::Document(of(slug)));
-            assert_eq!(at(&format!("blog/{slug}/index.html")), page);
+            assert_eq!(at(&format!("/blog/{slug}/")), page);
         }
         let moved = Output::page(Page::Moved((&of("c")).into()));
-        assert_eq!(at("blog/another/index.html"), moved);
+        assert_eq!(at("/blog/another/"), moved);
         // Only the two whose titles give the same address are reported.
         assert_eq!(
             report(&site).await,
@@ -302,7 +291,7 @@ mod tests {
         let path = "content/redirects.toml";
         let site = TestSite::fixture();
         let outputs = site.get(outputs()).await;
-        let about = &outputs[&PathBuf::from("about/index.html")];
+        let about = &outputs[&OutputPath::at("/about/")];
         assert_eq!(*about, Output::page(Page::Moved(Route::Front)));
         let errors = errors_after(|site| site.save(path, "\"/old/\" = \"/gone/\"")).await;
         let error = "\"/old/\" redirects to \"/gone/\", where there is no page";

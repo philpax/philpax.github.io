@@ -2,7 +2,6 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
-    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -10,8 +9,11 @@ use axum::http::StatusCode;
 use parking_lot::Mutex;
 use paxsite_engine::Diagnostic;
 
-use super::Server;
-use crate::site::{Output, Rendered, ServedPage, served, version};
+use super::{
+    Server,
+    served::{ServedPage, served, version},
+};
+use crate::site::{Output, OutputPath, Rendered};
 
 /// What a browser gets for a page.
 pub struct Shown {
@@ -24,8 +26,8 @@ pub struct Shown {
 }
 
 impl Server {
-    /// `path` is in the output, and there needn't be a page.
-    pub async fn shown(&self, path: &Path) -> Shown {
+    /// There needn't be a page at `path`.
+    pub async fn shown(&self, path: &OutputPath) -> Shown {
         let page = self.page_at(path).await;
         if let Some(html) = &page.rendered.text {
             let files = page.files.iter();
@@ -61,14 +63,14 @@ impl Server {
     }
 
     /// The page as it is now, even if the last good one is sent.
-    pub async fn page_at(&self, path: &Path) -> Arc<ServedPage> {
+    pub async fn page_at(&self, path: &OutputPath) -> Arc<ServedPage> {
         let page = self.site.engine().get(served(path)).await;
         page.unwrap_or_default()
     }
 
     /// Keeps whatever has no errors, to be sent in place of a later version that has some. Forgets
     /// what isn't in the site any more.
-    pub async fn keep_good_versions(&self, outputs: &BTreeMap<PathBuf, Output>) {
+    pub async fn keep_good_versions(&self, outputs: &BTreeMap<OutputPath, Output>) {
         for (path, output) in outputs {
             if let Output::Text(text) = output
                 && let Ok(rendered) = self.site.engine().get(text.clone()).await
@@ -87,12 +89,12 @@ pub struct LastGood(Mutex<Kept>);
 impl LastGood {
     /// Does nothing if `rendered` has errors. `version` is that of a page, and can be left out for
     /// as long as nobody has asked for it.
-    pub fn keep(&self, path: &Path, rendered: &Arc<Rendered>, version: Option<&str>) {
+    pub fn keep(&self, path: &OutputPath, rendered: &Arc<Rendered>, version: Option<&str>) {
         if rendered.text.is_none() {
             return;
         }
         let texts = &mut self.0.lock().texts;
-        let text = texts.entry(path.to_path_buf()).or_default();
+        let text = texts.entry(path.clone()).or_default();
         if version.is_some() || text.rendered != *rendered {
             *text = Text {
                 rendered: Arc::clone(rendered),
@@ -101,12 +103,12 @@ impl LastGood {
         }
     }
 
-    pub fn text(&self, path: &Path) -> Option<String> {
+    pub fn text(&self, path: &OutputPath) -> Option<String> {
         self.0.lock().texts.get(path)?.rendered.text.clone()
     }
 
     /// The HTML and the version of a page.
-    fn page(&self, path: &Path) -> Option<(String, String)> {
+    fn page(&self, path: &OutputPath) -> Option<(String, String)> {
         let kept = self.0.lock();
         let page = kept.texts.get(path)?;
         let html = page.rendered.text.clone()?;
@@ -116,16 +118,16 @@ impl LastGood {
     }
 
     /// `now`, or if the file has errors, its last version without.
-    fn file_version(&self, path: &Path, now: Option<&str>) -> String {
+    fn file_version(&self, path: &OutputPath, now: Option<&str>) -> String {
         let files = &mut self.0.lock().files;
         let Some(now) = now else {
             return files.get(path).cloned().unwrap_or_default();
         };
-        files.insert(path.to_path_buf(), now.to_string());
+        files.insert(path.clone(), now.to_string());
         now.to_string()
     }
 
-    fn forget_others(&self, outputs: &BTreeMap<PathBuf, Output>) {
+    fn forget_others(&self, outputs: &BTreeMap<OutputPath, Output>) {
         let Kept { texts, files } = &mut *self.0.lock();
         texts.retain(|path, _| outputs.contains_key(path));
         files.retain(|path, _| outputs.contains_key(path));
@@ -137,9 +139,9 @@ impl LastGood {
 #[derive(Default)]
 struct Kept {
     /// Pages, feeds and what pages load.
-    texts: HashMap<PathBuf, Text>,
+    texts: HashMap<OutputPath, Text>,
     /// The versions of what pages load.
-    files: HashMap<PathBuf, String>,
+    files: HashMap<OutputPath, String>,
 }
 
 #[derive(Default)]

@@ -20,7 +20,7 @@ use super::{
     document::{self, CONTENTS, DocumentPage, Rendered},
     frame,
 };
-use crate::site::route::Route;
+use crate::site::Route;
 
 pub struct NotePage {
     pub section: SectionId,
@@ -111,7 +111,7 @@ fn branches(
         Branch {
             path: summary.location.id.clone(),
             label: summary.title.clone(),
-            route: Some(summary.url_path()),
+            route: Some(summary.url()),
             at: Some(summary.date()),
             children: vec![],
         }
@@ -130,7 +130,7 @@ fn branches(
                 let dates = notes.iter().map(|note| summaries[*note].date());
                 Some(Branch {
                     label: folder.name.clone(),
-                    route: folder.page().map(|note| note.location().url_path()),
+                    route: folder.page().map(|note| note.location().url()),
                     at: dates.max(),
                     children: branches(folder, &path, summaries),
                     path,

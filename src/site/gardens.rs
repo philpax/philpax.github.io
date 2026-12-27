@@ -12,6 +12,7 @@ use paxsite_engine::{
 use super::{
     bundles::sheet,
     outputs::{File, Output},
+    paths::OutputPath,
 };
 use crate::gardens::{self, Garden, Library, Names, Settings};
 
@@ -52,7 +53,7 @@ pub async fn gardens(cx: &Cx) -> Vec<File> {
         let garden = Garden::new(name.clone(), settings.clone(), figure, Arc::clone(library));
         let table = Some(Path::new(gardens::TABLE));
         files.push(File::new(
-            gardens::output(name),
+            OutputPath::at(&gardens::url(name)),
             Output::made(garden),
             table,
         ));
@@ -136,13 +137,11 @@ async fn garden_names(cx: &Cx) -> Option<Names> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
     use crate::site::tests::{TestSite, errors_after, problems};
 
     /// What each garden is made from, by its path in the output.
-    async fn keys(site: &TestSite) -> BTreeMap<PathBuf, String> {
+    async fn keys(site: &TestSite) -> BTreeMap<OutputPath, String> {
         assert_eq!(problems(site, gardens()).await, [""; 0]);
         let key = |file: &File| match &file.output {
             Output::Made(garden) => (file.path.clone(), garden.hash().unwrap()),
@@ -159,15 +158,15 @@ mod tests {
     async fn one_change_keeps_the_other_keys() {
         let site = TestSite::fixture();
         site.save(gardens::TABLE, TWO);
-        let [one, two] = ["margins/one.svg", "margins/two.svg"].map(Path::new);
+        let [one, two] = ["/margins/one.svg", "/margins/two.svg"].map(OutputPath::at);
         let before = keys(&site).await;
         site.save(gardens::TABLE, TWO.replacen("0.5", "0.6", 1));
         let after = keys(&site).await;
-        assert!(before[one] != after[one] && before[two] == after[two]);
+        assert!(before[&one] != after[&one] && before[&two] == after[&two]);
 
         site.save(gardens::figure_path("abeille"), "another bee");
         let drawn = keys(&site).await;
-        assert!(after[one] == drawn[one] && after[two] != drawn[two]);
+        assert!(after[&one] == drawn[&one] && after[&two] != drawn[&two]);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -191,20 +190,20 @@ mod tests {
                 "du lilas",
                 "du plastique",
                 "assets/source/gardens.toml: \"one\": Églantine has no plant \"du plastique\"",
-                "margins/two.svg",
+                "/margins/two.svg",
             ),
             (
                 "abeille",
                 "dragon",
                 "assets/source/gardens.toml: \"two\": Églantine has no figure \"dragon\"",
-                "margins/one.svg",
+                "/margins/one.svg",
             ),
             // The library knows this one, but the fixture doesn't have its drawing.
             (
                 "abeille",
                 "pigeon",
                 "assets/source/eglantine/figures/pigeon.png: it is part of a submodule",
-                "margins/one.svg",
+                "/margins/one.svg",
             ),
         ] {
             site.save(gardens::TABLE, TWO.replace(name, instead));
@@ -213,8 +212,8 @@ mod tests {
             let error = format!("error: {error}");
             assert!(errors[0].starts_with(&error), "{errors:?}");
             let grown = site.get(gardens()).await;
-            let grown: Vec<_> = grown.iter().map(|garden| &*garden.path).collect();
-            assert_eq!(grown, [Path::new(other)]);
+            let grown: Vec<_> = grown.iter().map(|garden| garden.path.to_string()).collect();
+            assert_eq!(grown, [other]);
         }
     }
 

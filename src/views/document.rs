@@ -18,7 +18,7 @@ use super::{
     listings::Listed,
     tree::{Origin, OutlineEntry, Text, prepare, prepare_line},
 };
-use crate::site::route::Route;
+use crate::site::Route;
 
 /// What the page of a document shows.
 pub struct DocumentPage {
@@ -148,11 +148,7 @@ fn head<'a>(bump: &'a Bump, document: &DocumentPage) -> Element<'a> {
     let short = document.short.as_ref();
     let short = short.map(|short| html! { in bump; <p>{short.line(bump)}</p> });
     let hero = document.hero_alt.as_deref().map(|alt| {
-        let url = summary
-            .location
-            .route_path()
-            .with_filename(HERO_IMAGE)
-            .url_path();
+        let url = summary.location.url() + HERO_IMAGE;
         html! { in bump; <img src={url} alt={alt} /> }
     });
     let location = &summary.location;
