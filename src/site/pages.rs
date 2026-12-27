@@ -14,22 +14,22 @@ use paxsite_content::{
 };
 use paxsite_engine::{Cx, Diagnostic, Query, query};
 
-use super::outputs::{File, Output, Page, Rendered, by_path};
-use crate::{
+use super::{
+    outputs::{File, Output, Page, Rendered, by_path},
     paths::INDEX,
     route::Route,
-    views::{
-        ViewContext,
-        document::DocumentPage,
-        frame,
-        frontpage::{self, FrontPage},
-        loads::loads_of,
-        not_found,
-        notes::{self, NotePage},
-        page,
-        posts::{self, PostsPage},
-        tags::{self, TagPage, TagsPage},
-    },
+};
+use crate::views::{
+    ViewContext,
+    document::DocumentPage,
+    frame,
+    frontpage::{self, FrontPage},
+    loads::loads_of,
+    not_found,
+    notes::{self, NotePage},
+    page,
+    posts::{self, PostsPage},
+    tags::{self, TagPage, TagsPage},
 };
 
 /// Every page, by the path of its file from the root of the output. Unlike

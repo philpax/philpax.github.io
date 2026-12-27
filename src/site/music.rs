@@ -3,10 +3,9 @@
 use std::{str::FromStr as _, sync::Arc};
 
 use paxsite_content::{CONFIG, documents_of, uses_music_library};
-use paxsite_engine::{Cx, files, query};
+use paxsite_engine::{Cx, Diagnostic, files, query};
 use paxsite_music::{LIBRARY_PATH, MusicLibrary};
 
-use crate::diagnostics::Diagnostic;
 use crate::views::frontpage::{ListenedAlbum, Listening};
 
 /// The music library, or `None` if it can't be read.

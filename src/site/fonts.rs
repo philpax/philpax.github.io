@@ -1,16 +1,18 @@
 //! The fonts, and the stylesheet with the rules for them.
 
 use futures_util::future::join_all;
-use paxsite_engine::{Cx, files::sources, query};
+use paxsite_engine::{Cx, Diagnostic, files::sources, query};
 use paxsite_fonts::{self as fonts, Characters, Families, Font, FontFile};
 
 use super::{
     bundles::{script, sheet},
     context::Fonts as FontSettings,
+    layout::STYLES,
     outputs::{File, Output, Page, Rendered},
     pages::pages,
+    route::Asset,
 };
-use crate::{diagnostics::Diagnostic, gardens, layout::STYLES, route::Asset};
+use crate::gardens;
 
 /// The files of the fonts that the stylesheet names.
 #[query]

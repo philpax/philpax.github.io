@@ -12,7 +12,7 @@ use super::{
     listings::{Listed, index_row, page_head, section_head, summary_list},
     tree::{Origin, Text, prepare_line},
 };
-use crate::{counts::pluralize, route::Route};
+use crate::{site::route::Route, util::pluralize};
 
 pub struct TagsPage {
     pub section: SectionId,

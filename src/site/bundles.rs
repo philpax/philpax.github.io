@@ -7,12 +7,11 @@ use std::{
 
 use paxsite_bundle::{scripts, styles};
 use paxsite_content::{CONFIG, SectionId, listing};
-use paxsite_engine::{Cx, EntryKind, files, query};
+use paxsite_engine::{Cx, Diagnostic, EntryKind, files, query};
 
-use super::outputs::{File, Output, Rendered, TextOutput};
-use crate::{
-    diagnostics::Diagnostic,
+use super::{
     layout::{SCRIPTS, SECTION_STYLES, STYLES},
+    outputs::{File, Output, Rendered, TextOutput},
     route::Asset,
 };
 

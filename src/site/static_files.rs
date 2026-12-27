@@ -3,8 +3,10 @@
 use paxsite_content::{files_below, required_entries};
 use paxsite_engine::{Cx, query};
 
-use super::outputs::{File, Output};
-use crate::layout;
+use super::{
+    layout,
+    outputs::{File, Output},
+};
 
 /// The directories whose files are published where they are in them, from the site root.
 pub const DIRECTORIES: [&str; 2] = [layout::STATIC, paxsite_music::STATIC_PATH];

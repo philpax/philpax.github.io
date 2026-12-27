@@ -9,7 +9,7 @@ use std::{
 use parking_lot::Mutex;
 use paxsite_engine::{Engine, Event};
 
-use crate::counts::pluralize;
+use crate::util::pluralize;
 
 /// Follows a change from when it is made until there is nothing left to do for it.
 #[derive(Default)]

@@ -8,12 +8,10 @@ use std::{
 
 use axum::http::StatusCode;
 use parking_lot::Mutex;
+use paxsite_engine::Diagnostic;
 
 use super::Server;
-use crate::{
-    diagnostics::Diagnostic,
-    site::{Output, Rendered, ServedPage, served, version},
-};
+use crate::site::{Output, Rendered, ServedPage, served, version};
 
 /// What a browser gets for a page.
 pub struct Shown {

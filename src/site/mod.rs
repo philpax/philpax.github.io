@@ -12,10 +12,13 @@ mod feeds;
 mod fonts;
 mod gardens;
 mod icons;
+pub mod layout;
 mod music;
 mod outputs;
 mod pages;
+pub mod paths;
 mod previews;
+pub mod route;
 mod served;
 mod static_files;
 #[cfg(test)]
@@ -25,12 +28,9 @@ use std::{collections::BTreeSet, path::Path, sync::Arc, time::Duration};
 
 use paxsite_atproto::bluesky::MissingPost;
 use paxsite_content::{Settings, catalogue, checked_links, tags::checked_tags};
-use paxsite_engine::{Cx, Disk, Engine, Event, Limits, files::file_hash, query};
+use paxsite_engine::{Cx, Diagnostic, Disk, Engine, Event, Limits, files::file_hash, query};
 
-use crate::{
-    diagnostics::{self, Diagnostic},
-    layout,
-};
+use crate::util;
 use gardens::checked_garden_names;
 
 pub use context::{Fonts, Network, RealNetwork};
@@ -106,7 +106,7 @@ impl Site {
             .engine
             .blocking(move || [engine.save(), engine.prune(UNUSED)]);
         for error in tidied.await.into_iter().filter_map(Result::err) {
-            diagnostics::warn(format!("{error:#}"));
+            util::warn(format!("{error:#}"));
         }
     }
 }

@@ -23,7 +23,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use super::{Server, errors::news, http::NO_STORE};
-use crate::{paths::output_path, site::served};
+use crate::site::{paths::output_path, served};
 
 pub fn router() -> Router<Arc<Server>> {
     let content_type = [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")];

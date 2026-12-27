@@ -10,20 +10,24 @@ use std::{
 use anyhow::Context as _;
 use futures_util::future::join_all;
 use paxsite_content::{Git, Settings};
-use paxsite_engine::{Engine, Limits, LocalDisk, files::file_hash};
+use paxsite_engine::{Diagnostic, Engine, Limits, LocalDisk, files::file_hash};
 
 use crate::{
-    counts::pluralize,
-    diagnostics::{self, Diagnostic},
-    output::{self, Contents},
     site::{Fonts, Output, RealNetwork, Site, everything, outputs},
+    util::{self, pluralize},
 };
+
+mod directory;
+mod sync;
+
+use directory::claim_directory;
+use sync::Contents;
 
 /// Builds the site into `out`. Writes nothing if there are errors.
 pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
     // Relative, so that messages have short paths.
     let root = Path::new(".");
-    let output = output::claim_directory(root, out)?;
+    let output = claim_directory(root, out)?;
     let disk = LocalDisk { root: root.into() };
     let settings = Settings {
         drafts,
@@ -57,7 +61,7 @@ pub fn build(out: &Path, drafts: bool, verbose: bool) -> anyhow::Result<()> {
         for (path, contents) in made.await {
             match contents {
                 Ok(contents) => _ = files.insert(path, contents),
-                Err(error) => _ = failed.insert(diagnostics::failed_to_make(&path, &error)),
+                Err(error) => _ = failed.insert(util::failed_to_make(&path, &error)),
             }
         }
         report(&failed)?;

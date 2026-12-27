@@ -19,8 +19,8 @@ use tokio::{
 };
 
 use crate::{
-    diagnostics::warn,
-    layout::{ROOTS, source_directories},
+    site::layout::{ROOTS, source_directories},
+    util::warn,
 };
 
 /// The changes to a site's files, from when this was made.

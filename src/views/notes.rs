@@ -20,7 +20,7 @@ use super::{
     document::{self, CONTENTS, DocumentPage, Rendered},
     frame,
 };
-use crate::route::Route;
+use crate::site::route::Route;
 
 pub struct NotePage {
     pub section: SectionId,

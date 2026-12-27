@@ -15,9 +15,9 @@ use tower::ServiceExt as _;
 use tower_http::services::ServeFile;
 
 use super::{Server, live};
-use crate::{
+use crate::site::{
+    Output, TextOutput, outputs,
     paths::{INDEX, output_path},
-    site::{Output, TextOutput, outputs},
 };
 
 pub fn router(server: Arc<Server>) -> Router {

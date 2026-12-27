@@ -3,8 +3,10 @@
 use paxsite_engine::{Cx, files::sources, query};
 use paxsite_images::icon::{self, Icon};
 
-use super::outputs::{File, Output};
-use crate::route::Asset;
+use super::{
+    outputs::{File, Output},
+    route::Asset,
+};
 
 /// The site's icon in each size.
 #[query]

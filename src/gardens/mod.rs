@@ -13,11 +13,9 @@ use std::{
 };
 
 use anyhow::Context as _;
-use paxsite_engine::{Disk, Make, Source, hex};
+use paxsite_engine::{Diagnostic, Disk, Make, Source, hex};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-
-use crate::diagnostics::Diagnostic;
 
 mod draw;
 

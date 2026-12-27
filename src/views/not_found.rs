@@ -6,7 +6,7 @@ use super::{
     components::{A, AProps, Heading, HeadingProps},
     frame::{PageInfo, narrow},
 };
-use crate::route::Route;
+use crate::site::route::Route;
 
 pub const TITLE: &str = "The right man in the wrong place…";
 /// Under the title, finishing its sentence; here and in the page's preview.

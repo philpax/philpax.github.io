@@ -10,7 +10,7 @@ use std::{
 use futures_util::{FutureExt as _, future::join_all};
 use paxsite_atproto::standard_site;
 use paxsite_content::{DocumentFile, SectionId, tags::Tag};
-use paxsite_engine::{Artifact, Cx, Make, Query, query};
+use paxsite_engine::{Artifact, Cx, Diagnostic, Make, Query, Severity, query};
 
 use super::{
     attachments::attachments,
@@ -22,13 +22,10 @@ use super::{
     gardens::gardens,
     icons::icons,
     pages::pages,
-    previews::previews,
-    static_files::static_files,
-};
-use crate::{
-    diagnostics::{Diagnostic, Severity},
     paths::INDEX,
+    previews::previews,
     route::Route,
+    static_files::static_files,
 };
 
 #[derive(Debug, Clone, PartialEq)]

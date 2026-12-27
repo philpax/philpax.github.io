@@ -5,7 +5,7 @@ use paxsite_content::{
 };
 
 use super::{A, AProps, display_date, tag_list};
-use crate::{counts::with_commas, views::listings::Listed};
+use crate::{util::with_commas, views::listings::Listed};
 
 /// The facts and tags under the title of a document's own page.
 pub fn document_meta<'a>(bump: &'a Bump, document: &Summary, word_count: usize) -> Element<'a> {

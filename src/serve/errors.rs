@@ -9,13 +9,13 @@ use std::{
 use parking_lot::Mutex;
 use paxsite_atproto::bluesky::MissingPost;
 use paxsite_content::Location;
-use paxsite_engine::{Artifact, Made};
+use paxsite_engine::{Artifact, Diagnostic, Made};
 use tokio::sync::watch;
 
 use super::{Server, live::News};
 use crate::{
-    diagnostics::{self, Diagnostic},
     site::{Output, outputs},
+    util,
 };
 
 /// Every known error. Whatever finds one adds it here instead of printing it, so that it is
@@ -109,7 +109,7 @@ impl Server {
             Some(error) => {
                 let failed = Failed {
                     artifact: artifact.clone(),
-                    error: diagnostics::failed_to_make(path, error),
+                    error: util::failed_to_make(path, error),
                 };
                 known.failed.insert(path.to_path_buf(), failed);
             }

@@ -7,7 +7,7 @@ use std::{
 
 use paxhtml::Element;
 
-use crate::paths::output_path;
+use crate::site::paths::output_path;
 
 /// The files of the site that a browser loads for a page in `directory`, by their paths in the
 /// output. What the page only links to isn't among them.

@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use paxsite_content::files_below;
 use paxsite_engine::{
-    Cx,
+    Cx, Diagnostic,
     files::{self, sources},
     query,
 };
@@ -13,10 +13,7 @@ use super::{
     bundles::sheet,
     outputs::{File, Output},
 };
-use crate::{
-    diagnostics::Diagnostic,
-    gardens::{self, Garden, Library, Names, Settings},
-};
+use crate::gardens::{self, Garden, Library, Names, Settings};
 
 /// Every garden that can be grown. Reports what is wrong with the others.
 #[query]

@@ -12,7 +12,7 @@ use paxsite_content::{
     tree::plain_text,
 };
 use paxsite_engine::{
-    Cx,
+    Cx, Diagnostic,
     files::{self, sources},
     query,
 };
@@ -23,10 +23,11 @@ use paxsite_images::{
 
 use super::{
     bundles::section_style_path,
+    layout::STYLES,
     outputs::{File, Output, Page},
     pages::pages,
 };
-use crate::{diagnostics::Diagnostic, layout::STYLES, views::not_found};
+use crate::views::not_found;
 
 /// The image of every page. There are none if the tokens can't be read.
 #[query]

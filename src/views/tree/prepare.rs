@@ -17,8 +17,7 @@ use paxsite_syntax::{self as syntax, highlight, highlighter};
 
 use super::{Code, Heading, Origin, Piece, Text, is_local_image};
 use crate::{
-    route::Route,
-    site::needs_preview,
+    site::{needs_preview, route::Route},
     views::components::{Definition, definition},
 };
 

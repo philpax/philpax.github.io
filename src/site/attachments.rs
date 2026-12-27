@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 use paxsite_content::{DocumentFile, catalogue, is_document_asset, listing};
 use paxsite_engine::{Cx, EntryKind, query};
 
-use super::outputs::{File, Output};
-use crate::route::Route;
+use super::{
+    outputs::{File, Output},
+    route::Route,
+};
 
 /// The files beside documents, which are served with them.
 #[query]

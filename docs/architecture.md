@@ -30,9 +30,10 @@ A share image is the image that other sites show for a link to a page (`og:image
 
 `src/` contains the following:
 
-- `main.rs`, and one file for each command
+- `main.rs`, the command line
+- `build/`, the build, which writes the site to a directory
 - `serve/`, the development server
-- `site/`, the set of published files
+- `site/`, the set of published files, and their URLs and output paths
 - `views/`, the appearance of pages
 - `gardens/`, the drawings in the page margins
 - `util.rs`, small helper functions

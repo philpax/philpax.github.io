@@ -17,9 +17,9 @@ use super::{
     listings::{Listed, dated_list, summary_list},
     tree::{Origin, Text, prepare},
 };
-use crate::{
+use crate::site::{
+    most_listened,
     route::{Asset, Route},
-    site::most_listened,
 };
 
 pub struct FrontPage {

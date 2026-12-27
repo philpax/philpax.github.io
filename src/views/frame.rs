@@ -9,7 +9,7 @@ use super::{
     ViewContext,
     components::{A, AProps, display_date},
 };
-use crate::route::{Asset, Route, absolute};
+use crate::site::route::{Asset, Route, absolute};
 
 /// A page's metadata, for browsers, search engines and link previews.
 pub struct PageInfo {

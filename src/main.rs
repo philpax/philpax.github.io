@@ -3,15 +3,10 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 mod build;
-mod counts;
-mod diagnostics;
 mod gardens;
-mod layout;
-mod output;
-mod paths;
-mod route;
 mod serve;
 mod site;
+mod util;
 mod views;
 
 /// Builds philpax.me.
@@ -31,7 +26,7 @@ enum Command {
     Build {
         /// The directory to build into. The builder deletes anything else in it, so it must
         /// be empty, or one that paxsite built into before.
-        #[arg(long, value_name = "DIR", default_value = layout::OUTPUT)]
+        #[arg(long, value_name = "DIR", default_value = site::layout::OUTPUT)]
         out: PathBuf,
         /// Include drafts.
         #[arg(long)]
@@ -53,7 +48,7 @@ enum Command {
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command.unwrap_or(Command::Build {
-        out: layout::OUTPUT.into(),
+        out: site::layout::OUTPUT.into(),
         drafts: false,
     }) {
         Command::Build { out, drafts } => build::build(&out, drafts, cli.verbose),

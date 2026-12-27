@@ -5,11 +5,11 @@ use std::collections::BTreeSet;
 use paxsite_content::{CONFIG, SectionId, generation_date};
 use paxsite_engine::{Cx, query};
 
-use super::outputs::{File, Output, Rendered, TextOutput};
-use crate::{
+use super::{
+    outputs::{File, Output, Rendered, TextOutput},
     route::Asset,
-    views::feed::{self, Item},
 };
+use crate::views::feed::{self, Item};
 
 /// The RSS feed of a section.
 #[query]

@@ -18,7 +18,7 @@ use super::{
     listings::Listed,
     tree::{Origin, OutlineEntry, Text, prepare, prepare_line},
 };
-use crate::route::Route;
+use crate::site::route::Route;
 
 /// What the page of a document shows.
 pub struct DocumentPage {

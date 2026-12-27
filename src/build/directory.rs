@@ -1,7 +1,5 @@
 //! Output directories: which ones the builder may write to and delete from.
 
-mod sync;
-
 #[cfg(unix)]
 use std::fs::{File, TryLockError};
 use std::{
@@ -11,11 +9,9 @@ use std::{
 
 use anyhow::Context as _;
 
-use crate::layout::{OUTPUT, ROOTS, source_directories};
+use crate::site::layout::{OUTPUT, ROOTS, source_directories};
 
-pub use sync::{Contents, Work, Written};
-
-use sync::Files;
+use super::sync::{Contents, Files, Work, Written};
 
 /// A directory the builder may write to and delete from.
 #[derive(Debug, PartialEq, Eq)]

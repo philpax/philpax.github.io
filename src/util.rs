@@ -1,3 +1,9 @@
+//! Small helper functions.
+
+use std::path::Path;
+
+use paxsite_engine::{Diagnostic, Severity};
+
 pub fn pluralize(word: &str, count: usize) -> String {
     match count {
         1 => word.to_string(),
@@ -15,6 +21,20 @@ pub fn with_commas(count: usize) -> String {
         text.push(digit);
     }
     text
+}
+
+/// `output` is from the root of the output.
+pub fn failed_to_make(output: &Path, error: &anyhow::Error) -> Diagnostic {
+    Diagnostic::general(format!("failed to make {}: {error:#}", output.display()))
+}
+
+/// Prints a warning about something that the site can do without.
+pub fn warn(message: impl ToString) {
+    let warning = Diagnostic {
+        severity: Severity::Warning,
+        ..Diagnostic::general(message)
+    };
+    eprintln!("{warning}");
 }
 
 #[cfg(test)]
