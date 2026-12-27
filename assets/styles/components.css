@@ -237,6 +237,16 @@ h1 .tag-prefix {
   object-fit: contain;
   background: var(--canvas);
 }
+/* A gallery, which has more than four: square tiles, or the card would be several screens high.
+   Each links to the whole image. */
+.social-card-images:has(> :nth-child(5)) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-1);
+}
+.social-card-images:has(> :nth-child(5)) img {
+  aspect-ratio: 1;
+  object-fit: cover;
+}
 .social-card-video {
   position: relative;
 }

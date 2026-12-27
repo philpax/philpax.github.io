@@ -12,6 +12,7 @@ use jacquard_api::app_bsky::{
     feed::{PostView, PostViewEmbed},
     richtext::facet::FacetFeaturesItem,
 };
+use jacquard_common::{DefaultStr, types::string::UriValue};
 use reqwest::blocking::Client;
 
 use super::{
@@ -138,6 +139,7 @@ fn store_media(
 ) -> anyhow::Result<Attached> {
     let media = match embed {
         Some(PostViewEmbed::ImagesView(images)) => ViewMedia::ImagesView(images),
+        Some(PostViewEmbed::GalleryView(gallery)) => ViewMedia::GalleryView(gallery),
         Some(PostViewEmbed::VideoView(video)) => ViewMedia::VideoView(video),
         Some(PostViewEmbed::RecordWithMediaView(view)) => view.media,
         // The page shows only the text of a post with anything else.
@@ -145,21 +147,21 @@ fn store_media(
     };
     match media {
         ViewMedia::ImagesView(view) => {
-            let images = view.images.into_iter().enumerate().map(|(index, image)| {
-                let filename = store(image.fullsize.as_str(), &format!("image-{index}"))
-                    .with_context(|| format!("failed to cache attached image {}", index + 1))?;
-                let shape = image.aspect_ratio.as_ref();
-                Ok(BlueskyImage {
-                    filename,
-                    alt: image.alt.to_string(),
-                    width: shape.and_then(width),
-                    height: shape.and_then(height),
-                })
+            let images = view.images.into_iter().map(|image| Picture {
+                url: image.fullsize,
+                alt: image.alt,
+                shape: image.aspect_ratio,
             });
-            Ok(Attached {
-                images: images.collect::<anyhow::Result<_>>()?,
-                video: None,
-            })
+            store_images(images, store)
+        }
+        // What a post with more than four images has.
+        ViewMedia::GalleryView(view) => {
+            let images = view.items.into_iter().map(|image| Picture {
+                url: image.fullsize,
+                alt: image.alt,
+                shape: Some(image.aspect_ratio),
+            });
+            store_images(images, store)
         }
         ViewMedia::VideoView(video) => {
             let shape = video.aspect_ratio.as_ref();
@@ -188,6 +190,34 @@ fn store_media(
         }
         _ => Ok(Attached::default()),
     }
+}
+
+/// An image that is attached to a post.
+struct Picture {
+    url: UriValue,
+    alt: DefaultStr,
+    shape: Option<AspectRatio>,
+}
+
+fn store_images(
+    images: impl Iterator<Item = Picture>,
+    mut store: impl FnMut(&str, &str) -> anyhow::Result<String>,
+) -> anyhow::Result<Attached> {
+    let images = images.enumerate().map(|(index, image)| {
+        let filename = store(image.url.as_str(), &format!("image-{index}"))
+            .with_context(|| format!("failed to cache attached image {}", index + 1))?;
+        let shape = image.shape.as_ref();
+        Ok(BlueskyImage {
+            filename,
+            alt: image.alt.to_string(),
+            width: shape.and_then(width),
+            height: shape.and_then(height),
+        })
+    });
+    Ok(Attached {
+        images: images.collect::<anyhow::Result<_>>()?,
+        video: None,
+    })
 }
 
 fn width(shape: &AspectRatio) -> Option<u32> {
@@ -486,6 +516,43 @@ mod tests {
             assert_eq!(images[1].width, None);
             assert_eq!(images[1].height, None);
             assert!(video.is_none());
+        }
+    }
+
+    /// Bluesky has another kind of embed for more than four images.
+    #[test]
+    fn a_gallery_is_archived_as_images() {
+        let image = |n: usize| {
+            json!({
+                "thumbnail": format!("https://media.test/small-{n}.jpg"),
+                "fullsize": format!("https://media.test/full-{n}.jpg"),
+                "alt": format!("Image {n}"),
+                "aspectRatio": {"width": 1000 + n, "height": 500}
+            })
+        };
+        let gallery = json!({
+            "$type": "app.bsky.embed.gallery#view",
+            "items": (0..12).map(image).collect::<Vec<_>>(),
+        });
+        for embed in [gallery.clone(), wrapped_embed(gallery)] {
+            let mut fetched = Vec::new();
+            let Attached { images, video } = store_media(post_view(embed).embed, |url, stem| {
+                fetched.push(url.to_owned());
+                Ok(asset_name(post(), &format!("{stem}.jpg")))
+            })
+            .unwrap();
+            assert!(video.is_none());
+            assert_eq!(images.len(), 12);
+            assert_eq!(fetched[11], "https://media.test/full-11.jpg");
+            assert_eq!(
+                images[11],
+                BlueskyImage {
+                    filename: "_bluesky/3test/image-11.jpg".into(),
+                    alt: "Image 11".into(),
+                    width: Some(1011),
+                    height: Some(500)
+                }
+            );
         }
     }
 
