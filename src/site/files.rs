@@ -23,7 +23,7 @@ pub struct Text(pub PathBuf);
 impl Query for Text {
     type Output = Result<String, String>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         if cx.input(Stamp(self.0.clone())).is_none() {
             return Err("there is no such file".to_string());
         }
@@ -39,9 +39,9 @@ pub struct FileHash(pub PathBuf);
 impl Query for FileHash {
     type Output = Option<String>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let stamp = cx.input(Stamp(self.0.clone()))?;
-        if let Some(known) = known(&cx, &self.0, *stamp) {
+        if let Some(known) = known(cx, &self.0, *stamp) {
             return Some(known.hash);
         }
         let io = SiteIo::clone(cx.io());
@@ -94,10 +94,10 @@ pub struct ImageSize(pub PathBuf);
 impl Query for ImageSize {
     type Output = Option<(u32, u32)>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let format = image::ImageFormat::from_path(&self.0).ok()?;
         let stamp = cx.input(Stamp(self.0.clone()))?;
-        if let Some(known) = known(&cx, &self.0, *stamp) {
+        if let Some(known) = known(cx, &self.0, *stamp) {
             return known.image_size;
         }
         // Only its first bytes are read.
@@ -134,7 +134,7 @@ pub struct GitDates(pub PathBuf);
 impl Query for GitDates {
     type Output = Result<Option<FileDates>, String>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         // Git is asked about this commit, and not about `HEAD`, which can have moved since.
         let Some(commit) = cx.input(Head) else {
             return Ok(None);
@@ -157,7 +157,7 @@ pub struct Dates(pub PathBuf);
 impl Query for Dates {
     type Output = FileDates;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         if let Ok(Some(dates)) = &*cx.get(GitDates(self.0.clone())).await {
             return *dates;
         }

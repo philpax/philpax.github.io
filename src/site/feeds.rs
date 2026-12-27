@@ -23,7 +23,7 @@ pub struct Feed(pub Stream);
 impl Query for Feed {
     type Output = Rendered;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let posts = cx.get(Posts(self.0)).await;
         let summaries = cx.all(posts.iter().cloned().map(DocumentSummary)).await;
         let posts = posts.iter().zip(summaries);
@@ -40,13 +40,13 @@ impl Query for Feed {
             })
             .collect();
 
-        let resolved = resolve(&cx, &items).await;
+        let resolved = resolve(cx, &items).await;
         let found = Diagnostics::default();
         let context = markdown::Context {
             diagnostics: &found,
             resolved: &resolved,
         };
-        let xml = feed::feed(self.0, &items, context, generation_date(&cx));
+        let xml = feed::feed(self.0, &items, context, generation_date(cx));
         Rendered::new(xml, found.take())
     }
 }

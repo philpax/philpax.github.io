@@ -16,10 +16,10 @@ pub struct Posts(pub Stream);
 impl Query for Posts {
     type Output = Vec<DocumentFile>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let drafts = cx.input(Settings).is_some_and(|settings| settings.drafts);
         let mut files = Vec::new();
-        for folder in post_folders(&cx, self.0) {
+        for folder in post_folders(cx, self.0) {
             let index = folder.join(INDEX_FILENAME);
             if cx.input(Stamp(index.clone())).is_some() {
                 files.extend(DocumentFile::at(&index));

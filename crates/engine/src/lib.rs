@@ -8,7 +8,7 @@
 //! Slow work whose result is worth keeping on disk is a [`Make`].
 //!
 //! ```
-//! use paxsite_engine::{Cx, Engine, Input, Limits, Query};
+//! use paxsite_engine::{Cx, Engine, Input, Limits, query};
 //!
 //! /// The text of a file.
 //! #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -17,23 +17,17 @@
 //!     type Value = String;
 //! }
 //!
-//! #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-//! struct Words(&'static str);
-//! impl Query for Words {
-//!     type Output = usize;
-//!     async fn run(self, cx: Cx) -> usize {
-//!         cx.input(Text(self.0)).map_or(0, |text| text.split_whitespace().count())
-//!     }
+//! /// The number of words in a file.
+//! #[query]
+//! async fn words(cx: &Cx, file: &'static str) -> usize {
+//!     cx.input(Text(file)).map_or(0, |text| text.split_whitespace().count())
 //! }
 //!
-//! #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-//! struct Total;
-//! impl Query for Total {
-//!     type Output = usize;
-//!     async fn run(self, cx: Cx) -> usize {
-//!         // Both are counted at once.
-//!         cx.all([Words("a"), Words("b")]).await.iter().map(|n| **n).sum()
-//!     }
+//! /// The number of words in all files.
+//! #[query]
+//! async fn total(cx: &Cx) -> usize {
+//!     // Both are counted at once.
+//!     cx.all([words("a"), words("b")]).await.iter().map(|n| **n).sum()
 //! }
 //!
 //! # tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -42,12 +36,15 @@
 //!     edit.set(Text("a"), "one two".to_string());
 //!     edit.set(Text("b"), "three".to_string());
 //! });
-//! assert_eq!(*engine.get(Total).await.unwrap(), 3);
-//! // `Words("b")` runs again. Its count is the same, so `Total` does not.
+//! assert_eq!(*engine.get(total()).await.unwrap(), 3);
+//! // `words("b")` runs again. Its count is the same, so `total` does not.
 //! engine.edit(|edit| edit.set(Text("b"), "four".to_string()));
-//! assert_eq!(*engine.get(Total).await.unwrap(), 3);
+//! assert_eq!(*engine.get(total()).await.unwrap(), 3);
 //! # });
 //! ```
+
+// The macro names this crate, also within it.
+extern crate self as paxsite_engine;
 
 mod cx;
 mod inputs;
@@ -59,7 +56,7 @@ mod waits;
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::{any::Any, fmt::Debug, hash::Hash};
+use std::{any::Any, fmt::Debug, hash::Hash, time::Duration};
 
 use parking_lot::RwLock;
 use tokio::sync::Semaphore;
@@ -67,7 +64,8 @@ use tokio::sync::Semaphore;
 pub use cx::Cx;
 pub use inputs::{Edit, Input, Revision};
 pub use make::{Artifact, Made, Make, Source, artifact_hash};
-pub use node::Panicked;
+pub use node::{NodeInfo, Panicked};
+pub use paxsite_engine_macros::query;
 
 use inputs::Snapshot;
 use make::Makes;
@@ -83,18 +81,67 @@ pub trait Query: Clone + Eq + Hash + Debug + Send + Sync + 'static {
     /// Compared with the previous result, so that an equal one stops the change there.
     type Output: PartialEq + Send + Sync + 'static;
 
-    fn run(self, cx: Cx) -> impl Future<Output = Self::Output> + Send;
+    const ABOUT: About = About::UNKNOWN;
+
+    /// What tells this node from the others of the query, to show to people.
+    fn arguments(&self) -> Vec<String> {
+        vec![]
+    }
+
+    fn run(self, cx: &Cx) -> impl Future<Output = Self::Output> + Send;
+}
+
+/// What a query is called and what it is for. [`macro@query`] takes this from the function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct About {
+    pub name: &'static str,
+    /// The path of the module that it is in, such as `paxsite_content::posts`.
+    pub module: &'static str,
+    pub description: &'static str,
+}
+
+impl About {
+    const UNKNOWN: Self = Self {
+        name: "",
+        module: "",
+        description: "",
+    };
 }
 
 /// A query of any type, as passed to the hook of [`Engine::with_hook`]. As a `&dyn Any`, it can be
 /// downcast to the query's own type.
 pub trait AnyQuery: Any + Debug + Send + Sync {
     fn boxed(&self) -> Box<dyn AnyQuery>;
+    fn about(&self) -> About;
+    /// See [`Query::arguments`].
+    fn arguments(&self) -> Vec<String>;
+}
+
+/// Something that the engine does, as passed to the hook of [`Engine::with_hook`].
+pub enum Event<'a> {
+    /// A query is about to run. A panic in the hook is one of the query.
+    Starts { query: &'a dyn AnyQuery },
+    Ran {
+        /// See [`NodeInfo::id`].
+        node: u64,
+        query: &'a dyn AnyQuery,
+        duration: Duration,
+        /// Whether the result is another than before. If not, nothing that reads it runs.
+        has_changed: bool,
+    },
 }
 
 impl<Q: Query> AnyQuery for Q {
     fn boxed(&self) -> Box<dyn AnyQuery> {
         Box::new(self.clone())
+    }
+
+    fn about(&self) -> About {
+        Q::ABOUT
+    }
+
+    fn arguments(&self) -> Vec<String> {
+        Query::arguments(self)
     }
 }
 
@@ -136,7 +183,7 @@ pub struct Engine {
     shared: Arc<Shared>,
 }
 
-type Hook = Box<dyn Fn(&dyn AnyQuery) + Send + Sync>;
+type Hook = Box<dyn Fn(Event) + Send + Sync>;
 
 struct Shared {
     /// The newest revision. Replaced by each edit and never changed in place.
@@ -171,12 +218,12 @@ impl Engine {
         }
     }
 
-    /// Calls `hook` with each query that runs, just before it does. For tests and logs.
+    /// Calls `hook` with each [`Event`], for tests and logs.
     ///
     /// # Panics
     ///
     /// If the engine has been cloned.
-    pub fn with_hook(mut self, hook: impl Fn(&dyn AnyQuery) + Send + Sync + 'static) -> Self {
+    pub fn with_hook(mut self, hook: impl Fn(Event) + Send + Sync + 'static) -> Self {
         Arc::get_mut(&mut self.shared)
             .expect("the hook is set before the engine is shared")
             .hook = Some(Box::new(hook));
@@ -268,6 +315,11 @@ impl Engine {
     /// Deletes made files that nothing has asked for in `max_age`, in this process or another.
     pub fn prune(&self, max_age: std::time::Duration) -> anyhow::Result<()> {
         self.shared.makes.prune(max_age)
+    }
+
+    /// Every node that has a result, with what it read.
+    pub fn nodes(&self) -> Vec<NodeInfo> {
+        self.shared.nodes.list()
     }
 
     /// Forgets every result that was last current before `revision`, unless it is being

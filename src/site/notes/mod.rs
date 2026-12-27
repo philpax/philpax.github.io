@@ -27,9 +27,9 @@ pub struct NoteTree;
 impl Query for NoteTree {
     type Output = Folder;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let mut files = Vec::new();
-        note_files(&cx, &notes_dir(), &mut files);
+        note_files(cx, &notes_dir(), &mut files);
         let declared = cx.all(files.iter().cloned().map(Declared)).await;
         let redirects: HashSet<&Path> = files
             .iter()
@@ -37,7 +37,7 @@ impl Query for NoteTree {
             .filter(|(_, declared)| matches!(**declared, Ok(Declaration::Redirect(_))))
             .map(|(file, _)| file.path())
             .collect();
-        note_folder(&cx, &notes_dir(), &redirects)
+        note_folder(cx, &notes_dir(), &redirects)
     }
 }
 
@@ -48,7 +48,7 @@ pub struct NoteFolders(pub DocumentFile);
 impl Query for NoteFolders {
     type Output = Vec<ParentFolder>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         match self.0.is_note() {
             true => parent_folders(self.0.location(), &*cx.get(NoteIds).await),
             false => vec![],
@@ -63,7 +63,7 @@ pub struct NoteChildren(pub DocumentFile);
 impl Query for NoteChildren {
     type Output = Vec<DocumentFile>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         if !self.0.is_note() {
             return vec![];
         }
@@ -82,7 +82,7 @@ struct NoteIds;
 impl Query for NoteIds {
     type Output = HashSet<DocumentId>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let tree = cx.get(NoteTree).await;
         let notes = tree.notes().into_iter();
         notes.map(|note| note.location().id.clone()).collect()

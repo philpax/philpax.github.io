@@ -97,7 +97,7 @@ pub struct Raw(pub DocumentFile);
 impl Query for Raw {
     type Output = Result<Source, String>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let text = cx.get(Text(self.0.path().to_path_buf())).await;
         let text = text.as_ref().as_ref()?;
         Source::parse(text, self.0.location()).map_err(|e| format!("{e:#}"))
@@ -119,7 +119,7 @@ pub enum Declaration {
 impl Query for Declared {
     type Output = Result<Declaration, String>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         match cx.get(Raw(self.0)).await.as_ref().as_ref()? {
             Source::Document(document) => {
                 Ok(Declaration::Document(Box::new(document.metadata.clone())))
@@ -151,7 +151,7 @@ pub struct DocumentBody(pub DocumentFile);
 impl Query for DocumentBody {
     type Output = Body;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         match &*cx.get(Raw(self.0)).await {
             Ok(Source::Document(document)) => body(
                 &document.description_raw,
@@ -202,7 +202,7 @@ pub struct Description(pub DocumentFile);
 impl Query for Description {
     type Output = Node;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         cx.get(DocumentBody(self.0)).await.description.clone()
     }
 }

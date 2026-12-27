@@ -12,7 +12,7 @@ use std::{
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
 use paxsite_content::bluesky::{PostUrl, archive_path, parse_archive};
-use paxsite_engine::{AnyQuery, Limits, Query, Revision};
+use paxsite_engine::{AnyQuery, Event, Limits, Query, Revision};
 
 use super::{
     FileState, Io, Scanner, Site, SiteReport, SiteSettings, documents::DocumentFile,
@@ -85,7 +85,11 @@ impl TestSite {
             Arc::clone(&io) as Arc<dyn Io>,
             settings,
             Limits::all_cores(),
-            move |query| log.lock().unwrap().push(query.boxed()),
+            move |event| {
+                if let Event::Starts { query } = event {
+                    log.lock().unwrap().push(query.boxed());
+                }
+            },
         );
         Self {
             site,

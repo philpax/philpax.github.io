@@ -14,7 +14,7 @@ use std::{
 
 use parking_lot::Mutex;
 
-use crate::{AnyQuery, Engine, Input, Limits, Query};
+use crate::{Engine, Event, Input, Limits, Query};
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 struct Number(&'static str);
@@ -32,8 +32,8 @@ macro_rules! query {
         impl $crate::Query for $name {
             type Output = $output;
 
-            async fn run(self, cx: $crate::Cx) -> $output {
-                let ($this, $cx) = (self, &cx);
+            async fn run(self, cx: &$crate::Cx) -> $output {
+                let ($this, $cx) = (self, cx);
                 $body
             }
         }
@@ -61,7 +61,11 @@ impl Logged {
         let log = Arc::new(Mutex::new(Vec::new()));
         let hook = {
             let log = Arc::clone(&log);
-            move |query: &dyn AnyQuery| log.lock().push(format!("{query:?}"))
+            move |event: Event| {
+                if let Event::Starts { query } = event {
+                    log.lock().push(format!("{query:?}"));
+                }
+            }
         };
         // Nothing here is made, so these are never used.
         let engine = Engine::new(io, "root".into(), "cache".into(), limits).with_hook(hook);
@@ -583,4 +587,78 @@ async fn collect_after_an_edit_keeps_the_graph() {
     engine.ran();
     assert_eq!(engine.value(Describe("a")).await, "even");
     assert_eq!(engine.ran(), [""; 0]);
+}
+
+/// The parity of a number.
+#[crate::query]
+async fn number_parity(cx: &crate::Cx, name: &'static str) -> bool {
+    cx.input(Number(name)).is_some_and(|n| *n % 2 == 1)
+}
+
+/// How many of the numbers are odd, counted
+/// anew each time. Not how many there are.
+#[crate::query]
+async fn odd_numbers(cx: &crate::Cx) -> usize {
+    let parities = cx.all([number_parity("a"), number_parity("b")]).await;
+    parities.iter().filter(|is_odd| ***is_odd).count()
+}
+
+/// The macro describes a query, and the engine says which nodes there are and what ran.
+#[tokio::test(flavor = "multi_thread")]
+async fn nodes_and_events_can_be_shown() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let hook = {
+        let log = Arc::clone(&log);
+        move |event: Event| {
+            if let Event::Ran {
+                node,
+                query,
+                has_changed,
+                ..
+            } = event
+            {
+                log.lock().push((node, query.about().name, has_changed));
+            }
+        }
+    };
+    let engine = Engine::new((), "".into(), "".into(), Limits::all_cores()).with_hook(hook);
+    engine.edit(|edit| edit.set(Number("a"), 1));
+    assert_eq!(*engine.get(odd_numbers()).await.unwrap(), 1);
+
+    let mut nodes = engine.nodes();
+    nodes.sort_by_key(|node| (node.about.name, node.arguments.clone()));
+    let names: Vec<_> = (nodes.iter())
+        .map(|node| (node.about.name, node.arguments.join(" ")))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("number parity", "\"a\"".to_string()),
+            ("number parity", "\"b\"".to_string()),
+            ("odd numbers", String::new()),
+        ]
+    );
+    let [a, b, odd] = [&nodes[0], &nodes[1], &nodes[2]];
+    let mut reads = vec![a.id, b.id];
+    reads.sort_unstable();
+    assert_eq!(odd.reads, reads);
+    assert!(a.reads.is_empty());
+    let about = odd.about;
+    assert_eq!(about.module, "paxsite_engine::tests");
+    assert_eq!(
+        about.description,
+        "How many of the numbers are odd, counted anew each time"
+    );
+
+    log.lock().clear();
+    engine.edit(|edit| edit.set(Number("a"), 3));
+    engine.get(odd_numbers()).await.unwrap();
+    assert_eq!(*log.lock(), [(a.id, "number parity", false)]);
+    engine.edit(|edit| edit.set(Number("b"), 3));
+    engine.get(odd_numbers()).await.unwrap();
+    let ran = log.lock().split_off(1);
+    assert_eq!(
+        ran,
+        [(b.id, "number parity", true), (odd.id, "odd numbers", true)]
+    );
 }

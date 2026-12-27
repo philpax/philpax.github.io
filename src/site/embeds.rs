@@ -35,7 +35,7 @@ pub struct EmbedMedia;
 impl Query for EmbedMedia {
     type Output = Part;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let documents = cx.get(Catalogue).await;
         let embeds = cx.all(documents.all().cloned().map(Embeds)).await;
         let mut posts = Vec::new();
@@ -90,7 +90,7 @@ pub struct Embeds(pub DocumentFile);
 impl Query for Embeds {
     type Output = BTreeSet<Reference>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let body = cx.get(DocumentBody(self.0.clone())).await;
         let posts = components(&body.root).filter_map(|component| match component {
             Component::BlueskyPost { url } => Some(Reference {
@@ -110,7 +110,7 @@ pub struct BlueskyPost(pub Reference);
 impl Query for BlueskyPost {
     type Output = Embed;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let Reference { directory, url } = &self.0;
         let post = match PostUrl::parse(url) {
             Ok(post) => post,
@@ -139,7 +139,7 @@ pub struct MissingMedia(pub Reference);
 impl Query for MissingMedia {
     type Output = Vec<PathBuf>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let post = cx.get(BlueskyPost(self.0.clone())).await;
         let Embed::Archived(post) = &*post else {
             return vec![];
@@ -159,7 +159,7 @@ pub struct MissingPosts;
 impl Query for MissingPosts {
     type Output = BTreeMap<Reference, PathBuf>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let documents = cx.get(Catalogue).await;
         let embeds = cx.all(documents.all().cloned().map(Embeds)).await;
         let mut posts = BTreeMap::new();

@@ -43,7 +43,7 @@ use std::{
     sync::Arc,
 };
 
-use paxsite_engine::{AnyQuery, Engine, Limits, Revision};
+use paxsite_engine::{Engine, Event, Limits, Revision};
 
 use crate::layout;
 
@@ -65,13 +65,13 @@ pub struct Site {
 }
 
 impl Site {
-    /// Reads which files there are, without opening any. `on_query` is called with each query
-    /// that runs.
+    /// Reads which files there are, without opening any. `on_event` is called with
+    /// all that the engine does.
     pub fn scan(
         io: Arc<dyn Io>,
         settings: SiteSettings,
         limits: Limits,
-        on_query: impl Fn(&dyn AnyQuery) + Send + Sync + 'static,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
     ) -> (Self, Scanner) {
         let engine = Engine::new(
             SiteIo(Arc::clone(&io)),
@@ -79,7 +79,7 @@ impl Site {
             io.root().join(layout::CACHE),
             limits,
         )
-        .with_hook(on_query);
+        .with_hook(on_event);
         engine.edit(|edit| {
             edit.set(Settings, settings);
             let roots = layout::ROOTS.iter().map(PathBuf::from);

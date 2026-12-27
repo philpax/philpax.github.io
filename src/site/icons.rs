@@ -14,8 +14,8 @@ pub struct Icons;
 impl Query for Icons {
     type Output = Part;
 
-    async fn run(self, cx: Cx) -> Self::Output {
-        let source = sources(&cx, vec![icon::SOURCE.into()]).await.remove(0);
+    async fn run(self, cx: &Cx) -> Self::Output {
+        let source = sources(cx, vec![icon::SOURCE.into()]).await.remove(0);
         let mut icons = Part::default();
         for (path, icon) in Icon::all(&source) {
             icons.add(path, Rank::Default, Output::made(icon), Some(&source.path));

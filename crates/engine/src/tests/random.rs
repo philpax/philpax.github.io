@@ -222,7 +222,7 @@ struct Cell(u64, u64);
 impl Query for Cell {
     type Output = u64;
 
-    async fn run(self, cx: Cx) -> u64 {
+    async fn run(self, cx: &Cx) -> u64 {
         let Self(level, index) = self;
         let seed = cx.io::<Seed>().0;
         let mut read = 0;

@@ -37,7 +37,7 @@ impl Documents {
 impl Query for Catalogue {
     type Output = Documents;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let mut in_sections = Vec::new();
         for posts in cx.all(Stream::ALL.map(Posts)).await {
             in_sections.extend(posts.iter().cloned());
@@ -62,7 +62,7 @@ pub struct CatalogueErrors;
 impl Query for CatalogueErrors {
     type Output = Part;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let mut found = Part::default();
         // An empty part of the site is not an error, but losing one by accident is: the next
         // build would delete all of its pages.
@@ -74,7 +74,7 @@ impl Query for CatalogueErrors {
         }
         for folder in Stream::ALL
             .into_iter()
-            .flat_map(|stream| post_folders(&cx, stream))
+            .flat_map(|stream| post_folders(cx, stream))
         {
             if cx.input(Stamp(folder.join(INDEX_FILENAME))).is_none() {
                 let error = format!("there is no {INDEX_FILENAME} in it");

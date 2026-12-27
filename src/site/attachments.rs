@@ -18,12 +18,12 @@ pub struct Attachments;
 impl Query for Attachments {
     type Output = Part;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let mut attachments = Part::default();
         // Not of the introduction and the credits, which have all of `content/` beside them.
         for document in &cx.get(Catalogue).await.in_sections {
             let directory = directory_of(document);
-            for file in files_beside(&cx, document) {
+            for file in files_beside(cx, document) {
                 let path = directory.join(file.file_name().unwrap_or_default());
                 attachments.add(
                     path,

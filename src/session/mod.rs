@@ -3,9 +3,9 @@
 
 mod fonts;
 
-use std::{fmt::Debug, path::Path, sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 
-use paxsite_engine::Limits;
+use paxsite_engine::{Event, Limits};
 
 use crate::{
     cache::{self, Remembered},
@@ -33,12 +33,13 @@ pub struct Session {
 }
 
 impl Session {
-    /// Opens the site that `io` leads to. `on_query` is called with each query that runs.
+    /// Opens the site that `io` leads to. `on_event` is called with all that the engine
+    /// does.
     pub fn open(
         io: Arc<dyn Io>,
         drafts: bool,
         purpose: Purpose,
-        on_query: impl Fn(&dyn Debug) + Send + Sync + 'static,
+        on_event: impl Fn(Event) + Send + Sync + 'static,
     ) -> Self {
         let settings = SiteSettings {
             drafts,
@@ -48,7 +49,7 @@ impl Session {
             Purpose::Build => Limits::all_cores(),
             Purpose::Serve => Limits::half_for_makes(),
         };
-        let (site, scanner) = Site::scan(io, settings, limits, move |query| on_query(query));
+        let (site, scanner) = Site::scan(io, settings, limits, on_event);
         if site.engine().input(&Head).is_none() {
             diagnostics::warn("failed to read the date of HEAD from Git, using the current time");
         }

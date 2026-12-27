@@ -23,14 +23,14 @@ pub const DIRECTORIES: [(&str, Rank); 2] = [
 impl Query for StaticFiles {
     type Output = Part;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let mut files = Part::default();
         for (directory, rank) in DIRECTORIES {
             let directory = Path::new(directory);
             if cx.input(Dir(directory.to_path_buf())).is_none() {
                 files.problem(Diagnostic::error(directory, "there is no such directory"));
             }
-            for file in files_in(&cx, directory) {
+            for file in files_in(cx, directory) {
                 let path = file.strip_prefix(directory).unwrap_or(&file).to_path_buf();
                 files.add(path, rank, Output::File(file.clone()), Some(&file));
             }

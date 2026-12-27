@@ -18,7 +18,7 @@ pub struct RailTree;
 impl Query for RailTree {
     type Output = Vec<Branch>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let tree = cx.get(NoteTree).await;
         let notes = tree.notes();
         let summaries = notes.iter().map(|note| DocumentSummary((*note).clone()));
@@ -36,7 +36,7 @@ const RECENT_NOTES: usize = 5;
 impl Query for RecentNotes {
     type Output = Vec<DocumentFile>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let tree = cx.get(NoteTree).await;
         let mut notes = tree.notes();
         // The section's own page is the index, not a note.

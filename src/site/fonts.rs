@@ -30,7 +30,7 @@ pub struct Fonts;
 impl Query for Fonts {
     type Output = Part;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let mut part = Part::default();
         // Reported even before any font has been cut.
         for path in fonts::source_paths() {
@@ -53,7 +53,7 @@ pub struct WantedFonts;
 impl Query for WantedFonts {
     type Output = Vec<Font>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let pages = cx.get(Pages).await;
         let pages = pages.values().cloned().map(PageCharacters);
         let mut characters = Characters::default();
@@ -65,7 +65,7 @@ impl Query for WantedFonts {
         let sheet = sheet.as_ref().as_ref().map_or("", String::as_str);
         characters.add_generated(sheet, script.text.as_deref().unwrap_or_default());
 
-        let sources = sources(&cx, fonts::source_paths().collect()).await;
+        let sources = sources(cx, fonts::source_paths().collect()).await;
         fonts::covering(&characters, sources)
     }
 }
@@ -77,7 +77,7 @@ pub struct Stylesheet;
 impl Query for Stylesheet {
     type Output = Rendered;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let cut = cx.input(FontCut).unwrap_or_default();
         let sheet = Result::clone(&*cx.get(Sheet).await);
         let sheet = sheet.map(|sheet| [fonts::rules(&cut), sheet].join("\n"));
@@ -93,7 +93,7 @@ struct PageCharacters(Page);
 impl Query for PageCharacters {
     type Output = Characters;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let page = cx.get(self.0).await;
         Characters::of_page(page.text.as_deref().unwrap_or_default())
     }

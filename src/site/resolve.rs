@@ -24,7 +24,7 @@ pub struct Highlight(pub Code);
 impl Query for Highlight {
     type Output = Highlighted;
 
-    async fn run(self, _cx: Cx) -> Self::Output {
+    async fn run(self, _cx: &Cx) -> Self::Output {
         highlighter().highlight(&self.0.grammar, &self.0.source)
     }
 }

@@ -26,7 +26,7 @@ use std::{
 };
 
 use anyhow::Context as _;
-use paxsite_engine::Revision;
+use paxsite_engine::{Event, Revision};
 use tokio::{net::TcpListener, task::JoinSet};
 
 use errors::Errors;
@@ -120,15 +120,17 @@ fn open(
     let changes = Changes::watch(io.root())?;
     let queries = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&queries);
-    let on_query = move |query: &dyn Debug| {
-        count.fetch_add(1, Ordering::Relaxed);
-        (hooks.on_query)(query);
+    let on_event = move |event: Event| {
+        if let Event::Starts { query } = event {
+            count.fetch_add(1, Ordering::Relaxed);
+            (hooks.on_query)(query);
+        }
     };
     let Session {
         site,
         scanner,
         memory,
-    } = Session::open(io, options.drafts, Purpose::Serve, on_query);
+    } = Session::open(io, options.drafts, Purpose::Serve, on_event);
     let started = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
     let server = Server {
         site,

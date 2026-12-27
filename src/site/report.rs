@@ -24,7 +24,7 @@ pub struct SiteReport;
 impl Query for SiteReport {
     type Output = Vec<Diagnostic>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let mut found = BTreeSet::from_iter(cx.get(PartErrors).await.iter().cloned());
 
         let outputs = cx.get(Outputs).await;

@@ -24,8 +24,8 @@ pub struct Sheet;
 impl Query for Sheet {
     type Output = Result<String, Diagnostic>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
-        let sources = read(&cx, STYLES, ".css").await?;
+    async fn run(self, cx: &Cx) -> Self::Output {
+        let sources = read(cx, STYLES, ".css").await?;
         styles::bundle(&sources.into_iter().collect())
     }
 }
@@ -36,8 +36,8 @@ pub struct Script;
 impl Query for Script {
     type Output = Rendered;
 
-    async fn run(self, cx: Cx) -> Self::Output {
-        let sources = read(&cx, SCRIPTS, ".js").await;
+    async fn run(self, cx: &Cx) -> Self::Output {
+        let sources = read(cx, SCRIPTS, ".js").await;
         sources.and_then(|sources| js::bundle(&sources)).into()
     }
 }

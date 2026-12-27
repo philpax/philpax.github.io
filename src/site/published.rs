@@ -42,7 +42,7 @@ pub struct Outputs;
 impl Query for Outputs {
     type Output = BTreeMap<PathBuf, Output>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let published = cx.get(Published).await;
         let outputs = published.outputs();
         outputs
@@ -59,7 +59,7 @@ pub struct IsComplete;
 impl Query for IsComplete {
     type Output = bool;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         cx.get(Published).await.is_complete()
     }
 }
@@ -71,7 +71,7 @@ pub struct PartErrors;
 impl Query for PartErrors {
     type Output = Vec<Diagnostic>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         cx.get(Published).await.problems().to_vec()
     }
 }
@@ -80,7 +80,7 @@ impl Query for PartErrors {
 impl Query for TextOutput {
     type Output = Arc<Rendered>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         match self {
             Self::Page(page) => cx.get(page).await,
             Self::Feed(stream) => cx.get(Feed(stream)).await,
@@ -109,7 +109,7 @@ pub struct FileHashes;
 impl Query for FileHashes {
     type Output = KnownFiles;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let outputs = cx.get(Outputs).await;
         let paths = outputs.values().flat_map(Output::sources);
         let paths: BTreeSet<_> = paths.map(Path::to_path_buf).collect();
@@ -145,7 +145,7 @@ struct Published;
 impl Query for Published {
     type Output = Part;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let mut site = Part::default();
         for (path, error) in cx.input(Unreadable).unwrap_or_default().iter() {
             let error = format!("it can't be read: {error}");

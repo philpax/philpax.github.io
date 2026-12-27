@@ -27,7 +27,7 @@ pub struct LinkTarget(pub DocumentFile);
 impl Query for LinkTarget {
     type Output = Option<Route>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         cx.input(Stamp(self.0.path().to_path_buf()))?;
         match &*cx.get(Declared(self.0.clone())).await {
             Ok(Declaration::Document(metadata)) if metadata.draft => {
@@ -47,7 +47,7 @@ pub struct RedirectTarget(pub DocumentFile);
 impl Query for RedirectTarget {
     type Output = Result<Route, String>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let Ok(Declaration::Redirect(target)) = &*cx.get(Declared(self.0.clone())).await else {
             return Err("it does not redirect".to_string());
         };
@@ -71,7 +71,7 @@ pub struct Anchors(pub DocumentFile);
 impl Query for Anchors {
     type Output = Option<BTreeSet<String>>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         cx.get(Raw(self.0.clone())).await.as_ref().as_ref().ok()?;
         let body = cx.get(DocumentBody(self.0)).await;
         Some(markdown::Anchors::of(&body.root).into_all().collect())
@@ -85,10 +85,10 @@ pub struct LinkErrors(pub DocumentFile);
 impl Query for LinkErrors {
     type Output = Vec<Diagnostic>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let mut errors = Vec::new();
         for url in cx.get(Links(self.0.clone())).await.iter() {
-            if let Some(error) = link_error(&cx, &self.0, url).await {
+            if let Some(error) = link_error(cx, &self.0, url).await {
                 errors.push(Diagnostic::error(self.0.path(), error));
             }
         }
@@ -112,7 +112,7 @@ struct Links(DocumentFile);
 impl Query for Links {
     type Output = Vec<String>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let body = cx.get(DocumentBody(self.0)).await;
         let links = body.root.descendants().filter_map(|node| match node {
             Node::Link(link) => Some(link.url.clone()),
@@ -128,7 +128,7 @@ struct DocumentUrls;
 impl Query for DocumentUrls {
     type Output = HashMap<String, DocumentFile>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let documents = cx.get(Catalogue).await;
         let documents = documents.all();
         documents

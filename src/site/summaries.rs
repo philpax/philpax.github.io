@@ -25,7 +25,7 @@ pub struct DocumentSummary(pub DocumentFile);
 impl Query for DocumentSummary {
     type Output = Summary;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let Self(file) = self;
         let dates = cx.get(Dates(file.path().to_path_buf())).await;
         let declared = cx.get(Declared(file.clone())).await;

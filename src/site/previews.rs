@@ -21,7 +21,7 @@ pub struct NeedsPreview(pub PathBuf);
 impl Query for NeedsPreview {
     type Output = bool;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let Some(directory) = self.0.parent() else {
             return false;
         };
@@ -42,11 +42,11 @@ pub struct Previews;
 impl Query for Previews {
     type Output = Part;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let mut images = Vec::new();
         for document in &cx.get(Catalogue).await.in_sections {
             let directory = directory_of(document);
-            let files = files_beside(&cx, document).into_iter();
+            let files = files_beside(cx, document).into_iter();
             images.extend(files.map(|image| (directory.clone(), image)));
         }
         let needed = images.iter().map(|(_, image)| NeedsPreview(image.clone()));
@@ -55,7 +55,7 @@ impl Query for Previews {
 
         let paths = images.iter().map(|(_, image)| image.clone()).collect();
         let mut previews = Part::default();
-        for ((directory, _), image) in images.into_iter().zip(sources(&cx, paths).await) {
+        for ((directory, _), image) in images.into_iter().zip(sources(cx, paths).await) {
             for (name, preview) in Preview::both(&image) {
                 let (path, preview) = (directory.join(name), Output::made(preview));
                 previews.add(path, Rank::Document, preview, Some(&image.path));

@@ -31,7 +31,7 @@ pub struct Cards;
 impl Query for Cards {
     type Output = Part;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let mut images = Part::default();
         let tokens = cx.get(Text(styles::tokens_path())).await;
         let look = (tokens.as_ref().as_ref())
@@ -47,8 +47,8 @@ impl Query for Cards {
         let style = Arc::new(Style {
             author: CONFIG.author.to_string(),
             theme: look.theme,
-            icon: sources(&cx, vec![icon::SOURCE.into()]).await.remove(0),
-            fonts: sources(&cx, og_image::font_paths()).await,
+            icon: sources(cx, vec![icon::SOURCE.into()]).await.remove(0),
+            fonts: sources(cx, og_image::font_paths()).await,
         });
 
         let pages = cx.get(Pages).await;
@@ -103,7 +103,7 @@ struct PageCard(Page);
 impl Query for PageCard {
     type Output = Option<Card>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let titled = |text: &str, subtitle: Option<&str>| {
             Card::Title(Title {
                 text: text.to_string(),
@@ -126,7 +126,7 @@ impl Query for PageCard {
                     ..Default::default()
                 })
             }
-            Page::Document(document) => document_card(&cx, document).await,
+            Page::Document(document) => document_card(cx, document).await,
             Page::Credits => {
                 let credits = DocumentFile::of_page(SitePage::Credits);
                 let credits = cx.get(DocumentSummary(credits)).await;

@@ -24,7 +24,7 @@ pub struct TagPages;
 impl Query for TagPages {
     type Output = Part;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let (index, tags) = futures_util::join!(cx.get(TagIndex), cx.get(TagsFile));
         let file = tags_path();
         let mut pages = Part::default();
@@ -81,7 +81,7 @@ pub struct KnownTags {
 impl Query for TagsFile {
     type Output = KnownTags;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let text = cx.get(Text(tags_path())).await;
         let config = (text.as_ref().as_ref())
             .map_err(Clone::clone)
@@ -107,7 +107,7 @@ pub struct DocumentTags(pub DocumentFile);
 impl Query for DocumentTags {
     type Output = Option<Vec<Tag>>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let declared = cx.get(Declared(self.0)).await;
         let mut tags = metadata(&declared)?.taxonomies.as_ref()?.tags.clone();
         cx.get(TagsFile).await.config.canonicalize(&mut tags);
@@ -121,7 +121,7 @@ pub struct TagIndex;
 impl Query for TagIndex {
     type Output = BTreeMap<Tag, Vec<DocumentFile>>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let documents = cx.get(Catalogue).await;
         let documents = &documents.in_sections;
         let tags = cx.all(documents.iter().cloned().map(DocumentTags)).await;
@@ -147,7 +147,7 @@ pub struct TagMembers(pub Tag);
 impl Query for TagMembers {
     type Output = Vec<DocumentFile>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let index = cx.get(TagIndex).await;
         index.get(&self.0).cloned().unwrap_or_default()
     }
@@ -159,7 +159,7 @@ pub struct TagDescription(pub Tag);
 impl Query for TagDescription {
     type Output = Option<Node>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let tags = cx.get(TagsFile).await;
         let description = tags.config.descriptions.get(&self.0)?;
         Some(parse_markdown(description))

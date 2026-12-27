@@ -7,7 +7,11 @@
 use std::{
     any::{Any, TypeId},
     panic::{AssertUnwindSafe, resume_unwind},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Instant,
 };
 
 use dashmap::DashMap;
@@ -16,7 +20,7 @@ use parking_lot::Mutex;
 use tokio::{sync::watch, time::timeout};
 
 use crate::{
-    Cx, Input, Query, Revision, Shared,
+    About, Cx, Event, Input, Query, Revision, Shared,
     inputs::Snapshot,
     waits::{LONG, Waiter, Waits},
 };
@@ -37,6 +41,18 @@ impl std::fmt::Display for Panicked {
 }
 
 impl std::error::Error for Panicked {}
+
+/// A node as others can see it: a query with its arguments, and what it read when it last ran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeInfo {
+    /// Stays the same for as long as the engine keeps the node.
+    pub id: u64,
+    pub about: About,
+    /// See [`Query::arguments`].
+    pub arguments: Vec<String>,
+    /// The ids of the nodes that it read.
+    pub reads: Vec<u64>,
+}
 
 /// Every node, by type of query and then by query.
 #[derive(Default)]
@@ -66,16 +82,25 @@ impl Nodes {
     }
 
     pub fn collect(&self, revision: Revision) {
-        let all: Vec<_> = self.0.iter().map(|nodes| Arc::clone(&nodes)).collect();
-        for nodes in all {
+        for nodes in self.all() {
             nodes.collect(revision);
         }
+    }
+
+    pub fn list(&self) -> Vec<NodeInfo> {
+        let nodes = self.all().into_iter().flat_map(|nodes| nodes.list());
+        nodes.filter_map(|node| node.info()).collect()
+    }
+
+    fn all(&self) -> Vec<Arc<dyn AnyNodes>> {
+        self.0.iter().map(|nodes| Arc::clone(&nodes)).collect()
     }
 }
 
 trait AnyNodes: Send + Sync {
     fn as_any(&self) -> &dyn Any;
     fn collect(&self, revision: Revision);
+    fn list(&self) -> Vec<Arc<dyn AnyNode>>;
 }
 
 impl<Q: Query> AnyNodes for NodesOf<Q> {
@@ -96,9 +121,17 @@ impl<Q: Query> AnyNodes for NodesOf<Q> {
             keep
         });
     }
+
+    fn list(&self) -> Vec<Arc<dyn AnyNode>> {
+        let nodes = self.iter();
+        nodes
+            .map(|node| Arc::clone(node.value()) as Arc<dyn AnyNode>)
+            .collect()
+    }
 }
 
 pub(crate) struct Node<Q: Query> {
+    id: u64,
     query: Q,
     /// Never held across an `await`, nor while taking another node's.
     state: Mutex<State<Q::Output>>,
@@ -236,6 +269,9 @@ impl<I: Input> AnyInput for InputRead<I> {
 pub(crate) trait AnyNode: Send + Sync {
     /// The query, as `Debug` shows it.
     fn name(&self) -> String;
+    fn id(&self) -> u64;
+    /// `None` if it has no result.
+    fn info(&self) -> Option<NodeInfo>;
 
     fn check(&self, snapshot: &Snapshot) -> Check;
 
@@ -252,6 +288,27 @@ pub(crate) trait AnyNode: Send + Sync {
 impl<Q: Query> AnyNode for Node<Q> {
     fn name(&self) -> String {
         query_name(&self.query)
+    }
+
+    fn id(&self) -> u64 {
+        self.id
+    }
+
+    fn info(&self) -> Option<NodeInfo> {
+        let read = Arc::clone(&self.state.lock().memo.as_ref()?.reads);
+        let nodes = read.list.iter().flat_map(|read| match read {
+            Read::Queries(nodes) => &nodes[..],
+            Read::Input(_) => &[],
+        });
+        let mut reads: Vec<_> = nodes.map(|node| node.id()).collect();
+        reads.sort_unstable();
+        reads.dedup();
+        Some(NodeInfo {
+            id: self.id,
+            about: Q::ABOUT,
+            arguments: self.query.arguments(),
+            reads,
+        })
     }
 
     fn check(&self, snapshot: &Snapshot) -> Check {
@@ -289,7 +346,9 @@ pub(crate) enum Check {
 
 impl<Q: Query> Node<Q> {
     fn new(query: Q) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             query,
             state: Mutex::new(State {
                 memo: None,
@@ -483,8 +542,9 @@ impl<Q: Query> Node<Q> {
         }
 
         if let Some(hook) = &shared.hook {
-            hook(&self.query);
+            hook(Event::Starts { query: &self.query });
         }
+        let start = Instant::now();
         let reads = Arc::new(Mutex::new(Reads::default()));
         let cx = Cx::new(
             Arc::clone(shared),
@@ -492,9 +552,19 @@ impl<Q: Query> Node<Q> {
             Arc::clone(&reads),
             self.waiter(snapshot),
         );
-        let value = self.query.clone().run(cx).await;
+        let value = self.query.clone().run(&cx).await;
+        let duration = start.elapsed();
         let reads = std::mem::take(&mut *reads.lock());
-        self.store(shared, snapshot.revision, value, reads)
+        let outcome = self.store(shared, snapshot.revision, value, reads);
+        if let (Some(hook), Outcome::Ready { changed_at, .. }) = (&shared.hook, &outcome) {
+            hook(Event::Ran {
+                node: self.id,
+                query: &self.query,
+                duration,
+                has_changed: *changed_at == snapshot.revision,
+            });
+        }
+        outcome
     }
 
     /// What a panic in [`Self::compute`] means for whoever is waiting.

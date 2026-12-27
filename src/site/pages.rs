@@ -40,7 +40,7 @@ pub struct Pages;
 impl Query for Pages {
     type Output = BTreeMap<PathBuf, Page>;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let pages = cx.get(AllPages).await;
         let pages = pages.outputs().filter_map(|(path, output)| match output {
             Output::Text(TextOutput::Page(page)) => Some((path.clone(), page.clone())),
@@ -57,7 +57,7 @@ pub struct AllPages;
 impl Query for AllPages {
     type Output = Part;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let (documents, tags) = futures_util::join!(cx.get(DocumentPages), cx.get(TagPages));
         let mut pages = site_pages();
         pages.merge(&documents);
@@ -69,35 +69,35 @@ impl Query for AllPages {
 impl Query for Page {
     type Output = Rendered;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         match self {
-            Page::Front => front(&cx).await,
-            Page::Stream(stream) => index(&cx, stream).await,
+            Page::Front => front(cx).await,
+            Page::Stream(stream) => index(cx, stream).await,
             Page::Tags => {
                 let index = cx.get(TagIndex).await;
                 let tags: Vec<_> = (index.iter())
                     .map(|(tag, documents)| (tag.clone(), documents.len()))
                     .collect();
-                render(&cx, vec![], TagsPage(tags), views::tags::index).await
+                render(cx, vec![], TagsPage(tags), views::tags::index).await
             }
             Page::Tag(tag) => {
                 let documents = cx.get(TagMembers(tag.clone())).await;
                 let page = TagPage {
                     description: Option::clone(&*cx.get(TagDescription(tag.clone())).await),
-                    documents: listed(&cx, &documents).await,
+                    documents: listed(cx, &documents).await,
                     tag,
                 };
-                render(&cx, vec![], page, views::tags::tag).await
+                render(cx, vec![], page, views::tags::tag).await
             }
-            Page::Document(file) => document(&cx, file).await,
+            Page::Document(file) => document(cx, file).await,
             Page::Credits => {
                 let credits = DocumentFile::of_page(SitePage::Credits);
-                let errors = unreadable(&cx, &credits).await;
-                let page = document_page(&cx, credits, None).await;
-                render(&cx, errors, page, views::credits::index).await
+                let errors = unreadable(cx, &credits).await;
+                let page = document_page(cx, credits, None).await;
+                render(cx, errors, page, views::credits::index).await
             }
-            Page::NotFound => render(&cx, vec![], (), views::not_found::index).await,
-            Page::Moved(route) => render(&cx, vec![], route, views::page::redirect).await,
+            Page::NotFound => render(cx, vec![], (), views::not_found::index).await,
+            Page::Moved(route) => render(cx, vec![], route, views::page::redirect).await,
         }
     }
 }
@@ -124,7 +124,7 @@ struct DocumentPages;
 impl Query for DocumentPages {
     type Output = Part;
 
-    async fn run(self, cx: Cx) -> Self::Output {
+    async fn run(self, cx: &Cx) -> Self::Output {
         let mut pages = Part::default();
         let documents = cx.get(Catalogue).await;
         for document in &documents.in_sections {
