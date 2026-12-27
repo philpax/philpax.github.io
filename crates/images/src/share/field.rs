@@ -1,4 +1,4 @@
-//! A field of contour lines like the header's, drawn for the preview images.
+//! A field of contour lines like the header's, drawn for the share images.
 //!
 //! Multi-octave seeded value noise gives a height field; lines are drawn where
 //! it crosses evenly spaced levels, at a fixed pixel width regardless of slope.

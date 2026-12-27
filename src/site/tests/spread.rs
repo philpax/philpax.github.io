@@ -63,7 +63,7 @@ async fn body_edit_renders_only_that_page() {
     assert_eq!(site.rendered().await, ["blog/first-post/index.md"]);
 }
 
-/// Each edit gives it a new date, which nothing but its own preview image shows.
+/// Each edit gives it a new date, which nothing but its own share image shows.
 #[tokio::test(flavor = "multi_thread")]
 async fn edit_of_an_uncommitted_post_renders_only_that_page() {
     let site = TestSite::fixture();
