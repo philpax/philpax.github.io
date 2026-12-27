@@ -16,7 +16,7 @@ pub const DOCUMENT_NSID: &str = "site.standard.document";
 /// rejected with `Invalid record key for site.standard.publication: Invalid TID
 /// string format`. The key is a TID derived from the time the record was first
 /// created, and it lives here rather than being minted at publish time so the
-/// publication's AT-URI stays derivable from the DID alone. `paxsite-cli`'s tests
+/// publication's AT-URI stays derivable from the DID alone. The tests of `publisher`
 /// check that it parses as a [`Tid`](https://atproto.com/specs/tid) — note that a
 /// TID is base32-sortable (no `0`, `1`, `8` or `9`), so a plausible-looking string
 /// is not enough.

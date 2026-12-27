@@ -1,6 +1,5 @@
 use std::process::ExitCode;
 
-mod atproto;
 mod content;
 mod create;
 mod edit;

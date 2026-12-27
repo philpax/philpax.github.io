@@ -5,11 +5,13 @@ use std::path::Path;
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use inquire::Confirm;
-use paxsite_atproto::standard_site::{PUBLICATION_RKEY, Record};
+use paxsite_atproto::{
+    publisher::{Publication, PublicationRecord, Publisher},
+    standard_site::{PUBLICATION_RKEY, Record},
+};
 use paxsite_content::CONFIG;
 
 use crate::{
-    atproto::{Publication, PublicationRecord, Publisher},
     content::{Content, Document},
     prompts,
     util::edit_frontmatter,

@@ -1,4 +1,4 @@
-//! The site's standard.site records on its AT Protocol account. Only this module uses `jacquard`.
+//! Writes the site's standard.site records to its AT Protocol account.
 //!
 //! Uses a **localhost public OAuth client** (no private key, no hosted client
 //! metadata) scoped to just the standard.site collections, so a compromised
@@ -15,14 +15,11 @@ use std::{
 
 use anyhow::{Context, Result};
 use jacquard::{
-    api::{
-        com_atproto::repo::{
-            delete_record::DeleteRecord,
-            get_record::{GetRecord, GetRecordError, GetRecordResponse},
-            list_records::ListRecords,
-            put_record::PutRecord,
-        },
-        site_standard::{document::Document, publication},
+    api::com_atproto::repo::{
+        delete_record::DeleteRecord,
+        get_record::{GetRecord, GetRecordError, GetRecordResponse},
+        list_records::ListRecords,
+        put_record::PutRecord,
     },
     client::{Agent, FileAuthStore},
     common::{
@@ -49,23 +46,25 @@ use jacquard::{
     },
     prelude::{JacquardResolver, XrpcClient},
 };
-use paxsite_atproto::standard_site::{DOCUMENT_NSID, PUBLICATION_NSID, PUBLICATION_RKEY, Record};
+use jacquard_api::site_standard::{document::Document, publication};
 use serde::{Deserialize, Serialize};
 
+use crate::standard_site::{DOCUMENT_NSID, PUBLICATION_NSID, PUBLICATION_RKEY, Record};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Publication {
+pub struct Publication {
     pub url: String,
     pub name: String,
     pub description: Option<String>,
 }
 
-pub(crate) struct PublicationRecord {
+pub struct PublicationRecord {
     pub rkey: String,
     pub publication: Publication,
 }
 
 /// A logged-in account.
-pub(crate) struct Publisher {
+pub struct Publisher {
     agent: Agent<Session>,
     did: Did<Str>,
 }
@@ -285,11 +284,11 @@ fn rkey_of(uri: &str) -> Result<&str> {
 
 #[cfg(test)]
 mod tests {
-    use paxsite_atproto::standard_site::publication_uri;
     use paxsite_content::{Location, Source};
     use serde_json::json;
 
     use super::*;
+    use crate::standard_site::publication_uri;
 
     #[test]
     fn publication_rkey_is_a_valid_tid() {

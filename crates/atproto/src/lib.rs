@@ -2,4 +2,6 @@
 //! its own posts on [standard.site](https://standard.site/).
 
 pub mod bluesky;
+#[cfg(feature = "publish")]
+pub mod publisher;
 pub mod standard_site;

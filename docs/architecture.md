@@ -17,7 +17,7 @@ The root crate is in `src/`. It presents the content and runs the commands. All 
 |---|---|---|
 | `engine`, `engine-macros` | Running queries, reading files, and storing the results of slow work on disk. These crates contain nothing specific to the site. | |
 | `content` | The sections, the documents and their text, tags, links, summaries, and the configuration of the site | `engine`, `music` |
-| `atproto` | Bluesky posts and their archives, and standard.site records | `engine`, `content` |
+| `atproto` | Bluesky posts and their archives, standard.site records, and the client that writes the records | `engine`, `content` |
 | `fonts` | Finding the characters that each font needs, and cutting the fonts | `engine` |
 | `images` | Share images, previews of large images, and icons | `engine`, `fonts` |
 | `syntax` | Syntax highlighting | `engine` |
@@ -152,7 +152,7 @@ Redirects have three sources.
 
 The site shows an embedded Bluesky post from its archive. The archive is in the repository, in the directory of the document that embeds the post. If a component finds no archive, it reports the post as missing. `build` fetches missing posts before it renders the site. `serve` fetches them in the background. The engine then reads the new files in the same way as any other file. An existing archive is never replaced.
 
-The `atproto` crate defines the standard.site record of a post. A hash in the frontmatter of the post shows whether the published record is out of date. The record and the hash are computed from the same value.
+The `atproto` crate defines the standard.site record of a post. A hash in the frontmatter of the post shows whether the published record is out of date. The record and the hash are computed from the same value. With the feature `publish`, the crate also contains the client that logs in to the account and writes the records. Only `paxsite-cli` enables this feature, so the site is built without the OAuth client.
 
 ## Presentation
 

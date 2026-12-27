@@ -4461,6 +4461,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "jacquard",
+ "jacquard-api",
  "paxsite-content",
  "paxsite-engine",
  "paxsite-testing",
@@ -4489,14 +4491,10 @@ dependencies = [
  "anyhow",
  "chrono",
  "inquire",
- "jacquard",
  "paxsite-atproto",
  "paxsite-content",
  "paxsite-engine",
  "paxsite-testing",
- "reqwest",
- "serde",
- "serde_json",
  "tokio",
 ]
 
