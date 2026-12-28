@@ -3,6 +3,7 @@ use std::process::ExitCode;
 mod content;
 mod create;
 mod edit;
+mod music;
 mod notes;
 mod prompts;
 mod publish;
@@ -26,6 +27,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         Create,
         Edit,
         Publish,
+        UpdateMusic,
         PublishOne,
         Backfill,
         UpdatePublication,
@@ -35,6 +37,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         ("Create new content", Action::Create),
         ("Edit existing content", Action::Edit),
         ("Publish a draft", Action::Publish),
+        ("Update music library", Action::UpdateMusic),
         ("Publish one post to standard.site", Action::PublishOne),
         (publish::BACKFILL, Action::Backfill),
         (
@@ -50,6 +53,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         Action::Create => create::create_content(&root).await?,
         Action::Edit => edit::edit_content(&root).await?,
         Action::Publish => publish::publish_content(&root).await?,
+        Action::UpdateMusic => music::update_library(&root)?,
         Action::PublishOne => publish::publish_one_standard_site(&root).await?,
         Action::Backfill => publish::backfill_standard_site(&root).await?,
         Action::UpdatePublication => publish::update_publication(&root).await?,

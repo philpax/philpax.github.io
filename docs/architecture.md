@@ -23,7 +23,7 @@ The root crate is in `src/`. It presents the content and runs the commands. All 
 | `syntax` | Syntax highlighting | `engine` |
 | `bundle` | Stylesheets and scripts | `engine` |
 | `music`, `music-export` | The format of the music library, and its export from a private server | |
-| `cli` | `paxsite-cli`, which creates, edits and publishes posts | `content`, `atproto` |
+| `cli` | `paxsite-cli`, which creates, edits and publishes posts, and runs `music-export` | `content`, `atproto` |
 | `testing` | Temporary directories and other test helpers | |
 
 A share image is the image that other sites show for a link to a page (`og:image`).
