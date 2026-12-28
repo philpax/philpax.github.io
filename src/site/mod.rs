@@ -19,6 +19,7 @@ mod paths;
 mod previews;
 mod route;
 mod share_images;
+mod sitemap;
 mod static_files;
 #[cfg(test)]
 pub mod tests;

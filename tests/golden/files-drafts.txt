@@ -69,7 +69,9 @@ og-images/tags/music.png
 og-images/tags/news.png
 og-images/updates/small-news.png
 og-images/updates/with-pull-requests.png
+robots.txt
 scripts.js
+sitemap.xml
 styles.css
 tags/building/index.html
 tags/index.html

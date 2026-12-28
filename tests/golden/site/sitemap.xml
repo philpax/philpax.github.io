@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://philpax.me/blog/first-post/</loc></url>
+  <url><loc>https://philpax.me/blog/</loc></url>
+  <url><loc>https://philpax.me/blog/second-post/</loc></url>
+  <url><loc>https://philpax.me/credits/</loc></url>
+  <url><loc>https://philpax.me/experimental/demo/</loc></url>
+  <url><loc>https://philpax.me/</loc></url>
+  <url><loc>https://philpax.me/notes/</loc><lastmod>2025-01-10</lastmod></url>
+  <url><loc>https://philpax.me/notes/loose/untitled-thing/</loc><lastmod>2025-01-10</lastmod></url>
+  <url><loc>https://philpax.me/notes/media/music/</loc><lastmod>2025-01-10</lastmod></url>
+  <url><loc>https://philpax.me/notes/postcards/</loc><lastmod>2025-01-10</lastmod></url>
+  <url><loc>https://philpax.me/notes/projects/engine/</loc><lastmod>2025-02-20</lastmod></url>
+  <url><loc>https://philpax.me/notes/projects/</loc><lastmod>2025-01-10</lastmod></url>
+  <url><loc>https://philpax.me/notes/projects/tools/deep/</loc><lastmod>2025-01-10</lastmod></url>
+  <url><loc>https://philpax.me/notes/projects/tools/hammer/</loc><lastmod>2025-01-10</lastmod></url>
+  <url><loc>https://philpax.me/notes/projects/tools/</loc><lastmod>2025-01-10</lastmod></url>
+  <url><loc>https://philpax.me/tags/building/</loc></url>
+  <url><loc>https://philpax.me/tags/</loc></url>
+  <url><loc>https://philpax.me/tags/music/</loc></url>
+  <url><loc>https://philpax.me/tags/news/</loc></url>
+  <url><loc>https://philpax.me/updates/</loc></url>
+  <url><loc>https://philpax.me/updates/small-news/</loc></url>
+  <url><loc>https://philpax.me/updates/with-pull-requests/</loc></url>
+</urlset>

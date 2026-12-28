@@ -40,9 +40,12 @@ impl Built {
 }
 
 #[test]
-fn pages_and_feeds_match() {
+fn texts_match() {
     let site = Built::get();
-    let is_text = |path: &String| path.ends_with(".html") || path.ends_with(".rss");
+    let is_text = |path: &String| {
+        let extensions = [".html", ".rss", ".xml"];
+        extensions.iter().any(|end| path.ends_with(end)) || path == "robots.txt"
+    };
     let golden = golden().join("site");
     let paths: Vec<_> = files(&site.drafts).into_iter().filter(is_text).collect();
     if blessing() {

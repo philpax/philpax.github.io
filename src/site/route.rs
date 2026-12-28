@@ -93,6 +93,9 @@ pub enum Asset {
     Icon,
     Favicon,
     Feed(SectionId),
+    Sitemap,
+    /// Tells crawlers what they may visit, and where the sitemap is.
+    Robots,
     /// Points at the site's own standard.site record.
     Publication,
 }
@@ -105,6 +108,8 @@ impl Asset {
             Self::Icon => "/icon.png".to_string(),
             Self::Favicon => "/favicon.ico".to_string(),
             Self::Feed(section) => format!("/{}.rss", section.name),
+            Self::Sitemap => "/sitemap.xml".to_string(),
+            Self::Robots => "/robots.txt".to_string(),
             Self::Publication => format!("/.well-known/{}", standard_site::PUBLICATION_NSID),
         }
     }

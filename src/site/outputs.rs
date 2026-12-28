@@ -25,6 +25,7 @@ use super::{
     previews::previews,
     route::{Asset, Route},
     share_images::share_images,
+    sitemap,
     static_files::static_files,
 };
 
@@ -65,6 +66,7 @@ impl Output {
 pub enum TextOutput {
     Page(Page),
     Feed(SectionId),
+    Sitemap,
     Stylesheet,
     Script,
     /// This text, which depends on nothing.
@@ -175,6 +177,7 @@ pub async fn outputs(cx: &Cx) -> BTreeMap<OutputPath, Output> {
     let (pages, others) = futures_util::join!(cx.get(pages()), join_all(others));
     let mut files: Vec<_> = pages.values().cloned().collect();
     files.extend(feeds::files());
+    files.extend(sitemap::files());
     files.extend(bundles::files());
     let uri = Output::Text(TextOutput::Fixed(standard_site::publication_uri()));
     files.push(File::new(Asset::Publication.output(), uri, None));
@@ -212,6 +215,7 @@ pub async fn rendered_text(cx: &Cx, text: TextOutput) -> Arc<Rendered> {
     match text {
         TextOutput::Page(page) => cx.get(rendered_page(page)).await,
         TextOutput::Feed(section) => cx.get(feeds::feed(section)).await,
+        TextOutput::Sitemap => cx.get(sitemap::sitemap()).await,
         TextOutput::Stylesheet => cx.get(stylesheet()).await,
         TextOutput::Script => cx.get(bundles::script()).await,
         TextOutput::Fixed(text) => Arc::new(Rendered::new(text, BTreeSet::new())),

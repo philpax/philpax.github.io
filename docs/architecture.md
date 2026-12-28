@@ -158,11 +158,13 @@ The `atproto` crate defines the standard.site record of a post. A hash in the fr
 
 ### Published files
 
-`src/site/` contains one map of all published files. The key is the output path. The value is the source of the file: a page, a feed, the stylesheet, the script, a copy of a file, or a make. `build` writes the files in the map and deletes all other files in the output directory. `serve` responds to requests from the same map.
+`src/site/` contains one map of all published files. The key is the output path. The value is the source of the file: a page, a feed, the sitemap, the stylesheet, the script, a copy of a file, or a make. `build` writes the files in the map and deletes all other files in the output directory. `serve` responds to requests from the same map.
 
 A `Route` identifies a page. The URL, the output path, the URL of the share image and the section of the page are computed from the route. URLs, output paths and source paths have separate types. Each conversion between two of these types is one function.
 
 Two different files with the same output path are an error. The error names both sources. Two identical files with the same output path are allowed.
+
+The sitemap is computed from the same map. It lists every page, including the pages in `static/`, but no drafts, no redirects and not the page for unknown paths. `robots.txt` allows every crawler to visit every file, and names the sitemap.
 
 ### Pages
 
