@@ -72,6 +72,7 @@ pub fn page<'a>(context: ViewContext<'a>, info: PageInfo, content: Element<'a>) 
                 <title>{title}</title>
                 <meta charset="utf-8" />
                 <meta name="viewport" content="width=device-width, initial-scale=1" />
+                <meta name="description" content={info.description.clone()} />
                 {canonical_url.map(|url| html! { in bump;
                     <link rel="canonical" href={url} />
                 })}
