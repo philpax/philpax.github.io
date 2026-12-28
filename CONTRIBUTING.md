@@ -22,7 +22,7 @@
 
 `build` deletes every file in the output directory that is not part of the site. It refuses a directory that it did not create, unless the directory is empty.
 
-A server of the user may be running from the same checkout. An agent starts its own server with another `--port`, stops it afterwards, and builds into a temporary directory with `--out`.
+A server of the user is usually running from the same checkout. For edits to content, write the files and let the user view them in that server rather than running `build` or starting another server; check only the Markdown formatting, frontmatter and links.
 
 ## Checks
 
