@@ -1,7 +1,8 @@
 //! Exports the music library from a Navidrome server to `assets/baked/music.txt`
-//! (format in `paxsite-music`).
+//! (format in `paxsite-music`) and commits it.
 //!
-//! Usage: `cargo run -p music-export [-- <output path>]`
+//! Usage: `cargo run -p music-export [-- <output path>]`. An export to another
+//! path is not committed.
 //!
 //! Server and credentials come from Blackbird's config (`[server]`). The library
 //! is fetched over Subsonic; recent plays come from Navidrome's native scrobble
@@ -10,6 +11,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    process::Command,
 };
 
 use anyhow::Context as _;
@@ -24,13 +26,13 @@ const UNKNOWN_ALBUM: &str = "[Unknown Album]";
 /// Front page covers display at 2.5rem; this covers a 3x screen.
 const COVER_SIZE: usize = 128;
 const COVER_QUALITY: u8 = 85;
+const COMMIT_MESSAGE: &str = "music: update library";
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let output_path = std::env::args()
-        .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(LIBRARY_PATH));
+    let other_path = std::env::args().nth(1).map(PathBuf::from);
+    let is_for_site = other_path.is_none();
+    let output_path = other_path.unwrap_or_else(|| PathBuf::from(LIBRARY_PATH));
     let server = Config::load().server;
     let exported_at = Utc::now().trunc_subsecs(0);
 
@@ -135,6 +137,9 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("Failed to write to {}", output_path.display()))?;
     println!("Wrote {}", output_path.display());
 
+    if is_for_site {
+        commit(Path::new("."), &output_path)?;
+    }
     Ok(())
 }
 
@@ -226,6 +231,23 @@ fn file_stem(id: &str) -> String {
         .collect()
 }
 
+/// Commits the library and its covers, and nothing else that is staged.
+fn commit(root: &Path, library: &Path) -> anyhow::Result<()> {
+    let covers = covers_path(library);
+    // `git commit` alone would leave out new covers.
+    for arguments in [&["add"][..], &["commit", "-m", COMMIT_MESSAGE]] {
+        let status = Command::new("git")
+            .args(arguments)
+            .arg("--")
+            .args([library, &covers])
+            .current_dir(root)
+            .status()
+            .context("Failed to start Git")?;
+        anyhow::ensure!(status.success(), "git {} failed: {status}", arguments[0]);
+    }
+    Ok(())
+}
+
 /// Navidrome's native API (not Subsonic), for scrobble history.
 mod navidrome {
     use anyhow::Context as _;
@@ -311,6 +333,8 @@ mod navidrome {
 
 #[cfg(test)]
 mod tests {
+    use paxsite_testing::{TestDir, git};
+
     use super::*;
 
     fn track(title: &str) -> Track {
@@ -362,6 +386,57 @@ mod tests {
             .write_to(&mut jpeg, image::ImageFormat::Jpeg)
             .unwrap();
         assert_eq!(encode_cover(jpeg.get_ref()).unwrap(), *jpeg.get_ref());
+    }
+
+    #[test]
+    fn a_commit_has_the_export_and_nothing_else() {
+        let dir = TestDir::new("music-export");
+        let root = dir.path();
+        let library = Path::new(LIBRARY_PATH);
+        let covers = covers_path(library);
+        let write = |path: &Path, text: &str| std::fs::write(root.join(path), text).unwrap();
+        let output = |arguments: &[&str]| {
+            let output = Command::new("git")
+                .args(arguments)
+                .current_dir(root)
+                .output()
+                .unwrap();
+            String::from_utf8(output.stdout).unwrap()
+        };
+
+        git(root, &["init", "--quiet"]);
+        for (key, value) in [
+            ("user.name", "Test"),
+            ("user.email", "test@example.com"),
+            ("commit.gpgsign", "false"),
+            ("core.hooksPath", "/dev/null"),
+        ] {
+            git(root, &["config", key, value]);
+        }
+        std::fs::create_dir_all(root.join(&covers)).unwrap();
+        write(library, "old");
+        write(&covers.join("old.jpg"), "old");
+        write(Path::new("post.md"), "old");
+        git(root, &["add", "."]);
+        git(root, &["commit", "--quiet", "-m", "Start"]);
+
+        write(library, "new");
+        std::fs::remove_file(root.join(covers.join("old.jpg"))).unwrap();
+        write(&covers.join("new.jpg"), "a different cover");
+        write(Path::new("post.md"), "staged");
+        git(root, &["add", "post.md"]);
+        commit(root, library).unwrap();
+
+        assert_eq!(
+            output(&["show", "--no-renames", "--name-status", "--format=%s"]),
+            format!(
+                "{COMMIT_MESSAGE}\n\nM\t{}\nA\t{}\nD\t{}\n",
+                library.display(),
+                covers.join("new.jpg").display(),
+                covers.join("old.jpg").display()
+            )
+        );
+        assert_eq!(output(&["status", "--porcelain"]), "M  post.md\n");
     }
 
     #[test]

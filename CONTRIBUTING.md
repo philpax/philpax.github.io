@@ -18,7 +18,7 @@
 | `cargo watch -w src -w crates -w Cargo.toml -x serve` | The same, with a rebuild and a restart after each change to the Rust code. Requires `cargo-watch`. |
 | `cargo run --release -- build` | Builds the site into `public/`. `--out` selects another directory, and `--drafts` includes drafts. |
 | `cargo run -p paxsite-cli` | Creates, edits and publishes posts and notes, and updates the music library. |
-| `cargo run -p music-export` | Exports the music library. |
+| `cargo run -p music-export` | Exports the music library and commits it. |
 
 `build` deletes every file in the output directory that is not part of the site. It refuses a directory that it did not create, unless the directory is empty.
 
@@ -93,7 +93,7 @@ Some tests are slow and run only on request:
 
 ### Music library
 
-`assets/baked/music.txt` is an export from Navidrome 0.64 or later. "Update music library" in `paxsite-cli` runs `cargo run -p music-export`, which replaces it, and also updates the album covers in `assets/baked/static/music-covers/`. It reads the address of the server and the credentials from the configuration of Blackbird, `~/.config/blackbird/config.toml`. Commit both.
+`assets/baked/music.txt` is an export from Navidrome 0.64 or later. "Update music library" in `paxsite-cli` runs `cargo run -p music-export`, which replaces it, updates the album covers in `assets/baked/static/music-covers/`, and commits both. An export to another path, given as an argument, is not committed. The program reads the address of the server and the credentials from the configuration of Blackbird, `~/.config/blackbird/config.toml`.
 
 ### Gardens
 
