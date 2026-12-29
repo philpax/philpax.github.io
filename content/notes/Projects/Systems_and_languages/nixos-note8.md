@@ -1,5 +1,5 @@
 +++
-status = { kind = "done", year = 2018 }
+status = { kind = "done", year = 2026 }
 [taxonomies]
 tags = ["nixos", "hardware"]
 +++
