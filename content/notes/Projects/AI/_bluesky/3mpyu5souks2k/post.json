@@ -1,0 +1,28 @@
+{
+  "url": "https://bsky.app/profile/philpax.me/post/3mpyu5souks2k",
+  "author_display_name": "philpax",
+  "author_handle": "philpax.me",
+  "author_avatar_filename": "/_bluesky/avatars/philpax.me-568cad6a869ca053.webp",
+  "text": "will try hashtagging my projects now, even if it feels gauche\n\nanyhow, I just got the electricity bill for the last month\n\nsuffice to say, there is a measurable cost to running two 3090s at full load for 8 hour stretches almost every night, and it is not small #zuihitsu",
+  "facets": [
+    {
+      "byte_start": 261,
+      "byte_end": 270,
+      "features": [
+        {
+          "Tag": {
+            "tag": "zuihitsu"
+          }
+        }
+      ]
+    }
+  ],
+  "created_at": "2026-07-06T19:46:24.575Z",
+  "like_count": 7,
+  "reply_count": 0,
+  "repost_count": 0,
+  "quote_count": 0,
+  "fetched_at": "2027-01-01T17:43:20.868669355+00:00",
+  "images": [],
+  "video": null
+}

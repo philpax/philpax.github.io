@@ -15,3 +15,13 @@ At the time of writing, I am working on a much stronger expression of this metho
 As an additional design constraint, zuihitsu is designed to target models that can be run at home. I find it difficult to trust agents running on remote models[^weights]: you do not know who's listening in, and the underlying model could be altered, replaced, or removed at any moment.
 
 [^weights]: Or as stated more pithily: _not your weights, not your waifu_. (For the avoidance of doubt, I do not date my agents.)
+
+## Media
+
+<BlueskyPost post="https://bsky.app/profile/philpax.me/post/3mpvqrz6pp223" />
+
+<BlueskyPost post="https://bsky.app/profile/philpax.me/post/3mpyu5souks2k" />
+
+<BlueskyPost post="https://bsky.app/profile/philpax.me/post/3mqbqartvxc2l" />
+
+<BlueskyPost post="https://bsky.app/profile/philpax.me/post/3mqscnaxxck2f" />

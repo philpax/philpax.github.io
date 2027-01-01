@@ -1,0 +1,35 @@
+{
+  "url": "https://bsky.app/profile/philpax.me/post/3mqscnaxxck2f",
+  "author_display_name": "philpax",
+  "author_handle": "philpax.me",
+  "author_avatar_filename": "/_bluesky/avatars/philpax.me-568cad6a869ca053.webp",
+  "text": "finally got the Discord connector working for #zuihitsu last night, had my first multi-user conversation, and proceeded to discover 5 issues within the span of 20 minutes. sigh\n\nstill! it's real! the world's most overengineered social agent talks!",
+  "facets": [
+    {
+      "byte_start": 46,
+      "byte_end": 55,
+      "features": [
+        {
+          "Tag": {
+            "tag": "zuihitsu"
+          }
+        }
+      ]
+    }
+  ],
+  "created_at": "2026-07-16T22:42:08.714Z",
+  "like_count": 7,
+  "reply_count": 0,
+  "repost_count": 0,
+  "quote_count": 0,
+  "fetched_at": "2027-01-01T17:43:22.207791153+00:00",
+  "images": [
+    {
+      "filename": "_bluesky/3mqscnaxxck2f/image-0.webp",
+      "alt": "zuihitsu issue list: a whole bunch of issues in \"Ready\"",
+      "width": 932,
+      "height": 1230
+    }
+  ],
+  "video": null
+}
