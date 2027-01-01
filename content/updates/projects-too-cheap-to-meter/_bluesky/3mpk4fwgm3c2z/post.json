@@ -1,0 +1,27 @@
+{
+  "url": "https://bsky.app/profile/philpax.me/post/3mpk4fwgm3c2z",
+  "author_display_name": "philpax",
+  "author_handle": "philpax.me",
+  "author_avatar_filename": "/_bluesky/avatars/philpax.me-568cad6a869ca053.webp",
+  "text": "niriad with sway-inspired* tabs and tiling coming to a NixOS overlay of your own construction soon\n\n*: it is extraordinary what you can do by pointing an agent at another codebase and telling it to figure out how it works",
+  "facets": [],
+  "created_at": "2026-06-30T23:04:10.793Z",
+  "like_count": 2,
+  "reply_count": 0,
+  "repost_count": 0,
+  "quote_count": 0,
+  "fetched_at": "2027-01-01T17:43:25.106763067+00:00",
+  "images": [],
+  "video": {
+    "playlist": "https://video.bsky.app/watch/did%3Aplc%3Awamidydbgu3u6fk3yckaglnz/bafkreifdjwvtwgk3zha5ojfsqjnzmwjz3v3yjwflztzhcaeq5vz6t3lhvy/playlist.m3u8",
+    "thumbnail": {
+      "filename": "_bluesky/3mpk4fwgm3c2z/poster.jpg",
+      "alt": "",
+      "width": 1920,
+      "height": 1080
+    },
+    "alt": "",
+    "width": 1920,
+    "height": 1080
+  }
+}
