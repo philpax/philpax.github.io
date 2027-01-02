@@ -59,7 +59,7 @@ async fn posts_and_pages_that_are_not_there() {
         let error = format!("error: {directory}: there is no such directory");
         assert_eq!(errors_after(|site| site.remove(directory)).await, [error]);
     }
-    let media = "content/notes/Projects/_bluesky/3abcxyz/poster.png";
+    let media = "content/_bluesky/posts/example.test/3abcxyz/poster.png";
     assert_eq!(
         errors_after(|site| site.remove(media)).await,
         [format!(

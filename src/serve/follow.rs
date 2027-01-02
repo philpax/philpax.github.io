@@ -3,8 +3,6 @@
 use std::{collections::BTreeSet, path::PathBuf, time::Duration};
 
 use futures_util::future::join_all;
-use paxsite_atproto::bluesky::MissingPost;
-use paxsite_content::Location;
 use paxsite_engine::Make as _;
 use paxsite_images::icon::Icon;
 use tokio::{
@@ -15,7 +13,7 @@ use tokio::{
 use super::{OnSettled, Server, watcher::Changes};
 use crate::{
     gardens::Garden,
-    site::{Output, everything, outputs},
+    site::{MissingPosts, Output, everything, outputs},
 };
 
 /// What belongs to the one task that follows the files. Nothing else tells the graph of changes.
@@ -32,31 +30,26 @@ impl Server {
             on_settled,
         } = follower;
         let mut fetch: Option<Fetch> = None;
-        // The posts not to fetch again, whether or not that worked, until a document beside them is
-        // saved.
-        let mut asked = BTreeSet::new();
+        let mut posts = Posts::default();
         loop {
             let may_fetch = fetch.is_none();
             // The next change drops the work that is still to be done for the last one.
             tokio::select! {
                 paths = changes.next() => {
                     let paths = paths?;
-                    // Only documents count, since fetching writes other files beside them.
-                    let documents = paths.iter().filter(|path| Location::of(path).is_some());
-                    let saved: BTreeSet<_> = documents.filter_map(|path| path.parent()).collect();
-                    asked.retain(|missing: &MissingPost| !saved.contains(&*missing.post.directory));
+                    posts.saved.extend(paths.iter().cloned());
                     self.change(paths);
                 }
                 fetched = finish(&mut fetch) => if let Some(fetch) = fetch.take() {
                     let error = fetched.as_ref().err().map(|error| format!("{error:#}"));
-                    self.errors.post_fetched(fetch.post, error);
+                    self.errors.post_fetched(fetch.url, error);
                     self.change(fetched.unwrap_or_default());
                 },
-                missing = self.catch_up(may_fetch, &asked, &on_settled) => {
-                    asked.insert(missing.clone());
-                    let (network, post) = (self.site.network().clone(), missing.post.clone());
+                url = self.catch_up(may_fetch, &mut posts, &on_settled) => {
+                    let network = self.site.network().clone();
+                    let post = url.clone();
                     fetch = Some(Fetch {
-                        post: missing,
+                        url,
                         // A task of its own, so that no change stops it.
                         task: spawn_blocking(move || network.archive_post(&post)),
                     });
@@ -71,21 +64,18 @@ impl Server {
     }
 
     /// Does everything that a change calls for, the most urgent first, and then waits for ever.
-    /// Returns only if there is a post to fetch. `asked` are those not to fetch again.
-    async fn catch_up(
-        &self,
-        may_fetch: bool,
-        asked: &BTreeSet<MissingPost>,
-        on_settled: &OnSettled,
-    ) -> MissingPost {
+    /// Returns only if there is a post to fetch.
+    async fn catch_up(&self, may_fetch: bool, posts: &mut Posts, on_settled: &OnSettled) -> String {
         // The pages that are open come first. Each reloads as soon as it is ready.
         join_all(self.open.paths().iter().map(|path| self.page_at(path))).await;
         let missing = self.check_site().await;
         if let Some(change) = self.log.end() {
             change.print(self.is_verbose);
         }
-        if may_fetch && let Some(missing) = missing.into_iter().find(|post| !asked.contains(post)) {
-            return missing;
+        posts.checked(&missing);
+        if may_fetch && let Some(url) = missing.into_keys().find(|url| !posts.asked.contains(url)) {
+            posts.asked.insert(url.clone());
+            return url;
         }
         on_settled(self.site.engine().revision());
         // Only once nothing has changed for a while.
@@ -95,7 +85,7 @@ impl Server {
     }
 
     /// Brings the rest of the site up to date, and tells its errors. Gives the posts to fetch.
-    async fn check_site(&self) -> BTreeSet<MissingPost> {
+    async fn check_site(&self) -> MissingPosts {
         let engine = self.site.engine();
         let problems = self.site.problems(everything()).await;
         let missing = self.site.missing_posts().await;
@@ -121,10 +111,29 @@ impl Server {
 
 // --- Private implementation details ---
 
+#[derive(Default)]
+struct Posts {
+    /// URLs attempted while still missing. A save of a referring document permits another attempt.
+    asked: BTreeSet<String>,
+    /// Paths reported by the watcher since the last check.
+    saved: BTreeSet<PathBuf>,
+}
+
+impl Posts {
+    fn checked(&mut self, missing: &MissingPosts) {
+        self.asked.retain(|url| {
+            missing
+                .get(url)
+                .is_some_and(|documents| documents.is_disjoint(&self.saved))
+        });
+        self.saved.clear();
+    }
+}
+
 /// A Bluesky post that is being fetched. Only one is at a time, since posts by one author share the
 /// file of their picture.
 struct Fetch {
-    post: MissingPost,
+    url: String,
     /// Gives the files that it wrote.
     task: JoinHandle<anyhow::Result<Vec<PathBuf>>>,
 }

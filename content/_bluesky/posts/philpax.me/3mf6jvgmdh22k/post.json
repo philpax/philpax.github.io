@@ -1,0 +1,35 @@
+{
+  "url": "https://bsky.app/profile/philpax.me/post/3mf6jvgmdh22k",
+  "author_display_name": "philpax",
+  "author_handle": "philpax.me",
+  "author_avatar_filename": "/_bluesky/avatars/philpax.me-568cad6a869ca053.webp",
+  "text": "took a hot minute, but I got around to printing and blu-tacking every card 🎉\n\npretty happy with how it turned out! will definitely experiment with black posterboard or such for the next time I have to assemble it\n\nmethodology here: philpax.me/notes/person...",
+  "facets": [
+    {
+      "byte_start": 235,
+      "byte_end": 261,
+      "features": [
+        {
+          "Link": {
+            "uri": "https://philpax.me/notes/personal/every-city-that-ive-visited-as-a-postcard/"
+          }
+        }
+      ]
+    }
+  ],
+  "created_at": "2026-02-19T02:21:36.569Z",
+  "like_count": 14,
+  "reply_count": 1,
+  "repost_count": 2,
+  "quote_count": 0,
+  "fetched_at": "2027-01-01T17:43:24.406018498+00:00",
+  "images": [
+    {
+      "filename": "/_bluesky/posts/philpax.me/3mf6jvgmdh22k/image-0.webp",
+      "alt": "27 photo postcards, arranged in a 3-row 10-column layout, depicting the maps of, in order: Melbourne, Sydney, Bangalore, Bangkok, Christchurch, Queenstown, Stockholm, Tokyo, Osaka, Kyoto, Berlin, New York, Washington, Brisbane, Adelaide, Gothenburg, Barcelona, London, San Francisco, Oslo, Bergen, Palermo, Zurich, Paris, Prague, Lisbon, Brussels",
+      "width": 2000,
+      "height": 1124
+    }
+  ],
+  "video": null
+}

@@ -7,13 +7,15 @@ use serde::Deserialize;
 use super::{A, AProps, Component};
 use crate::views::tree::{Loading, Origin, Rendering};
 
-/// `<BlueskyPost post="https://bsky.app/profile/handle/post/rkey" />`, from its archive in the
-/// directory of the document. If there is none, this reports it as a [`MissingPost`], and shows a
-/// link to it for now.
+/// `<BlueskyPost post="https://bsky.app/profile/handle/post/rkey" />` shows a post from the shared
+/// archive. If the archive is missing, the component reports a [`MissingPost`] and links to the post.
+/// The `posteronly` attribute shows the video thumbnail without a player.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BlueskyPost {
     pub post: String,
+    #[serde(default, rename = "posteronly")]
+    poster_only: bool,
 }
 
 impl BlueskyPost {
@@ -28,14 +30,13 @@ impl Component for BlueskyPost {
     const IS_BLOCK: bool = true;
 
     async fn load(&self, loading: &Loading<'_>) -> Result<Self::Loaded, String> {
-        let post = loading.reference(&self.post);
-        match &*loading.cx.get(bluesky_post(post.clone())).await {
+        match &*loading.cx.get(bluesky_post(self.post.clone())).await {
             Embed::Archived(post) => Ok(Some(with_urls(post, loading.origin))),
             Embed::Missing => {
                 let url = &self.post;
                 loading.warn(format!("the Bluesky post {url} has not been fetched yet"));
                 loading.cx.report(MissingPost {
-                    post,
+                    url: url.clone(),
                     document: loading.origin.source_path().to_path_buf(),
                 });
                 Ok(None)
@@ -51,7 +52,7 @@ impl Component for BlueskyPost {
         _: Element<'a>,
     ) -> Element<'a> {
         match post {
-            Some(post) => card(bump, post),
+            Some(post) => card(bump, post, self.poster_only),
             None => placeholder(bump, &self.post),
         }
     }
@@ -59,6 +60,7 @@ impl Component for BlueskyPost {
 
 // --- Private implementation details ---
 
+/// Archive filenames are root-relative. Feeds need absolute URLs.
 fn with_urls(post: &BlueskyPostData, origin: Origin) -> BlueskyPostData {
     let mut post = post.clone();
     let avatar = post.author_avatar_filename.iter_mut();
@@ -81,8 +83,8 @@ fn placeholder<'bump>(bump: &'bump Bump, url: &str) -> Element<'bump> {
     }
 }
 
-/// An archived post. Its images are local, but its video is streamed from Bluesky.
-fn card<'bump>(bump: &'bump Bump, post: &BlueskyPostData) -> Element<'bump> {
+/// An archived post with local images and optional video streamed from Bluesky.
+fn card<'bump>(bump: &'bump Bump, post: &BlueskyPostData, poster_only: bool) -> Element<'bump> {
     let avatar = post.author_avatar_filename.as_ref().map(|filename| {
         paxhtml::html! { in bump; <img src={filename.as_str()} alt="" /> }
     });
@@ -91,6 +93,11 @@ fn card<'bump>(bump: &'bump Bump, post: &BlueskyPostData) -> Element<'bump> {
         .unwrap_or(&post.author_handle);
     let posted_at = iso_datetime(&post.created_at);
     let archived_at = iso_datetime(&post.fetched_at);
+    let poster = post
+        .video
+        .as_ref()
+        .filter(|_| poster_only)
+        .and_then(|video| video.thumbnail.as_ref());
 
     paxhtml::html! { in bump;
         <figure class="social-card embed">
@@ -104,9 +111,9 @@ fn card<'bump>(bump: &'bump Bump, post: &BlueskyPostData) -> Element<'bump> {
                 </A>
             </header>
             <blockquote>{render_rich_text(bump, &post.text, &post.facets)}</blockquote>
-            {(!post.images.is_empty()).then(|| paxhtml::html! { in bump;
+            {(!post.images.is_empty() || poster.is_some()).then(|| paxhtml::html! { in bump;
                 <div class="social-card-images">
-                    #{post.images.iter().enumerate().map(|(index, image)| paxhtml::html! { in bump;
+                    #{post.images.iter().chain(poster).enumerate().map(|(index, image)| paxhtml::html! { in bump;
                         <a href={image.filename.as_str()}
                             {image.alt.trim().is_empty().then(|| paxhtml::Attribute::new(bump, "aria-label", &format!("View image {}", index + 1)))}>
                             <img src={image.filename.as_str()} alt={image.alt.as_str()} loading="lazy"
@@ -116,7 +123,7 @@ fn card<'bump>(bump: &'bump Bump, post: &BlueskyPostData) -> Element<'bump> {
                     })}
                 </div>
             })}
-            {post.video.as_ref().map(|video| paxhtml::html! { in bump;
+            {post.video.as_ref().filter(|_| !poster_only).map(|video| paxhtml::html! { in bump;
                 <div class="social-card-video">
                     <video controls playsinline preload="none" dataHls={video.playlist.as_str()}
                         tabindex="0"
@@ -233,14 +240,14 @@ mod tests {
 
     fn render_from(post: &BlueskyPostData, origin: Origin) -> String {
         let bump = Bump::new();
-        paxhtml::Document::new(&bump, [card(&bump, &with_urls(post, origin))])
+        paxhtml::Document::new(&bump, [card(&bump, &with_urls(post, origin), false)])
             .write_to_string()
             .unwrap()
     }
 
     fn image() -> BlueskyImage {
         BlueskyImage {
-            filename: "_bluesky/123/image-0.webp".into(),
+            filename: "/_bluesky/posts/example.test/123/image-0.png".into(),
             alt: "An image <&>".into(),
             width: Some(1280),
             height: Some(720),
@@ -252,8 +259,8 @@ mod tests {
         let mut post = post();
         post.images.push(image());
         let html = render(&post);
-        assert!(html.contains("href=\"_bluesky/123/image-0.webp\""));
-        assert!(html.contains("src=\"_bluesky/123/image-0.webp\""));
+        assert!(html.contains("href=\"/_bluesky/posts/example.test/123/image-0.png\""));
+        assert!(html.contains("src=\"/_bluesky/posts/example.test/123/image-0.png\""));
         assert!(html.contains("alt=\"An image &lt;&amp;&gt;\""));
         assert!(html.contains("loading=\"lazy\""));
         assert!(html.contains("width=\"1280\""));
@@ -274,7 +281,7 @@ mod tests {
         });
         let html = render(&post);
         assert!(html.contains("data-hls=\"https://video.bsky.app/playlist.m3u8\""));
-        assert!(html.contains("poster=\"_bluesky/123/image-0.webp\""));
+        assert!(html.contains("poster=\"/_bluesky/posts/example.test/123/image-0.png\""));
         assert!(html.contains("aria-label=\"A video &lt;&amp;&gt;\""));
         assert!(html.contains("preload=\"none\""));
         assert!(html.contains("controls"));
@@ -297,7 +304,7 @@ mod tests {
             height: None,
         });
         let html = render_from(&post, Origin::feed(Path::new(NOTE)));
-        let image = "https://philpax.me/notes/a/_bluesky/123/image-0.webp";
+        let image = "https://philpax.me/_bluesky/posts/example.test/123/image-0.png";
         for expected in [
             "src=\"https://philpax.me/_bluesky/avatars/a.png\"".to_string(),
             format!("href=\"{image}\""),

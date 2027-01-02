@@ -11,7 +11,7 @@ use std::{
 use anyhow::Context as _;
 use chrono::DateTime;
 use paxsite_atproto::bluesky::{PostUrl, archive_path, parse_archive};
-use paxsite_content::{Git, HEAD, Reference, Settings, testing::TestRepository};
+use paxsite_content::{Git, HEAD, Settings, testing::TestRepository};
 use paxsite_engine::{
     AnyQuery, Diagnostic, Disk as _, Event, Limits, LocalDisk, MemoryDisk, Query, Revision,
 };
@@ -192,12 +192,12 @@ impl Files {
 }
 
 impl Network for Files {
-    fn archive_post(&self, reference: &Reference) -> anyhow::Result<Vec<PathBuf>> {
-        let post = PostUrl::parse(&reference.url)?;
-        let path = archive_path(&reference.directory, post);
+    fn archive_post(&self, url: &str) -> anyhow::Result<Vec<PathBuf>> {
+        let post = PostUrl::parse(url)?;
+        let path = archive_path(post);
         let posts = self.posts.lock().unwrap().clone();
-        let archive = posts.get(&reference.url).context("nobody posted that")?;
-        let mut files = parse_archive(archive, post)?.media(&reference.directory);
+        let archive = posts.get(url).context("nobody posted that")?;
+        let mut files = parse_archive(archive, post)?.media();
         for file in &files {
             self.disk.write(file, "media");
         }

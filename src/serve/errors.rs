@@ -7,14 +7,13 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use paxsite_atproto::bluesky::MissingPost;
 use paxsite_content::Location;
 use paxsite_engine::{Artifact, Diagnostic, Made};
 use tokio::sync::watch;
 
 use super::{Server, live::News};
 use crate::{
-    site::{Output, OutputPath, outputs},
+    site::{MissingPosts, Output, OutputPath, outputs},
     util,
 };
 
@@ -38,23 +37,21 @@ impl Errors {
         &self,
         found: BTreeSet<Diagnostic>,
         outputs: &BTreeMap<OutputPath, Output>,
-        missing: &BTreeSet<MissingPost>,
+        missing: &MissingPosts,
     ) {
         self.change(|known| {
             known.site = found;
             (known.failed).retain(|path, failed| is_wanted(outputs, path, &failed.artifact));
-            (known.posts).retain(|post, _| missing.contains(post));
+            known.posts.retain(|url, _| missing.contains_key(url));
+            known.missing.clone_from(missing);
         });
     }
 
     /// `error` is why a post couldn't be fetched, if it couldn't.
-    pub fn post_fetched(&self, post: MissingPost, error: Option<String>) {
+    pub fn post_fetched(&self, url: String, error: Option<String>) {
         self.change(|known| match error {
-            Some(error) => {
-                let error = Diagnostic::error(&post.document, error);
-                known.posts.insert(post, error);
-            }
-            None => _ = known.posts.remove(&post),
+            Some(error) => _ = known.posts.insert(url, error),
+            None => _ = known.posts.remove(&url),
         });
     }
 
@@ -127,8 +124,10 @@ struct Known {
     site: BTreeSet<Diagnostic>,
     /// The slow work that failed, by the output it was for.
     failed: BTreeMap<OutputPath, Failed>,
-    /// The posts that couldn't be fetched.
-    posts: BTreeMap<MissingPost, Diagnostic>,
+    /// The missing posts in the last site check.
+    missing: MissingPosts,
+    /// Fetch failures by URL.
+    posts: BTreeMap<String, String>,
 }
 
 struct Failed {
@@ -139,8 +138,19 @@ struct Failed {
 impl Known {
     fn all(&self) -> BTreeSet<Diagnostic> {
         let failed = self.failed.values().map(|failed| &failed.error);
-        let all = self.site.iter().chain(failed).chain(self.posts.values());
-        all.cloned().collect()
+        let posts = self.posts.iter().flat_map(|(url, error)| {
+            self.missing
+                .get(url)
+                .into_iter()
+                .flatten()
+                .map(|document| Diagnostic::error(document, error.clone()))
+        });
+        self.site
+            .iter()
+            .chain(failed)
+            .cloned()
+            .chain(posts)
+            .collect()
     }
 }
 

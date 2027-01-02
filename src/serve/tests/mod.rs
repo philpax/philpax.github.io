@@ -18,7 +18,6 @@ use std::{
 use futures_util::{SinkExt as _, StreamExt as _};
 use parking_lot::Mutex;
 use paxsite_atproto::bluesky::{PostUrl, archive_path};
-use paxsite_content::Reference;
 use paxsite_engine::{Entries, FileState, Readable};
 use paxsite_testing::{TestDir, copy_fixture, git};
 use reqwest::{StatusCode, redirect::Policy};
@@ -352,7 +351,10 @@ struct Fetcher {
 
 impl Fetcher {
     async fn serve() -> (TestServer, Arc<Self>) {
-        let directory = TestServer::directory();
+        Self::over(TestServer::directory()).await
+    }
+
+    async fn over(directory: TestDir) -> (TestServer, Arc<Self>) {
         let fetcher = Arc::new(Self {
             disk: LocalDisk {
                 root: directory.path().into(),
@@ -369,7 +371,7 @@ impl Fetcher {
 
     /// Lets [`NEW_POST`] be fetched.
     fn publish(&self, server: &TestServer) {
-        let post = server.read("content/notes/Projects/_bluesky/3abcxyz/post.json");
+        let post = server.read("content/_bluesky/posts/example.test/3abcxyz/post.json");
         let post = post
             .replace("An archived post", "A new post")
             .replace("3abcxyz", "3new");
@@ -406,13 +408,13 @@ impl Disk for Fetcher {
 }
 
 impl Network for Fetcher {
-    fn archive_post(&self, post: &Reference) -> anyhow::Result<Vec<PathBuf>> {
+    fn archive_post(&self, url: &str) -> anyhow::Result<Vec<PathBuf>> {
         self.asked.fetch_add(1, Ordering::Relaxed);
         wait_while(&self.is_slow);
-        assert!(!post.url.ends_with("3panic"), "this is a test");
+        assert!(!url.ends_with("3panic"), "this is a test");
         let posts = self.posts.lock().clone();
-        let archive = posts.get(&post.url).context("nobody posted that")?;
-        let path = archive_path(&post.directory, PostUrl::parse(&post.url)?);
+        let archive = posts.get(url).context("nobody posted that")?;
+        let path = archive_path(PostUrl::parse(url)?);
         let file = self.disk.root.join(&path);
         std::fs::create_dir_all(file.parent().unwrap())?;
         let media = ["image-0.png", "poster.png"];

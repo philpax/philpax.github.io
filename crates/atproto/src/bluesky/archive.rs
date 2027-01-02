@@ -8,11 +8,11 @@ use std::{
 };
 
 use anyhow::Context;
+use paxsite_content::{ARCHIVE_DIRECTORY, CONTENT_DIR};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::url::PostUrl;
-use paxsite_content::{ARCHIVE_DIRECTORY, CONTENT_DIR};
 
 /// A post as it was when it was archived.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,7 +36,7 @@ pub struct BlueskyPostData {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlueskyImage {
-    /// From the directory of the document that embeds the post.
+    /// The root-relative URL of the image.
     pub filename: String,
     pub alt: String,
     pub width: Option<u32>,
@@ -68,7 +68,7 @@ pub enum FacetFeature {
 }
 
 impl BlueskyPostData {
-    /// Per-post assets, relative to the document's source directory.
+    /// The root-relative URLs of the post's images and video poster.
     pub fn local_asset_filenames(&self) -> impl Iterator<Item = &str> {
         let poster = self
             .video
@@ -84,29 +84,29 @@ impl BlueskyPostData {
         Some(Path::new(url.strip_prefix('/').unwrap_or(url)))
     }
 
-    /// Every file that the post needs besides its archive, for the documents in `directory`. All
-    /// paths are from the site root.
-    pub fn media(&self, directory: &Path) -> Vec<PathBuf> {
-        let assets = self
-            .local_asset_filenames()
-            .map(|name| directory.join(name));
-        let avatar = self.avatar_path();
-        let avatar = avatar.map(|avatar| Path::new(CONTENT_DIR).join(avatar));
-        assets.chain(avatar).collect()
+    /// The post's images, video poster, and avatar, as repository-relative paths under `content/`.
+    pub fn media(&self) -> Vec<PathBuf> {
+        self.local_asset_filenames()
+            .chain(self.author_avatar_filename.as_deref())
+            .map(content_path)
+            .collect()
     }
 }
 
-pub fn archive_path(directory: &Path, post: PostUrl) -> PathBuf {
-    directory
-        .join(ARCHIVE_DIRECTORY)
-        .join(post.rkey)
-        .join("post.json")
+/// The repository-relative path of the post's archive.
+pub fn archive_path(post: PostUrl) -> PathBuf {
+    content_path(&asset_name(post, "post.json"))
 }
 
-/// Fails if the archive names a file outside of the post's own directory and that of the avatars.
-/// Whether the files are there isn't checked.
+/// Checks the post URL and confines image paths to the post and avatar directories.
+/// Does not check that the files exist.
 pub fn parse_archive(text: &str, post: PostUrl) -> anyhow::Result<BlueskyPostData> {
     let data: BlueskyPostData = serde_json::from_str(text).context("can't read its archive")?;
+    anyhow::ensure!(
+        data.url == post.url,
+        "its archive is for a different Bluesky URL: {}",
+        data.url
+    );
     let own = asset_name(post, "");
     let is_own = data
         .local_asset_filenames()
@@ -152,7 +152,10 @@ pub(super) const IMAGE_KINDS: [ImageKind; 4] = [
 ];
 
 pub(super) fn asset_name(post: PostUrl, file: &str) -> String {
-    format!("{ARCHIVE_DIRECTORY}/{}/{file}", post.rkey)
+    format!(
+        "/{ARCHIVE_DIRECTORY}/posts/{}/{}/{file}",
+        post.author, post.rkey
+    )
 }
 
 /// Stores an author's picture in the site at `root`, and gives its URL. The name is a hash of what
@@ -265,6 +268,10 @@ pub(super) fn ensure_regular_file(path: &Path) -> anyhow::Result<()> {
 /// The pictures of authors, from the root of the content and of the site alike.
 const AVATAR_DIRECTORY: &str = "_bluesky/avatars";
 
+fn content_path(url: &str) -> PathBuf {
+    Path::new(CONTENT_DIR).join(url.trim_start_matches('/'))
+}
+
 /// Whether `name` is the name of an image file, without any directory.
 fn is_image_name(name: &str) -> bool {
     let is_safe = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_' | b'~');
@@ -282,6 +289,7 @@ fn read_regular_file(path: &Path) -> anyhow::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use paxsite_content::testing::TestContent;
     use paxsite_testing::TestDir;
 
     use super::*;
@@ -324,12 +332,12 @@ mod tests {
             quote_count: 1,
             fetched_at: "2025-01-02T00:00:00Z".into(),
             images: vec![
-                image("_bluesky/3test/image-0.png"),
-                image("_bluesky/3test/image-1.png"),
+                image("/_bluesky/posts/example.test/3test/image-0.png"),
+                image("/_bluesky/posts/example.test/3test/image-1.png"),
             ],
             video: Some(BlueskyVideo {
                 playlist: "https://video.test/stream/playlist.m3u8".into(),
-                thumbnail: Some(image("_bluesky/3test/poster.jpg")),
+                thumbnail: Some(image("/_bluesky/posts/example.test/3test/poster.jpg")),
                 alt: String::new(),
                 width: None,
                 height: None,
@@ -342,26 +350,66 @@ mod tests {
     }
 
     #[test]
-    fn local_assets_are_the_images_and_the_video_poster() {
+    fn the_archive_path_preserves_the_url_author() {
+        assert_eq!(
+            archive_path(post()),
+            Path::new("content/_bluesky/posts/example.test/3test/post.json")
+        );
+        let did = PostUrl::parse("https://bsky.app/profile/did:plc:test/post/3test").unwrap();
+        assert_eq!(
+            archive_path(did),
+            Path::new("content/_bluesky/posts/did:plc:test/3test/post.json")
+        );
+        assert_eq!(
+            asset_name(did, "image-0.png"),
+            "/_bluesky/posts/did:plc:test/3test/image-0.png"
+        );
+    }
+
+    #[test]
+    fn media_lists_repository_paths_for_images_the_poster_and_the_avatar() {
         let mut data = archived();
         let assets = [
-            "_bluesky/3test/image-0.png",
-            "_bluesky/3test/image-1.png",
-            "_bluesky/3test/poster.jpg",
+            "/_bluesky/posts/example.test/3test/image-0.png",
+            "/_bluesky/posts/example.test/3test/image-1.png",
+            "/_bluesky/posts/example.test/3test/poster.jpg",
         ];
         assert_eq!(data.local_asset_filenames().collect::<Vec<_>>(), assets);
-        // The avatar is not beside the documents, but still one of the post's files.
-        let media = data.media(Path::new("content/notes"));
-        let (avatar, others) = media.split_last().unwrap();
         assert_eq!(
-            others,
-            assets.map(|name| Path::new("content/notes").join(name))
+            data.media(),
+            [assets[0], assets[1], assets[2], AVATAR]
+                .map(|url| PathBuf::from(format!("content{url}")))
         );
-        assert_eq!(avatar, &PathBuf::from(format!("content{AVATAR}")));
 
         data.images.clear();
         data.video.as_mut().unwrap().thumbnail = None;
-        assert_eq!(data.local_asset_filenames().count(), 0);
+        assert_eq!(data.media(), [PathBuf::from(format!("content{AVATAR}"))]);
+    }
+
+    #[tokio::test]
+    async fn queries_find_the_shared_archive_and_report_missing_media() {
+        use super::super::{Embed, bluesky_post, missing_media};
+
+        let site = TestContent::of(&[]);
+        let post_query = || bluesky_post(POST_URL);
+        let media_query = || missing_media(POST_URL);
+        assert_eq!(site.get(post_query()).await, Embed::Missing);
+        assert!(site.get(media_query()).await.is_empty());
+
+        let data = archived();
+        let path = archive_path(post());
+        site.save(
+            path.to_str().unwrap(),
+            serde_json::to_string(&data).unwrap(),
+        );
+        assert_eq!(
+            site.get(post_query()).await,
+            Embed::Archived(Box::new(data.clone()))
+        );
+        let media = data.media();
+        assert_eq!(site.get(media_query()).await, media);
+        site.save(media[0].to_str().unwrap(), b"image");
+        assert_eq!(site.get(media_query()).await, media[1..]);
     }
 
     #[test]
@@ -375,6 +423,22 @@ mod tests {
         json.as_object_mut().unwrap().remove("images");
         let error = parse_archive(&json.to_string(), post()).unwrap_err();
         assert!(format!("{error:#}").starts_with("can't read its archive: missing field `images`"));
+    }
+
+    #[test]
+    fn an_archive_must_belong_to_the_requested_post() {
+        let mut data = archived();
+        for url in [
+            "https://bsky.app/profile/other.test/post/3test",
+            "https://bsky.app/profile/example.test/post/other",
+        ] {
+            data.url = url.into();
+            let error = parse(&data).unwrap_err();
+            assert!(
+                error.to_string().contains("different Bluesky URL"),
+                "{error}"
+            );
+        }
     }
 
     #[test]
@@ -399,14 +463,20 @@ mod tests {
         parse(&data).unwrap();
         for name in [
             "image-0.png",
-            "../tags.toml",
-            "_bluesky/3other/image-0.png",
-            "_bluesky/3test/../3other/image-0.png",
-            "_bluesky/3test/post.json",
+            "_bluesky/posts/example.test/3test/image-0.png",
+            "/_bluesky/posts/other.test/3test/image-0.png",
+            "/_bluesky/posts/example.test/3other/image-0.png",
+            "/_bluesky/posts/example.test/3test/../3other/image-0.png",
+            "/_bluesky/posts/example.test/3test/%2e%2e/image-0.png",
+            "/_bluesky/posts/example.test/3test/inner\\image-0.png",
+            "/_bluesky/posts/example.test/3test/post.json",
         ] {
             data.images[0].filename = name.into();
             assert!(parse(&data).is_err(), "{name}");
         }
+        data.images.clear();
+        data.video.as_mut().unwrap().thumbnail = Some(image(AVATAR));
+        assert!(parse(&data).is_err());
     }
 
     #[test]

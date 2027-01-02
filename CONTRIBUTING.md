@@ -89,7 +89,9 @@ Some tests are slow and run only on request:
 
 ### Bluesky posts
 
-`<BlueskyPost post="..." />` shows an archived post. `build` and `serve` download a post that has no archive into `_bluesky/<rkey>/` beside the document. Commit the archive with the document. An archive is never updated: to download a post again, delete its directory. Pictures of authors are in `content/_bluesky/avatars/`, and several archives can use the same one. Videos are not archived. The page streams them from Bluesky.
+`<BlueskyPost post="..." />` shows an archived post. `build` and `serve` fetch missing archives into `content/_bluesky/posts/<author>/<rkey>/`. Commit new archives with the documents that use them. Documents that use the same post URL share an archive. To fetch a post again, delete its archive directory. Author pictures are shared under `content/_bluesky/avatars/`.
+
+The site publishes the images, posters and avatars used by embedded posts under `/_bluesky/`. It does not publish the archive JSON. Videos stream from Bluesky. Add `posteronly` to the tag to show the video poster without playback.
 
 ### Music library
 

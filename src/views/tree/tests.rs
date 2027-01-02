@@ -275,41 +275,94 @@ async fn notes_are_beside_their_markers_and_numbered_by_first_reference() {
     }
 }
 
-/// An archive of [`POST`] with some text.
-fn archive(text: &str) -> String {
-    let archive = serde_json::json!({
+const POST: &str = "https://bsky.app/profile/example.test/post/123";
+const ARCHIVE: &str = "content/_bluesky/posts/example.test/123/post.json";
+const IMAGE: &str = "/_bluesky/posts/example.test/123/image-0.png";
+
+/// An archive of [`POST`] without media.
+fn archive() -> serde_json::Value {
+    serde_json::json!({
         "url": POST, "author_display_name": "Example", "author_handle": "example.test",
-        "author_avatar_filename": null, "text": text, "facets": [],
+        "author_avatar_filename": null, "text": "Archived post", "facets": [],
         "created_at": "2026-01-01T00:00:00Z", "fetched_at": "2026-01-02T00:00:00Z",
         "like_count": 0, "reply_count": 0, "repost_count": 0, "quote_count": 0,
-        "images": [{
-            "filename": "_bluesky/123/image-0.png", "alt": "", "width": null, "height": null
-        }]
-    });
-    archive.to_string()
+        "images": []
+    })
 }
 
-const POST: &str = "https://bsky.app/profile/example.test/post/123";
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bluesky_post_uses_the_shared_archive_on_pages_and_in_feeds() {
+    let mut archive = archive();
+    archive["images"] = serde_json::json!([{
+        "filename": IMAGE, "alt": "", "width": null, "height": null
+    }]);
+    let archive = archive.to_string();
+    let markdown = format!("<BlueskyPost post=\"{POST}\" />");
+    for (place, base) in [(Place::Page, ""), (Place::Feed, "https://philpax.me")] {
+        let (html, problems) = show(&[(ARCHIVE, &archive)], &markdown, place).await;
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(html.contains("Archived post"), "{html}");
+        for attribute in ["href", "src"] {
+            assert!(
+                html.contains(&format!("{attribute}=\"{base}{IMAGE}\"")),
+                "{html}"
+            );
+        }
+    }
+}
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_bluesky_post_is_from_the_archive_beside_its_document() {
-    let files = [
-        ("content/notes/_bluesky/123/post.json", archive("This one")),
-        ("content/notes/a/_bluesky/123/post.json", archive("Another")),
-    ];
-    let files = files.each_ref().map(|(path, archive)| (*path, &**archive));
-    let markdown = format!("<BlueskyPost post=\"{POST}\" />");
-    let (html, problems) = show(&files, &markdown, Place::Page).await;
-    assert_eq!(problems, [""; 0]);
-    assert!(
-        html.contains("This one") && !html.contains("Another"),
-        "{html}"
-    );
-    assert!(html.contains("src=\"_bluesky/123/image-0.png\""), "{html}");
-    // A feed is read away from the site.
-    let (html, _) = show(&files, &markdown, Place::Feed).await;
-    let image = "https://philpax.me/notes/test/_bluesky/123/image-0.png";
-    assert!(html.contains(&format!("src=\"{image}\"")), "{html}");
+async fn posteronly_hides_the_video_for_one_embed_of_the_same_post() {
+    const PLAYLIST: &str = "https://video.bsky.app/playlist.m3u8";
+    let markdown =
+        format!("<BlueskyPost post=\"{POST}\" />\n\n<BlueskyPost post=\"{POST}\" posteronly />");
+    for has_thumbnail in [true, false] {
+        let mut archive = archive();
+        let thumbnail = has_thumbnail.then(|| {
+            serde_json::json!({
+                "filename": IMAGE, "alt": "A video", "width": 1280, "height": 720
+            })
+        });
+        archive["video"] = serde_json::json!({
+            "playlist": PLAYLIST, "thumbnail": thumbnail, "alt": "A video",
+            "width": 1280, "height": 720
+        });
+        let (html, problems) =
+            show(&[(ARCHIVE, &archive.to_string())], &markdown, Place::Page).await;
+        assert!(problems.is_empty(), "{problems:?}");
+
+        let mut cards = html.split("<figure class=\"social-card embed\">").skip(1);
+        let video = cards.next().expect(&html);
+        let poster = cards.next().expect(&html);
+        assert!(
+            video.contains("<video") && video.contains(&format!("data-hls=\"{PLAYLIST}\"")),
+            "{video}"
+        );
+        assert_eq!(
+            video.contains(&format!("poster=\"{IMAGE}\"")),
+            has_thumbnail,
+            "{video}"
+        );
+        assert!(
+            poster.contains("Archived post") && poster.contains(&format!("href=\"{POST}\"")),
+            "{poster}"
+        );
+        assert!(
+            !poster.contains("<video") && !poster.contains(PLAYLIST),
+            "{poster}"
+        );
+        if has_thumbnail {
+            assert!(
+                poster.contains(&format!("<img src=\"{IMAGE}\" alt=\"A video\"")),
+                "{poster}"
+            );
+        } else {
+            assert!(
+                !poster.contains("<img") && !poster.contains("social-card-images"),
+                "{poster}"
+            );
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 
-use paxsite_content::Reference;
 use paxsite_engine::{Cx, files, query};
 
 use super::{BlueskyPostData, PostUrl, archive_path, parse_archive};
@@ -21,20 +20,19 @@ pub enum Embed {
 /// or lacks media is an error of the site instead: an archive is never replaced.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct MissingPost {
-    pub post: Reference,
+    pub url: String,
     /// A document that embeds it.
     pub document: PathBuf,
 }
 
-/// An embedded post, from the archive in the directory of the document that embeds it.
+/// An embedded post from its shared archive.
 #[query]
-pub async fn bluesky_post(cx: &Cx, post: Reference) -> Embed {
-    let Reference { directory, url } = &post;
-    let post = match PostUrl::parse(url) {
+pub async fn bluesky_post(cx: &Cx, url: String) -> Embed {
+    let post = match PostUrl::parse(&url) {
         Ok(post) => post,
         Err(e) => return Embed::Invalid(format!("{e:#}")),
     };
-    let archive = cx.get(files::text(archive_path(directory, post))).await;
+    let archive = cx.get(files::text(archive_path(post))).await;
     let archive = match &*archive {
         Ok(archive) => archive,
         Err(error) if error.is_missing => return Embed::Missing,
@@ -46,14 +44,14 @@ pub async fn bluesky_post(cx: &Cx, post: Reference) -> Embed {
     }
 }
 
-/// The media of an archived post that isn't there, from the site root.
+/// The repository-relative paths of the missing media of an archived post.
 #[query]
-pub async fn missing_media(cx: &Cx, post: Reference) -> Vec<PathBuf> {
-    let embed = cx.get(bluesky_post(post.clone())).await;
+pub async fn missing_media(cx: &Cx, url: String) -> Vec<PathBuf> {
+    let embed = cx.get(bluesky_post(url)).await;
     let Embed::Archived(archive) = &*embed else {
         return vec![];
     };
-    let mut media = archive.media(&post.directory);
+    let mut media = archive.media();
     let mut exist = cx.all(media.iter().map(files::exists)).await.into_iter();
     media.retain(|_| !*exist.next().expect("one answer for each file"));
     media

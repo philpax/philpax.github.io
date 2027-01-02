@@ -1,4 +1,4 @@
-//! Posts from Bluesky, each archived beside the documents that embed it.
+//! Posts from Bluesky and their shared archives.
 
 mod api;
 mod archive;

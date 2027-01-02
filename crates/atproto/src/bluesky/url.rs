@@ -16,11 +16,12 @@ impl<'a> PostUrl<'a> {
             .and_then(|path| path.split_once("/post/"))
             .filter(|(author, rkey)| {
                 let is_safe = |text: &str, others: &[u8]| {
-                    let mut bytes = text.bytes();
-                    !text.is_empty()
-                        && bytes.all(|c| c.is_ascii_alphanumeric() || others.contains(&c))
+                    !matches!(text, "" | "." | "..")
+                        && text
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || others.contains(&c))
                 };
-                is_safe(author, b".-:_") && is_safe(rkey, b".-_~") && !matches!(*rkey, "." | "..")
+                is_safe(author, b".-:_") && is_safe(rkey, b".-_~")
             })
             .with_context(|| format!("invalid Bluesky URL: {url}"))?;
         Ok(Self { url, author, rkey })
@@ -45,13 +46,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn invalid_post_keys_cannot_write_outside_content_directory() {
+    fn invalid_components_cannot_write_outside_the_archive_directory() {
         let url = "https://bsky.app/profile/example.test/post/3test";
         let post = PostUrl::parse(url).unwrap();
         assert_eq!((post.author, post.rkey), ("example.test", "3test"));
         assert!(PostUrl::parse("https://bsky.app/profile/did:plc:test/post/3test").is_ok());
         for url in [
+            "https://bsky.app/profile/./post/3test",
+            "https://bsky.app/profile/../post/3test",
+            "https://bsky.app/profile/%2e%2e/post/3test",
+            "https://bsky.app/profile/example\\test/post/3test",
             "https://bsky.app/profile/example.test/post/../outside",
+            "https://bsky.app/profile/example.test/post/.",
             "https://bsky.app/profile/example.test/post/..",
             "https://bsky.app/profile/example.test/post/",
             "https://bsky.app/profile/example.test/post/key?query",

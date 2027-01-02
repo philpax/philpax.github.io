@@ -24,7 +24,12 @@ mod static_files;
 #[cfg(test)]
 pub mod tests;
 
-use std::{collections::BTreeSet, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use paxsite_atproto::bluesky::MissingPost;
 use paxsite_content::{Settings, catalogue, checked_links, tags::checked_tags};
@@ -40,6 +45,9 @@ pub use pages::{pages, rendered_page};
 pub use paths::OutputPath;
 pub use previews::needs_preview;
 pub use route::{Asset, Route, absolute};
+
+/// Missing Bluesky post URLs and the source paths of the documents that embed them.
+pub type MissingPosts = BTreeMap<String, BTreeSet<PathBuf>>;
 
 /// The graph of a site.
 pub struct Site {
@@ -90,14 +98,17 @@ impl Site {
         }
     }
 
-    /// The embedded posts that have no archive.
-    pub async fn missing_posts(&self) -> BTreeSet<MissingPost> {
-        let missing = self.engine.reports::<MissingPost>(everything()).await;
-        let missing = missing.unwrap_or_default();
+    /// The embedded posts that have no archive, grouped by URL.
+    pub async fn missing_posts(&self) -> MissingPosts {
+        let reports = self.engine.reports::<MissingPost>(everything()).await;
+        let mut missing = MissingPosts::new();
+        for post in reports.unwrap_or_default() {
+            missing
+                .entry(post.url.clone())
+                .or_default()
+                .insert(post.document.clone());
+        }
         missing
-            .iter()
-            .map(|post| MissingPost::clone(post))
-            .collect()
     }
 
     /// Saves what the next run can use, and deletes slow results that nothing has used for long.

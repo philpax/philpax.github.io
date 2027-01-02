@@ -1,0 +1,23 @@
+{
+  "url": "https://bsky.app/profile/philpax.me/post/3mpvqrz6pp223",
+  "author_display_name": "philpax",
+  "author_handle": "philpax.me",
+  "author_avatar_filename": "/_bluesky/avatars/philpax.me-568cad6a869ca053.webp",
+  "text": "the eval suite for my local conversational agent recently crept over the ten-hour mark, and I'm not sure how I feel about that\n\nten hours of dual-3090 action in summer sounds like a great way to get heatstroke without leaving the comfort of my living room",
+  "facets": [],
+  "created_at": "2026-07-05T14:08:08.288Z",
+  "like_count": 13,
+  "reply_count": 1,
+  "repost_count": 0,
+  "quote_count": 1,
+  "fetched_at": "2027-01-01T17:43:20.314043878+00:00",
+  "images": [
+    {
+      "filename": "/_bluesky/posts/philpax.me/3mpvqrz6pp223/image-0.webp",
+      "alt": "screenshot of an eval within the eval suite for my conversational agent harness, zuihitsu",
+      "width": 1520,
+      "height": 1311
+    }
+  ],
+  "video": null
+}

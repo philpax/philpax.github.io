@@ -158,7 +158,7 @@ Writing [the big claude down](../the-big-claude-down/index.md) took four months 
 
 ## veldera
 
-<BlueskyPost post="https://bsky.app/profile/philpax.me/post/3mofzbyffck2c" />
+<BlueskyPost post="https://bsky.app/profile/philpax.me/post/3mofzbyffck2c" posteronly />
 
 [veldera](../../notes/Projects/Games_and_modding/veldera.md) (last updated June 20, 2026) is an experimental Bevy game engine that uses Google Earth’s 3D terrain as its world.
 
@@ -446,7 +446,7 @@ Writing [the big claude down](../the-big-claude-down/index.md) took four months 
 
 ## jc3vr
 
-<BlueskyPost post="https://bsky.app/profile/philpax.me/post/3mzotcc6hxd26" />
+<BlueskyPost post="https://bsky.app/profile/philpax.me/post/3mzotcc6hxd26" posteronly />
 
 [jc3vr](../../notes/Projects/Games_and_modding/jc3vr.md) (last updated December 26, 2026) is a VR conversion of Just Cause 3 with stereo rendering and motion controls.
 
@@ -484,7 +484,7 @@ Writing [the big claude down](../the-big-claude-down/index.md) took four months 
 
 ## lunette
 
-<BlueskyPost post="https://bsky.app/profile/philpax.me/post/3mxsdqpvsr227" />
+<BlueskyPost post="https://bsky.app/profile/philpax.me/post/3mxsdqpvsr227" posteronly />
 
 [lunette](../../notes/Projects/Graphics_and_XR/lunette.md) (last updated December 31, 2026) is a scriptable XR workspace for viewing and interacting with desktop apps and monitors in a headset.
 

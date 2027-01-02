@@ -24,13 +24,12 @@ use super::{
     },
     url::PostUrl,
 };
-use paxsite_content::ARCHIVE_DIRECTORY;
 
-/// Archives a post in `directory`, that of the documents that embed it, unless it is archived
-/// already. Gives the files of the new archive, if there is one. Fails if the existing archive
-/// can't be used. All paths are relative to `root`, the site's.
-pub fn archive_post(root: &Path, directory: &Path, post: PostUrl) -> anyhow::Result<Vec<PathBuf>> {
-    if is_archived(root, directory, post)? {
+/// Archives a post under `root` unless it already has an archive.
+/// Returns the repository-relative paths of the new archive and its media.
+/// Fails if the existing archive cannot be used.
+pub fn archive_post(root: &Path, post: PostUrl) -> anyhow::Result<Vec<PathBuf>> {
+    if is_archived(root, post)? {
         return Ok(vec![]);
     }
     let fetch = || {
@@ -40,11 +39,11 @@ pub fn archive_post(root: &Path, directory: &Path, post: PostUrl) -> anyhow::Res
             .build()
             .context("failed to construct Bluesky HTTP client")?;
         let view = api::get_post(&client, post)?;
-        archive(root, directory, post, view, |url, limit| {
+        archive(root, post, view, |url, limit| {
             download_image(&client, url, limit)
         })
     };
-    fetch().with_context(|| format!("failed to cache Bluesky post {} in {directory:?}", post.url))
+    fetch().with_context(|| format!("failed to cache Bluesky post {}", post.url))
 }
 
 // --- Private implementation details ---
@@ -66,8 +65,8 @@ struct Attached {
     video: Option<BlueskyVideo>,
 }
 
-fn is_archived(root: &Path, directory: &Path, post: PostUrl) -> anyhow::Result<bool> {
-    let path = root.join(archive_path(directory, post));
+fn is_archived(root: &Path, post: PostUrl) -> anyhow::Result<bool> {
+    let path = root.join(archive_path(post));
     if !exists(&path)? {
         return Ok(false);
     }
@@ -75,7 +74,7 @@ fn is_archived(root: &Path, directory: &Path, post: PostUrl) -> anyhow::Result<b
     let text = std::fs::read_to_string(&path);
     let text = text.with_context(|| format!("failed to read archive file {path:?}"))?;
     let data = parse_archive(&text, post).with_context(|| format!("in {path:?}"))?;
-    for file in data.media(directory) {
+    for file in data.media() {
         ensure_regular_file(&root.join(file))?;
     }
     Ok(true)
@@ -86,12 +85,13 @@ fn is_archived(root: &Path, directory: &Path, post: PostUrl) -> anyhow::Result<b
 /// no archive without all of its media.
 fn archive(
     root: &Path,
-    directory: &Path,
     post: PostUrl,
     mut view: PostView,
     download: impl Fn(&str, u64) -> anyhow::Result<Download>,
 ) -> anyhow::Result<Vec<PathBuf>> {
-    let archive = create_archive_directory(&root.join(directory), post)?;
+    let path = archive_path(post);
+    let directory = path.parent().expect("archive path has a parent");
+    let archive = create_archive_directory(root, directory)?;
     let attached = store_media(view.embed.take(), |url, stem| {
         let file = store_image(&archive, stem, || download(url, MAX_IMAGE_SIZE))?;
         Ok(asset_name(post, &file))
@@ -106,16 +106,15 @@ fn archive(
         .context("failed to cache the author's avatar")?;
 
     let data = post_data(post, &view, avatar, attached)?;
-    let path = archive_path(directory, post);
     write_archive(&root.join(&path), &data)?;
-    let mut files = data.media(directory);
+    let mut files = data.media();
     files.push(path);
     Ok(files)
 }
 
-fn create_archive_directory(directory: &Path, post: PostUrl) -> anyhow::Result<PathBuf> {
-    let mut path = directory.to_owned();
-    for component in [ARCHIVE_DIRECTORY, post.rkey] {
+fn create_archive_directory(root: &Path, directory: &Path) -> anyhow::Result<PathBuf> {
+    let mut path = root.to_owned();
+    for component in directory {
         path.push(component);
         match std::fs::create_dir(&path) {
             Ok(()) => {}
@@ -506,7 +505,7 @@ mod tests {
             assert_eq!(
                 images[0],
                 BlueskyImage {
-                    filename: "_bluesky/3test/image-0.png".into(),
+                    filename: "/_bluesky/posts/example.test/3test/image-0.png".into(),
                     alt: "An image with descriptive text".into(),
                     width: Some(1600),
                     height: Some(900)
@@ -547,7 +546,7 @@ mod tests {
             assert_eq!(
                 images[11],
                 BlueskyImage {
-                    filename: "_bluesky/3test/image-11.jpg".into(),
+                    filename: "/_bluesky/posts/example.test/3test/image-11.jpg".into(),
                     alt: "Image 11".into(),
                     width: Some(1011),
                     height: Some(500)
@@ -573,7 +572,10 @@ mod tests {
             assert_eq!(video.alt, "Video description");
             assert_eq!((video.width, video.height), (Some(1920), Some(1080)));
             let thumbnail = video.thumbnail.unwrap();
-            assert_eq!(thumbnail.filename, "_bluesky/3test/poster.jpg");
+            assert_eq!(
+                thumbnail.filename,
+                "/_bluesky/posts/example.test/3test/poster.jpg"
+            );
             assert_eq!(thumbnail.alt, "Video description");
             assert_eq!(
                 (thumbnail.width, thumbnail.height),
@@ -657,51 +659,52 @@ mod tests {
         assert_eq!(data.facets, [facet]);
     }
 
-    /// Two directories that embed a post each have an archive of it, and share the avatar.
     #[test]
-    fn each_directory_has_its_own_archive() {
-        let root = TestDir::new("bluesky");
-        let root = root.path();
-        for (directory, embed, assets) in [
+    fn a_record_key_can_be_archived_for_multiple_authors() {
+        let site = TestDir::new("bluesky");
+        let root = site.path();
+        let did = PostUrl::parse("https://bsky.app/profile/did:plc:other/post/3test").unwrap();
+        for (post, embed, assets) in [
             (
-                "content/one",
+                post(),
                 image_embed(),
-                &["image-0.webp", "image-1.webp"][..],
+                &[
+                    "content/_bluesky/posts/example.test/3test/image-0.webp",
+                    "content/_bluesky/posts/example.test/3test/image-1.webp",
+                ][..],
             ),
             (
-                "content/two",
+                did,
                 wrapped_embed(video_embed()),
-                &["poster.webp"][..],
+                &["content/_bluesky/posts/did:plc:other/3test/poster.webp"][..],
             ),
         ] {
-            let directory = Path::new(directory);
-            std::fs::create_dir_all(root.join(directory)).unwrap();
-            assert!(!is_archived(root, directory, post()).unwrap());
-            let files = archive(root, directory, post(), post_view(embed), |url, _| {
+            let mut view = post_view(embed);
+            if post == did {
+                view.author.did = "did:plc:other".parse().unwrap();
+            }
+            assert!(!is_archived(root, post).unwrap());
+            let files = archive(root, post, view, |url, _| {
                 Ok(Download {
                     bytes: url.as_bytes().to_vec(),
                     extension: "webp",
                 })
-            });
-            let files = files.unwrap();
-            let is_there = |file: &PathBuf| root.join(file).is_file();
-            assert!(files.iter().all(is_there), "{files:?}");
-            for asset in assets.iter().chain(&["post.json"]) {
-                let file = directory.join("_bluesky/3test").join(asset);
-                assert!(files.contains(&file), "{asset}");
-            }
-            // The other two are the archive and the avatar.
-            assert_eq!(files.len(), assets.len() + 2);
-            let directory_on_disk = root.join(directory);
-            assert_eq!(entries(&directory_on_disk), 1);
-            let archive = directory_on_disk.join("_bluesky/3test");
-            assert_eq!(entries(&archive), assets.len() + 1);
-
-            // Nothing is fetched for a post that is archived.
-            assert_eq!(
-                archive_post(root, directory, post()).unwrap(),
-                [""; 0].map(PathBuf::from)
+            })
+            .unwrap();
+            assert!(
+                files.iter().all(|file| root.join(file).is_file()),
+                "{files:?}"
             );
+            for asset in assets {
+                assert!(files.contains(&PathBuf::from(asset)), "{asset}");
+            }
+            let path = archive_path(post);
+            assert!(files.contains(&path));
+            assert_eq!(files.len(), assets.len() + 2); // Media, avatar, and archive.
+            assert_eq!(entries(root.join(path).parent().unwrap()), assets.len() + 1);
+
+            assert!(is_archived(root, post).unwrap());
+            assert!(archive_post(root, post).unwrap().is_empty());
         }
         assert_eq!(entries(&root.join("content/_bluesky/avatars")), 1);
     }
@@ -709,9 +712,8 @@ mod tests {
     #[test]
     fn an_archive_without_its_media_is_an_error() {
         let site = TestDir::new("bluesky");
-        let (root, directory) = (site.path(), Path::new("content"));
-        std::fs::create_dir(root.join(directory)).unwrap();
-        let files = archive(root, directory, post(), post_view(image_embed()), |_, _| {
+        let root = site.path();
+        let files = archive(root, post(), post_view(image_embed()), |_, _| {
             Ok(Download {
                 bytes: b"image".to_vec(),
                 extension: "png",
@@ -722,11 +724,11 @@ mod tests {
             let bytes = std::fs::read(&file).unwrap();
             std::fs::remove_file(&file).unwrap();
             if file.extension().unwrap() != "json" {
-                assert!(archive_post(root, directory, post()).is_err(), "{file:?}");
+                assert!(archive_post(root, post()).is_err(), "{file:?}");
             }
             std::fs::write(&file, bytes).unwrap();
         }
-        assert!(is_archived(root, directory, post()).unwrap());
+        assert!(is_archived(root, post()).unwrap());
     }
 
     /// An archive is never fetched again, so it would lack them for good.
@@ -734,33 +736,26 @@ mod tests {
     fn a_post_is_not_archived_without_all_of_its_media() {
         for failing in ["https://media.test/second.gif", AVATAR_URL] {
             let site = TestDir::new("bluesky");
-            let (root, directory) = (site.path(), Path::new("content"));
-            std::fs::create_dir(root.join(directory)).unwrap();
+            let root = site.path();
             let asked = RefCell::new(vec![]);
             let attempt = |failing: &str| {
                 asked.borrow_mut().clear();
-                archive(
-                    root,
-                    directory,
-                    post(),
-                    post_view(image_embed()),
-                    |url, _| {
-                        asked.borrow_mut().push(url.to_string());
-                        anyhow::ensure!(url != failing, "it is unavailable");
-                        Ok(Download {
-                            bytes: b"image".to_vec(),
-                            extension: "png",
-                        })
-                    },
-                )
+                archive(root, post(), post_view(image_embed()), |url, _| {
+                    asked.borrow_mut().push(url.to_string());
+                    anyhow::ensure!(url != failing, "it is unavailable");
+                    Ok(Download {
+                        bytes: b"image".to_vec(),
+                        extension: "png",
+                    })
+                })
             };
             let error = format!("{:#}", attempt(failing).unwrap_err());
             assert!(error.ends_with("it is unavailable"), "{error}");
-            assert!(!is_archived(root, directory, post()).unwrap());
+            assert!(!is_archived(root, post()).unwrap());
             // What was stored is not fetched again.
             attempt("").unwrap();
             assert!(!asked.borrow().iter().any(|url| url.ends_with("full.png")));
-            assert!(is_archived(root, directory, post()).unwrap());
+            assert!(is_archived(root, post()).unwrap());
         }
     }
 

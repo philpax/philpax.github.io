@@ -93,11 +93,16 @@ pub async fn fetch_posts(site: &Site) -> BTreeSet<Diagnostic> {
     let archive = move || {
         let mut files = Vec::new();
         let mut errors = BTreeSet::new();
-        for missing in missing {
-            match network.archive_post(&missing.post) {
+        for (url, documents) in missing {
+            match network.archive_post(&url) {
                 Ok(archived) => files.extend(archived),
                 Err(error) => {
-                    errors.insert(Diagnostic::error(missing.document, format!("{error:#}")));
+                    let message = format!("{error:#}");
+                    errors.extend(
+                        documents
+                            .into_iter()
+                            .map(|document| Diagnostic::error(document, message.clone())),
+                    );
                 }
             }
         }
